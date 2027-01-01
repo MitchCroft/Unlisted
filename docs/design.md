@@ -561,7 +561,7 @@ Newer upstream states need cards too. `suppressed` means the broker says the per
 ### 6. Ongoing and end of life
 
 - Brokers that said "done" are asked again after upstream's re-ask interval, because they buy the same data again. The dashboard shows this as a recheck, not a failure.
-- A person can export their data as a zip of their upstream folder, or delete themselves, which removes the folder and rows.
+- A person can export their data as a zip of their upstream folder, or delete themselves, which removes the folder and rows. The zip leaves out the files that a killed job left (`tmp` and 8 more characters, and `.unlisted-room-1` and `-2`). The next job removes them.
 - If a user loses access to their mailbox, the person is paused and must reconnect.
 
 ## Status model and dashboard

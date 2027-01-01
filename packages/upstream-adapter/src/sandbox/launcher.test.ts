@@ -3,10 +3,13 @@ import {
   chownSync,
   closeSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
+  readdirSync,
   readFileSync,
+  rmSync,
   symlinkSync,
   utimesSync,
   writeFileSync,
@@ -336,6 +339,262 @@ os.rmdir('folder')`;
     const change = startAfter('import os\nos.umask(0)');
     expect((await start({ script, change, plain: true })).output).toBe('0o666 0o777\n');
     expect((await start({ script, change })).output).toBe('0o600 0o700\n');
+  });
+
+  // Upstream writes into such a file and then gives it its real name. When it is killed, the file stays.
+  describe('[isolation-rule-1] removes the files that an earlier job left', () => {
+    const LEFT_OVER = 'tmpab_12xyz';
+    const removed = (count: number): string =>
+      `sandbox: files that an earlier job left were removed: ${String(count)}\n`;
+    const left = (count: number): string =>
+      `sandbox: files that an earlier job left are still there: ${String(count)}\n`;
+    const NOT_LOOKED = 'sandbox: an error ended the look for files that an earlier job left\n';
+    const write = (name: string, text = 'made-up'): string => {
+      const path = join(place.own, name);
+      writeFileSync(path, text);
+      return path;
+    };
+    const DAY = 24 * 60 * 60;
+    const ago = (path: string, seconds: number): void => {
+      const then = Date.now() / 1000 - seconds;
+      utimesSync(path, then, then);
+    };
+    /** What is in the folder and in `outbox`, as the job finds it. */
+    const LISTS = `
+import json, os
+print(json.dumps(sorted(os.listdir('.') + ['outbox/' + name for name in os.listdir('outbox')])))`;
+    const found = ({ output }: Ended): string[] => JSON.parse(output) as string[];
+
+    beforeEach(() => {
+      mkdirSync(join(place.own, 'outbox'), { mode: 0o700 });
+      for (const name of ['state.json', 'state.bak', 'state.lock']) write(name);
+    });
+
+    it('before the job starts, and says only how many there were', async () => {
+      for (const name of [LEFT_OVER, 'tmp00000000', `outbox/${LEFT_OVER}`]) write(name);
+      const ended = await start({ script: LISTS, strict: true });
+      expect(ended).toMatchObject({ code: 0, problem: removed(3) });
+      expect(found(ended)).toEqual(['outbox', 'state.bak', 'state.json', 'state.lock']);
+    });
+
+    // So a mistake in it could reach nothing outside the folder.
+    it.skipIf(landlock === 0)('only once the limits hold', async () => {
+      write(LEFT_OVER);
+      const change = startAfter(`
+import os, socket
+unlink = os.unlink
+def tell(*names, **more):
+    for attempt in (lambda: os.listdir('/proc/self'), lambda: socket.socket(socket.AF_UNIX).close()):
+        try:
+            attempt()
+            print('not refused')
+        except OSError:
+            print('refused')
+    unlink(*names, **more)
+os.unlink = tell`);
+      expect(await start({ change })).toMatchObject({
+        code: 0,
+        output: 'refused\nrefused\n',
+        problem: removed(1),
+      });
+    });
+
+    it('and nothing else: no link, folder, letter or file with a similar name', async () => {
+      const others = [
+        'tmp',
+        'tmpabcdefg',
+        'tmpabcdefghi',
+        'tmpABCDEFGH',
+        'tmpabcd-fgh',
+        'tmpabcdefgh.eml',
+        'xtmpabcdefgh',
+        'mail.json',
+        'outbox/req-4c443394.eml',
+        'outbox/state.json',
+        'outbox/.unlisted-room-1',
+      ];
+      for (const name of others) write(name);
+      ago(join(place.own, 'outbox/.unlisted-room-1'), 2 * DAY);
+      mkdirSync(join(place.own, 'tmpfolder_0'));
+      mkdirSync(join(place.own, 'other'));
+      write('other/tmpabcdefgh');
+      const elsewhere = join(place.outside, 'tmpabcdefgh');
+      writeFileSync(elsewhere, 'made-up');
+      symlinkSync(elsewhere, join(place.own, 'tmplinkto_a'));
+      symlinkSync(elsewhere, join(place.own, 'outbox', 'tmplinkto_b'));
+      symlinkSync(join(place.own, 'none'), join(place.own, 'tmplinkto_c'));
+      // The same file under two names may be somebody's only other way to it.
+      linkSync(write('kept'), join(place.own, 'tmpsecond_0'));
+      const names = (): string[] => readdirSync(place.own, { recursive: true }).map(String).sort();
+      const before = names();
+      const ended = await start({ script: "print('the job ran')" });
+      expect(ended).toMatchObject({ code: 0, output: 'the job ran\n', problem: '' });
+      expect(names()).toEqual(before);
+      expect(readFileSync(elsewhere, 'utf8')).toBe('made-up');
+    });
+
+    it('but nothing behind a link that has the name of a folder of upstream', async () => {
+      const elsewhere = join(place.own, 'elsewhere');
+      rmSync(join(place.own, 'outbox'), { recursive: true });
+      mkdirSync(elsewhere, { mode: 0o700 });
+      symlinkSync(elsewhere, join(place.own, 'outbox'));
+      write(`elsewhere/${LEFT_OVER}`);
+      expect(await start({ script: LISTS })).toMatchObject({ code: 0, problem: '' });
+      expect(existsSync(join(elsewhere, LEFT_OVER))).toBe(true);
+    });
+
+    // An earlier run can go on although the app has given it up.
+    it('but none while another run holds the lock of upstream, and the job goes on', async () => {
+      write(LEFT_OVER);
+      // A second process holds it until the job has ended.
+      const change = startAfter(`
+import fcntl, os, time
+lock = os.open(${JSON.stringify(join(place.own, 'state.lock'))}, os.O_RDWR)
+fcntl.flock(lock, fcntl.LOCK_EX)
+job = os.getpid()
+if os.fork() == 0:
+    for stream in range(3):
+        os.close(stream)
+    while os.getppid() == job:
+        time.sleep(0.05)
+    os._exit(0)`);
+      const ended = await start({ script: "print('the job ran')", change });
+      expect(ended).toMatchObject({ code: 0, output: 'the job ran\n', problem: left(1) });
+      expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+    });
+
+    it.each(['state.lock', 'state.json'])(
+      'but none while there is no %s, because nobody knows then what they are',
+      async (missing) => {
+        rmSync(join(place.own, missing));
+        write(LEFT_OVER);
+        expect(await start({ script: '' })).toMatchObject({ code: 0, problem: '' });
+        expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+      },
+    );
+
+    it('and lets go of the lock before the job', async () => {
+      write(LEFT_OVER);
+      const script = `
+import fcntl
+lock = open('state.lock', 'a+')
+fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+print(lock.fileno())`;
+      expect(await start({ script })).toMatchObject({ output: '3\n', problem: removed(1) });
+    });
+
+    // The app writes these itself, and holds no lock of upstream then.
+    it('and those with which the app tried the room on the disk, once they are a day old', async () => {
+      ago(write('.unlisted-room-1'), DAY + 60);
+      ago(write('.unlisted-room-2'), DAY - 60);
+      const ended = await start({ script: LISTS });
+      expect(ended.problem).toBe(removed(1));
+      expect(found(ended)).toContain('.unlisted-room-2');
+      expect(found(ended)).not.toContain('.unlisted-room-1');
+    });
+
+    /** The launcher's own function for it, with something else in its way. */
+    const removeWith = (stand_in: string): Promise<Ended> => {
+      const code = `
+import errno, os, runpy, sys
+launcher = runpy.run_path(sys.argv[1])
+os.chdir(sys.argv[2])
+${stand_in}
+launcher['remove_left_over']()`;
+      const args = ['-I', '-S', '-B', '-c', code, LAUNCHER, place.own];
+      return runToEnd(anyCommand(python, args), {});
+    };
+    const fails = (what: string, code: string): string => `
+def refuse(*_, **__):
+    raise OSError(errno.${code}, 'made-up', 'marker')
+
+import fcntl
+${what} = refuse`;
+
+    it('and says how many it could not remove, without a name', async () => {
+      for (const name of [LEFT_OVER, `outbox/${LEFT_OVER}`]) write(name);
+      const ended = await removeWith(fails('os.unlink', 'EPERM'));
+      expect(ended).toMatchObject({ code: 0, output: '', problem: left(2) });
+    });
+
+    it.each([
+      ['another run holds the lock', 'fcntl.flock', 'EWOULDBLOCK'],
+      // As on some network drives. Upstream runs without a lock there, so it can be running now.
+      ['the disk has no locks', 'fcntl.flock', 'ENOLCK'],
+    ])('but none when %s', async (_, what, code) => {
+      write(LEFT_OVER);
+      expect(await removeWith(fails(what, code))).toMatchObject({ code: 0, problem: left(1) });
+      expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+    });
+
+    // As on a damaged disk.
+    const FAILS_IN_FOLDER = `
+scandir, looks = os.scandir, []
+def look(folder):
+    looks.append(folder)
+    if len(looks) == NUMBER:
+        raise OSError(errno.EIO, 'made-up', 'marker')
+    return scandir(folder)
+os.scandir = look`;
+
+    it.each([
+      ['the record', fails('os.lstat', 'EIO'), ''],
+      ['a folder', fails('os.open', 'EIO'), ''],
+      ['the files', FAILS_IN_FOLDER.replace('NUMBER', '1'), ''],
+      ['the files of outbox', FAILS_IN_FOLDER.replace('NUMBER', '2'), ''],
+      ['the files a second time', FAILS_IN_FOLDER.replace('NUMBER', '3'), ''],
+      ['the files of outbox a second time', FAILS_IN_FOLDER.replace('NUMBER', '4'), removed(1)],
+    ])('and says it once, without a name, when it cannot look at %s', async (_, change, before) => {
+      for (const name of [LEFT_OVER, `outbox/${LEFT_OVER}`]) write(name);
+      const ended = await removeWith(change);
+      expect(ended).toMatchObject({ code: 0, output: '', problem: before + NOT_LOOKED });
+      expect(existsSync(join(place.own, 'outbox', LEFT_OVER))).toBe(true);
+    });
+
+    it('and says so when the record is a link or has a second name, and removes none', async () => {
+      write(LEFT_OVER);
+      linkSync(join(place.own, 'state.json'), join(place.own, 'second'));
+      expect(await start({})).toMatchObject({ code: 0, problem: NOT_LOOKED });
+      rmSync(join(place.own, 'state.json'));
+      symlinkSync('second', join(place.own, 'state.json'));
+      expect(await start({})).toMatchObject({ code: 0, problem: NOT_LOOKED });
+      expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+    });
+
+    /** Another process that has the lock, and what it has done by the next time that this one asks. */
+    const meanwhile = (code: string): string => `
+import fcntl
+flock, asked = fcntl.flock, []
+def busy(*how):
+    asked.append(how)
+    if len(asked) == 1:
+        raise BlockingIOError(errno.EWOULDBLOCK, 'made-up', 'marker')
+    flock(*how)
+def pause(_):
+    ${code}
+fcntl.flock = busy
+launcher['time'].sleep = pause`;
+
+    it('and says nothing when another process removes them at that moment', async () => {
+      write(LEFT_OVER);
+      const ended = await removeWith(meanwhile(`os.unlink('${LEFT_OVER}')`));
+      expect(ended).toMatchObject({ code: 0, output: '', problem: '' });
+    });
+
+    it('and removes them itself when the other process ends without that', async () => {
+      write(LEFT_OVER);
+      const ended = await removeWith(meanwhile('pass'));
+      expect(ended).toMatchObject({ code: 0, output: '', problem: removed(1) });
+    });
+
+    it('but none of somebody else', async () => {
+      write(LEFT_OVER);
+      expect(await removeWith('os.geteuid = lambda: 12345')).toMatchObject({
+        code: 0,
+        problem: '',
+      });
+      expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+    });
   });
 
   // Upstream closes them itself, and stops when it cannot. A job may change no permissions.
