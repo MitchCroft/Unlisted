@@ -24,15 +24,31 @@ const { service: settings } = loadConfig({
 });
 if (settings === undefined) throw new Error('There is no service');
 
-const lookWith = (error?: unknown) =>
+const lookWith = (error?: unknown, givesRefreshTokens = true) =>
   lookAtService(
-    { check: () => (error === undefined ? Promise.resolve() : Promise.reject(error as Error)) },
+    {
+      check: () =>
+        error === undefined
+          ? Promise.resolve({ givesRefreshTokens })
+          : Promise.reject(error as Error),
+    },
     settings,
   );
 
 describe('[start-check] whether the sign-in service is right', () => {
   it('is so when it answers and calls itself by the address in the settings', async () => {
     expect(await lookWith()).toEqual({ state: 'right' });
+  });
+
+  it('is weaker when nobody can be asked about later, and says what to switch on', async () => {
+    expect(await lookWith(undefined, false)).toEqual({
+      state: 'weaker',
+      problem: {
+        code: 'SIGNIN-14',
+        sentence: PROBLEM_CODES['SIGNIN-14'],
+        detail: expect.stringContaining('offline_access') as string,
+      },
+    });
   });
 
   it('says what the service calls itself, and where to write that', async () => {

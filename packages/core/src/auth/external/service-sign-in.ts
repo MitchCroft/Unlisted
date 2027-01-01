@@ -15,6 +15,7 @@ import { OnceAnHour } from '../once-an-hour.js';
 import type { Sessions } from '../sessions.js';
 import { visitorOf } from '../visitor.js';
 import type { ServiceRefusal } from './decide-account.js';
+import type { RefreshTokens } from './refresh-tokens.js';
 import type { ServiceAccounts } from './service-accounts.js';
 
 /** So many logins at once can one visitor begin, and then one more each time a part of the time has passed. */
@@ -47,12 +48,18 @@ export type ServiceSignInResult =
       /** Whether they became an admin just now. */
       readonly isNewAdmin: boolean;
     }
+  /**
+   * Nobody is signed in yet. The service refuses a login that asks for a refresh token, so another one without
+   * has begun, and the browser goes there at once. That happens once at most.
+   */
+  | { readonly ok: false; readonly outcome: 'begin-again'; readonly begun: StartedLogin }
   | { readonly ok: false; readonly outcome: ServiceOutcome };
 
 export interface ServiceSignInParts {
   readonly provider: ServiceAuthProvider;
   readonly accounts: Pick<ServiceAccounts, 'accountFor'>;
   readonly sessions: Pick<Sessions, 'prepare'>;
+  readonly refreshTokens: Pick<RefreshTokens, 'seal'>;
   readonly logger: Logger;
   readonly timers: Pick<Timers, 'now'>;
 }
@@ -109,11 +116,24 @@ const PROBLEMS: Readonly<Record<ServiceSignInProblem, readonly [ProblemCode, str
   'another-person': ['SIGNIN-11', UNUSABLE],
   'no-email': ['SIGNIN-11', UNUSABLE],
   'claim-unusable': ['SIGNIN-11', UNUSABLE],
+  'refresh-not-given': [
+    'SIGNIN-14',
+    'The sign-in service refused a login that asked for a refresh token, so the browser goes there once more ' +
+      'without that',
+  ],
+  'refresh-refused': ['SIGNIN-15', 'The sign-in service does not vouch for somebody any more'],
+  'refresh-not-allowed': ['SIGNIN-15', 'The sign-in service does not let Unlisted ask it again'],
   denied: ['SIGNIN-12', 'The sign-in service did not let somebody through to Unlisted'],
   'service-refused': ['SIGNIN-12', 'The sign-in service refused what Unlisted asked for'],
   'login-unknown': ['SIGNIN-13', NOT_FINISHED],
   'another-login': ['SIGNIN-13', NOT_FINISHED],
 };
+
+const WITHOUT_REFRESH_TOKEN = [
+  'The sign-in service gives Unlisted no refresh token. So a change of somebody’s groups there counts only ' +
+    'when they sign in again, which they have to after 8 hours at most. This is logged once an hour at most',
+  { problemCode: 'SIGNIN-14' satisfies ProblemCode },
+] as const;
 
 /** The code under which the troubleshooting page has what to do. */
 export const problemCodeOfService = (problem: ServiceSignInProblem): ProblemCode =>
@@ -129,9 +149,12 @@ export class ServiceSignIn {
     TRIES_WITHOUT_ACCOUNT.tries,
     TRIES_WITHOUT_ACCOUNT.inMs,
   );
-  private readonly told = new Map<ServiceSignInProblem, OnceAnHour>();
+  private readonly told = new Map<string, OnceAnHour>();
+  private readonly withoutRefresh: OnceAnHour;
 
-  constructor(private readonly parts: ServiceSignInParts) {}
+  constructor(private readonly parts: ServiceSignInParts) {
+    this.withoutRefresh = new OnceAnHour(parts.timers);
+  }
 
   /** `from` is as in `TypedLogin`. */
   async begin(from: string | undefined): Promise<Begun> {
@@ -150,13 +173,19 @@ export class ServiceSignIn {
   }
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
-    const { provider, accounts, sessions, timers } = this.parts;
-    let who;
+    const { provider, accounts, sessions, refreshTokens, timers } = this.parts;
+    let finished;
     try {
-      who = await provider.completeLogin({ login, returned });
+      finished = await provider.completeLogin({ login, returned });
     } catch (error) {
+      if (error instanceof ServiceSignInError && error.problem === 'refresh-not-given') {
+        // What the service has said can be about something else, so it is in the log in any case.
+        this.log(error);
+        return await this.beginWithoutRefresh();
+      }
       return { ok: false, outcome: outcomeOf(this.log(error)) };
     }
+    const { who, refreshToken } = finished;
     const now = timers.now();
     if (this.withoutAccount.waitFor(who.subject, now) > 0) return { ok: false, outcome: 'wait' };
     // Before the answer is known, so that many at the same moment do not get through.
@@ -168,7 +197,11 @@ export class ServiceSignIn {
     try {
       const result = await accounts.accountFor(who, (accountId, becomesAdmin) => {
         isNewAdmin = becomesAdmin;
-        return of(accountId);
+        const added = of(accountId);
+        if (refreshToken === undefined) return added;
+        const opened = { token: refreshToken, subject: who.subject };
+        const sealed = refreshTokens.seal(opened, added.session);
+        return { ...added, session: { ...added.session, refreshToken: sealed } };
       });
       outcome = result.ok ? undefined : REFUSED[result.reason];
     } finally {
@@ -178,7 +211,22 @@ export class ServiceSignIn {
     }
     if (outcome !== undefined) return { ok: false, outcome };
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
+    if (refreshToken === undefined) {
+      this.withoutRefresh.run(() => {
+        this.parts.logger.warn(...WITHOUT_REFRESH_TOKEN);
+      });
+    }
     return { ok: true, token, isNewAdmin };
+  }
+
+  /** It does not count for the visitor again: each login that they began can bring about one of these. */
+  private async beginWithoutRefresh(): Promise<ServiceSignInResult> {
+    try {
+      const begun = await this.parts.provider.startLogin({ withoutRefresh: true });
+      return { ok: false, outcome: 'begin-again', begun };
+    } catch (error) {
+      return { ok: false, outcome: outcomeOf(this.log(error)) };
+    }
   }
 
   /** Throws what is not about the service. */
@@ -186,8 +234,10 @@ export class ServiceSignIn {
     if (!(error instanceof ServiceSignInError)) throw error;
     const { problem, code, namedIssuer } = error;
     const [problemCode, message] = PROBLEMS[problem];
-    const once = this.told.get(problem) ?? new OnceAnHour(this.parts.timers);
-    this.told.set(problem, once);
+    // Each code of its own, so that one does not hide another one. They are from a fixed list.
+    const key = `${problem} ${code ?? ''}`;
+    const once = this.told.get(key) ?? new OnceAnHour(this.parts.timers);
+    this.told.set(key, once);
     once.run(() => {
       this.parts.logger.warn(`${message}. This is logged once an hour at most`, {
         problemCode,

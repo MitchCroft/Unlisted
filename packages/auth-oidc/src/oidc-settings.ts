@@ -29,7 +29,10 @@ export interface OidcSettings {
   readonly redirectUri: string;
   /** Lets the address of the service begin with `http`. Then anybody in between can read and change it all. */
   readonly allowHttp?: boolean;
-  /** What to ask for. `openid profile email` unless it is set, and always with `openid`. */
+  /**
+   * What to ask for. `openid profile email` unless it is set, and always with `openid`. The app asks for
+   * `offline_access` too, by itself. Name it here only if the service does not say that it knows it.
+   */
   readonly scopes?: readonly string[];
   readonly claims?: ClaimNames;
   /**
@@ -68,6 +71,8 @@ export interface CheckedSettings extends Pick<
 }
 
 const USUAL_SCOPES = ['profile', 'email'];
+/** Whoever asks for it gets a refresh token (OpenID Connect Core 1.0, section 11). */
+export const REFRESH_SCOPE = 'offline_access';
 /** RFC 6749, section 3.3. */
 const SCOPE = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
 

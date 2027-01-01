@@ -15,10 +15,18 @@ export type SecretContext =
       readonly accountId: AccountId;
       readonly channelId: string;
     }
-  | { readonly kind: 'auth-provider'; readonly providerId: string };
+  | { readonly kind: 'auth-provider'; readonly providerId: string }
+  /** What the app asks the sign-in service with about somebody who is signed in, see `RefreshTokens`. */
+  | {
+      readonly kind: 'service-session';
+      readonly accountId: AccountId;
+      /** From `TokenGenerator.hashOf`, as the session is stored. */
+      readonly tokenHash: string;
+    };
 
 /**
- * Encrypts and decrypts the small set of stored credentials (mail passwords, notification tokens).
+ * Encrypts and decrypts the small set of stored credentials (mail passwords, notification tokens, and what
+ * the app asks the sign-in service with).
  * Design: AES-256-GCM with one server-held master key, credentials only (docs/design.md,
  * Encryption at rest). Callers store only the returned string and never log plaintext.
  *

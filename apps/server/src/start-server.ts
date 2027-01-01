@@ -65,6 +65,13 @@ const SERVICE_WITHOUT_ENCRYPTION = [
   { problemCode: 'START-35' satisfies ProblemCode },
 ] as const;
 
+const WITHOUT_REFRESH = [
+  'When somebody last signed in through the sign-in service, it gave Unlisted no refresh token. So a change ' +
+    'of somebody’s groups there counts only when they sign in again, which they have to after 8 hours at ' +
+    'most. The troubleshooting page says what to switch on in the service',
+  { problemCode: 'SIGNIN-14' satisfies ProblemCode },
+] as const;
+
 const withoutPasswords = (accounts: number): string =>
   `PASSWORD_SIGN_IN is false, and the sign-in service knows nobody for ${String(accounts)} of the accounts. ` +
   'Nobody can sign in to these, and the service does not let anybody in whose address one of them has. ' +
@@ -147,6 +154,9 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       const problemCode: ProblemCode = 'START-36';
       alwaysLogger.warn(withoutPasswords(stranded), { problemCode, accounts: stranded });
     }
+    if (config.service && (await database.sessionRepository.cameWithoutRefreshToken())) {
+      alwaysLogger.warn(...WITHOUT_REFRESH);
+    }
     const { worker, ...fromJobs } = composeWorker({
       ...adapters,
       folders,
@@ -183,8 +193,9 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (saysFirst) alwaysLogger.info(FIRST_FROM_SERVICE);
     const cleanup = new SessionCleanup(container);
     cleanup.start();
-    const closeRest = (): Promise<void> =>
-      closeDatabase(database, stopLimits, [container.failedSignIns, cleanup]);
+    const { failedSignIns, serviceSessions } = container;
+    const writers = [failedSignIns, cleanup, ...(serviceSessions ? [serviceSessions] : [])];
+    const closeRest = (): Promise<void> => closeDatabase(database, stopLimits, writers);
     // Last, so that no job runs when the start fails.
     worker.start();
     return {

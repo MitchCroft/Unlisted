@@ -32,6 +32,7 @@ import {
   PeopleOnHold,
   ReadReplies,
   RecordCheck,
+  RefreshTokens,
   RemindersWait,
   Replies,
   ReplyKeeper,
@@ -40,6 +41,7 @@ import {
   SendApproved,
   Sendings,
   ServiceAccounts,
+  ServiceSessions,
   ServiceSignIn,
   Sessions,
   SignInLimits,
@@ -84,6 +86,7 @@ import {
   type TokenGenerator,
   type UpstreamRuns,
   type WaitingFormRepository,
+  type WaysToSignIn,
 } from '@unlisted/core';
 import {
   createAccountRepository,
@@ -129,6 +132,7 @@ import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
 import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
+import type { ServiceSettings } from './config-sign-in.js';
 import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
@@ -178,6 +182,8 @@ export interface Container {
   /** The next two are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
+  /** Asks the service again about those who came through it. */
+  readonly serviceSessions: ServiceSessions | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
@@ -245,6 +251,39 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly webApp?: WebApp | undefined;
 }
 
+interface ServiceParts {
+  readonly adapters: Adapters;
+  readonly names: NameLookup;
+  readonly tokens: TokenGenerator;
+  readonly secretBox: SecretBox;
+  readonly ways: WaysToSignIn;
+  readonly failed: FailedSignIns;
+}
+
+/** What people who come through the sign-in service need, without what makes a session. */
+function composeService(service: ServiceSettings, parts: ServiceParts) {
+  const { adapters, names, tokens, secretBox, ways, failed } = parts;
+  const { clock, ids, logger, timers } = adapters;
+  const { issuer } = service.connection;
+  const signInService = new OidcSignIn(service.connection, {
+    ...{ names, timers, tokens },
+    mayConnect: connectionRule({ ...service, issuer }),
+  });
+  const accounts = new ServiceAccounts({
+    repository: adapters.serviceAccountRepository,
+    ...{ ids, logger, timers, failed },
+    ways: { ...ways, service: issuer },
+    rules: service.rules,
+  });
+  const refreshTokens = new RefreshTokens(secretBox, issuer);
+  const serviceSessions = new ServiceSessions({
+    ...{ provider: signInService, accounts, refreshTokens, clock, timers, logger },
+    repository: adapters.sessionRepository,
+    askAgainAfterMs: service.askAgainAfterMs,
+  });
+  return { signInService, accounts, refreshTokens, serviceSessions };
+}
+
 /**
  * The composition root: the only place that chooses concrete implementations (manual constructor
  * injection, no container library or decorators). See docs/architecture/dependency-injection.md.
@@ -257,6 +296,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const tokens = adapters.tokens ?? new RandomTokenGenerator();
   const ways = config.waysToSignIn;
   const accounts = new Accounts({ repository: accountRepository, hasher, ids, ways });
+  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
+  const names = adapters.names ?? new SystemNameLookup();
+  // One of each, because they count for the whole server.
+  const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
+  const { service } = config;
+  const fromService =
+    service &&
+    composeService(service, {
+      ...{ adapters, names, tokens, secretBox, ways, failed: failedSignIns },
+    });
   const sessions = new Sessions({
     repository: adapters.sessionRepository,
     tokens,
@@ -265,9 +314,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     logger,
     limits: config.sessionLimits,
     ways,
+    service: fromService?.serviceSessions,
   });
-  // One of each, because they count for the whole server.
-  const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
   const limits = new SignInLimits(timers);
   const passwordSignIn = ways.password
     ? new PasswordSignIn({
@@ -281,25 +329,11 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
         timers,
       })
     : undefined;
-  const names = adapters.names ?? new SystemNameLookup();
-  const { service } = config;
-  const signInService =
-    service &&
-    new OidcSignIn(service.connection, {
-      ...{ names, timers, tokens },
-      mayConnect: connectionRule({ ...service, issuer: service.connection.issuer }),
-    });
   const serviceSignIn =
-    service &&
-    signInService &&
+    fromService &&
     new ServiceSignIn({
-      ...{ provider: signInService, sessions, logger, timers },
-      accounts: new ServiceAccounts({
-        repository: adapters.serviceAccountRepository,
-        ...{ ids, logger, timers, failed: failedSignIns },
-        ways: { ...ways, service: service.connection.issuer },
-        rules: service.rules,
-      }),
+      ...{ provider: fromService.signInService, sessions, logger, timers },
+      ...{ accounts: fromService.accounts, refreshTokens: fromService.refreshTokens },
     });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
@@ -316,7 +350,6 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ids,
     logger,
   });
-  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
   const mailServers = new MailServerCheck({
     names,
     allowed: adapters.allowedMailServers,
@@ -378,8 +411,9 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
     passwordSignIn,
-    signInService,
+    signInService: fromService?.signInService,
     serviceSignIn,
+    serviceSessions: fromService?.serviceSessions,
     failedSignIns,
     signInCookies,
     sessionActors,

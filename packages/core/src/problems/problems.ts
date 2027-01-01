@@ -124,6 +124,8 @@ export const PROBLEM_CODES = {
   'SIGNIN-11': 'An answer of the sign-in service cannot be used',
   'SIGNIN-12': 'The sign-in service refused somebody, or what Unlisted asked for',
   'SIGNIN-13': 'A sign-in through the service could not be finished',
+  'SIGNIN-14': 'The sign-in service gives Unlisted no refresh token',
+  'SIGNIN-15': 'The sign-in service does not vouch for somebody any more',
 
   // The pages that the browser shows.
   'WEB-01': 'The pages of Unlisted are missing or cannot be read',

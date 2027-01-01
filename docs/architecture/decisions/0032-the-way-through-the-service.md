@@ -26,7 +26,7 @@
 
 ## Where the browser goes
 
-**Only to three places that are written in the code:** the first page, the check of the settings for somebody who has just become an admin, and `/?service=` with one word. No part of the request says where to. The page to sign in stands in place of whatever was asked for ([decision 0021](0021-signing-in-over-http.md#what-the-pages-do)), and after the service that address is gone. So the page can keep it in the memory of the tab, and nobody else learns it.
+**Only to three places that are written in the code:** the first page, the check of the settings for somebody who has just become an admin, and `/?service=` with one word. Or once more to the service in the settings, when that refuses to give a refresh token ([decision 0033](0033-sessions-follow-the-service.md#asking-for-the-token)). No part of the request says where to. The page to sign in stands in place of whatever was asked for ([decision 0021](0021-signing-in-over-http.md#what-the-pages-do)), and after the service that address is gone. So the page can keep it in the memory of the tab, and nobody else learns it.
 
 **The words are fixed** (`SERVICE_OUTCOMES`), and the page has a sentence for each. What the service wrote into the address (`error_description`) is never shown, because anybody can write it. Anybody can also send a link with such a word. It only shows a sentence.
 
@@ -69,7 +69,7 @@
 **Limits that we know of**
 
 - **Signing out ends the session here, and not the one at the service.** Whoever presses the button next in the same browser can come in without a question. On a computer that several people use, they have to sign out of the service as well.
-- **Whoever is taken out of a group keeps their open session** until it ends or they sign in again ([decision 0031](0031-who-gets-in-through-the-service.md#the-groups)).
+- **Whoever is taken out of a group keeps their open session** for 15 minutes at most while they use it, and longer only if the service cannot be asked ([decision 0033](0033-sessions-follow-the-service.md)).
 - **The check of the settings cannot tell whether the client id and the secret are right,** because the service looks at them only when somebody signs in.
 
 **Not chosen**

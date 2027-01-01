@@ -1,10 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AccountId,
+  AnswerForSession,
   ExternalIdentity,
+  FoundForAnswer,
   FoundForService,
+  ServiceAnswerStep,
   ServicePerson,
   ServiceSignInStep,
+  StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
 import { FakeServiceAuthProvider, SERVICE } from '@unlisted/testing';
@@ -21,6 +25,7 @@ import {
   session,
   type AccountHarness,
 } from './test-support.js';
+import { START } from '../test-support.js';
 
 const BOTH: WaysToSignIn = { password: true, service: SERVICE };
 const GROUPS = { adminGroup: 'unlisted-admins', userGroup: 'unlisted-users' };
@@ -383,6 +388,183 @@ describe.each(accountHarnesses())(
           [first.accountId, ben].map(async (id) => (await harness.accounts.find(id))?.role),
         );
         expect(roles).toEqual(changed === 'changed' ? ['admin', 'user'] : ['user', 'admin']);
+      });
+    });
+
+    describe('[service-sessions] an answer about a session that is open', () => {
+      const ada: ExternalIdentity = { ...new FakeServiceAuthProvider().person, subject: 'ada' };
+      const VOUCHES: ServiceAnswerStep<string> = { answer: 'taken', vouches: true };
+
+      /** A session of this account that began at the service. */
+      const open = async (tokenHash: string, id: AccountId): Promise<void> => {
+        const added = { ...session(tokenHash, id), method: 'service' } as const;
+        await harness.sessions.add({ ...added, refreshToken: `sealed-${tokenHash}` }, entry());
+      };
+      const read = async (tokenHash: string): Promise<StoredSession> => {
+        const found = await harness.sessions.find(tokenHash);
+        if (found === undefined) throw new Error('There is no such session');
+        return found;
+      };
+      const ask = async (tokenHash: string): Promise<AnswerForSession> => {
+        const stored = await read(tokenHash);
+        const question = await harness.sessions.beginQuestion(stored);
+        if (question === undefined) throw new Error('Something else asks');
+        return { ...question, accountId: stored.accountId, refreshToken: `next-${tokenHash}` };
+      };
+      const take = async (
+        answer: AnswerForSession,
+        step: ServiceAnswerStep<string> = VOUCHES,
+        subject = 'ada',
+      ): Promise<{ answer: string | undefined; found: FoundForAnswer | undefined }> => {
+        let found: FoundForAnswer | undefined;
+        const taken = await harness.serviceAccounts.takeAnswer(
+          answer,
+          { issuer: SERVICE, subject },
+          BOTH,
+          (each) => {
+            found = each;
+            return step;
+          },
+        );
+        return { answer: taken, found };
+      };
+      const later = (milliseconds: number): Date => new Date(START.getTime() + milliseconds);
+
+      beforeEach(async () => {
+        await add(ann, who('ada'), { role: 'admin' });
+        await open('a1', ann);
+        harness.clock.advanceMs(1000);
+      });
+
+      it('is stored with the next token, as the time of the last answer', async () => {
+        const question = await ask('a1');
+        harness.clock.advanceMs(500);
+        const { answer, found } = await take(question);
+        expect(answer).toBe('taken');
+        expect(found).toMatchObject({
+          known: { account: { id: ann, role: 'admin' }, isLastAdmin: true, hasPassword: false },
+          hasNewerAnswer: false,
+        });
+        const after = await read('a1');
+        expect(after).toMatchObject({ refreshToken: 'next-a1', answeredAt: later(1500) });
+        expect(after.askedAt).toBeUndefined();
+      });
+
+      it('leaves the token when the service gave no other one', async () => {
+        await take({ ...(await ask('a1')), refreshToken: undefined });
+        expect(await read('a1')).toMatchObject({
+          refreshToken: 'sealed-a1',
+          answeredAt: later(1000),
+        });
+      });
+
+      it('that is not enough to go on is still a question, and only its token is kept', async () => {
+        const question = await ask('a1');
+        await take(question, { answer: 'no', vouches: false });
+        const after = { refreshToken: 'next-a1', answeredAt: START, askedAt: later(1000) };
+        expect(await read('a1')).toMatchObject(after);
+        await take({ ...question, refreshToken: undefined }, { answer: 'no', vouches: false });
+        expect(await read('a1')).toMatchObject(after);
+      });
+
+      it('changes the right, writes the entries and ends all sessions in the same step', async () => {
+        await open('a2', ann);
+        const before = (await harness.entries()).length;
+        const details = { account: ann };
+        await take(await ask('a1'), {
+          ...VOUCHES,
+          role: 'user',
+          entries: [entry('taken', { action: 'admin-right-taken', details })],
+        });
+        expect([(await read('a1')).role, (await read('a2')).role]).toEqual(['user', 'user']);
+        expect((await harness.entries()).slice(before)).toEqual([
+          { id: idOf('taken'), accountId: undefined, action: 'admin-right-taken', details },
+        ]);
+        await take(await ask('a2'), { answer: 'no', vouches: false, endsSessions: true });
+        expect([await isSignedIn('a1'), await isSignedIn('a2')]).toEqual([false, false]);
+      });
+
+      it('changes nothing at all when one part of it fails', async () => {
+        const question = await ask('a1');
+        const before = await read('a1');
+        const step = { ...VOUCHES, role: 'user', endsSessions: true } as const;
+        await expect(take(question, { ...step, entries: [refusedEntry()] })).rejects.toThrow();
+        expect(await read('a1')).toEqual(before);
+        expect((await take(question)).answer).toBe('taken');
+      });
+
+      it('counts only for the last question of a session that is there', async () => {
+        const old = await ask('a1');
+        harness.clock.advanceMs(1000);
+        const question = await ask('a1');
+        const before = await read('a1');
+        const nobodyAsked = { answer: undefined, found: undefined };
+        const ends = { ...VOUCHES, role: 'user', endsSessions: true } as const;
+        expect(await take(old, ends)).toEqual(nobodyAsked);
+        expect(await take({ ...question, accountId: ben }, ends)).toEqual(nobodyAsked);
+        expect(await read('a1')).toEqual(before);
+        expect((await take(question)).answer).toBe('taken');
+        // It has its answer.
+        expect(await take(question, ends)).toEqual(nobodyAsked);
+        const last = await ask('a1');
+        await harness.sessions.remove('a1');
+        expect(await take(last, ends)).toEqual(nobodyAsked);
+        expect(await harness.accounts.find(ann)).toMatchObject({ role: 'admin' });
+      });
+
+      it('is about nobody when the person has no account, or not the one of the session', async () => {
+        await add(ben, who('ben'));
+        const question = await ask('a1');
+        const step = { answer: 'no', vouches: false, role: 'admin' } as const;
+        for (const subject of ['ben', 'cas', 'ADA', 'ada ', '%']) {
+          const { found } = await take(question, step, subject);
+          expect(found).toEqual({ known: undefined, hasNewerAnswer: false });
+        }
+        expect(await harness.accounts.find(ben)).toMatchObject({ role: 'user' });
+      });
+
+      it('knows when the service has said something later about the same account', async () => {
+        await open('a2', ann);
+        const isOlder = async (question: AnswerForSession): Promise<boolean | undefined> =>
+          (await take(question, { answer: 'no', vouches: false })).found?.hasNewerAnswer;
+        // Neither a session with a password nor one of somebody else says anything about the service.
+        const first = await ask('a1');
+        harness.clock.advanceMs(1000);
+        await add(ben, who('ben'));
+        await open('b', ben);
+        await harness.sessions.add(session('password', ann), entry());
+        // `a2` began at the moment of this question, so nobody knows which of them was first.
+        expect(await isOlder(first)).toBe(true);
+        const second = await ask('a1');
+        expect(await isOlder(second)).toBe(false);
+        harness.clock.advanceMs(1000);
+        const other = await ask('a2');
+        expect(await isOlder(second)).toBe(false);
+        await take(other);
+        expect(await isOlder(second)).toBe(true);
+        harness.clock.advanceMs(1000);
+        const third = await ask('a1');
+        expect(await isOlder(third)).toBe(false);
+        // A sign-in, without a refresh token.
+        const late = { ...session('a3', ann), method: 'service' } as const;
+        await harness.sessions.add(late, entry());
+        expect(await isOlder(third)).toBe(true);
+      });
+
+      it('takes the rules of the app, also beside an admin who loses the right at that moment', async () => {
+        await harness.accounts.addLocal(local(ben, { role: 'admin' }), entry());
+        const service = harness.withRules(GROUPS, BOTH);
+        const [follows, changed] = await Promise.all([
+          service.follow({ ...ada, groups: [GROUPS.userGroup] }, await ask('a1')),
+          harness.accounts.setRole(ben, 'user', BOTH, entry()),
+        ]);
+        expect(follows).toBe(true);
+        const roles = await Promise.all(
+          [ann, ben].map(async (id) => (await harness.accounts.find(id))?.role),
+        );
+        expect(roles).toEqual(changed === 'changed' ? ['admin', 'user'] : ['user', 'admin']);
+        expect(await service.follow({ ...ada, groups: [] }, await ask('a1'))).toBe(false);
+        expect(await isSignedIn('a1')).toBe(false);
       });
     });
   },

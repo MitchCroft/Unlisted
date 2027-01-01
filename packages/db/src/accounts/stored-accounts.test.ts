@@ -73,6 +73,7 @@ function partsOn(database: TestDatabase) {
     logger,
     limits: DEFAULT_SESSION_LIMITS,
     ways: PASSWORD_ONLY,
+    service: undefined,
   });
   const accounts = new Accounts({ repository, hasher, ids, ways: PASSWORD_ONLY });
   const limits = new SignInLimits(timers);
@@ -190,6 +191,12 @@ describe('[local-accounts] a damaged value', () => {
     [`update session set last_seen_at = 'marker'`, 'session.last_seen_at'],
     [`update session set last_seen_at = 9000000000000000`, 'session.last_seen_at'],
     [`update session set method = 'marker'`, 'session.method'],
+    [`update session set answered_at = 'marker'`, 'session.answered_at'],
+    [`update session set asked_at = 9000000000000000`, 'session.asked_at'],
+    [
+      `update session set encrypted_refresh_token = cast('marker' as blob)`,
+      'session.encrypted_refresh_token',
+    ],
     [`update account set role = 'marker'`, 'account.role'],
   ])('makes a session nobody’s: %s', async (statement, place) => {
     const error = await damaged(statement, (database) =>
@@ -245,7 +252,7 @@ describe.each(testDatabases())('[sessions] a session in %s that was left behind'
   });
 });
 
-it.each(['started_at', 'last_seen_at'])(
+it.each(['started_at', 'last_seen_at', 'answered_at', 'asked_at'])(
   '[sessions] a session in Postgres with a time that never comes (%s) is nobody’s',
   async (column) => {
     const client = await emptyPostgres();
@@ -369,6 +376,33 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
     sqlite: '1798506002345',
     postgres: `'2026-12-29T01:00:02.345Z'`,
   };
+
+  it('[service-sessions] from before the app asked for refresh tokens do not count as given none', async () => {
+    await withUpgrades(async (migrations, open) => {
+      // The one after it brought the refresh token.
+      await keepFirstMigrations(migrations, 19);
+      const at = time[dialect];
+      await withDatabase(open, async (database) => {
+        for (const statement of [
+          `insert into account (id, display_name, email, role, status, created_at, updated_at)
+            values ('${ann}', 'Ann Example', 'ann@example.org', 'admin', 'active', ${at}, ${at})`,
+          `insert into session (token_hash, account_id, method, started_at, last_seen_at)
+            values ('old', '${ann}', 'service', ${at}, ${at})`,
+        ]) {
+          await run(database, statement);
+        }
+      });
+      await cp(migrationsFolderFor(dialect), migrations, { recursive: true });
+      await withDatabase(open, async (database) => {
+        const later = { now: () => new Date('2026-12-30T01:00:00.000Z') };
+        const sessions = createSessionRepository(database, later);
+        expect(await sessions.find('old')).toMatchObject({ method: 'service' });
+        expect(await sessions.cameWithoutRefreshToken()).toBe(false);
+        await sessions.add({ ...session('new', ann), method: 'service' }, entry());
+        expect(await sessions.cameWithoutRefreshToken()).toBe(true);
+      });
+    });
+  });
 
   it.each(shipped.map((_, index) => index + 1))(
     'from version %i stay as they were with their people, and can sign in after the upgrade',
