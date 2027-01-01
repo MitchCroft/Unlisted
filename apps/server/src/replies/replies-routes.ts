@@ -1,23 +1,49 @@
 import {
   ROUTES,
+  asReplyId,
   type ChooseTextsResult,
   type LookedMyselfResult,
   type MailboxLooks,
   type Replies,
+  type ReplyResult,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
+import type { LookResult, ReplyAnswers } from './reply-answers.js';
 
 export interface RepliesRoutesDependencies {
   readonly replies: Pick<Replies, 'chooseReplyTexts'>;
+  readonly replyAnswers: ReplyAnswers;
   readonly looks: Pick<MailboxLooks, 'lookedMyself'>;
 }
 
-/** What a person decides about the replies of companies. The services ask who may do it. */
+/** The replies of companies, and what a person decides about them. The services ask who may do it. */
 export function installRepliesRoutes(
   app: FastifyInstance,
-  { looks, replies }: RepliesRoutesDependencies,
+  { looks, replies, replyAnswers }: RepliesRoutesDependencies,
 ): void {
+  addRoute(app, ROUTES.replies, async ({ actor, personId, query, reply }) => {
+    const result = await replyAnswers.list(actor, personId, query.show);
+    return result.ok ? result.answer : no(reply, result);
+  });
+
+  addRoute(app, ROUTES.reply, async ({ actor, personId, params, reply }) => {
+    const result = await replyAnswers.find(actor, personId, asReplyId(params.replyId ?? ''));
+    return result.ok ? result.answer : no(reply, result);
+  });
+
+  addRoute(app, ROUTES.markReplyRead, async ({ actor, personId, params, reply }) => {
+    const result = await replyAnswers.markRead(actor, personId, asReplyId(params.replyId ?? ''));
+    return result.ok ? reply.code(204).send() : no(reply, result);
+  });
+
+  addRoute(app, ROUTES.lookForReplies, async ({ actor, personId, reply }) => {
+    const result = await replyAnswers.look(actor, personId);
+    if (result.ok) return reply.code(202).send(result.answer);
+    return result.reason === 'too-often' ? askToWait(reply, result.seconds) : no(reply, result);
+  });
+
   addRoute(app, ROUTES.chooseReplyTexts, async ({ actor, personId, body, reply }) => {
     const { deletes, replyTexts } = body;
     const yes = deletes === undefined ? undefined : { replies: deletes };
@@ -31,14 +57,21 @@ export function installRepliesRoutes(
   });
 }
 
-type No = Extract<ChooseTextsResult | LookedMyselfResult, { readonly ok: false }>;
+type No = Exclude<
+  Extract<
+    ChooseTextsResult | LookedMyselfResult | LookResult | ReplyResult,
+    { readonly ok: false }
+  >,
+  { readonly reason: 'too-often' }
+>;
 
 /** The words are for whoever has no page that says it better. */
 function no(reply: FastifyReply, result: No): FastifyReply {
   switch (result.reason) {
-    // One answer for both, so that nobody learns from it that there is such a person.
+    // One answer for all, so that nobody learns from it what there is.
     case 'no_such_person':
     case 'no_access':
+    case 'no-such-reply':
       throw withStatus(404);
     case 'insufficient_right':
       throw withStatus(403);
@@ -47,6 +80,27 @@ function no(reply: FastifyReply, result: No): FastifyReply {
         statusCode: 403,
         message: 'Only the owner of this person may do this',
         reason: 'only-the-owner',
+        details: {},
+      });
+    case 'set-up-not-finished':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'Finish setting up first. Until then, Unlisted looks into no mailbox',
+        reason: 'set-up-not-finished',
+        details: {},
+      });
+    case 'mailbox-not-ready':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'No mailbox is connected that has passed its test. Connect one, or test it again',
+        reason: 'mailbox-not-ready',
+        details: {},
+      });
+    case 'unreadable':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'What is stored about this cannot be read right now',
+        reason: 'unreadable',
         details: {},
       });
     case 'confirm-delete-replies':

@@ -1,13 +1,16 @@
 import type { UpstreamGateway } from '@unlisted/core';
 
-/**
- * All of upstream that the server uses so far. It leaves out everything that looks into a mailbox. Only
- * the jobs `send_approved` and `act` get it whole.
- */
+/** All of upstream that the server uses so far. No job gets it whole. */
 export type ServerGateway = Pick<
   UpstreamGateway,
-  'setProfile' | 'prepare' | 'readRecord' | 'setAside' | 'markSent' | 'sendQueued'
+  'setProfile' | 'prepare' | 'readRecord' | 'setAside' | 'markSent' | 'sendQueued' | 'readReplies'
 >;
+
+/** What the jobs `send_approved` and `act` get. It has no way to look into a mailbox. */
+export type SendingGateway = Omit<ServerGateway, 'readReplies'>;
+
+/** What the look for replies gets, and nobody else. It has no way to send or to write a letter. */
+export type ReadingGateway = Pick<ServerGateway, 'readReplies' | 'readRecord'>;
 
 /** What writes letters and reads the record of a person. It has no way to send one. */
 export type WritingGateway = Pick<ServerGateway, 'setProfile' | 'prepare' | 'readRecord'>;
@@ -20,7 +23,19 @@ export const onlyWriting = (gateway: WritingGateway): WritingGateway => ({
 });
 
 /** As `onlyWriting`. */
-export const withoutReadingMail = (gateway: UpstreamGateway): ServerGateway => ({
+export const onlyReading = (gateway: ReadingGateway): ReadingGateway => ({
+  readReplies: (...given) => gateway.readReplies(...given),
+  readRecord: (...given) => gateway.readRecord(...given),
+});
+
+/** As `onlyWriting`. */
+export const onlyForServer = (gateway: UpstreamGateway): ServerGateway => ({
+  ...withoutReadingMail(gateway),
+  ...onlyReading(gateway),
+});
+
+/** As `onlyWriting`. */
+export const withoutReadingMail = (gateway: SendingGateway): SendingGateway => ({
   ...onlyWriting(gateway),
   setAside: (...given) => gateway.setAside(...given),
   markSent: (...given) => gateway.markSent(...given),

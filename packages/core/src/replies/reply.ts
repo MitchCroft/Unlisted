@@ -60,6 +60,17 @@ export interface Reply extends Omit<ReplySummary, 'content'> {
   readonly content: ReplyContent | NoContentBecause;
 }
 
+/** In place of a content that only the owner of the person gets. */
+export type ForOwnerOnly = 'for-owner-only';
+
+/** As whoever asked may see it (`Replies`). */
+export interface ShownSummary extends Omit<ReplySummary, 'content'> {
+  readonly content: ReplySummary['content'] | ForOwnerOnly;
+}
+export interface ShownReply extends Omit<Reply, 'content'> {
+  readonly content: Reply['content'] | ForOwnerOnly;
+}
+
 /** What upstream acts on, or what needs nothing. A person has to read any other reply. */
 const UNDERSTOOD: ReadonlySet<string> = new Set([
   'bounced',

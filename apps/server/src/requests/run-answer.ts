@@ -28,9 +28,20 @@ export function runAnswer(job: Job, needs?: RunNeeds): RunAnswer {
     state,
     at: (finishedAt ?? startedAt ?? createdAt).toISOString(),
     outcome: state === 'done' ? DONE[kind] : state === 'failed' ? whyJobFailed(failure) : undefined,
-    problemCode: failure === 'wrong-password' ? mailProblemCode(failure) : undefined,
+    problemCode: codeOf(failure),
     needs,
   };
+}
+
+function codeOf(failure: Job['failure']): RunAnswer['problemCode'] {
+  switch (failure) {
+    case 'wrong-password':
+      return mailProblemCode(failure);
+    case 'mailbox-stops-reading':
+      return mailProblemCode('record-put-back');
+    default:
+      return undefined;
+  }
 }
 
 export const isOpen = ({ state }: Pick<Job, 'state'>): boolean =>

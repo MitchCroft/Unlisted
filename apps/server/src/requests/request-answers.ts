@@ -11,6 +11,7 @@ import {
   type Job,
   type JobRepository,
   type Logger,
+  type MailboxLookRepository,
   type People,
   type Person,
   type PersonId,
@@ -42,6 +43,7 @@ export interface RequestAnswersParts {
   readonly jobs: Pick<JobRepository, 'listNewest'>;
   readonly sendings: Pick<SendingRepository, 'findLast' | 'listInDoubt' | 'listUndone'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
+  readonly looks: Pick<MailboxLookRepository, 'find'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly hash: TextHash;
@@ -138,7 +140,7 @@ export class RequestAnswers {
           waitingLetterAnswer(this.parts, letter, law, sent, undone),
         ),
         damagedLetters: damaged.length,
-        // Only upstream knows the page of a form, and no request may start it. That comes with #183.
+        // Only upstream knows the page of a form, and no request may start it. That comes with #268.
         form: undefined,
         expert: { state, law, theirRef, bouncedTo },
       },
@@ -208,7 +210,9 @@ export class RequestAnswers {
     const test = readMailTest(lastTest);
     const isRefused = test.state === 'failed' && test.problem === 'wrong-password';
     if (isRefused) return 'mailbox-refused';
-    return connectedSettings(mailbox) === undefined ? 'mailbox-not-ready' : undefined;
+    if (connectedSettings(mailbox) === undefined) return 'mailbox-not-ready';
+    const look = await this.parts.looks.find(personId);
+    return look?.whyNot === 'mailbox-stops-reading' ? look.whyNot : undefined;
   }
 }
 

@@ -2,7 +2,9 @@ import { fork } from 'node:child_process';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
+import { lookingAtEachStep } from './looking-at-each-step.test-helper.js';
 import { cleanUp, emptyFolder } from './server-process.test-helper.js';
+import type { SendingProcess } from './sending-in-own-process.test-helper.js';
 import { sendingAtEachStep } from './sending-at-each-step.test-helper.js';
 
 const ENTRY = fileURLToPath(new URL('./sending-in-own-process.test-helper.ts', import.meta.url));
@@ -20,6 +22,29 @@ const IN_THE_MIDDLE = [
   '3 went, 1 in doubt',
 ];
 
+const place = {
+  folderFor: () => emptyFolder(),
+  databaseFor: (folder: string) => Promise.resolve(`sqlite:${join(folder, 'unlisted.db')}`),
+  start: (given: SendingProcess) => {
+    const child = fork(ENTRY, [JSON.stringify(given)], {
+      execArgv: ['--import', 'tsx'],
+      stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+      env: { PATH: process.env['PATH'] },
+    });
+    cleanUp.push(() => child.kill('SIGKILL'));
+    return child;
+  },
+};
+
+describe('[failure-contract] [replies] a look for replies whose process is killed', () => {
+  it('at any step loses no reply and tells of none twice', async () => {
+    const { known, steps } = await lookingAtEachStep({ ...place, every: 1 });
+    expect(steps).toBeGreaterThan(30);
+    // Really before, in the middle and after it.
+    expect([...known].sort()).toEqual([0, 3]);
+  }, 300_000);
+});
+
 describe('[failure-contract] a send whose process ends', () => {
   // An app that is killed has no time for anything. One that is told to stop saves what it can.
   it.each(['SIGKILL', 'SIGTERM'] as const)(
@@ -28,17 +53,7 @@ describe('[failure-contract] a send whose process ends', () => {
       const seen = await sendingAtEachStep(how, {
         // One that is told to stop goes on for a moment, so steps after one another show the same.
         every: how === 'SIGKILL' ? 1 : 3,
-        folderFor: () => emptyFolder(),
-        databaseFor: (folder) => Promise.resolve(`sqlite:${join(folder, 'unlisted.db')}`),
-        start: (given) => {
-          const child = fork(ENTRY, [JSON.stringify(given)], {
-            execArgv: ['--import', 'tsx'],
-            stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
-            env: { PATH: process.env['PATH'] },
-          });
-          cleanUp.push(() => child.kill('SIGKILL'));
-          return child;
-        },
+        ...place,
       });
       expect(seen.steps).toBeGreaterThan(30);
       // Really in the middle, and before and after it.

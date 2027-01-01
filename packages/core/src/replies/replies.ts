@@ -14,7 +14,7 @@ import {
   type ReplyRepository,
 } from '../ports/reply-repository.js';
 import type { ProblemCode } from '../problems/problems.js';
-import type { Reply, ReplyId, ReplyTexts } from './reply.js';
+import type { ReplyId, ReplySummary, ReplyTexts, ShownReply, ShownSummary } from './reply.js';
 
 export interface RepliesParts {
   readonly repository: ReplyRepository;
@@ -25,10 +25,17 @@ export interface RepliesParts {
   readonly logger: Logger;
 }
 
-export type RepliesResult = ({ readonly ok: true } & ReplyList) | Refused;
+export type RepliesResult =
+  | ({
+      readonly ok: true;
+      readonly replies: readonly ShownSummary[];
+      /** Whoever asked is the owner of the person. */
+      readonly isOwner: boolean;
+    } & Pick<ReplyList, 'damaged'>)
+  | Refused;
 
 export type ReplyResult =
-  | { readonly ok: true; readonly reply: Reply }
+  | { readonly ok: true; readonly reply: ShownReply }
   | Refused
   | Unreadable
   /** Also when it is somebody else's. */
@@ -54,6 +61,13 @@ export type ChooseTextsResult =
 
 const NO_SUCH_REPLY = { ok: false, reason: 'no-such-reply' } as const;
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
+/** A text that can be about anything is only for the owner. Helpers see that there is one. */
+const shownTo = <Its extends Pick<ReplySummary, 'forOwnerOnly'> & { readonly content: unknown }>(
+  isOwner: boolean,
+  reply: Its,
+): Its | (Omit<Its, 'content'> & { readonly content: 'for-owner-only' }) =>
+  reply.forOwnerOnly && !isOwner ? { ...reply, content: 'for-owner-only' } : reply;
+
 /** The choice about the texts is damaged. Choosing again repairs it. */
 const CHOICE_DAMAGED: ProblemCode = 'JOB-08';
 
@@ -73,24 +87,25 @@ export class Replies {
 
   /** That companies answered, and when, oldest first: to one request, or to all. */
   async list(actor: Actor, personId: PersonId, ref?: RequestRef): Promise<RepliesResult> {
-    return this.ifAllowed(actor, personId, 'view', async () => {
+    return this.ifAllowed(actor, personId, 'view', async (isOwner) => {
       const list = await this.parts.repository.list(personId, ref);
       this.reportDamaged(personId, ref, list.damaged);
-      return { ok: true, ...list };
+      const replies = list.replies.map((reply) => shownTo(isOwner, reply));
+      return { ok: true, isOwner, ...list, replies };
     });
   }
 
   /** One reply with all that is stored of it. */
   async find(actor: Actor, personId: PersonId, id: ReplyId): Promise<ReplyResult> {
-    return this.ifAllowed(actor, personId, 'view', () => this.read(personId, id));
+    return this.ifAllowed(actor, personId, 'view', (isOwner) => this.read(personId, id, isOwner));
   }
 
   /** Somebody has read it, so it does not wait for anybody else. */
   async markRead(actor: Actor, personId: PersonId, id: ReplyId): Promise<ReplyResult> {
-    return this.ifAllowed(actor, personId, 'manage', async () => {
+    return this.ifAllowed(actor, personId, 'manage', async (isOwner) => {
       const { repository, clock } = this.parts;
       const isThere = await repository.markRead(personId, id, clock.now());
-      return isThere ? this.read(personId, id) : NO_SUCH_REPLY;
+      return isThere ? this.read(personId, id, isOwner) : NO_SUCH_REPLY;
     });
   }
 
@@ -161,16 +176,18 @@ export class Replies {
     actor: Actor,
     personId: PersonId,
     action: PersonAction,
-    work: () => Promise<Answer>,
+    work: (isOwner: boolean) => Promise<Answer>,
   ): Promise<Answer | Refused> {
     const decision = await this.parts.access.authorise(actor, personId, action);
-    return decision.allowed ? work() : { ok: false, reason: decision.reason };
+    return decision.allowed
+      ? work(decision.via === 'owner')
+      : { ok: false, reason: decision.reason };
   }
 
-  private read(personId: PersonId, id: ReplyId): Promise<ReplyResult> {
+  private read(personId: PersonId, id: ReplyId, isOwner: boolean): Promise<ReplyResult> {
     return this.unlessDamaged(personId, `the reply ${id} to ${personId}`, async () => {
       const reply = await this.parts.repository.find(personId, id);
-      return reply === undefined ? NO_SUCH_REPLY : { ok: true, reply };
+      return reply === undefined ? NO_SUCH_REPLY : { ok: true, reply: shownTo(isOwner, reply) };
     });
   }
 

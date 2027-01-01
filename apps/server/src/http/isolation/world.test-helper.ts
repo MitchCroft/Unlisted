@@ -208,6 +208,8 @@ async function openServer(
     folders,
     // No job runs, and nobody has anything in their folder.
     createGateway: () => new FakeUpstreamGateway(),
+    unclearMail: container.unclearMail,
+    createReplyReader: () => new FakeReplyTextReader(),
     createMailboxTester: () => ({
       mailCheck: new FakeMailCheck(),
       reader: new FakeReplyTextReader(),

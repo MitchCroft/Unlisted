@@ -5,7 +5,7 @@ import {
   waitsToBeRead,
   type AnswerOf,
   type Bucket,
-  type ReplySummary,
+  type ShownSummary,
   type RequestLine,
   type RequestSummary,
   type ROUTES,
@@ -31,7 +31,7 @@ export interface LineFacts {
   readonly requests: readonly RequestSummary[];
   /** In the order in which they go. */
   readonly waiting: readonly WaitingNote[];
-  readonly replies: readonly ReplySummary[];
+  readonly replies: readonly ShownSummary[];
 }
 
 /** Each request with what it asks somebody to do now, in the order in which they are given. */
@@ -61,7 +61,7 @@ function byRef<Item extends { readonly ref: string }>(
 export function lineOf(
   request: RequestSummary,
   waiting: readonly WaitingNote[],
-  replies: readonly ReplySummary[],
+  replies: readonly ShownSummary[],
   context: StatusContext,
 ): RequestLine {
   const facts = statusOf(request, context);
