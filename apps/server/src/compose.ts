@@ -141,6 +141,7 @@ import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
 import type { ServiceSettings } from './config-sign-in.js';
 import type { AppConfig, JobSettings } from './config.js';
+import { DailyLook, cleanUpsFor } from './daily-look.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
@@ -711,6 +712,8 @@ export interface WorkerNeeds extends Omit<JobAdapters, 'createFolders' | 'checkU
 
 export interface JobParts {
   readonly worker: Worker;
+  /** For the daily look. The same one as for the jobs, because it remembers what it has logged. */
+  readonly keeper: Pick<ReplyKeeper, 'removeOld'>;
   /** For the overview of a person. It uses the check that guards the jobs. */
   readonly holdOf: HoldOf;
   /** For the page of a send that is on. It only reads. */
@@ -836,7 +839,6 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
-    replies: keeper,
     pastedAnswers,
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
@@ -865,7 +867,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   };
   const wentSoFar: WentSoFar = async (personId, letters) =>
     settledBy(await gateway.readRecord(personId), letters).filter(({ state }) => state === 'went');
-  return { worker, holdOf, wentSoFar, onHold };
+  return { worker, keeper, holdOf, wentSoFar, onHold };
 }
 
 function composeMailboxTests(
@@ -877,6 +879,20 @@ function composeMailboxTests(
     ...createMailboxTester({ mailServers, logger }),
     ...{ people, credentials, clock, logger },
     store: new CredentialStore(credentialRepository, secretBox, ids),
+  });
+}
+
+/** What deletes by itself what is over. `keeper` is the one of the jobs. */
+export function composeDailyLook(
+  { config, logger, sessions, timers }: Container,
+  audit: AuditRepository,
+  keeper: JobParts['keeper'],
+): DailyLook {
+  const { auditKeptForDays } = config;
+  return new DailyLook({
+    cleanUps: cleanUpsFor({ sessions, replies: keeper, audit, auditKeptForDays, logger }),
+    timers,
+    logger,
   });
 }
 
