@@ -12,7 +12,6 @@ import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import { Card, Facts, Section, SmallText } from '../ui/index.js';
-import { hasText } from './events.js';
 import { texts } from './texts.js';
 
 /**
@@ -24,10 +23,12 @@ export function ToDoCard(props: {
   readonly request: RequestAnswer;
   /** The reply whose words stand above, which the card is about. */
   readonly reply: ReplyLine | undefined;
+  /** Where somebody can read it. Undefined while nobody knows yet. */
+  readonly readIn: 'app' | 'mailbox' | undefined;
   /** Something about the request is different now. */
   readonly onChanged: (says?: string) => void;
 }): ReactElement | null {
-  const { person, request, reply, onChanged } = props;
+  const { person, request, reply, readIn, onChanged } = props;
   const isOwn = useIsOwn(person.id);
   const mailbox = isOwn ? texts.yourMailbox : texts.theMailbox;
   const { toDo, waiting, form } = request;
@@ -51,7 +52,10 @@ export function ToDoCard(props: {
     case 'check-letter': {
       const [letter] = waiting;
       if (letter?.followUp === 'answer-wants_id') {
-        const text = didNotWorkText(letter)?.text(letter.company) ?? texts.identityAnswer;
+        const isAgain = letter.wentAlready !== undefined;
+        const text =
+          didNotWorkText(letter)?.text(letter.company) ??
+          (isAgain ? `${texts.identityAnswer} ${texts.wentAlready}` : texts.identityAnswer);
         return card(texts.identityTitle, text, send(texts.checkIt, pageOf.letters));
       }
       return card(
@@ -100,20 +104,24 @@ export function ToDoCard(props: {
         </>,
       );
     case 'read-reply':
+      if (reply?.text === 'for-owner-only') {
+        return card(texts.othersReadTitle, texts.othersReadText(person.displayName), null);
+      }
       return card(
         wantsLink ? texts.linkTitle : texts.readTitle,
         wantsLink ? texts.linkText(mailbox) : texts.readText(mailbox),
-        reply === undefined || !canMarkRead(person, reply) ? null : (
-          <MarkRead
-            personId={person.id}
-            replies={[reply.id]}
-            readIn={hasText(reply) ? 'app' : 'mailbox'}
-            onRead={onChanged}
-          />
+        reply === undefined || readIn === undefined || !canMarkRead(person, reply) ? null : (
+          <MarkRead personId={person.id} replies={[reply.id]} readIn={readIn} onRead={onChanged} />
         ),
       );
     case 'answer-missing':
-      return card(texts.answerTitle, texts.answerText(mailbox), null);
+      return card(
+        texts.answerTitle,
+        reply?.text === 'for-owner-only'
+          ? texts.othersReadText(person.displayName)
+          : texts.answerText(mailbox),
+        null,
+      );
     case 'reply-damaged':
       // The timeline says it, also to somebody who may only look.
       return null;

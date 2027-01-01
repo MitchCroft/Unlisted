@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import { ROUTES, type PersonAnswer, type ReplyTexts } from '@unlisted/core';
+import { useIsOwn } from '../navigation/account.js';
 import { useAnswer, useSaving, useServer } from '../server/use-server.js';
 import { Choices, Note, Outcome, Problem, Question, Section, SmallText } from '../ui/index.js';
 import { texts } from './texts.js';
@@ -11,9 +12,11 @@ export function ReplyTextsChoice(props: {
   readonly person: PersonAnswer;
   /** There is no mailbox to read in, and there will be none. */
   readonly isByHand: boolean;
-  readonly onSaved: (person: PersonAnswer) => void;
+  /** Only what was chosen, because other parts of the person can be newer by then. */
+  readonly onSaved: (replyTexts: ReplyTexts) => void;
 }): ReactElement {
   const { person, isByHand, onSaved } = props;
+  const mailbox = useIsOwn(person.id) ? texts.yourMailbox : texts.theMailbox;
   const server = useServer();
   const { saving, failure, save, forget } = useSaving();
   /** How many texts go away after a yes, and whether that is another number than a moment ago. */
@@ -34,7 +37,12 @@ export function ReplyTextsChoice(props: {
   const store = (replyTexts: ReplyTexts) => {
     setAsking(undefined);
     setIsSaved(true);
-    onSaved({ ...person, replyTexts });
+    onSaved(replyTexts);
+  };
+  /** Undefined when nobody knows. */
+  const isRepaired = async (): Promise<boolean | undefined> => {
+    const now = await server.send(ROUTES.replies, { params, query: { show: 'to-read' } });
+    return now.ok ? !now.answer.choiceIsDamaged : undefined;
   };
   const send = (replyTexts: ReplyTexts, deletes?: number) => {
     save(async () => {
@@ -56,11 +64,17 @@ export function ReplyTextsChoice(props: {
       if (sent.error !== undefined) return sent.failure;
       // Only the answer may have got lost, so the server says what is so.
       const now = await server.send(ROUTES.person, { params });
-      if (now.ok && now.answer.replyTexts === replyTexts && !isDamaged) {
+      const isSo = !now.ok
+        ? undefined
+        : now.answer.replyTexts !== replyTexts
+          ? false
+          : // A damaged one comes as "nothing" too.
+            replyTexts !== 'nothing' || !isDamaged || (await isRepaired());
+      if (isSo === true) {
         store(replyTexts);
         return undefined;
       }
-      setIsUnknown(!now.ok);
+      setIsUnknown(isSo === undefined);
       return sent.failure;
     });
   };
@@ -78,8 +92,8 @@ export function ReplyTextsChoice(props: {
         value={isDamaged ? '' : person.replyTexts}
         options={ways.map((value) => ({
           value,
-          ...texts.way[value],
-          ...(isByHand ? { small: texts.smallByHand[value] } : {}),
+          label: texts.way[value].label,
+          small: isByHand ? texts.smallByHand(mailbox) : texts.way[value].small(mailbox),
           disabled: !mayChoose && value !== person.replyTexts,
         }))}
         onChange={(way) => {

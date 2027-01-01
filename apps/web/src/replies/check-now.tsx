@@ -8,10 +8,12 @@ import {
   type Stuck,
 } from '@unlisted/core';
 import { isOwner } from '../navigation/people.js';
+import { useCatchUp } from '../server/use-catch-up.js';
 import { useLookAgain } from '../server/use-look-again.js';
 import { useAnswer, type Again } from '../server/use-server.js';
+import { texts as loadTexts } from '../server/texts.js';
 import { moment } from '../time/dates.js';
-import { Details, Note, PlainList, SmallText, WithCode } from '../ui/index.js';
+import { Button, Details, Note, PlainList, Problem, SmallText, WithCode } from '../ui/index.js';
 import { KeepKeys } from './keep-keys.js';
 import { isOpen, useLook } from './look.js';
 import { texts } from './texts.js';
@@ -42,22 +44,30 @@ export function CheckNow(props: {
   });
   const replies = loaded.state === 'there' ? loaded.answer : undefined;
   const askReplies = loaded.state === 'there' ? loaded.again : undefined;
-  const { button, refused } = useLook(person, () => Promise.all([again(), askReplies?.()]));
-
   const look = replies?.look;
   const isOn = look !== undefined && isOpen(look);
   // Somebody else can have asked for one, and the overview hears of it first.
-  const isNews = running?.kind === 'read_replies' && running.id !== look?.id;
+  const heard = running?.kind === 'read_replies' ? running.id : undefined;
+  const isNews = heard !== undefined && heard !== look?.id;
+  const { isBehind, catchUp } = useCatchUp(askReplies);
+  const { catchUp: catchUpOverview } = useCatchUp(again);
+  const { button, refused } = useLook(person, heard ?? look?.id, () =>
+    Promise.all([catchUpOverview(), catchUp()]),
+  );
+  const isThere = askReplies !== undefined;
   useEffect(() => {
-    if (isNews) void askReplies?.();
-  }, [isNews, askReplies]);
+    if (isNews && isThere) void catchUp();
+  }, [isNews, isThere, catchUp]);
   useLookAgain(isOn, askReplies);
+  const isUnheard = isOn && running === undefined;
+  useEffect(() => {
+    if (isUnheard) void catchUpOverview();
+  }, [isUnheard, catchUpOverview]);
   // What the look brought stands all over the page.
   const over = look === undefined || isOn ? undefined : look.id;
-  const shownAs = running?.kind === 'read_replies' ? running.id : undefined;
   useEffect(() => {
-    if (over !== undefined && over === shownAs) void again();
-  }, [over, shownAs, again]);
+    if (over !== undefined && over === heard) void again();
+  }, [over, heard, again]);
 
   const isExplained =
     stuck !== undefined && (CANNOT_LOOK.has(stuck) || stuck === 'mailbox-stops-reading');
@@ -66,16 +76,27 @@ export function CheckNow(props: {
     person.setUp === 'none' &&
     !(stuck !== undefined && CANNOT_LOOK.has(stuck));
   /** It is not known yet, or the page says already that a look is on. */
-  const isQuiet = replies === undefined || isNews || isOn;
-  const waits = isOn && running?.id !== look.id;
+  const isQuiet = replies === undefined || isNews || isOn || isBehind;
   const hasFailed = !isQuiet && look?.state === 'failed' && !isExplained;
+  const line = () => {
+    if (isOn && running === undefined) return texts.looking;
+    if (isOn && running?.id !== look.id) return texts.comesNext;
+    // While a look is on, the page says that it is, and whether it could ask.
+    if (isBehind && heard === undefined) return texts.notAsked;
+    return isQuiet || hasFailed ? null : lineOf(look, now);
+  };
   return (
     <KeepKeys>
+      {loaded.state === 'failed' ? (
+        <Problem
+          failure={loaded.failure}
+          title={loadTexts.couldNotLoad(texts.lastOne)}
+          actions={<Button onClick={() => void loaded.again()}>{loadTexts.tryAgain}</Button>}
+        />
+      ) : null}
       <SmallText>
         {/* Only what is put into a place that is there already is read out. */}
-        <span role="status">
-          {waits ? texts.comesNext : isQuiet || hasFailed ? null : lineOf(look, now)}
-        </span>{' '}
+        <span role="status">{line()}</span>{' '}
         {isQuiet || hasFailed || !mayLook ? null : button('link')}
       </SmallText>
       {hasFailed ? <LookFailed look={look} button={mayLook ? button('plain') : undefined} /> : null}

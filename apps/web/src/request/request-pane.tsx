@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import { ROUTES, type PersonLine, type RequestAnswer, type WhatToDo } from '@unlisted/core';
 import { useAccount } from '../navigation/account.js';
 import { KeepKeys } from '../replies/keep-keys.js';
+import { useCatchUp } from '../server/use-catch-up.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { fullDay, longDay } from '../time/dates.js';
@@ -16,7 +17,7 @@ import {
   useSaid,
 } from '../ui/index.js';
 import { notesIn } from './events.js';
-import { ReplyWords } from './reply.js';
+import { ShownWords, readInOf, useWords } from './reply.js';
 import { Timeline } from './timeline.js';
 import { ToDoCard } from './to-do-card.js';
 import { texts } from './texts.js';
@@ -48,6 +49,7 @@ export function RequestPane(props: {
   const { peopleChanged } = useAccount();
   const [said, say] = useSaid();
   const loaded = useAnswer(ROUTES.request, { params: { personId: person.id, ref: request } });
+  const { catchUp } = useCatchUp(loaded.state === 'there' ? loaded.again : undefined);
   if (
     loaded.state === 'failed' &&
     loaded.failure.kind === 'answer' &&
@@ -68,7 +70,7 @@ export function RequestPane(props: {
             now={now}
             onChanged={(says) => {
               say(says);
-              if (loaded.state === 'there') void loaded.again();
+              void catchUp();
               onChanged?.();
               peopleChanged();
             }}
@@ -97,15 +99,22 @@ function Whole(props: {
         ? replies.findLast(({ waitsToBeRead }) => waitsToBeRead)
         : undefined) ?? replies.at(-1))
     : undefined;
+  const words = useWords(person.id, above);
   return (
     <KeepKeys>
       <StatusLabel status={request.status} />
       {above === undefined ? null : (
         <Section title={texts.wroteOn(longDay(above.receivedAt))}>
-          <ReplyWords personId={person.id} reply={above} />
+          <ShownWords reply={above} from={words} />
         </Section>
       )}
-      <ToDoCard person={person} request={request} reply={above} onChanged={onChanged} />
+      <ToDoCard
+        person={person}
+        request={request}
+        reply={above}
+        readIn={above && readInOf(above, words)}
+        onChanged={onChanged}
+      />
       <Timeline person={person} request={request} above={above?.id} now={now} onRead={onChanged} />
       <ForExperts request={request} />
     </KeepKeys>

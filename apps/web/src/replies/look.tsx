@@ -10,9 +10,14 @@ import { texts } from './texts.js';
 
 export const isOpen = ({ state }: RunAnswer): boolean => state === 'queued' || state === 'running';
 
+/** Nothing came that the server said, so it can have done it. */
+export const isLost = ({ error }: No): boolean => error === undefined;
+
 /** "Check now" on any page: the button, and beside it why Unlisted did not look. */
 export function useLook(
   person: PersonLine,
+  /** What the page knows of the last look. When it is another one, a lost answer is no question any more. */
+  known: string | undefined,
   /** Shows what is so now. It may be over already. */
   onBegun: () => Promise<unknown>,
 ): {
@@ -21,12 +26,13 @@ export function useLook(
 } {
   const server = useServer();
   const { save } = useSaving();
-  const [no, setNo] = useState<No>();
+  const [no, setNo] = useState<{ readonly no: No; readonly known: string | undefined }>();
+  if (no !== undefined && isLost(no.no) && no.known !== known) setNo(undefined);
   const press = () => {
     save(async () => {
       setNo(undefined);
       const sent = await server.send(ROUTES.lookForReplies, { params: { personId: person.id } });
-      if (!sent.ok) setNo(sent);
+      if (!sent.ok) setNo({ no: sent, known });
       // What the page knew is older than what refused it, or only the answer got lost.
       await onBegun();
       return undefined;
@@ -38,7 +44,7 @@ export function useLook(
         {texts.checkNow}
       </Button>
     ),
-    refused: no === undefined ? null : <LookRefused no={no} person={person} />,
+    refused: no === undefined ? null : <LookRefused no={no.no} person={person} />,
   };
 }
 
@@ -50,6 +56,13 @@ function LookRefused({
   readonly person: PersonLine;
 }): ReactElement {
   const { error, failure } = no;
+  if (isLost(no)) {
+    return (
+      <Note kind="error" title={texts.notKnownStarted}>
+        <p>{texts.notKnownStartedText}</p>
+      </Note>
+    );
+  }
   const says = error?.reason === undefined ? undefined : whyNot(error.reason);
   if (error?.reason === 'wait' || error?.statusCode === 429) {
     const seconds = error.reason === 'wait' ? error.details.seconds : undefined;

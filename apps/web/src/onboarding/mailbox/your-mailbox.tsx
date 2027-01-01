@@ -1,5 +1,10 @@
 import { useEffect, useRef, type ReactElement } from 'react';
-import { MAIL_FIELD_NAMES, type MailSettings, type PersonAnswer } from '@unlisted/core';
+import {
+  MAIL_FIELD_NAMES,
+  type MailSettings,
+  type PersonAnswer,
+  type ReplyTexts,
+} from '@unlisted/core';
 import {
   Button,
   Buttons,
@@ -30,7 +35,7 @@ export function YourMailbox(props: {
   readonly isFinished: boolean;
   /** Undefined for somebody who is not saved yet. */
   readonly person: PersonAnswer | undefined;
-  readonly onSaved: (person: PersonAnswer) => void;
+  readonly onTextsSaved: (replyTexts: ReplyTexts) => void;
 }): ReactElement {
   const { id, number, part, forOther, isThere } = props;
   const words = forOther ? mailboxTexts.them : mailboxTexts.you;
@@ -133,7 +138,7 @@ export function YourMailbox(props: {
             <ReplyTextsChoice
               person={props.person}
               isByHand={how === 'by-hand' && mailbox.state === 'none'}
-              onSaved={props.onSaved}
+              onSaved={props.onTextsSaved}
             />
           )}
         </div>

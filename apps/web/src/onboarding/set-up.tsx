@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import {
   FIELD_NAMES,
   ROUTES,
   type ConsentWording,
   type PersonAnswer,
   type PlacesAnswer,
+  type ReplyTexts,
 } from '@unlisted/core';
 import { ACCOUNT } from '../auth/address.js';
 import { texts as authTexts } from '../auth/texts.js';
@@ -129,7 +130,13 @@ function SetUp(props: {
     needed.find(({ state }) => state === 'failed') ??
     needed.find(({ state }) => state === 'loading');
 
-  const person = saved ?? (loaded.state === 'there' ? loaded.answer : undefined);
+  /** Chosen on this page. An answer to another part can be older than that, so this one counts. */
+  const [replyTexts, setReplyTexts] = useState<ReplyTexts>();
+  const stored = saved ?? (loaded.state === 'there' ? loaded.answer : undefined);
+  const person = useMemo(
+    () => (stored === undefined || replyTexts === undefined ? stored : { ...stored, replyTexts }),
+    [stored, replyTexts],
+  );
   const known = places.state === 'there' ? places.answer : NO_PLACES;
   const store = (now: PersonAnswer) => {
     setSaved(now);
@@ -267,7 +274,7 @@ function SetUp(props: {
             isThere={isThere}
             isFinished={person?.setUp === 'none'}
             person={person}
-            onSaved={store}
+            onTextsSaved={setReplyTexts}
           />
           <WhichCompanies
             id={COMPANIES}

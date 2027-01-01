@@ -171,8 +171,8 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
 
   it('promises only what is there for replies that somebody reads in the mailbox', async () => {
     await openSetUp(atTheMailbox());
-    expect(radio(PASTE).closest('label')).toHaveTextContent(
-      /Unlisted shows only that a reply came\. You read it in your mailbox\.$/,
+    expect(mailbox()).toHaveTextContent(
+      /I add them myself ?Unlisted shows only that a reply came\. You read it in your mailbox\./,
     );
     expect(mailbox()).not.toHaveTextContent('Later you can');
     await press('I send every letter myself', 'radio');
@@ -216,7 +216,7 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
 
   it('stays when the answer to another part is older than it', async () => {
     const pretend = new PretendServer();
-    const go = holding(pretend, `/api/people/${ZOE}`);
+    const go = holding(pretend, '/details');
     await openSetUp(pretend);
     await rename();
     await press(PASTE, 'radio');

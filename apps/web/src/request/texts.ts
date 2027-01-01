@@ -45,6 +45,9 @@ export const texts = {
   readTitle: 'Read what they wrote',
   readText: (mailbox: string) =>
     `Unlisted cannot tell what they mean. If they want something, answer them from ${mailbox}.`,
+  othersReadTitle: 'Somebody else has to read what they wrote',
+  othersReadText: (name: string) =>
+    `Whoever added ${name} has to read it, because nobody else gets to see what it says.`,
   linkTitle: 'They want a link opened',
   linkText: (mailbox: string) =>
     `Unlisted opens no link. Look first whether its page belongs to the company. Then open it from ${mailbox}, if you want to.`,
@@ -82,12 +85,13 @@ export const texts = {
   attachment: 'There was an attachment. It is only in the mailbox.',
   noText: {
     'not-yet': 'Unlisted has not fetched the text yet. It tries again with the next look.',
-    'not-fetched':
-      'A reply is there. Its text could not be read when it came. It may still be in the mailbox.',
+    'not-fetched': 'A reply is there. Its text is not in Unlisted. It may still be in the mailbox.',
     'switched-off': 'A reply is there. The texts are not kept for this person.',
     'too-old': 'A reply is there. Its text was taken out after the time for which texts are kept.',
     'for-owner-only': 'A reply is there. Only whoever added this person can read what it says.',
   } satisfies Record<NoContentBecause | ForOwnerOnly, string>,
+  linkUncertain: (isOnlyOne: boolean) =>
+    `There is ${isOnlyOne ? 'a' : 'another'} link in it, and Unlisted cannot tell for certain where it leads.`,
   linksLeadTo: (domains: string, more: number) =>
     `Links in it lead to: ${domains}${more === 0 ? '' : `, and ${String(more)} more`}. You cannot open them here.`,
   notChecked: 'Nobody has checked who wrote this. It can look different in the mailbox.',

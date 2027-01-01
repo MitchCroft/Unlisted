@@ -7,9 +7,16 @@ export const texts = {
   didNotWork: 'It did not work.',
   noLook: 'Unlisted has not looked for replies lately.',
   comesNext: 'Unlisted looks for replies as soon as it is done with that.',
+  looking: 'Unlisted is looking for replies.',
+  lastOne: 'the last look for replies',
+  notAsked:
+    'Unlisted could not ask just now what the last look for replies brought. It tries again by itself.',
   checkNow: 'Check now',
   failed: 'The last look for replies did not work',
   notStarted: 'Unlisted did not look',
+  notKnownStarted: 'Unlisted does not know whether it has begun to look',
+  notKnownStartedText:
+    'The answer got lost. If it has, this page shows it by itself. If not, press again.',
   again: (time: string) => `You can check again in ${time}.`,
   setUpFirst: 'The set-up is not finished yet.',
   goOnSetUp: 'Go on with the set-up',
@@ -37,8 +44,13 @@ export const texts = {
   waitsTextHelper: 'The last look for replies did not work, so a company may have answered.',
   lookIsOn: 'Unlisted is looking for replies. Reminders wait until then.',
   notAgain: 'Unlisted could not ask just now how far it is.',
-  myself: 'I looked myself, there is no answer',
+  notAskedWaits:
+    'Unlisted could not ask just now whether reminders still wait. It tries again by itself.',
+  /** One look is for all companies, so this is too. */
+  myself: 'I looked myself, there is no answer (for all reminders)',
   myselfNot: 'It is not noted that you looked',
+  myselfNotKnown: 'Unlisted does not know whether it is noted that you looked',
+  againOnce: 'The answer got lost. If you press again, it counts once.',
   waitNoMore: 'The reminders do not wait any more.',
 
   // Somebody has read a reply
@@ -47,29 +59,33 @@ export const texts = {
     `I have looked at ${count === 1 ? 'it' : 'them'} in ${isOwn ? 'my' : 'the'} mailbox`,
   marked: 'Marked as read',
   notMarked: 'It is not marked as read',
+  notKnownMarked: 'Unlisted does not know whether it is marked as read',
 
   // What becomes of the texts
   question: 'The text of each reply',
   way: {
     'read-by-the-app': {
       label: 'Unlisted reads them',
-      small: 'You find each text here, beside your letter.',
+      small: () => 'You find each text here, beside your letter.',
     },
     pasted: {
       label: 'I add them myself',
-      small: 'Unlisted shows only that a reply came. Later you can add its text here.',
+      small: (mailbox: string) =>
+        `Unlisted shows only that a reply came. You read it in ${mailbox}.`,
     },
     nothing: {
       label: 'No text is kept',
-      small: 'Unlisted shows only that a reply came. You read it in the mailbox.',
+      small: (mailbox: string) =>
+        `Unlisted shows only that a reply came. You read it in ${mailbox}.`,
     },
-  } satisfies Record<ReplyTexts, { readonly label: string; readonly small: string }>,
+  } satisfies Record<
+    ReplyTexts,
+    { readonly label: string; readonly small: (mailbox: string) => string }
+  >,
   /** Without a mailbox nothing tells Unlisted that a reply came. */
-  smallByHand: {
-    'read-by-the-app': '',
-    pasted: 'Later you can add each reply here, with its text.',
-    nothing: 'You read the replies in the mailbox.',
-  } satisfies Record<ReplyTexts, string>,
+  smallByHand: (mailbox: string) => `You read the replies in ${mailbox}.`,
+  yourMailbox: 'your mailbox',
+  theMailbox: 'the mailbox',
   saving: 'Saving',
   saved: 'Saved.',
   notSaved: 'This choice could not be saved',

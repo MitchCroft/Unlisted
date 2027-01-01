@@ -3,7 +3,8 @@ import { ROUTES, type PersonLine, type ReplyLine } from '@unlisted/core';
 import { useIsOwn } from '../navigation/account.js';
 import { useSaving, useServer } from '../server/use-server.js';
 import type { Failure } from '../ui/index.js';
-import { Button, Problem } from '../ui/index.js';
+import { Button, Note, Problem } from '../ui/index.js';
+import { isLost } from './look.js';
 import { texts } from './texts.js';
 
 /** Whether this reply waits for somebody to read it, and the one who looks at it can. */
@@ -23,16 +24,21 @@ export function MarkRead(props: {
   const isOwn = useIsOwn(personId);
   const { save } = useSaving();
   const [failure, setFailure] = useState<Failure>();
+  /** Those that it was about when the answer got lost. With others the page has asked what is so. */
+  const [lost, setLost] = useState<string>();
+  const all = replies.join(' ');
   const press = () => {
     save(async () => {
       setFailure(undefined);
+      setLost(undefined);
       for (const replyId of replies) {
         const sent = await server.send(ROUTES.markReplyRead, { params: { personId, replyId } });
         // It is marked by then. The server only cannot read back what is damaged.
         if (sent.ok || sent.error?.reason === 'unreadable') continue;
-        setFailure(sent.failure);
-        // Some can be marked already.
-        if (replies.length > 1) onRead();
+        if (isLost(sent)) setLost(all);
+        else setFailure(sent.failure);
+        // This one, or some of them, can be marked already.
+        if (isLost(sent) || replies.length > 1) onRead();
         return undefined;
       }
       onRead(texts.marked);
@@ -47,6 +53,11 @@ export function MarkRead(props: {
         </Button>
       </div>
       {failure === undefined ? null : <Problem failure={failure} title={texts.notMarked} />}
+      {lost !== all ? null : (
+        <Note kind="error" title={texts.notKnownMarked}>
+          <p>{texts.againOnce}</p>
+        </Note>
+      )}
     </>
   );
 }
