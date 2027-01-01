@@ -1,6 +1,7 @@
 import type { ReactElement } from 'react';
-import { ROUTES, type PersonLine, type RequestAnswer } from '@unlisted/core';
+import { ROUTES, type PersonLine, type RequestAnswer, type WhatToDo } from '@unlisted/core';
 import { useAccount } from '../navigation/account.js';
+import { KeepKeys } from '../replies/keep-keys.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { fullDay, longDay } from '../time/dates.js';
@@ -19,6 +20,15 @@ import { ReplyWords } from './reply.js';
 import { Timeline } from './timeline.js';
 import { ToDoCard } from './to-do-card.js';
 import { texts } from './texts.js';
+
+/** What there is to do is about their words, so they stand before it. */
+const ABOUT_REPLY: ReadonlySet<WhatToDo | undefined> = new Set<WhatToDo>([
+  'read-reply',
+  'answer-missing',
+  'fill-in-form',
+  'identity',
+  'details',
+]);
 
 /**
  * One request, beside a list: where it stands, what there is to do, and what happened. Give it a `key` made
@@ -79,21 +89,26 @@ function Whole(props: {
 }): ReactElement {
   const { person, request, now, onChanged } = props;
   // Whoever has to act on their words needs them first.
-  const above = ['read-reply', 'answer-missing', 'fill-in-form'].includes(request.toDo ?? '')
-    ? request.timeline.findLast((entry) => entry.kind === 'reply')?.reply
+  const replies = request.timeline.flatMap((entry) =>
+    entry.kind === 'reply' ? [entry.reply] : [],
+  );
+  const above = ABOUT_REPLY.has(request.toDo)
+    ? ((request.toDo === 'read-reply'
+        ? replies.findLast(({ waitsToBeRead }) => waitsToBeRead)
+        : undefined) ?? replies.at(-1))
     : undefined;
   return (
-    <>
+    <KeepKeys>
       <StatusLabel status={request.status} />
       {above === undefined ? null : (
         <Section title={texts.wroteOn(longDay(above.receivedAt))}>
           <ReplyWords personId={person.id} reply={above} />
         </Section>
       )}
-      <ToDoCard person={person} request={request} onChanged={onChanged} />
-      <Timeline person={person} request={request} above={above?.id} now={now} />
+      <ToDoCard person={person} request={request} reply={above} onChanged={onChanged} />
+      <Timeline person={person} request={request} above={above?.id} now={now} onRead={onChanged} />
       <ForExperts request={request} />
-    </>
+    </KeepKeys>
   );
 }
 

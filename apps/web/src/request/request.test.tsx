@@ -458,8 +458,8 @@ describe('[reply-read] saying that somebody has read it', () => {
 });
 
 describe('[action-cards] what each answer means for the person', () => {
-  const like = (state: string, bouncedTo?: string): Partial<RequestAnswer> => ({
-    expert: { state, law: undefined, theirRef: undefined, bouncedTo },
+  const like = (state: string): Partial<RequestAnswer> => ({
+    expert: { state, law: undefined, theirRef: undefined, bouncedTo: undefined },
   });
 
   it('says that nobody has to send an identity document', async () => {
@@ -494,11 +494,11 @@ describe('[action-cards] what each answer means for the person', () => {
   });
 
   it('says where a letter did not arrive, to somebody who may only look too', async () => {
-    const pretend = changed(8, like('bounced', 'old@example.org'));
+    const pretend = changed(8, like('bounced'));
     pretend.world.of(ZOE).person.mayDo = 'view';
     await openApp(address(8), pretend);
     expect(inPane().getByRole('heading', { name: 'The letter did not arrive' })).toBeVisible();
-    expect(inPane().getAllByText('old@example.org')[0]).toBeVisible();
+    expect(pane()).toHaveTextContent('If you know an address');
   });
 
   it('shows no such card while something else is to do', async () => {

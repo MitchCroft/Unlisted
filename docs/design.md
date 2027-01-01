@@ -623,6 +623,8 @@ Upstream marks a reminder as made when it writes it, and a request as `answered`
 7. **Freshness.** The read model updates after every job, and the page shows when it was last updated. If that fails, the app tries again every 15 seconds. A record that is missing, damaged or older than what the app read before never empties or changes the list: the log says why, and the page keeps its earlier date.
 8. **Sent log:** for each person, every letter and notice actually sent, with recipient, date, subject and full text, taken from upstream's request records and the mail queue, so the user can see exactly what went out in their name.
 9. **Audit view:** the owner can see the audit trail for their people (logins, mailbox changes, approvals, sharing).
+10. **Looking for replies.** The overview says when the last look was and what it brought, and has “Check now” wherever a look can work. Mail of that look that belongs to no request is there as a number, with its subjects only for the owner.
+11. **Reading a reply.** It is plain text. Beside it stand the domains of its links, that nobody has checked who wrote it, and that it can look different in the mailbox. Whoever manages the person can mark one that waits as read. Where the app cannot show it, also because it is damaged, they say that they have looked in the mailbox.
 
 ## Security and privacy
 

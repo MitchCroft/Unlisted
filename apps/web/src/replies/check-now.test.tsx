@@ -21,6 +21,12 @@ function zoe(change: (of: PersonWorld) => void = () => undefined) {
   return { pretend, of };
 }
 const open = (pretend: PretendServer) => openApp(`/people/${ZOE}`, pretend);
+/** The note with this title, which says what Unlisted did not do. */
+const notLooked = () => {
+  const note = screen.getByText('Unlisted did not look').closest<HTMLElement>('[role]');
+  if (note === null) throw new Error('There is no note');
+  return note;
+};
 const main = () => screen.getByRole('main');
 const checkNow = () => screen.queryByRole('button', { name: 'Check now' });
 const press = async (name: string) => {
@@ -113,7 +119,7 @@ describe('[check-now] [dashboard] looking for replies', () => {
   it('[failure-contract] says what to do where the set-up is not finished', async () => {
     await open(refusing('set-up-not-finished'));
     await press('Check now');
-    const note = screen.getByText('Unlisted did not look').closest('[role]') as HTMLElement;
+    const note = notLooked();
     expect(note).toHaveTextContent('The set-up is not finished yet.');
     expect(within(note).getByRole('link', { name: 'Go on with the set-up' })).toHaveAttribute(
       'href',
@@ -124,7 +130,7 @@ describe('[check-now] [dashboard] looking for replies', () => {
   it('[failure-contract] leads the owner to a mailbox that is not ready', async () => {
     await open(refusing('mailbox-not-ready'));
     await press('Check now');
-    const note = screen.getByText('Unlisted did not look').closest('[role]') as HTMLElement;
+    const note = notLooked();
     expect(note).toHaveTextContent('No mailbox is connected that has passed its test.');
     expect(within(note).getByRole('link', { name: 'Look at the mailbox' })).toHaveAttribute(
       'href',

@@ -3,8 +3,12 @@ import { ROUTES, type ReplyLine } from '@unlisted/core';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { Facts, PlainText, SmallText } from '../ui/index.js';
+import { domainsIn } from '../replies/links.js';
 import { hasText, whyNoText } from './events.js';
 import { texts } from './texts.js';
+
+/** A mail with many links is mostly an advertisement, and the first ones say enough. */
+const MOST_DOMAINS = 10;
 
 /**
  * What a company wrote. A stranger decided what is in it, so every part of it is plain text, and no link in
@@ -38,11 +42,28 @@ export function ReplyWords(props: {
               />
             )}
             <PlainText text={content.text} />
+            <Hints text={content.text} />
             {content.isCut ? <SmallText>{texts.isCut}</SmallText> : null}
             {content.hasAttachments ? <SmallText>{texts.attachment}</SmallText> : null}
           </>
         )
       }
     </WhenLoaded>
+  );
+}
+
+/** What the text does not show by itself. Each is quiet, because it is true of every mail. */
+function Hints({ text }: { readonly text: string }): ReactElement {
+  const domains = domainsIn(text);
+  const more = domains.length - MOST_DOMAINS;
+  return (
+    <>
+      {domains.length === 0 ? null : (
+        <SmallText>
+          {texts.linksLeadTo(domains.slice(0, MOST_DOMAINS).join(', '), Math.max(0, more))}
+        </SmallText>
+      )}
+      <SmallText>{texts.notChecked}</SmallText>
+    </>
   );
 }

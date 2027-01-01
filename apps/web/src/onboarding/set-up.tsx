@@ -266,6 +266,8 @@ function SetUp(props: {
             forOther={forOther}
             isThere={isThere}
             isFinished={person?.setUp === 'none'}
+            person={person}
+            onSaved={store}
           />
           <WhichCompanies
             id={COMPANIES}

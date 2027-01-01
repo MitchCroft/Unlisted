@@ -12,9 +12,9 @@ beforeEach(() => {
 });
 
 const READ = /^Unlisted reads them/;
-const PASTE = /^I put them in myself/;
+const PASTE = /^I add them myself/;
 const NONE = /^No text is kept/;
-const mailbox = () => part('Your mailbox');
+const mailbox = () => part('(Your|The) mailbox');
 const radio = (name: RegExp) => within(mailbox()).getByRole('radio', { name });
 const sent = ({ changes }: OpenedApp) =>
   changes()
@@ -62,7 +62,7 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
     await press(NONE, 'radio');
     expect(dialog().getByRole('heading')).toHaveTextContent('Take out the texts of 3 replies?');
     expect(pretend.world.of(ZOE).person.replyTexts).toBe('read-by-the-app');
-    await answer('Cancel');
+    await answer('Go back');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(radio(READ)).toBeChecked();
 
@@ -99,6 +99,8 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
     expect(within(mailbox()).queryByRole('radio', { name: READ })).toBeNull();
     expect(radio(PASTE)).not.toBeChecked();
     expect(radio(NONE)).not.toBeChecked();
+    // Nothing tells Unlisted of a reply then.
+    expect(mailbox()).not.toHaveTextContent('shows only that a reply came');
   });
 
   it('shows a helper what is chosen, and lets only the owner change it', async () => {

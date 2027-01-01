@@ -131,6 +131,14 @@ const SHOWN: readonly (readonly [WhatToDo | undefined, StatusView])[] = [
   [undefined, mapped('they_say_resolved', 'They say they hold nothing')],
 ];
 
+/** The word of the removal tool for some of them. */
+const STATES: Readonly<Record<number, string>> = {
+  3: 'id_wall',
+  7: 'done',
+  8: 'bounced',
+  12: 'no_record',
+};
+
 export function mapped(bucket: Bucket, label: string, note?: string): StatusView {
   return { kind: 'mapped', bucket, label, ...(note === undefined ? {} : { note }) };
 }
@@ -253,7 +261,12 @@ function requestAt(at: number): RequestAnswer {
             canDemandId: true,
           }
         : undefined,
-    expert: { state: 'made_up', law: 'uk_gdpr', theirRef: undefined, bouncedTo: undefined },
+    expert: {
+      state: STATES[at] ?? 'made_up',
+      law: 'uk_gdpr',
+      theirRef: undefined,
+      bouncedTo: undefined,
+    },
   };
 }
 

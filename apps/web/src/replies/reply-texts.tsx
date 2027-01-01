@@ -1,0 +1,121 @@
+import { useState, type ReactElement } from 'react';
+import { ROUTES, type PersonAnswer, type ReplyTexts } from '@unlisted/core';
+import { useAnswer, useSaving, useServer } from '../server/use-server.js';
+import { Choices, Note, Outcome, Problem, Question, Section, SmallText } from '../ui/index.js';
+import { texts } from './texts.js';
+
+const WAYS = ['read-by-the-app', 'pasted', 'nothing'] as const satisfies readonly ReplyTexts[];
+
+/** The three ways for the text of a reply, in the set-up, which is also where settings are changed later. */
+export function ReplyTextsChoice(props: {
+  readonly person: PersonAnswer;
+  /** There is no mailbox to read in, and there will be none. */
+  readonly isByHand: boolean;
+  readonly onSaved: (person: PersonAnswer) => void;
+}): ReactElement {
+  const { person, isByHand, onSaved } = props;
+  const server = useServer();
+  const { saving, failure, save, forget } = useSaving();
+  /** How many texts go away after a yes, and whether that is another number than a moment ago. */
+  const [asking, setAsking] = useState<{ readonly texts: number; readonly isNew: boolean }>();
+  const [isSaved, setIsSaved] = useState(false);
+  const [isUnknown, setIsUnknown] = useState(false);
+  const params = { personId: person.id };
+  const mayChoose = person.mayDo === 'everything';
+
+  // A choice that cannot be read comes as "nothing", so only then there is something to ask.
+  const mayBeDamaged = person.replyTexts === 'nothing' && !isSaved;
+  const replies = useAnswer(
+    ROUTES.replies,
+    mayBeDamaged ? { params, query: { show: 'to-read' } } : undefined,
+  );
+  const isDamaged = mayBeDamaged && replies.state === 'there' && replies.answer.choiceIsDamaged;
+
+  const store = (replyTexts: ReplyTexts) => {
+    setAsking(undefined);
+    setIsSaved(true);
+    onSaved({ ...person, replyTexts });
+  };
+  const send = (replyTexts: ReplyTexts, deletes?: number) => {
+    save(async () => {
+      setIsSaved(false);
+      setIsUnknown(false);
+      const sent = await server.send(ROUTES.chooseReplyTexts, {
+        params,
+        body: { replyTexts, ...(deletes === undefined ? {} : { deletes }) },
+      });
+      if (sent.ok) {
+        store(sent.answer.replyTexts);
+        return undefined;
+      }
+      if (sent.error?.reason === 'confirm-delete-replies') {
+        setAsking({ texts: sent.error.details.texts, isNew: deletes !== undefined });
+        return undefined;
+      }
+      setAsking(undefined);
+      if (sent.error !== undefined) return sent.failure;
+      // Only the answer may have got lost, so the server says what is so.
+      const now = await server.send(ROUTES.person, { params });
+      if (now.ok && now.answer.replyTexts === replyTexts && !isDamaged) {
+        store(replyTexts);
+        return undefined;
+      }
+      setIsUnknown(!now.ok);
+      return sent.failure;
+    });
+  };
+
+  const ways = isByHand ? WAYS.filter((way) => way !== 'read-by-the-app') : WAYS;
+  return (
+    <Section title={texts.question}>
+      {isDamaged ? (
+        <Note kind="stopped" title={texts.choiceDamaged}>
+          <p>{texts.choiceDamagedText}</p>
+        </Note>
+      ) : null}
+      <Choices<ReplyTexts | ''>
+        question={texts.question}
+        value={isDamaged ? '' : person.replyTexts}
+        options={ways.map((value) => ({
+          value,
+          ...texts.way[value],
+          ...(isByHand ? { small: texts.smallByHand[value] } : {}),
+          disabled: !mayChoose && value !== person.replyTexts,
+        }))}
+        onChange={(way) => {
+          // While a choice is on its way, its answer decides what is there.
+          if (way === '' || saving || !mayChoose) return;
+          forget();
+          send(way);
+        }}
+      />
+      {mayChoose ? null : <SmallText>{texts.onlyOwnerChooses}</SmallText>}
+      <Outcome>
+        {saving && asking === undefined ? (
+          <p>{texts.saving}</p>
+        ) : isSaved ? (
+          <p>{texts.saved}</p>
+        ) : null}
+      </Outcome>
+      {failure === undefined ? null : (
+        <Problem failure={failure} title={isUnknown ? texts.notKnown : texts.notSaved} />
+      )}
+      {asking === undefined ? null : (
+        <Question
+          title={texts.takeOut(asking.texts)}
+          yes={texts.yesTakeOut(asking.texts)}
+          busy={saving}
+          onYes={() => {
+            send('nothing', asking.texts);
+          }}
+          onClose={() => {
+            setAsking(undefined);
+          }}
+        >
+          {asking.isNew ? <p>{texts.moreNow}</p> : null}
+          <p>{texts.takeOutText}</p>
+        </Question>
+      )}
+    </Section>
+  );
+}
