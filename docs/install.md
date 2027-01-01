@@ -51,6 +51,8 @@ The usual settings are in `.env`, and `.env.example` explains them. After a chan
 
 ## Settings of your own
 
+To let people sign in with a service that you have already, such as Authentik, see [the guide for it](wiki/sign-in-service.md).
+
 **Do not change the compose files of Unlisted,** or `git pull` can refuse to bring you the next version. What `.env.example` does not have goes into a file of your own beside them, `docker-compose.override.yml`. Docker adds what is in it to the others, and `git pull` leaves it alone. [The design](design.md#packaging) has all settings of the app. For example, to sign people out after a day without use:
 
 ```yaml

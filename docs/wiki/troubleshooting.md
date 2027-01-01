@@ -1306,6 +1306,8 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 
 ### START-33: A setting of the sign-in service is missing or cannot be used
 
+[The guide for a sign-in service](sign-in-service.md) has all its settings, with an example for each.
+
 **What it means.** Something is wrong with one of the settings that begin with `OIDC_`, or `PASSWORD_SIGN_IN` is there without a value or misspelled. `reason` names it and says what it takes. The app does not start with a wrong one, because it could let in people who are not meant to come in. So it also refuses a name that it does not know: `OIDC_USERS_GROUP` in place of `OIDC_USER_GROUP` would let everybody in. For the same reason it refuses a setting that is there but empty.
 
 **How to check.** `docker compose config` shows which settings reach the app. It shows the secret too, so do not give that text to anybody. Common reasons:
@@ -1532,7 +1534,7 @@ While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admi
 
 1. Take `PASSWORD_SIGN_IN` out of the settings, and start Unlisted again.
 2. Sign in with the password.
-3. If no admin has a password, the log of that start shows a code. Open Unlisted and make an admin with it.
+3. If no admin has a password, the log of that start shows a code. Open Unlisted, choose **I have the code from the log** if it does not ask for the code at once, and make an admin with it.
 
 ### SIGNIN-04: The only admin is not in the group for admins any more
 
@@ -1584,7 +1586,7 @@ docker compose exec unlisted node -e "fetch(process.env.OIDC_ISSUER.replace(/\/$
 
 **How to fix it.** Start the service, or correct the name or the address. If the service has a certificate that you have made yourself, give the container the file of the one who signed it, and name that file in `NODE_EXTRA_CA_CERTS`. Unlisted has no setting that switches the check of certificates off.
 
-If the service stays away for longer and `PASSWORD_SIGN_IN` is `false`, take that setting out and start Unlisted again. Whoever has a password signs in with it. If no admin has one, the log of that start shows a code. Open Unlisted and make an admin with it. Leave the settings of the service as they are: without them, everybody who came through it is signed out.
+If the service stays away for longer and `PASSWORD_SIGN_IN` is `false`, take that setting out and start Unlisted again. Whoever has a password signs in with it. If no admin has one, the log of that start shows a code. Open Unlisted, choose **I have the code from the log** if it does not ask for the code at once, and make an admin with it. Leave the settings of the service as they are: without them, everybody who came through it is signed out.
 
 ### SIGNIN-08: Unlisted may not connect to an address of the sign-in service
 

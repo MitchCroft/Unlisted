@@ -37,6 +37,7 @@ const DRAWINGS = {
   outside: { lines: 'M8.5 4.5h-4v11h11v-4M11.5 4h4.5v4.5M16 4 9.5 10.5' },
   stopped: { circle: [10, 10, 6.7], lines: 'M6.8 10h6.4' },
   server: { lines: 'M3.5 4h13v5h-13z M3.5 11h13v5h-13z M6.3 6.5h.1M6.3 13.5h.1' },
+  key: { circle: [7, 10, 3.2], lines: 'M10.2 10H17M14.5 10v2.6' },
   plus: { lines: 'M10 4.5v11M4.5 10h11' },
   shield: { lines: 'M10 3.2 15.8 5v5c0 3.4-2.3 5.6-5.8 6.9C6.5 15.6 4.2 13.4 4.2 10V5z' },
   sent: { lines: 'M3 10.2 17 3.6l-4.4 13-3-5.4z M9.6 11.2 17 3.6' },

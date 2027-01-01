@@ -57,6 +57,7 @@ export const nameOfGroup = (group: Group): string =>
   group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
 export const ON_HOLD = '/admin/on-hold';
+export const SIGN_IN = '/admin/sign-in';
 export const SERVERS = '/admin/servers';
 /** The last step of the first start. The menu does not lead there. */
 export const START_CHECK = '/admin/start-check';
@@ -65,6 +66,7 @@ export const START_CHECK = '/admin/start-check';
 export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] => [
   ...(role === 'admin'
     ? ([
+        { href: SIGN_IN, label: texts.signingIn, icon: 'key', top: true },
         { href: SERVERS, label: texts.servers, icon: 'server', top: true },
         { href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true },
       ] as const)

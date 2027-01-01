@@ -9,6 +9,7 @@ import {
   type FirstAdminRequest,
   type PasswordAuthProvider,
   type Sessions,
+  type SignInMethod,
   type SignInRequest,
   type WhoIsSignedIn,
 } from '@unlisted/core';
@@ -21,7 +22,7 @@ import type { SignInCookies } from './sign-in-cookies.js';
 
 export interface SignInRoutesDependencies {
   readonly accounts: Pick<Accounts, 'find'>;
-  readonly sessions: Pick<Sessions, 'end'>;
+  readonly sessions: Pick<Sessions, 'end' | 'find'>;
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
@@ -83,10 +84,12 @@ export function installSignInRoutes(
     ...optionsOf(ROUTES.whoIsSignedIn),
     handler: async (request, reply) => {
       const token = signInCookies.sessionOf(request);
-      const account = request.actor && (await accounts.find(request.actor.accountId));
+      // The access check looked as well, and does not say how the session began.
+      const session = token && (await sessions.find(token));
+      const account = session && (await accounts.find(session.accountId));
       // Only when the session ended a moment ago, after the access check.
       if (!token || !account) return refuse(reply, { statusCode: 401, message: 'Sign in first' });
-      return greet(reply, token, account);
+      return greet(reply, token, account, session.method);
     },
   });
 
@@ -114,7 +117,7 @@ export function installSignInRoutes(
       const account = await accounts.find(result.accountId);
       if (account === undefined) return refuse(reply, WRONG_LOGIN);
       signInCookies.keep(reply, result);
-      return greet(reply, result.token, account);
+      return greet(reply, result.token, account, 'local');
     },
   });
 
@@ -157,9 +160,14 @@ export function installSignInRoutes(
   });
 
   /** Says who is signed in, and gives the page what it has to bring along with each change. */
-  function greet(reply: FastifyReply, token: Secret, account: Account): WhoIsSignedIn {
+  function greet(
+    reply: FastifyReply,
+    token: Secret,
+    account: Account,
+    signedInWith: SignInMethod,
+  ): WhoIsSignedIn {
     reply.header(PAGE_HEADER, sessionActors.pageTokenOf(token));
     const { id, displayName, email, role } = account;
-    return { id, displayName, email, role };
+    return { id, displayName, email, role, signedInWith };
   }
 }
