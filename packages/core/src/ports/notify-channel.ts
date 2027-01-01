@@ -1,5 +1,6 @@
 import type { Secret } from '../credentials/secret.js';
 import type { EventSeverity } from '../events/events.js';
+import type { FieldProblem } from '../http/shape.js';
 import type { StopSignal } from '../jobs/job-handler.js';
 
 /** Something that a person has to fill in to use a channel, such as the address of a server. */
@@ -59,6 +60,23 @@ export class ChannelError extends Error {
   }
 }
 
+/** What a person typed, by the names of the fields. */
+export type TypedFields = Readonly<Record<string, string | undefined>>;
+
+export type PreparedChannel =
+  | {
+      readonly ok: true;
+      /** For `NotifyTarget`. Nothing in it is secret. */
+      readonly settings: Readonly<Record<string, unknown>>;
+      readonly secret: Secret | undefined;
+      /**
+       * Secrets that the app has made up, by their fields. Show them once, when they are saved: the person needs
+       * them, and nobody can read them again afterwards.
+       */
+      readonly made: Readonly<Record<string, Secret>>;
+    }
+  | { readonly ok: false; readonly problems: readonly FieldProblem[] };
+
 /**
  * A way for messages to reach a person outside the app, such as ntfy. It knows how to send one message,
  * and nothing about people, events or who gets what: `OutsideMessages` decides that for all channels
@@ -73,6 +91,12 @@ export interface NotifyChannel {
   /** What people call it. */
   readonly name: string;
   readonly fields: readonly ChannelField[];
+  /**
+   * Makes what is stored of what somebody typed, and asks nobody. For a `new` channel it may fill in what is
+   * missing. For a `change` it must not: everything is typed again, so that no secret goes along to another
+   * server (`Channels.change`).
+   */
+  prepare(typed: TypedFields, purpose: 'new' | 'change'): PreparedChannel;
   /**
    * Settles when the other side has taken the message. Throws a `ChannelError` otherwise. Ends soon after
    * `stop`, which comes when it takes too long and when the app stops. The caller tries again.
