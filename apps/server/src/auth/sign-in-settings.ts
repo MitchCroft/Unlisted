@@ -10,7 +10,7 @@ export function describeSignIn({
   const takesPasswords = waysToSignIn.password;
   if (service === undefined) return { takesPasswords };
   const { name, connection, rules, allowsPrivateAddress } = service;
-  const { issuer, clientId, claims, redirectUri, scope } = checkSettings(connection);
+  const { issuer, clientId, claims, redirectUri, signedOutUri, scope } = checkSettings(connection);
   return {
     takesPasswords,
     service: {
@@ -18,6 +18,7 @@ export function describeSignIn({
       address: issuer,
       clientId,
       returnAddress: redirectUri.href,
+      signedOutAddress: signedOutUri.href,
       scopes: scope.split(' '),
       fields: fieldsFor(claims),
       adminGroup: rules.adminGroup,

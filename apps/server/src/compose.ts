@@ -41,6 +41,7 @@ import {
   Sendings,
   ServiceAccounts,
   ServiceSignIn,
+  ServiceSignOut,
   Sessions,
   SignInLimits,
   StoredMailboxes,
@@ -178,6 +179,8 @@ export interface Container {
   /** The next two are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
+  /** As `serviceSignIn`. */
+  readonly serviceSignOut: ServiceSignOut | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
@@ -289,11 +292,18 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ names, timers, tokens },
       mayConnect: connectionRule({ ...service, issuer: service.connection.issuer }),
     });
+  const serviceSignOut =
+    signInService &&
+    new ServiceSignOut({
+      ...{ provider: signInService, tokens, timers, logger },
+      limits: config.sessionLimits,
+    });
   const serviceSignIn =
     service &&
     signInService &&
+    serviceSignOut &&
     new ServiceSignIn({
-      ...{ provider: signInService, sessions, logger, timers },
+      ...{ provider: signInService, sessions, signOut: serviceSignOut, logger, timers },
       accounts: new ServiceAccounts({
         repository: adapters.serviceAccountRepository,
         ...{ ids, logger, timers, failed: failedSignIns },
@@ -380,6 +390,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     passwordSignIn,
     signInService,
     serviceSignIn,
+    serviceSignOut,
     failedSignIns,
     signInCookies,
     sessionActors,

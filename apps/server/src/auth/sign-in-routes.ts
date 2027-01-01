@@ -8,9 +8,11 @@ import {
   type FirstAdmin,
   type FirstAdminRequest,
   type PasswordAuthProvider,
+  type ServiceSignOut,
   type Sessions,
   type SignInMethod,
   type SignInRequest,
+  type SignOutAtService,
   type WhoIsSignedIn,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -26,6 +28,8 @@ export interface SignInRoutesDependencies {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
+  /** Undefined when nobody signs in through a service. */
+  readonly serviceSignOut: Pick<ServiceSignOut, 'addressFor'> | undefined;
   readonly signInCookies: SignInCookies;
   readonly config: Pick<AppConfig, 'baseUrl' | 'service'>;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
@@ -66,8 +70,8 @@ export function installSignInRoutes(
   app: FastifyInstance,
   dependencies: SignInRoutesDependencies,
 ): void {
-  const { accounts, sessions, firstAdmin, passwordSignIn, signInCookies, sessionActors, config } =
-    dependencies;
+  const { accounts, sessions, firstAdmin, passwordSignIn, serviceSignOut } = dependencies;
+  const { signInCookies, sessionActors, config } = dependencies;
 
   app.route({
     ...optionsOf(ROUTES.door),
@@ -123,11 +127,20 @@ export function installSignInRoutes(
 
   app.route({
     ...optionsOf(ROUTES.signOut),
-    handler: async (request, reply) => {
+    handler: async (request, reply): Promise<SignOutAtService | typeof reply> => {
       const token = signInCookies.sessionOf(request);
+      // It does not say any more how it began when it is over.
+      const session = token && (await sessions.find(token));
       if (token !== undefined) await sessions.end(token);
       signInCookies.dropSession(reply);
-      return reply.code(204).send();
+      // Only now, so that the session is over whatever the service does.
+      const atService =
+        token && session?.method === 'service'
+          ? await serviceSignOut?.addressFor(token)
+          : undefined;
+      if (atService === undefined) return reply.code(204).send();
+      const { redirectUrl: goTo, sentBackWith } = atService;
+      return { goTo, sentBackWith };
     },
   });
 

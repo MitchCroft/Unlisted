@@ -9,6 +9,7 @@ import {
   type Door,
   type GoToService,
   type SignInSettingsAnswer,
+  type SignOutAtService,
   type WhoIsSignedIn,
 } from './signing-in.js';
 
@@ -30,7 +31,15 @@ export const sessionRoutes = {
     access: 'public',
     body: object({ email, password }),
   }),
-  signOut: route<undefined>()({ method: 'DELETE', url: SESSION_ADDRESS, access: 'signed-in' }),
+  /**
+   * The session is over with any answer that is not an error. One with a body says where the browser can sign
+   * out at the sign-in service too.
+   */
+  signOut: route<SignOutAtService | undefined>()({
+    method: 'DELETE',
+    url: SESSION_ADDRESS,
+    access: 'signed-in',
+  }),
   /** Signs nobody in: the page does that next, with the same words. */
   makeFirstAdmin: route<undefined>()({
     method: 'POST',

@@ -16,6 +16,7 @@ import type { Sessions } from '../sessions.js';
 import { visitorOf } from '../visitor.js';
 import type { ServiceRefusal } from './decide-account.js';
 import type { ServiceAccounts } from './service-accounts.js';
+import type { ServiceSignOut } from './service-sign-out.js';
 
 /** So many logins at once can one visitor begin, and then one more each time a part of the time has passed. */
 export const LOGINS = { perVisitor: 30, inMs: 15 * 60_000 } as const;
@@ -53,6 +54,7 @@ export interface ServiceSignInParts {
   readonly provider: ServiceAuthProvider;
   readonly accounts: Pick<ServiceAccounts, 'accountFor'>;
   readonly sessions: Pick<Sessions, 'prepare'>;
+  readonly signOut: Pick<ServiceSignOut, 'keep' | 'forget'>;
   readonly logger: Logger;
   readonly timers: Pick<Timers, 'now'>;
 }
@@ -150,10 +152,10 @@ export class ServiceSignIn {
   }
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
-    const { provider, accounts, sessions, timers } = this.parts;
-    let who;
+    const { provider, accounts, sessions, signOut, timers } = this.parts;
+    let who, proof;
     try {
-      who = await provider.completeLogin({ login, returned });
+      ({ who, proof } = await provider.completeLogin({ login, returned }));
     } catch (error) {
       return { ok: false, outcome: outcomeOf(this.log(error)) };
     }
@@ -178,6 +180,8 @@ export class ServiceSignIn {
     }
     if (outcome !== undefined) return { ok: false, outcome };
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
+    if (session !== undefined) signOut.forget(session);
+    signOut.keep(token, proof);
     return { ok: true, token, isNewAdmin };
   }
 

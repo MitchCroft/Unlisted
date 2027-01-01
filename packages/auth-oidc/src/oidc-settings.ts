@@ -27,6 +27,8 @@ export interface OidcSettings {
   readonly clientSecret: Secret;
   /** Where the service sends the browser back to. It has to be registered there in exactly this form. */
   readonly redirectUri: string;
+  /** Where it sends the browser back to after signing out. It has to be registered there too. */
+  readonly signedOutUri: string;
   /** Lets the address of the service begin with `http`. Then anybody in between can read and change it all. */
   readonly allowHttp?: boolean;
   /** What to ask for. `openid profile email` unless it is set, and always with `openid`. */
@@ -58,6 +60,7 @@ export interface CheckedSettings extends Pick<
 > {
   readonly address: URL;
   readonly redirectUri: URL;
+  readonly signedOutUri: URL;
   readonly scope: string;
   readonly claims: ClaimNames;
   /**
@@ -76,13 +79,8 @@ export function checkSettings(settings: OidcSettings): CheckedSettings {
   const address = addressOfService(issuer, settings.allowHttp === true);
   if (clientId === '') throw new OidcSettingsError('clientId', 'is empty');
 
-  const redirectUri = URL.parse(settings.redirectUri);
-  if (redirectUri === null || !/^https?:$/.test(redirectUri.protocol)) {
-    throw new OidcSettingsError('redirectUri', 'is no address of a page');
-  }
-  if (/[?#]/.test(settings.redirectUri)) {
-    throw new OidcSettingsError('redirectUri', 'has something after a ? or a #');
-  }
+  const redirectUri = addressOfPage(settings, 'redirectUri');
+  const signedOutUri = addressOfPage(settings, 'signedOutUri');
   if (!scopes.every((scope) => SCOPE.test(scope))) {
     throw new OidcSettingsError('scopes', 'has one that is empty or has a space in it');
   }
@@ -95,11 +93,23 @@ export function checkSettings(settings: OidcSettings): CheckedSettings {
     clientId,
     clientSecret,
     redirectUri,
+    signedOutUri,
     scope: [...new Set(['openid', ...scopes])].join(' '),
     claims,
     mayBePlain: address.protocol === 'http:',
     ...(secretIn === undefined ? {} : { secretIn }),
   };
+}
+
+function addressOfPage(settings: OidcSettings, setting: 'redirectUri' | 'signedOutUri'): URL {
+  const address = URL.parse(settings[setting]);
+  if (address === null || !/^https?:$/.test(address.protocol)) {
+    throw new OidcSettingsError(setting, 'is no address of a page');
+  }
+  if (/[?#]/.test(settings[setting])) {
+    throw new OidcSettingsError(setting, 'has something after a ? or a #');
+  }
+  return address;
 }
 
 function addressOfService(issuer: string, allowHttp: boolean): URL {

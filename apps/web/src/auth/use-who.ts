@@ -10,6 +10,7 @@ import { Server, type Fetch, type Sent } from '../server/send.js';
 import type { Failure } from '../ui/index.js';
 import type { OtherTabs } from './tabs.js';
 import { arriveFromService, forgetPlace } from './way-back.js';
+import { arriveFromSignOut, type AtTheService } from './way-out.js';
 
 /** Why the page to sign in is there. */
 export type WhyOut =
@@ -17,8 +18,10 @@ export type WhyOut =
   | 'not-yet'
   /** The session was over while the app was open. */
   | 'ended'
-  /** Somebody signed out, in this tab or another one. */
+  /** Somebody signed out, in this tab or another one. The sign-in service may know them still. */
   | 'left'
+  /** The same, and the sign-in service has sent the browser back from signing out there. */
+  | 'left-there-too'
   /** Somebody has just signed in, and the browser did not send the session along. */
   | 'not-kept';
 
@@ -68,6 +71,7 @@ export function useWho({
   const [outcome] = useState(() => outcomeOfService(window.location.search));
   const cameBack = useRef(outcome);
   const goBack = useRef<() => void>(undefined);
+  const signedOutAt = useRef<AtTheService>(undefined);
   // The server tells of a change through this, and the question itself needs the server.
   const askAgain = useRef<() => void>(() => undefined);
   const [server] = useState(
@@ -90,15 +94,19 @@ export function useWho({
       if (given.signal.aborted) return;
       const ended = cameBack.current;
       const back = goBack.current;
+      const leftTo = signedOutAt.current;
       const status = sent.ok ? 200 : sent.error?.statusCode;
       // Without an answer it is still open whether the service has signed somebody in.
-      if (status === 200 || status === 401 || status === 403) goBack.current = undefined;
+      if (status === 200 || status === 401 || status === 403) {
+        goBack.current = undefined;
+        signedOutAt.current = undefined;
+      }
       if (sent.ok) {
         forgetPlace();
         // Before the screens are there, which look at the address.
         back?.();
       }
-      setWho((before) => next(before, sent, { hasJustSignedIn, cameBack: ended }));
+      setWho((before) => next(before, sent, { hasJustSignedIn, cameBack: ended, leftTo }));
       if (sent.ok && back !== undefined) tabs.tell('signed-in');
     },
     [server, tabs],
@@ -109,6 +117,7 @@ export function useWho({
     asking.current?.abort();
     server.forget();
     goBack.current = undefined;
+    signedOutAt.current = undefined;
     setWho({ state: 'out', why: 'left' });
     // Whoever signs in next does not begin at the page of somebody else.
     window.history.replaceState(null, '', '/');
@@ -120,6 +129,7 @@ export function useWho({
   }, [ask]);
 
   useEffect(() => {
+    signedOutAt.current = arriveFromSignOut() ?? signedOutAt.current;
     goBack.current = arriveFromService() ?? goBack.current;
     askAgain.current = () => void ask();
     void ask();
@@ -131,6 +141,8 @@ export function useWho({
     const comeBack = ({ persisted }: PageTransitionEvent) => {
       if (!persisted) return;
       cameBack.current = undefined;
+      // Such as with "back" from the service, when it had an error.
+      signedOutAt.current = arriveFromSignOut();
       startAgain();
     };
     window.addEventListener('pageshow', comeBack);
@@ -159,16 +171,21 @@ function next(
   {
     hasJustSignedIn,
     cameBack,
-  }: { readonly hasJustSignedIn: boolean; readonly cameBack: ServiceOutcome | undefined },
+    leftTo,
+  }: {
+    readonly hasJustSignedIn: boolean;
+    readonly cameBack: ServiceOutcome | undefined;
+    readonly leftTo: AtTheService | undefined;
+  },
 ): Who {
   if (sent.ok) return { state: 'in', who: sent.answer };
   const { failure, error } = sent;
   if (error?.statusCode === 401) {
     if (hasJustSignedIn) return { state: 'out', why: 'not-kept' };
     if (before.state === 'out') return before;
-    return before.state === 'in'
-      ? { state: 'out', why: 'ended' }
-      : { state: 'out', why: 'not-yet', cameBack };
+    if (before.state === 'in') return { state: 'out', why: 'ended' };
+    if (leftTo === undefined) return { state: 'out', why: 'not-yet', cameBack };
+    return { state: 'out', why: leftTo === 'answered' ? 'left-there-too' : 'left' };
   }
   if (error?.statusCode === 403) return { state: 'no-access' };
   // Without an answer nobody knows whether anything has changed.

@@ -28,6 +28,11 @@ function channel(world: World, id: string): ChannelAnswer {
 
 /** Where the button of the sign-in service leads. */
 export const AT_THE_SERVICE = 'https://auth.example.org/login?state=made-up';
+/** Where somebody signs out there, and what it has to send back. */
+export const SIGN_OUT_THERE = {
+  goTo: 'https://auth.example.org/end-session?state=made-up-state',
+  sentBackWith: 'made-up-state',
+} as const;
 
 /** The password and the code that are always wrong here. Every other one is right. */
 export const WRONG = 'wrong';
@@ -121,7 +126,7 @@ export const accountAnswers: Answers<
 
   signOut: ({ world }) => {
     world.signedIn = false;
-    return undefined;
+    return world.signedInWith === 'service' ? world.signOutAtService : undefined;
   },
 
   makeFirstAdmin: ({ world, asks: { body } }) => {

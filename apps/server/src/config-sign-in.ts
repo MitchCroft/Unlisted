@@ -7,6 +7,7 @@ import {
 import {
   ProblemError,
   SERVICE_RETURN_ADDRESS,
+  SIGNED_OUT_ADDRESS,
   Secret,
   ServiceRulesError,
   checkServiceRules,
@@ -204,6 +205,7 @@ function readService(read: SettingsReader): ServiceSettings | undefined {
       clientId,
       clientSecret: new Secret(clientSecret),
       redirectUri: `${baseUrl}${SERVICE_RETURN_ADDRESS}`,
+      signedOutUri: `${baseUrl}${SIGNED_OUT_ADDRESS}`,
       allowHttp,
       claims: readClaims(optional, rules),
       ...(scopes === undefined ? {} : { scopes }),
@@ -264,6 +266,7 @@ const WRONG: Readonly<Record<keyof OidcSettings, string>> = {
   clientId: 'OIDC_CLIENT_ID cannot be used',
   clientSecret: 'OIDC_CLIENT_SECRET cannot be used',
   redirectUri: 'The address in BASE_URL cannot be used for the sign-in service',
+  signedOutUri: 'The address in BASE_URL cannot be used for the sign-in service',
   allowHttp: 'OIDC_ALLOW_HTTP cannot be used',
   scopes:
     'OIDC_SCOPES has to be names with a space between them, such as openid profile email, without quotes',

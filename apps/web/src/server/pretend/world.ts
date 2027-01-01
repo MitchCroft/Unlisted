@@ -26,6 +26,7 @@ import type {
   SentLine,
   SignInMethod,
   SignInSettingsAnswer,
+  SignOutAtService,
   StartCheckPoint,
   StatusView,
   WaitingLetterAnswer,
@@ -577,6 +578,8 @@ export class World {
   service: { readonly name?: string } | undefined;
   /** How whoever is signed in did it. */
   signedInWith: SignInMethod = 'local';
+  /** What somebody gets who signs out and came through the service. */
+  signOutAtService: SignOutAtService | undefined;
   /** For the page of the admins. */
   signInSettings: SignInSettingsAnswer = { takesPasswords: true };
   needsHttps = false;

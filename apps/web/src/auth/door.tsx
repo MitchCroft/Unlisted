@@ -182,6 +182,7 @@ function OpenDoor(
 const NOTES = {
   ended: { kind: 'stopped', title: texts.ended, text: texts.endedText },
   left: { kind: 'done', title: texts.left, text: texts.leftText },
+  'left-there-too': { kind: 'done', title: texts.left, text: texts.leftText },
   'not-kept': { kind: 'warning', title: texts.notKept, text: texts.notKeptText },
   made: { kind: 'done', title: texts.made, text: texts.madeText },
   taken: { kind: 'stopped', title: texts.taken, text: texts.takenText },
@@ -201,6 +202,7 @@ function Why(props: {
     <Note kind={kind} title={title}>
       <p>{why === 'off' && name !== undefined ? texts.offUseService(name) : text}</p>
       {why === 'left' && name !== undefined ? <p>{texts.leftAtService(name)}</p> : null}
+      {why === 'left-there-too' && name !== undefined ? <p>{texts.leftThereToo(name)}</p> : null}
     </Note>
   );
 }

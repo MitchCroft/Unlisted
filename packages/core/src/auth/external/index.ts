@@ -4,6 +4,8 @@ export type { ServiceAccountResult, ServiceAccountsParts } from './service-accou
 export { ServiceRulesError, checkServiceRules } from './service-rules.js';
 export type { ServiceRules } from './service-rules.js';
 export { ServiceSignIn, problemCodeOfService } from './service-sign-in.js';
+export { ServiceSignOut } from './service-sign-out.js';
+export type { ServiceSignOutParts } from './service-sign-out.js';
 export type {
   Begun,
   Returned,

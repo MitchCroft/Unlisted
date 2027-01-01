@@ -1,9 +1,10 @@
 import {
+  Secret,
   ServiceSignInError,
-  type ExternalIdentity,
-  type Secret,
+  type FinishedLogin,
   type ServiceAnswer,
   type ServiceAuthProvider,
+  type ServiceSignOutAddress,
   type StartedLogin,
   type Timers,
   type TokenGenerator,
@@ -12,6 +13,7 @@ import {
   allowInsecureRequests,
   authorizationCodeGrant,
   buildAuthorizationUrl,
+  buildEndSessionUrl,
   calculatePKCECodeChallenge,
   ClientSecretBasic,
   ClientSecretPost,
@@ -96,7 +98,7 @@ export class OidcSignIn implements ServiceAuthProvider {
     return { redirectUrl: address.href, login: this.logins.add(login) };
   }
 
-  async completeLogin({ login: token, returned }: ServiceAnswer): Promise<ExternalIdentity> {
+  async completeLogin({ login: token, returned }: ServiceAnswer): Promise<FinishedLogin> {
     const login = token && this.logins.take(token);
     if (login === undefined) throw new ServiceSignInError('login-unknown');
     const { service, verifier } = login;
@@ -104,16 +106,22 @@ export class OidcSignIn implements ServiceAuthProvider {
     const address = new URL(this.settings.redirectUri);
     for (const [name, value] of Object.entries(returned)) address.searchParams.set(name, value);
 
-    const { proof, accessToken } = await withoutSecrets({ withSecret: true, state }, async () => {
-      const answer = await authorizationCodeGrant(service, address, {
-        expectedState: state,
-        expectedNonce: login.nonce.reveal(),
-        pkceCodeVerifier: verifier.reveal(),
-        idTokenExpected: true,
-      });
-      return { proof: answer.claims(), accessToken: answer.access_token };
-    });
-    if (proof === undefined) throw new ServiceSignInError('answer-unusable');
+    const { proof, idToken, accessToken } = await withoutSecrets(
+      { withSecret: true, state },
+      async () => {
+        const answer = await authorizationCodeGrant(service, address, {
+          expectedState: state,
+          expectedNonce: login.nonce.reveal(),
+          pkceCodeVerifier: verifier.reveal(),
+          idTokenExpected: true,
+        });
+        return {
+          ...{ proof: answer.claims(), idToken: answer.id_token },
+          accessToken: answer.access_token,
+        };
+      },
+    );
+    if (proof === undefined || !idToken) throw new ServiceSignInError('answer-unusable');
     const subject = proof.sub;
     if (subject === '' || subject.length > LONGEST_SUBJECT) {
       throw new ServiceSignInError('claim-unusable');
@@ -129,7 +137,32 @@ export class OidcSignIn implements ServiceAuthProvider {
         ),
       );
     }
-    return { issuer: this.settings.issuer, subject, ...whatIsSaid(answers, fields) };
+    return {
+      who: { issuer: this.settings.issuer, subject, ...whatIsSaid(answers, fields) },
+      proof: new Secret(idToken),
+    };
+  }
+
+  async signOutAddress(proof: Secret | undefined): Promise<ServiceSignOutAddress | undefined> {
+    const service = await this.describedService();
+    if (service.serverMetadata().end_session_endpoint === undefined) return undefined;
+    const sentBackWith = proof && this.parts.tokens.newToken().reveal();
+    // The library looks at the address as it does at the others, and adds the client id.
+    const address = await withoutSecrets({ withSecret: false }, () =>
+      Promise.resolve(
+        buildEndSessionUrl(
+          service,
+          proof === undefined || sentBackWith === undefined
+            ? {}
+            : {
+                id_token_hint: proof.reveal(),
+                post_logout_redirect_uri: this.settings.signedOutUri.href,
+                state: sentBackWith,
+              },
+        ),
+      ),
+    );
+    return { redirectUrl: address.href, sentBackWith };
   }
 
   async check(): Promise<void> {
