@@ -67,8 +67,15 @@ const SERVICE_WITHOUT_ENCRYPTION = [
 
 const withoutPasswords = (accounts: number): string =>
   `PASSWORD_SIGN_IN is false, and the sign-in service knows nobody for ${String(accounts)} of the accounts. ` +
-  'Nobody can sign in to these, and the service does not let anybody in whose address one of them has. ' +
-  'Take PASSWORD_SIGN_IN out and start again, and everybody with a password can sign in as before';
+  'Whoever has the password of one can connect it: they sign in through the service with the same address, ' +
+  'and the app asks for the password once. Nobody can sign in to the others. Take PASSWORD_SIGN_IN out and ' +
+  'start again, and everybody with a password can sign in as before';
+
+const ofAnotherService = (accounts: number): string =>
+  `${String(accounts)} of the accounts belong to another sign-in service than the one in OIDC_ISSUER. ` +
+  'The same address is not enough to get into them through this one: only whoever has the password of one ' +
+  'can connect it. Everything in them is still there. If it is the same service at a new address, put the ' +
+  'address back that it had before';
 
 const FIRST_FROM_SERVICE =
   'There is no admin yet. Whoever of the group in OIDC_ADMIN_GROUP signs in through the service first ' +
@@ -146,6 +153,11 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (stranded > 0) {
       const problemCode: ProblemCode = 'START-36';
       alwaysLogger.warn(withoutPasswords(stranded), { problemCode, accounts: stranded });
+    }
+    const ofOthers = await container.accounts.countOfOtherServices();
+    if (ofOthers > 0) {
+      const problemCode: ProblemCode = 'START-37';
+      alwaysLogger.warn(ofAnotherService(ofOthers), { problemCode, accounts: ofOthers });
     }
     const { worker, ...fromJobs } = composeWorker({
       ...adapters,

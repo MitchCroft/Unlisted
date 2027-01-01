@@ -73,7 +73,7 @@ export class OidcSignIn implements ServiceAuthProvider {
     this.logins = new OpenLogins(parts.tokens, parts.timers);
   }
 
-  async startLogin(): Promise<StartedLogin> {
+  async startLogin({ fresh = false } = {}): Promise<StartedLogin> {
     const { tokens } = this.parts;
     const { redirectUri, scope } = this.settings;
     const service = await this.describedService();
@@ -91,6 +91,8 @@ export class OidcSignIn implements ServiceAuthProvider {
         nonce: login.nonce.reveal(),
         code_challenge: await calculatePKCECodeChallenge(login.verifier.reveal()),
         code_challenge_method: 'S256',
+        // OpenID Connect Core 1.0, section 3.1.2.1. A service that does not know it goes on without.
+        ...(fresh ? { prompt: 'login' } : {}),
       }),
     );
     return { redirectUrl: address.href, login: this.logins.add(login) };

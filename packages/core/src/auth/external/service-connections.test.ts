@@ -209,7 +209,7 @@ describe('connecting a password account with the service', () => {
       expect(await connect(waiting)).toEqual(no('person-has-account'));
       expect(everything()).toBe(before);
       expect(app.logger.entries.at(-1)).toMatchObject({
-        fields: { problemCode: 'SIGNIN-16', why: 'person-has-account' },
+        fields: { problemCode: 'SIGNIN-14', why: 'person-has-account' },
       });
     });
 
@@ -222,7 +222,7 @@ describe('connecting a password account with the service', () => {
       expect(await connect(waiting)).toEqual(no('account-has-service'));
       expect(everything()).toBe(before);
       expect(app.logger.entries.at(-1)).toMatchObject({
-        fields: { problemCode: 'SIGNIN-16', why: 'account-has-service' },
+        fields: { problemCode: 'SIGNIN-14', why: 'account-has-service' },
       });
     });
 

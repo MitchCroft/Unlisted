@@ -93,11 +93,11 @@ const IN_THE_LOG: Readonly<
       'say that it is verified',
   ],
   'person-has-account': [
-    'SIGNIN-16',
+    'SIGNIN-14',
     'An account was not connected with somebody from the sign-in service, because they have another one',
   ],
   'account-has-service': [
-    'SIGNIN-16',
+    'SIGNIN-14',
     'An account was not connected with somebody from the sign-in service, because it is connected with ' +
       'somebody else there',
   ],

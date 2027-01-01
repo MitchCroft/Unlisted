@@ -44,6 +44,15 @@ describe('[oidc-login] a login', () => {
     });
   });
 
+  it('[account-link] asks for a fresh sign-in only when it is told to', async () => {
+    const { provider } = await start();
+    const promptOf = async (...how: Parameters<OidcSignIn['startLogin']>) =>
+      new URL((await provider.startLogin(...how)).redirectUrl).searchParams.get('prompt');
+    expect(await promptOf()).toBeNull();
+    expect(await promptOf({ fresh: false })).toBeNull();
+    expect(await promptOf({ fresh: true })).toBe('login');
+  });
+
   it('does not give away the verifier, the cookie or the client secret in the address', async () => {
     const { service, provider, tokens } = await start();
     const { redirectUrl } = await provider.startLogin();

@@ -16,6 +16,7 @@ import {
   CredentialStore,
   Events,
   FailedSignIns,
+  ForAWhile,
   FirstAdmin,
   HoldMessages,
   ListWaitingForms,
@@ -40,6 +41,7 @@ import {
   SendApproved,
   Sendings,
   ServiceAccounts,
+  ServiceConnections,
   ServiceSignIn,
   Sessions,
   SignInLimits,
@@ -84,6 +86,7 @@ import {
   type TokenGenerator,
   type UpstreamRuns,
   type WaitingFormRepository,
+  type WaitingPerson,
 } from '@unlisted/core';
 import {
   createAccountRepository,
@@ -175,9 +178,11 @@ export interface Container {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
-  /** The next two are undefined when nobody signs in through a service. This one only asks it. */
+  /** The next three are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
+  /** Connects an account that has a password with somebody from the service. */
+  readonly serviceConnections: ServiceConnections | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
@@ -269,18 +274,18 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   // One of each, because they count for the whole server.
   const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
   const limits = new SignInLimits(timers);
-  const passwordSignIn = ways.password
-    ? new PasswordSignIn({
-        accounts: accountRepository,
-        sessions,
-        hasher,
-        browsers: adapters.knownBrowsers ?? new SignedKnownBrowsers(config.masterKey, clock),
-        limits,
-        failed: failedSignIns,
-        logger,
-        timers,
-      })
-    : undefined;
+  // Also without passwords to sign in with, because connecting an account asks for its password.
+  const forPasswords = {
+    accounts: accountRepository,
+    sessions,
+    hasher,
+    browsers: adapters.knownBrowsers ?? new SignedKnownBrowsers(config.masterKey, clock),
+    limits,
+    failed: failedSignIns,
+    logger,
+    timers,
+  };
+  const passwordSignIn = ways.password ? new PasswordSignIn(forPasswords) : undefined;
   const names = adapters.names ?? new SystemNameLookup();
   const { service } = config;
   const signInService =
@@ -289,18 +294,25 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ names, timers, tokens },
       mayConnect: connectionRule({ ...service, issuer: service.connection.issuer }),
     });
-  const serviceSignIn =
+  const serviceAccounts =
     service &&
-    signInService &&
-    new ServiceSignIn({
-      ...{ provider: signInService, sessions, logger, timers },
-      accounts: new ServiceAccounts({
-        repository: adapters.serviceAccountRepository,
-        ...{ ids, logger, timers, failed: failedSignIns },
-        ways: { ...ways, service: service.connection.issuer },
-        rules: service.rules,
-      }),
+    new ServiceAccounts({
+      repository: adapters.serviceAccountRepository,
+      ...{ ids, logger, timers, failed: failedSignIns },
+      ways: { ...ways, service: service.connection.issuer },
+      rules: service.rules,
     });
+  const waiting = new ForAWhile<WaitingPerson>(timers);
+  const serviceSignIn =
+    signInService &&
+    serviceAccounts &&
+    new ServiceSignIn({
+      ...{ provider: signInService, accounts: serviceAccounts },
+      ...{ sessions, tokens, waiting, logger, timers },
+    });
+  const serviceConnections =
+    serviceAccounts &&
+    new ServiceConnections({ ...forPasswords, service: serviceAccounts, waiting, ways });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
   const queue = new JobQueue(jobRepository, access, clock, ids);
@@ -380,6 +392,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     passwordSignIn,
     signInService,
     serviceSignIn,
+    serviceConnections,
     failedSignIns,
     signInCookies,
     sessionActors,

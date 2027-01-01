@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DOOR_ADDRESS, ROUTES, type Secret } from '@unlisted/core';
 import { FakeClock, FakeTimers, RecordingLogger, type FakeOidcService } from '@unlisted/testing';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { RandomUuidGenerator, jobAdaptersFor, openRepositories } from '../compose.js';
 import { loadConfig, type Environment } from '../config.js';
 import { startServer, type RunningServer } from '../start-server.js';
@@ -307,7 +307,7 @@ describe('[auth-config] switching a way to sign in off', { timeout: 30_000 }, ()
         fields: { problemCode: 'START-36', accounts: 1 },
       },
     ]);
-    // Her address has an account, so the service does not help her either, and no code is made.
+    // Her address has an account, so the service alone does not help her, and no code is made.
     comes('dia', IN_GROUP);
     expect(await dia.comeFromService()).toBe('/?service=address-taken');
     expect(codes).toHaveLength(1);
@@ -320,6 +320,22 @@ describe('[auth-config] switching a way to sign in off', { timeout: 30_000 }, ()
     expect(await dia.who()).toMatchObject({ email: 'dia@example.org', role: 'admin' });
   });
 
+  it('[account-link] leaves whoever has a password a way in: it connects the account once', async () => {
+    const { dia } = await withBoth();
+    await start(passwordsOff);
+    expect(stranded()).toHaveLength(1);
+    comes('dia', IN_GROUP);
+    await dia.comeFromService();
+    const connected = await dia.ask('POST', ROUTES.connectAndSignIn.url, {
+      password: 'a long password',
+    });
+    expect(connected.status).toBe(204);
+    expect(await dia.who()).toMatchObject({ email: 'dia@example.org', role: 'admin' });
+    await start(passwordsOff);
+    expect(stranded()).toEqual([]);
+    expect(await new Visitor().comeFromService()).toBe('/');
+  });
+
   it('ends the sessions from the service when it is taken out of the settings', async () => {
     const { dia, ada } = await withBoth();
     await start(noService);
@@ -329,6 +345,47 @@ describe('[auth-config] switching a way to sign in off', { timeout: 30_000 }, ()
     expect([await dia.status(), await ada.status()]).toEqual([200, 401]);
     comes('ada', ['staff']);
     expect(await ada.comeFromService()).toBe('/');
+  });
+});
+
+describe('[auth-config] another sign-in service than before', { timeout: 30_000 }, () => {
+  const ofAnother = () =>
+    logger.entries.filter(({ fields }) => fields['problemCode'] === 'START-37');
+
+  it('is noticed at each start, with the number of accounts, and the way back is the old one', async () => {
+    const former = service;
+    const next = await startService();
+    onTestFinished(() => next.stop());
+    const settings = { ...ADMINS, ...WITH_ACCOUNTS };
+    await start(settings);
+    await new Visitor().useCode(codes[0] ?? '');
+    const ada = new Visitor();
+    comes('ada', IN_GROUP);
+    expect(await ada.comeFromService()).toBe('/admin/start-check');
+    const before = await ada.who();
+    expect(ofAnother()).toEqual([]);
+
+    await start({ ...settings, ...settingsFor(next) });
+    expect(ofAnother()).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringContaining('OIDC_ISSUER') as unknown,
+        fields: { problemCode: 'START-37', accounts: 1 },
+      },
+    ]);
+    // Somebody else may have that address there. So nobody gets her account, and no second one is made.
+    next.person = former.person;
+    const there = new Visitor();
+    expect(await there.comeFromService()).toBe('/?service=address-taken');
+    expect(await there.status()).toBe(401);
+    const tried = await there.ask('POST', ROUTES.connectAndSignIn.url, { password: 'made-up' });
+    expect(tried.status).toBe(403);
+
+    await start(settings);
+    expect(ofAnother()).toEqual([]);
+    const back = new Visitor();
+    expect(await back.comeFromService()).toBe('/');
+    expect(await back.who()).toEqual(before);
   });
 });
 
