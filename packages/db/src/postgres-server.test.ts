@@ -4,6 +4,7 @@ import { inspect } from 'node:util';
 import { ProblemError, asAccountId, asJobId, type ProblemCode } from '@unlisted/core';
 import { FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
+import { drizzle } from 'drizzle-orm/node-postgres';
 import pg from 'pg';
 import { describe, expect, it, vi } from 'vitest';
 import { createJobRepository } from './jobs/index.js';
@@ -1511,10 +1512,13 @@ describe.skipIf(serverUrl === undefined)('[query-limit] real Postgres server', (
     await withServerDatabase(
       async (connect, url) => {
         const { db, schema } = await preparePostgres(connect(), APP);
-        await db.insert(schema.account).values(seedAccounts([alice]));
         const other = new pg.Client({ connectionString: url });
         await other.connect();
         try {
+          // Without the limit, because saving can take longer than that on a busy machine.
+          await drizzle({ client: other })
+            .insert(schema.account)
+            .values(seedAccounts([alice]));
           await other.query('BEGIN');
           await other.query('SELECT 1 FROM account FOR UPDATE');
           const rename = db.update(schema.account).set({ displayName: 'Changed' });
