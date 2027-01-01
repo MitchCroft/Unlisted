@@ -137,6 +137,10 @@ export interface SendingEnded {
   readonly id: string;
   /** Undefined when that cannot be read. */
   readonly at: IsoTime | undefined;
+  /**
+   * After a send that was cut off, also those that the removal tool has noted as gone, before an admin has
+   * looked at the folder.
+   */
   readonly went: readonly NamedLetter[];
   /**
    * Those of `went` of which only somebody said so. The mail server took all others of `went`. After

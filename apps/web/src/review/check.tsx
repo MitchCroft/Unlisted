@@ -528,7 +528,7 @@ function Whole(props: {
           }
           pane={paneOf(personId, texts.aboutSending, texts.toLetters, false)}
         >
-          <GoingPane personId={personId} now={sending} />
+          <GoingPane personId={personId} now={sending} hasNoConnection={hasNoConnection} />
         </Columns>
       </>
     );

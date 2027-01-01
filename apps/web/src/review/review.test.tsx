@@ -510,7 +510,11 @@ describe('[review-approve] sending', () => {
     // Without an answer the page keeps asking, and says so.
     pretend.behave({ kind: 'no-connection' }, 'sending');
     await later();
-    expect(main()).toHaveTextContent('Unlisted does not answer right now.');
+    expect(main()).toHaveTextContent(
+      'Unlisted does not answer right now. The letters may still be going, and this page looks again.',
+    );
+    // It knows neither whether they go on, nor how long that takes.
+    expect(document.body).not.toHaveTextContent(/letters go on|They go on|The rest takes about/);
   });
 
   it('starts nothing twice, however often somebody presses', async () => {
@@ -1263,8 +1267,68 @@ describe('[send-result] what came of them', () => {
       mayHaveGone: 'any',
     }));
     expect(heading('Nobody knows whether they went')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('Nobody knows whether 2 letters went. 10 still wait.');
+    expect(main()).not.toHaveTextContent('No letter went');
     expect(screen.getAllByRole('button', { name: 'It went' })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /all/i })).toBeNull();
+  });
+
+  /** Unlisted was stopped while it sent: so many are known to have gone, and nobody knows of the others. */
+  const cutOff =
+    (
+      went: number,
+      more: (letters: readonly RefusedLetter[]) => Partial<SendingEnded> = () => ({}),
+    ) =>
+    (letters: readonly RefusedLetter[]): Partial<SendingEnded> => ({
+      ...stoppedBy('cut-off', 'APP-01')(letters),
+      went: letters.slice(0, went).map(nameOf),
+      open: letters.slice(went).map((letter) => ({ ...nameOf(letter), said: 'nothing' })),
+      stillWait: [],
+      mayHaveGone: 'any',
+      ...more(letters),
+    });
+
+  it('never says that no letter went when nobody knows that', async () => {
+    await ended(cutOff(0));
+    expect(heading('Nobody knows whether they went')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('Nobody knows whether 12 letters went. (APP-01)');
+    expect(main()).not.toHaveTextContent(/No letter went|Nothing went|letters? did not go/);
+    expect(main()).toHaveTextContent('Unlisted was stopped in the middle of its work');
+  });
+
+  it('says after a send that was cut off how many went, and of how many nobody knows', async () => {
+    await ended(cutOff(3));
+    expect(heading('3 of 12 letters went')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('3 letters went. For 9, nobody knows. (APP-01)');
+    expect(rows(/^Went/)).toHaveLength(3);
+    expect(rows(/^Nobody knows/)).toHaveLength(9);
+  });
+
+  it.each([
+    [
+      'is still being noted',
+      (letters: readonly RefusedLetter[]) => ({
+        open: [],
+        toTell: letters.map((letter) => ({ ...nameOf(letter), said: 'went' as const })),
+      }),
+    ],
+    [
+      'only counts as sent',
+      (letters: readonly RefusedLetter[]) => ({
+        open: [],
+        went: letters.map(nameOf),
+        saidToHaveGone: letters.map((letter) => ({
+          ...nameOf(letter),
+          said: 'count-as-sent' as const,
+        })),
+      }),
+    ],
+  ])('does not say that no letter went when one %s', async (_what, more) => {
+    await ended(cutOff(0, more), (of) => {
+      of.letters = of.letters.slice(0, 2);
+      of.cannotBeTold = true;
+    });
+    expect(main()).not.toHaveTextContent(/No letter went|Nothing went/);
   });
 
   it('offers to try again or to close it when it cannot be noted', async () => {

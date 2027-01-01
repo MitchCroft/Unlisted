@@ -9,6 +9,8 @@ import {
   type SendingEnded,
   type SendStop,
   type SentLetters,
+  type LetterState,
+  UnreadableSendingError,
   storeMailTest,
 } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
@@ -24,6 +26,7 @@ import {
   world,
   type World,
 } from '../people/people-world.test-helper.js';
+import type { WentSoFar } from './letter-answers.js';
 import { ANSWERS_ABOUT_LETTERS, SENDS } from './letter-decisions.js';
 import {
   BY_HAND,
@@ -623,6 +626,55 @@ describe('[review-approve] what became of a send', () => {
     const end = { at: at(29), mayHaveGone: 'one', tries: 2, isOneMore: false } as const;
     await it.sendings.end(ZOE, (await last(it)).id, { ...end, outcomes }, []);
     expect(await sending(it)).toMatchObject({ state: 'running', went: [], of: 3 });
+  });
+
+  describe('after it was cut off', () => {
+    const HELD = { why: 'cut-off', since: undefined, adminsWereTold: true } as const;
+    const wentSoFar: WentSoFar = (_, letters) =>
+      Promise.resolve(letters.filter((each) => each.ref === ref('1')));
+    const cutOff = async (parts: Parameters<typeof ready>[0], states = OPEN) => {
+      const it = await ready({ holdOf: () => Promise.resolve(HELD), ...parts });
+      await approve(it);
+      await over(it, states, { stopped: 'cut-off', mayHaveGone: 'any' });
+      return it;
+    };
+    const OPEN: Readonly<Record<string, LetterState>> = { 1: 'open', 2: 'open', 3: 'open' };
+
+    it('says what went as the removal tool has noted it, while an admin still has to look', async () => {
+      const it = await cutOff({ wentSoFar });
+      for (const who of [owner, manager, viewer]) {
+        const answer = await sending(it, who);
+        if (answer.state !== 'ended') throw new Error('It has not ended');
+        expect(answer.went).toEqual([
+          { ref: ref('1'), company: 'Company 1', kind: 'first-letter' },
+        ]);
+        expect([digits(answer.open), answer.of]).toEqual(['32', 3]);
+        expect(answer.saidToHaveGone).toEqual([]);
+      }
+      // It is only shown. What is stored changes when the admin has looked.
+      expect((await last(it)).letters.map(({ state }) => state)).not.toContain('went');
+    });
+
+    it('does so too when what was approved cannot be read', async () => {
+      const it = await cutOff({ wentSoFar });
+      it.sendings.find = () => Promise.reject(new UnreadableSendingError(ZOE, 'sending.began_at'));
+      const answer = await ended(it);
+      expect([digits(answer.went), digits(answer.open)]).toEqual(['1', '32']);
+    });
+
+    it('takes back no answer that somebody gave, and asks about all when nobody can tell', async () => {
+      const said = await cutOff({ wentSoFar }, { ...OPEN, 1: 'to-mark' });
+      const answer = await ended(said);
+      expect([digits(answer.toTell), digits(answer.went)]).toEqual(['1', '']);
+      const none = await cutOff({ wentSoFar: () => Promise.reject(new Error('made up')) });
+      expect(digits((await ended(none)).open)).toBe('312');
+    });
+
+    it('leaves the question while nothing is on hold, because then the next work settles it', async () => {
+      const it = await cutOff({ wentSoFar, holdOf: () => Promise.resolve(undefined) });
+      const answer = await ended(it);
+      expect([digits(answer.went), digits(answer.open)]).toEqual(['', '312']);
+    });
   });
 
   it('has every letter in its place, by name', async () => {

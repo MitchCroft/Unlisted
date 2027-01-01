@@ -148,6 +148,8 @@ export function endingOf(ended: SendingEnded): Ending {
   // Without the number from the server, some can be missing.
   const serverTookAll = ended.of !== undefined && went === all && asSaid === 0;
   const nothingWent = ended.went.length === 0 && doubts === 0 && notDelivered.length === 0;
+  // Of those that only count as sent nobody knows it either.
+  const isSure = doubts + counted === 0;
   const isEveryOneWaiting = waits === all;
   const more = [
     ...(asSaid === 0 ? [] : [texts.asSaid(asSaid)]),
@@ -176,11 +178,11 @@ export function endingOf(ended: SendingEnded): Ending {
           };
     }
     if (reason !== undefined || open.length > 0) {
-      const sums = texts.sums(went, waits, open.length);
+      const sums = texts.sums(went, waits, open.length, isSure);
       return { headline: texts.halfway, lead: lead(sums), reasonTitle };
     }
     if (didNotGo > 0) {
-      const others = doubts + counted === 0 ? texts.othersWent(went) : texts.theseWent(went);
+      const others = isSure ? texts.othersWent(went) : texts.theseWent(went, isSure);
       return { headline: texts.didNotGo(didNotGo), lead: lead(others), reasonTitle };
     }
     return { headline: title, lead: lead(), reasonTitle };

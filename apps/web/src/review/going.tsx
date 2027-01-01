@@ -68,14 +68,15 @@ const SECONDS = 2;
 export function GoingPane(props: {
   readonly personId: string;
   readonly now: OnItsWay;
+  readonly hasNoConnection: boolean;
 }): ReactElement {
-  const { personId, now } = props;
+  const { personId, now, hasNoConnection } = props;
   const left = Math.max(1, now.of - now.went.length) * SECONDS;
   return (
     <>
-      <PageTitle lead={texts.takes(left)}>{texts.leave}</PageTitle>
+      <PageTitle lead={hasNoConnection ? undefined : texts.takes(left)}>{texts.leave}</PageTitle>
       <Words>
-        <p>{texts.goOn}</p>
+        <p>{hasNoConnection ? texts.leaveNoConnection : texts.goOn}</p>
         <p>{texts.ifWrong}</p>
       </Words>
       <Buttons>
