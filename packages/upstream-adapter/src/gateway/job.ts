@@ -19,7 +19,8 @@ import {
 } from '@unlisted/core';
 import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js';
 import { UpstreamMcpError, type UpstreamMcpClient } from '../mcp/index.js';
-import { readUpstreamRecord } from '../state/index.js';
+import { isKnownPlace } from '../jurisdictions/jurisdictions.js';
+import { readPlace, readUpstreamRecord } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
 import { MailStop } from './failures.js';
 import { mailServersIn } from './mail-servers.js';
@@ -78,6 +79,13 @@ export class OpenedFolder {
   }
 }
 
+interface RunOptions {
+  readonly mail?: MailEnvironment;
+  readonly mailAddresses?: CheckedAddresses;
+  /** The place that the person gets by this work, in place of the one in their folder. */
+  readonly newPlace?: string;
+}
+
 /** One piece of work that starts upstream in one person's folder, and can be told to stop. */
 export class PersonJob {
   private calls: WatchedCalls | undefined;
@@ -121,7 +129,7 @@ export class PersonJob {
     if (!servers.usable) {
       throw new MailStop({ stopped: 'server-not-usable', reason: servers.message });
     }
-    return this.run(work, mail, servers.addresses);
+    return this.run(work, { mail, mailAddresses: servers.addresses });
   }
 
   /** Asks the mail server, and starts nothing in the person's folder. */
@@ -150,14 +158,15 @@ export class PersonJob {
    * What a mailbox check left behind that was cut off with the app is dealt with first, so no letter goes
    * while there is a copy of the record from before it.
    *
+   * Nor does it start for a person whose place this version does not have.
+   *
    * It is also never called while the folder has mail settings of upstream's own.
    *
    * `UpstreamRuns` is told of each call, and has heard of the last one when this settles.
    */
   async run<T>(
     work: (upstream: FolderSession) => Promise<T>,
-    mail: MailEnvironment = {},
-    mailAddresses?: CheckedAddresses,
+    { mail = {}, mailAddresses, newPlace }: RunOptions = {},
   ): Promise<T> {
     const { client, inherited, runs } = this.parts;
     const { home } = this.folder;
@@ -168,6 +177,7 @@ export class PersonJob {
         const { failed } = await settleCopy(this.folder, this.logger);
         if (failed !== undefined) throw failed;
         await readUpstreamRecord(home);
+        refuseUnknownPlace(newPlace ?? (await readPlace(home)));
         await refuseOtherMailSettings(home);
       }
       return await client
@@ -196,6 +206,16 @@ export class PersonJob {
       throw new UpstreamError(problem, error.message, error.problemCode);
     }
   }
+}
+
+function refuseUnknownPlace(place: unknown): void {
+  if (place === undefined || isKnownPlace(place)) return;
+  throw new UpstreamError(
+    'unknown-place',
+    'This version of Unlisted does not know the place of the person, so no job was started. Run the newer ' +
+      'version again, or have another place chosen',
+    'JOB-09',
+  );
 }
 
 /** Where `setup --mail` of upstream saves mail settings. The app gives them to each job instead. */

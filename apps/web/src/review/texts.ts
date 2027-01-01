@@ -544,6 +544,10 @@ export const texts = {
       title: 'The last look for replies has not got to its end',
       text: 'So a company may have answered, and a reminder would be wrong. Set the reminders aside, and the other letters can go.',
     },
+    'unknown-place': {
+      title: 'This version of Unlisted does not know the place in the details',
+      text: 'So nothing went. Ask whoever runs Unlisted to run the newer version again, or choose another place in the details.',
+    },
     'not-set-aside': {
       title: 'A letter could not be set aside',
       text: 'So nothing went, because it could have gone with the others. Try again. If this happens each time, tell your admin.',

@@ -141,6 +141,8 @@ export type WhyNotNow = (typeof WHY_NOT_NOW)[number];
 export type SendStop =
   | MailProblem
   | WhyNotNow
+  /** This version does not know where the person lives (JOB-09), so nothing went. */
+  | 'unknown-place'
   /** Upstream could not leave out what the person set aside, so nothing went. */
   | 'not-set-aside'
   /** Nothing may go any more today (`lettersToday`), so nothing went. */

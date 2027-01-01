@@ -180,7 +180,7 @@ async function job(
   return id;
 }
 const done = (day: number): JobEnd => ({ state: 'done', exitCode: 0, finishedAt: at(day) });
-const failed = (day: number, failure: 'wrong-password' | 'upstream'): JobEnd => ({
+const failed = (day: number, failure: 'wrong-password' | 'upstream' | 'unknown-place'): JobEnd => ({
   state: 'failed',
   exitCode: 1,
   finishedAt: at(day),

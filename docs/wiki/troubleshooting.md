@@ -549,6 +549,14 @@ Then start the job again. You do not have to start the app again.
 
 **How to fix it.** The owner of the person opens their settings and chooses again. That repairs it. If there are more such entries, restore the newest copy from your backups, with the database and the folders of the same time.
 
+### JOB-09: This version of Unlisted does not know the place that somebody chose
+
+**What it means.** A newer version of Unlisted can have more places to live in. Somebody chose one of them, and then an older version was started, which does not know it. To be safe, this version does nothing for that person: it writes and sends no letters, and reads no replies. What waits stays as it is, and everybody else goes on as before.
+
+**How to check.** See whether an older version of Unlisted runs than some days ago, for example because you went back after an upgrade. The details of the person say where they live.
+
+**How to fix it.** Run the newer version again. Then everything goes on by itself, and replies that came in the meantime are read. If you have to stay with the older version, whoever looks after the person can choose another place that fits in the details, and agree again. Letters then use the law of that place. Replies to requests from before may not be read until the newer version runs again, so look into the mailbox yourself. And if a letter that went before waits to go again to another address of the company, send nothing until the newer version runs: that letter could arrive twice.
+
 ## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses

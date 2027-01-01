@@ -451,6 +451,7 @@ const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen'];
 function codeOf(stop: SendStop): ProblemCode | undefined {
   if (NO_FAILURE.includes(stop)) return undefined;
   if (isMailProblem(stop)) return mailProblemCode(stop);
+  if (stop === 'unknown-place') return 'JOB-09';
   return stop === 'cut-off' || stop === 'damaged' || stop === 'not-set-aside'
     ? 'APP-01'
     : undefined;

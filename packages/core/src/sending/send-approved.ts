@@ -25,7 +25,6 @@ import {
   type ChosenCompanies,
   type LetterId,
   type MailboxLogin,
-  type MailProblem,
   type SendResult,
   type UpstreamGateway,
   type WaitingLetter,
@@ -272,6 +271,8 @@ class OneSend {
         await gateway.setAside(this.personId, letter, this.hold.stop);
         this.leftOut = [...this.leftOut, idOf(letter)];
       } catch (error) {
+        // It is so for every letter, and has a reason that says more.
+        if (isPlaceUnknown(error)) throw error;
         stopped = 'not-set-aside';
         const { id: jobId } = this.job;
         logger.warn('A letter could not be set aside, so none goes', {
@@ -394,7 +395,7 @@ class OneSend {
 }
 
 /** These say what to do about it, which is more than that nothing was sent. */
-const SAYS_MORE: readonly JobFailure[] = ['folder', 'system'];
+const SAYS_MORE: readonly JobFailure[] = ['folder', 'system', 'unknown-place'];
 
 /** Whether the app or the removal tool gave this in place of sending. */
 const isCalledOff = (error: unknown): boolean =>
@@ -403,7 +404,11 @@ const isCalledOff = (error: unknown): boolean =>
   error instanceof PersonFolderError ||
   error instanceof DatabaseError;
 
-function stopOf(error: unknown): MailProblem {
+const isPlaceUnknown = (error: unknown): boolean =>
+  error instanceof UpstreamError && error.problem === 'unknown-place';
+
+function stopOf(error: unknown): SendStop {
+  if (isPlaceUnknown(error)) return 'unknown-place';
   if (error instanceof UpstreamError && error.problem === 'busy') return 'busy';
   if (error instanceof UpstreamError && error.problem === 'disk') return 'disk-full';
   if (error instanceof PersonFolderError && error.problem === 'disk') return 'disk-full';

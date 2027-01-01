@@ -59,6 +59,8 @@ function codeOf(failure: Job['failure']): RunAnswer['problemCode'] {
       return mailProblemCode(failure);
     case 'mailbox-stops-reading':
       return mailProblemCode('record-put-back');
+    case 'unknown-place':
+      return 'JOB-09';
     default:
       return undefined;
   }

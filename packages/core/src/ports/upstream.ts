@@ -676,6 +676,12 @@ export type UpstreamProblem =
    */
   | 'other-mail-settings'
   /**
+   * This version does not know the place of the person, most likely because they chose it in a newer one.
+   * Upstream was not started and the mail server was not asked, so nothing changed. It is so for every job
+   * until the newer version runs again, or `setProfile` gets a place that is on the list. `JOB-09`.
+   */
+  | 'unknown-place'
+  /**
    * The system did not read or save something, for example because the disk is full. Part of the work
    * may be saved.
    */
