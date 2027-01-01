@@ -1,15 +1,17 @@
-import type {
-  Bucket,
-  LetterName,
-  NamedLetter,
-  RequestAnswer,
-  RequestLine,
-  RunAnswer,
-  SaidToHaveGone,
-  SendingEnded,
-  SentLine,
-  WhatToDo,
-  WhyNotSend,
+import {
+  mayGoToday,
+  type Bucket,
+  type LetterName,
+  type LettersToCheck,
+  type NamedLetter,
+  type RequestAnswer,
+  type RequestLine,
+  type RunAnswer,
+  type SaidToHaveGone,
+  type SendingEnded,
+  type SentLine,
+  type WhatToDo,
+  type WhyNotSend,
 } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { checkAnswer, checkForm, noteAnswer, noteForm, pasteBeside } from './by-hand-answers.js';
@@ -31,6 +33,9 @@ interface Shown extends LetterName {
 
 const bucketOf = ({ status }: PersonWorld['requests'][number]): Bucket | 'unknown' =>
   status.kind === 'mapped' ? status.bucket : 'unknown';
+
+const todayOf = ({ today }: PersonWorld): LettersToCheck['today'] =>
+  today ?? { limit: 50, left: 50, isOneMoreUsed: false };
 
 function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   const { mailbox, person, sending } = of;
@@ -283,7 +288,7 @@ export const requestAnswers: Answers<
     consent: consentOf(of),
     mailbox: mailboxOf(of),
     ...(of.person.mayDo === 'view' ? {} : { hasMailbox: of.mailbox.state !== 'none' }),
-    today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
+    today: todayOf(of),
     whyNotSend: whyNotSend(of),
     remindersWait: of.remindersWait === true,
     failedLook: of.remindersWait === true && openLook(of) === undefined ? FAILED_LOOK : undefined,
@@ -324,26 +329,38 @@ export const requestAnswers: Answers<
     }
     const isIn = (names: readonly LetterName[]) =>
       list.filter((letter) => names.some((one) => sameLetter(one, letter))).map(nameOf);
-    const [went, setAside] = [isIn(body.letters), isIn(body.setAside)];
+    const [approved, setAside] = [isIn(body.letters), isIn(body.setAside)];
+    // The day has a limit. Answers and reminders go first, as the real server has it.
+    const { firstLetters, followUpsHeldBack } = mayGoToday(
+      todayOf(of),
+      approved.map((one) => ({ ...one, byHandOnly: false })),
+    );
+    const isFirst = ({ followUp }: LetterName) => followUp === undefined;
+    const went = [
+      ...(followUpsHeldBack > 0 ? [] : approved.filter((one) => !isFirst(one))),
+      ...approved.filter(isFirst).slice(0, firstLetters),
+    ];
+    const later = approved.length - went.length;
+    const held = later === 0 ? {} : { forAnotherDay: later };
     if (of.folderBehind === true) {
       ended.set(of, { went: [], setAside: [], stopped: FOLDER_BEHIND });
-    } else if (went.some((letter) => isAmong(of.notChosen, letter))) {
+    } else if (approved.some((letter) => isAmong(of.notChosen, letter))) {
       ended.set(of, { went: [], setAside: [], stopped: NOT_CHOSEN });
     } else if (of.sendEnds !== undefined) {
-      const approved = list
-        .filter((one) => isAmong(went, one))
+      const those = list
+        .filter((one) => isAmong(approved, one))
         .map((one) => ({ ...nameOf(one), fingerprint: one.fingerprint }));
-      const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(approved) };
+      const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(those) };
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
-      ended.set(of, result);
+      ended.set(of, result.stopped === undefined ? { ...result, ...held } : result);
     } else {
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
-      takeOut(of, named);
-      ended.set(of, { went, setAside, stopped: undefined });
+      takeOut(of, [...went, ...setAside]);
+      ended.set(of, { went, setAside, stopped: undefined, ...held });
     }
-    of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length };
+    of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length, ...held };
     return of.sending;
   },
 
@@ -365,7 +382,7 @@ export const requestAnswers: Answers<
         canCloseAnyway: false,
         mayHaveGone: 'none',
         saidToHaveGone: [],
-        of: of.sending.of,
+        of: of.sending.of + (of.sending.forAnotherDay ?? 0),
         ...result,
       };
       of.answers = [];
@@ -593,13 +610,15 @@ const answersAbout = (
 /** The last send, without the letters that somebody has taken out since. */
 function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
   if (sending.state !== 'ended') return sending;
-  const { refused, refusedWhenAsked, stillWait } = sending;
+  const { forAnotherDay = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
   const waits = (one: LetterName) => isAmong(letters, one);
+  const held = Math.min(forAnotherDay, stillWait.filter(waits).length);
   return {
-    ...sending,
+    ...rest,
     refused: refused.filter(waits),
     refusedWhenAsked: refusedWhenAsked.filter(waits),
     stillWait: stillWait.filter(waits),
+    ...(held === 0 ? {} : { forAnotherDay: held }),
   };
 }
 

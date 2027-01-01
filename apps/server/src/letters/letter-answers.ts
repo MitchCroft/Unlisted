@@ -191,15 +191,20 @@ export class LetterAnswers {
         (letter) => letter.state === 'went' || gone.has(letterName(letter)),
       );
       const state = job?.state === 'running' ? 'running' : 'waiting';
-      return { ok: true, answer: { state, id, went: went.map(named), of: toSend.length } };
+      const held = await this.heldBackOf(sending);
+      const counts = { of: toSend.length - held, ...(held === 0 ? {} : { forAnotherDay: held }) };
+      return { ok: true, answer: { state, id, went: went.map(named), ...counts } };
     }
     const { waiting } = await this.parts.requests.list(personId);
     const stillWaits = new Set(waiting.map(letterName));
+    // When something stopped it, nobody can tell which of them had no turn because of that.
+    const isToTheEnd = sending.ended !== undefined && sending.ended.stopped === undefined;
     const answer = {
       ...endedAnswer(
         { ...sending, letters: sending.letters.map(asKnown(known)) },
         stillWaits,
         job?.finishedAt,
+        isToTheEnd ? await this.heldBackOf(sending) : 0,
       ),
       canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
     };
@@ -264,6 +269,25 @@ export class LetterAnswers {
         kind === 'prepare' && state === 'done' && createdAt >= ended.at,
     );
     return isTakenOut ? undefined : 'not-chosen';
+  }
+
+  /**
+   * How many of the letters that were approved could not go on the day of the send, because of the limit. It is
+   * worked out as the job does it right before the first letter. Before that, it is how it stands now.
+   */
+  private async heldBackOf({ beganAt, letters, personId }: StoredSending): Promise<number> {
+    const { clock, daily, sendings } = this.parts;
+    const at = beganAt ?? clock.now();
+    const tries = await sendings.listTries(personId, triesSince(at));
+    const { heldBack, followUpsHeldBack } = lettersToday({
+      ...{ now: at, timeZone: daily.timeZone, limit: daily.letters },
+      // Without this send, and without those after it.
+      tries: tries.filter((each) => each.beganAt < at),
+      letters: letters
+        .filter(({ part }) => part === 'send')
+        .map((letter) => ({ ...letter, byHandOnly: false })),
+    });
+    return heldBack + followUpsHeldBack;
   }
 
   /**
@@ -439,6 +463,8 @@ function endedAnswer(
   stillWaits: ReadonlySet<string>,
   /** When its job was over. */
   jobEnded: Date | undefined,
+  /** From `heldBackOf`. */
+  heldBack: number,
 ): Omit<SendingEnded, 'canCloseAnyway'> {
   // Its job is over, and has not said how it ended. The next approval or answer notes the same.
   const { at, mayHaveGone, stopped, stoppedAt }: NonNullable<StoredSending['ended']> = ended ?? {
@@ -454,6 +480,14 @@ function endedAnswer(
     ...named(letter),
     fingerprint: letter.fingerprint,
   });
+  const stillWait = those('waits').filter(
+    (letter) => letter.part !== 'by-hand' && waitsStill(letter),
+  );
+  // Of the others somebody was asked, and said that they did not go.
+  const forAnotherDay = Math.min(
+    heldBack,
+    stillWait.filter(({ said }) => said === undefined).length,
+  );
   const stoppedLetter =
     stoppedAt && letters.find((letter) => letterName(letter) === letterName(stoppedAt));
   return {
@@ -468,9 +502,8 @@ function endedAnswer(
     refused: those('refused').filter(waitsStill).map(withPrint),
     refusedWhenAsked: those('refused-when-asked').filter(waitsStill).map(withPrint),
     setAside: those('set-aside').map(named),
-    stillWait: those('waits')
-      .filter((letter) => letter.part !== 'by-hand' && waitsStill(letter))
-      .map(named),
+    stillWait: stillWait.map(named),
+    ...(forAnotherDay === 0 ? {} : { forAnotherDay }),
     stopped: stopped && {
       why: stopped,
       problemCode: codeOf(stopped),

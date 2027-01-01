@@ -54,13 +54,15 @@ const letters = (count: number): string => (count === 1 ? '1 letter' : `${String
 function whatWent(all: readonly SendingLetter[]): string | undefined {
   const toSend = all.filter(({ part }) => part === 'send');
   if (toSend.length === 0) return undefined;
-  const counts = { went: 0, notDelivered: 0, notGone: 0, notKnown: 0 };
+  const counts = { went: 0, notDelivered: 0, notGone: 0, noTurn: 0, notKnown: 0 };
   for (const letter of toSend) counts[outcomeOf(letter)] += 1;
-  const { went, notDelivered, notGone, notKnown } = counts;
+  const { went, notDelivered, notGone, noTurn, notKnown } = counts;
   return [
     ...(went > 0 ? [`${letters(went)} went.`] : notKnown === 0 ? ['No letter went.'] : []),
     ...(notDelivered > 0 ? [`${letters(notDelivered)} could not be delivered.`] : []),
     ...(notGone > 0 ? [`${letters(notGone)} did not go.`] : []),
+    // Nothing stopped it, so most of these only waited because of the limit of the day.
+    ...(noTurn > 0 ? [`${letters(noTurn)} had no turn.`] : []),
     ...(notKnown > 0 ? [`Unlisted cannot tell whether ${letters(notKnown)} went.`] : []),
   ].join(' ');
 }
@@ -68,7 +70,7 @@ function whatWent(all: readonly SendingLetter[]): string | undefined {
 function outcomeOf({
   said,
   state,
-}: SendingLetter): 'went' | 'notDelivered' | 'notGone' | 'notKnown' {
+}: SendingLetter): 'went' | 'notDelivered' | 'notGone' | 'noTurn' | 'notKnown' {
   // Only a letter of which Unlisted did not know gets an answer of the person.
   if (said !== undefined) return 'notKnown';
   switch (state) {
@@ -82,6 +84,7 @@ function outcomeOf({
     case 'to-mark':
       return 'notKnown';
     case 'waits':
+      return 'noTurn';
     case 'refused':
     case 'refused-when-asked':
     case 'set-aside':

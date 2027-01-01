@@ -1,5 +1,7 @@
 import {
   asJobId,
+  asRequestRef,
+  type Job,
   type AnswerOf,
   type NamedLetter,
   type ROUTES,
@@ -616,6 +618,100 @@ describe('[review-approve] what became of a send', () => {
     }
     await finish(it, job, 'sending-stopped');
     expect(await sending(it)).toMatchObject({ state: 'ended', mayHaveGone: 'any' });
+  });
+
+  describe('when more wait than may go in one day', () => {
+    const LIMIT = 50;
+    const many = (from: number, count: number) =>
+      Array.from({ length: count }, (_, at) => ({
+        ...waits('1'),
+        ref: asRequestRef(`req-${String(from + at).padStart(8, '0')}`),
+      }));
+    /** The job of the last send begins with these first letters, right before the first one goes. */
+    const starts = async (it: World, when: Date, tries: number) => {
+      const job = await begin(it);
+      const { fingerprint, id, letters } = await last(it);
+      const its = letters.filter(({ part }) => part === 'send');
+      const yes = {
+        ...{ sendId: id, fingerprint, isAnyToSetAside: false },
+        letters: its.map((one) => ({ ...waits('1'), ...one })),
+      } as unknown as Parameters<World['sendings']['begin']>[2]['yes'];
+      const begun = { jobId: job.id, at: when, yes, tries, isOneMore: false };
+      expect(await it.sendings.begin(ZOE, id, begun)).toBe(true);
+      return job;
+    };
+    const ends = async (it: World, job: Pick<Job, 'id'>, went: number, when: Date, more = {}) => {
+      const { id, letters } = await last(it);
+      const outcomes = letters
+        .filter(({ part }) => part === 'send')
+        .slice(0, went)
+        .map(({ ref: its }) => ({ ref: its, state: 'went' as const }));
+      const end = { at: when, mayHaveGone: 'none', tries: went, isOneMore: false } as const;
+      expect(await it.sendings.end(ZOE, id, { ...end, ...more, outcomes }, [])).toBe(true);
+      await store(it, many(went, letters.length - went));
+      await finish(it, job);
+    };
+
+    it('says how many may go, before the first one goes and while they do', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      const its = { went: [], of: LIMIT, forAnotherDay: 5 };
+      expect(await sending(it)).toMatchObject({ state: 'waiting', ...its });
+      const when = it.clock.now();
+      const job = await starts(it, when, LIMIT);
+      expect(await sending(it)).toMatchObject({ state: 'running', ...its });
+      // What came of them is stored a moment before the job is over.
+      it.clock.advanceMs(1000);
+      const { id, letters } = await last(it);
+      const [first] = letters;
+      if (first === undefined) throw new Error('There is no letter');
+      const end = { at: it.clock.now(), mayHaveGone: 'none', isOneMore: false } as const;
+      const outcomes = [{ ref: first.ref, state: 'went' }] as const;
+      expect(await it.sendings.end(ZOE, id, { ...end, tries: 90, outcomes }, [])).toBe(true);
+      expect(await sending(it)).toMatchObject({ state: 'running', of: LIMIT, forAnotherDay: 5 });
+      await finish(it, job);
+    });
+
+    it('names afterwards how many wait for another day, and counts what went before on that day', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      await ends(it, await starts(it, it.clock.now(), LIMIT), LIMIT, it.clock.now());
+      const first = await ended(it);
+      expect([first.went.length, first.stillWait.length]).toEqual([LIMIT, 5]);
+      expect(first).toMatchObject({ of: LIMIT + 5, forAnotherDay: 5 });
+
+      // On the next day there is room again. It is still true of the send before.
+      it.clock.advanceMs(3 * 24 * 60 * 60 * 1000);
+      expect(await ended(it)).toMatchObject({ forAnotherDay: 5 });
+      await store(it, many(100, 48));
+      await approve(it);
+      expect(await sending(it)).toMatchObject({ of: 48 });
+      expect(await sending(it)).not.toHaveProperty('forAnotherDay');
+      await ends(it, await starts(it, it.clock.now(), 48), 48, it.clock.now());
+      expect(await ended(it)).not.toHaveProperty('forAnotherDay');
+      it.clock.advanceMs(1000);
+      await store(it, many(200, 6));
+      await approve(it);
+      expect(await sending(it)).toMatchObject({ of: 2, forAnotherDay: 4 });
+    });
+
+    it('does not say it of those that somebody took out since, or when something stopped it', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      await ends(it, await starts(it, it.clock.now(), LIMIT), LIMIT, it.clock.now());
+      await store(it, many(LIMIT, 2));
+      expect(await ended(it)).toMatchObject({ forAnotherDay: 2 });
+      await store(it, []);
+      expect(await ended(it)).not.toHaveProperty('forAnotherDay');
+
+      const other = await ready({}, many(0, LIMIT + 5));
+      await approve(other);
+      const job = await starts(other, other.clock.now(), LIMIT);
+      await ends(other, job, 3, other.clock.now(), { stopped: 'server-unreachable' });
+      const answer = await ended(other);
+      expect(answer.stillWait).toHaveLength(LIMIT + 2);
+      expect(answer).not.toHaveProperty('forAnotherDay');
+    });
   });
 
   it('goes on when the folder cannot be read at that moment', async () => {

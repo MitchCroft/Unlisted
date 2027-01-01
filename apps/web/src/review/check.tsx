@@ -10,6 +10,7 @@ import {
   type RequestsAnswer,
   type Sending,
   type WaitingLetterAnswer,
+  type WhyNotSend,
 } from '@unlisted/core';
 import { knownFromRequests } from '../dashboard/things.js';
 import { asShown, partOf } from '../letters/letters.js';
@@ -45,7 +46,16 @@ import { GoingList, GoingPane } from './going.js';
 import { ByHandRows, DamagedLetters, LetterRows, SendFoot } from './letter-list.js';
 import { LetterPane } from './letter-pane.js';
 import { OutcomeList, OutcomePane } from './outcome.js';
-import { asideIn, identityOf, planOf, rewordedIn, toCheck, within, type Aside } from './plan.js';
+import {
+  asideIn,
+  identityOf,
+  planOf,
+  rewordedIn,
+  toCheck,
+  within,
+  type Aside,
+  type Plan,
+} from './plan.js';
 import { SendQuestion } from './send-question.js';
 import { StillWaits } from './still-waits.js';
 import { texts } from './texts.js';
@@ -176,6 +186,13 @@ export function CheckLetters(props: {
       }
     </PersonFrame>
   );
+}
+
+/** What "Send" is about. All of them go together only when the day has room, and the app sends them. */
+function leadOf({ goes, stay }: Plan, count: number, whyNot: WhyNotSend | undefined): string {
+  if (count === 1) return texts.leadOne;
+  if (whyNot === 'no-mailbox' || goes === 0) return texts.leadNone;
+  return goes === stay.length ? texts.lead : texts.leadSome;
 }
 
 const paneOf = (personId: string, name: string, label: string, open: boolean) => ({
@@ -661,7 +678,13 @@ function Whole(props: {
         said={said}
         list={
           <>
-            <PageTitle lead={owner ? texts.lead : texts.leadHelper(line.displayName)}>
+            <PageTitle
+              lead={
+                owner
+                  ? leadOf(plan, letters.length, list.whyNotSend)
+                  : texts.leadHelper(line.displayName)
+              }
+            >
               {texts.title(letters.length)}
             </PageTitle>
             {lastTime}

@@ -30,13 +30,17 @@ export function GoingList(props: {
 }): ReactElement {
   const { now, approved, isOther, hasNoConnection } = props;
   const gone = new Set(now.went.map(partOf));
-  const others = (approved ?? []).filter((letter) => !gone.has(partOf(letter)));
+  const { forAnotherDay = 0 } = now;
+  // When some wait for another day, the page does not know which ones go today.
+  const others =
+    forAnotherDay > 0 ? [] : (approved ?? []).filter((letter) => !gone.has(partOf(letter)));
   return (
     <>
       <PageTitle>{texts.sending(now.of)}</PageTitle>
       {isOther ? <Note>{texts.wasOnItsWay}</Note> : null}
       <Progress label={texts.progress} done={now.went.length} of={now.of} />
       <p role="status">{texts.haveGone(now.went.length, now.of)}</p>
+      {forAnotherDay === 0 ? null : <SmallText>{texts.forAnotherDay(forAnotherDay)}</SmallText>}
       {hasNoConnection ? <SmallText>{texts.noConnection}</SmallText> : null}
       <Rows name={texts.each}>
         {now.went.map((letter) => (

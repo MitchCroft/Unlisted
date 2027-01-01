@@ -910,7 +910,7 @@ describe('[job-cycle] what the app did for a person', () => {
         { state: 'open' },
       ]),
     ).toBe(
-      '2 letters went. 2 letters could not be delivered. 1 letter did not go. ' +
+      '2 letters went. 2 letters could not be delivered. 1 letter had no turn. ' +
         'Unlisted cannot tell whether 1 letter went.',
     );
     // Somebody said that these went, or did not. Unlisted itself does not know.

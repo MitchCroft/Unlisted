@@ -127,6 +127,44 @@ describe('[review-approve] the letters that wait', () => {
     await press('Send 50 letters…');
     expect(dialog().getByRole('button', { name: 'Send 50 letters to 50 companies' })).toBeEnabled();
     expect(screen.getByRole('dialog')).toHaveTextContent('47 companies get these details');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Some of them may have had no details');
+  });
+
+  it('says that all of them go together only when that is so', async () => {
+    const { pretend, of } = withLetters(40, (one) => {
+      one.today = { limit: 50, left: 4, isOneMoreUsed: false };
+    });
+    const first = await openApp(page(), pretend);
+    expect(main()).not.toHaveTextContent('All of them go together');
+    expect(main()).toHaveTextContent('Not all of them can go today. Set aside the ones');
+    first.unmount();
+    of.today = { limit: 50, left: 0, isOneMoreUsed: true };
+    const second = await openApp(page(), pretend);
+    expect(main()).not.toHaveTextContent(/All of them go together|Not all of them can go today/);
+    second.unmount();
+    delete of.today;
+    const third = await openApp(page(), pretend);
+    expect(main()).toHaveTextContent('All of them go together. Set aside the ones');
+    third.unmount();
+    // Somebody without a mailbox sends each of them alone.
+    of.whyNotSend = 'no-mailbox';
+    const fourth = await openApp(page(), pretend);
+    expect(main()).not.toHaveTextContent('go together');
+    fourth.unmount();
+    delete of.whyNotSend;
+    of.letters = of.letters.slice(0, 1);
+    await openApp(page(), pretend);
+    expect(main()).toHaveTextContent('Read it, and set it aside if it should not go.');
+    expect(main()).not.toHaveTextContent('All of them');
+  });
+
+  it('says of one company that it learns something new, and not of some of them', async () => {
+    const { pretend } = withLetters(4);
+    await openApp(page(), pretend);
+    await press('Send all 4 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '1 company gets these details for the first time. It may have had no details until now.',
+    );
   });
 
   it('says so when the day has no room, and offers no press', async () => {
@@ -487,6 +525,60 @@ describe('[review-approve] sending', () => {
     expect(rows(/^Went/)).toHaveLength(12);
     expect(heading('All of them went', 2)).toBeInTheDocument();
     expect(main()).not.toHaveTextContent('Still wait');
+  });
+
+  /** An answer, two reminders and 37 first letters, of which one can go. */
+  const fourOfForty = () =>
+    withLetters(40, (of) => {
+      of.today = { limit: 50, left: 4, isOneMoreUsed: false };
+    });
+
+  it('counts against those that may go today, and says of the others that they wait', async () => {
+    const { pretend, of } = fourOfForty();
+    await openApp(page(), pretend);
+    await press('Send 4 letters…');
+    const going = { state: 'running', id: 'send-1', went: [], of: 4, forAnotherDay: 36 } as const;
+    pretend.behave({ kind: 'answers', status: 200, body: going }, 'sendLetters');
+    pretend.behave({ kind: 'answers', status: 200, body: going }, 'sending');
+    await answer('Send 4 letters to 4 companies');
+    expect(heading('Sending 4 letters')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('0 of 4 have gone');
+    expect(main()).toHaveTextContent('36 letters wait for another day, and for another press');
+    // It does not know which ones go, so it says of none that it has not gone yet.
+    expect(main()).not.toHaveTextContent(/not yet|40/);
+    expect(of.sending.state).toBe('none');
+  });
+
+  it('says afterwards that the others wait for another day, and not that they did not go', async () => {
+    const { pretend } = fourOfForty();
+    await openApp(page(), pretend);
+    await press('Send 4 letters…');
+    await answer('Send 4 letters to 4 companies');
+    await later(2);
+    expect(heading('4 letters went')).toBeInTheDocument();
+    expect(heading('4 letters went', 2)).toBeInTheDocument();
+    expect(rows(/^Went/)).toHaveLength(4);
+    expect(rows(/^Wait for another day/)).toHaveLength(36);
+    expect(main()).toHaveTextContent('36 letters wait for another day, and for another press');
+    expect(main()).not.toHaveTextContent(/did not go|of 40|every letter|All of them went/);
+    expect(button('Check the 36 letters that wait')).toBeEnabled();
+  });
+
+  it('counts only what really did not go among those of today', async () => {
+    const { pretend, of } = fourOfForty();
+    await openApp(page(), pretend);
+    await press('Send 4 letters…');
+    of.sendEnds = (letters) => ({
+      went: letters.slice(0, 3).map(nameOf),
+      refused: letters.slice(3, 4),
+      stillWait: letters.slice(4).map(nameOf),
+    });
+    await answer('Send 4 letters to 4 companies');
+    await later(2);
+    expect(heading('3 of 4 letters went')).toBeInTheDocument();
+    expect(heading('One letter did not go', 2)).toBeInTheDocument();
+    expect(main()).toHaveTextContent('3 letters went. Nothing is sent again by itself.');
+    expect(main()).toHaveTextContent('36 letters wait for another day');
   });
 
   it('counts only those that have gone, and lets nobody stop them', async () => {
