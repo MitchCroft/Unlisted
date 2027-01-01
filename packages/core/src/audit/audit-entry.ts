@@ -27,7 +27,11 @@ export type DetailForm =
  *   change, whoever shows the trail has to cope with both.
  */
 export const AUDIT_ACTIONS = {
+  /** From before the app wrote down with what it was (#437). Nothing writes it any more. */
   login: {},
+  /** Somebody got into the account of the entry. Who that was, nobody knows. */
+  'login-with-password': {},
+  'login-with-service': {},
   /**
    * With a name that no account has, or without a look at the name. This and the next one are one entry
    * for a stretch of time, written when that is over (#73, #423). The words after the first two are for
@@ -49,11 +53,18 @@ export const AUDIT_ACTIONS = {
     times: 'count',
     minutes: 'count',
   },
-  /** Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. */
+  /**
+   * Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. Where
+   * somebody was signed in already and a password was asked for once more, it has a word of its own:
+   * `wrong-old-password` when they wanted to change it, and `wrong-password-to-connect` when they wanted to
+   * connect or disconnect the sign-in service.
+   */
   'login-refused-to-account': {
     account: 'app-id',
     why: [
       'wrong-password',
+      'wrong-old-password',
+      'wrong-password-to-connect',
       'account-not-active',
       'no-access',
       'groups-missing',

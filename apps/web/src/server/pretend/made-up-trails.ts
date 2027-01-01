@@ -25,15 +25,16 @@ const FOR_HER: readonly Omit<TrailLine, 'at'>[] = [
   },
   { by: YOU, what: { action: 'consent-given', details: {} } },
 ];
-const refused = (why: 'wrong-password' | 'account-not-active', times: number): ShownEntry => ({
+const refused = (why: 'wrong-password' | 'wrong-old-password', times: number): ShownEntry => ({
   action: 'login-refused-to-account',
-  details: { account: YOU, why, times, minutes: 12 },
+  details: { account: YOU, why, times, minutes: 60 },
 });
 const HER_OWN: readonly Omit<TrailLine, 'at'>[] = [
-  { by: YOU, what: { action: 'login', details: {} } },
+  { by: YOU, what: { action: 'login-with-password', details: {} } },
   { what: refused('wrong-password', 7) },
-  { by: YOU, what: { action: 'login', details: {} } },
+  { by: YOU, what: { action: 'login-with-service', details: {} } },
   { by: YOU, what: { action: 'password-changed', details: { account: YOU } } },
+  { what: refused('wrong-old-password', 2) },
   { what: refused('wrong-password', 1) },
   { by: { is: 'somebody' }, what: { action: 'admin-right-given', details: { account: YOU } } },
 ];

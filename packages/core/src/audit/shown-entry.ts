@@ -64,6 +64,18 @@ export function showEntry(entry: Stored, names: EntryNames): ShownEntry | undefi
   return { action, details: Object.fromEntries(shown) as unknown } as ShownEntry;
 }
 
+/**
+ * When it was. Refused sign-ins are written down when the time in which the app counts them is over, which is
+ * up to an hour later, so their entry says how many minutes before that the first one was.
+ */
+export function triedAt({ action, details, occurredAt }: AuditEntry): Date {
+  const isRefused = action === 'login-refused' || action === 'login-refused-to-account';
+  const minutes = details['minutes'];
+  return isRefused && typeof minutes === 'number'
+    ? new Date(occurredAt.getTime() - minutes * 60_000)
+    : occurredAt;
+}
+
 /** Whose names `showEntry` is going to ask for. */
 export function namedIn(entry: Stored): {
   readonly accounts: readonly AccountId[];

@@ -7,7 +7,7 @@ import { id, object, optional } from './shape.js';
  * another version of the app: it is there all the same, so that nobody takes the list for complete without it.
  */
 export type TrailLine = {
-  /** Left out when it cannot be read. */
+  /** Left out when it cannot be read. Of refused sign-ins, when the first one was (`triedAt`). */
   readonly at?: IsoTime | undefined;
 } & (
   | {
@@ -19,7 +19,10 @@ export type TrailLine = {
 );
 
 export interface TrailAnswer {
-  /** Newest first. */
+  /**
+   * The newest first, by when they were written down. Refused sign-ins are written down up to an hour late,
+   * so the time of such a line can be earlier than that of the lines after it.
+   */
   readonly lines: readonly TrailLine[];
   /** Ask with this as `after` for the older ones. Left out when there are none. */
   readonly next?: string | undefined;

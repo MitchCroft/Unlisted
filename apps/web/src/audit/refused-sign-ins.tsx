@@ -16,7 +16,7 @@ export function RefusedSignIns(): ReactElement {
             <p>
               {all + damaged === 0 ? texts.refusedNever : texts.refusedCount(lastWeek, all)}
               {damaged === 0 ? null : ` ${texts.refusedDamaged(damaged)}`}
-              {keptForDays === undefined ? null : ` ${texts.goAfter(keptForDays)}`}
+              {` ${texts.howFarBack(keptForDays)}`}
             </p>
             <p className="ui-below">{texts.refusedHint}</p>
           </>

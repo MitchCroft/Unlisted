@@ -340,7 +340,10 @@ describe('[audit-trail] GET /api/account/trail', () => {
     const it = await withPeople();
     const tried = it.clock.now().getTime();
     it.clock.advanceMs(60_000);
-    await add(it, 'in', { ...login(owner), action: 'login-with-password' });
+    await add(it, 'in', {
+      ...{ personId: undefined, accountId: owner.accountId },
+      ...{ action: 'login-with-password', details: {} },
+    });
     it.clock.advanceMs(59 * 60_000 - 2_000);
     await add(it, 'refused', refusedTo(owner, 1, 60));
     const { lines } = await get(it, own());

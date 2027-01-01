@@ -85,7 +85,7 @@ export function OwnTrail(): ReactElement {
               nothing={texts.ownNothingText}
               olderThan={(after) => server.send(ROUTES.ownTrail, { query: { after } })}
             >
-              {texts.ownHint}{' '}
+              {texts.ownYou} {texts.ownHint}{' '}
             </Trail>
           </>
         }
@@ -160,8 +160,7 @@ function Trail(props: {
             )}
             <p className="ui-below">
               {children}
-              {keptForDays === undefined ? texts.forGood : texts.goAfter(keptForDays)}{' '}
-              {texts.noProof}
+              {texts.howFarBack(keptForDays)} {texts.noProof}
             </p>
           </>
         );
@@ -179,7 +178,9 @@ function Days(props: {
 }): ReactElement {
   const now = useNow();
   const days = new Map<number | undefined, { at: string | undefined; lines: Line[] }>();
-  for (const [number, line] of props.lines.entries()) {
+  const lines = byWhenItWas(props.lines);
+  const firstNew = lines.find(({ number }) => number >= (props.firstNew ?? Infinity))?.number;
+  for (const { number, line } of lines) {
     const day = line.at === undefined ? undefined : startOfDay(line.at);
     const those = days.get(day) ?? { at: line.at, lines: [] };
     those.lines.push({
@@ -196,9 +197,26 @@ function Days(props: {
         name: at === undefined ? texts.noDay : capital(dayInWords(at, now)),
         lines,
       }))}
-      startAt={props.firstNew === undefined ? undefined : String(props.firstNew)}
+      startAt={firstNew === undefined ? undefined : String(firstNew)}
     />
   );
+}
+
+/**
+ * The server gives them by when they were written down, and a refused sign-in is written down up to an hour
+ * late. So a typing mistake would stand above the sign-in that came after it, as if it was somebody else's.
+ * Each line keeps its number. One without a time stays behind the one before it.
+ */
+function byWhenItWas(
+  lines: readonly TrailLine[],
+): readonly { readonly number: number; readonly line: TrailLine }[] {
+  let time = Infinity;
+  return lines
+    .map((line, number) => {
+      if (line.at !== undefined) time = Date.parse(line.at);
+      return { number, line, time };
+    })
+    .sort((a, b) => (a.time === b.time ? a.number - b.number : b.time - a.time));
 }
 
 interface Line {

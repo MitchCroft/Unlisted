@@ -9,15 +9,19 @@ export const texts = {
   what: 'who did what',
   overview: 'Overview',
   onlyOwner: 'Only whoever added this person sees who did what.',
-  nothing: 'Nothing yet',
+  nothing: 'No entries',
   nothingText: 'What somebody does here is written down, and by whom.',
 
   ownTitle: 'Your sign-ins',
-  ownLead: 'When you signed in, when that was refused, and what was done to your account.',
+  ownLead:
+    'When somebody signed in to your account, when that was refused, and what was done to it.',
   ownWhat: 'your sign-ins',
   ownLink: 'See your sign-ins',
-  ownNothingText: 'The next time you sign in comes here.',
-  ownHint: 'Tries that were refused can take an hour to show up here.',
+  ownNothingText: 'The next time somebody signs in to your account comes here.',
+  ownYou:
+    '“You” is whoever was signed in to your account. If something here was not you, change your password and tell whoever runs Unlisted.',
+  ownHint:
+    'Tries that were refused can take an hour to show up here, at the time of the first one. Tries that had to wait, because there were too many, are never here.',
 
   unknown: 'Something was done that this version of Unlisted cannot show.',
   noDay: 'On a day that cannot be read',
@@ -28,8 +32,11 @@ export const texts = {
   noOlder: 'Unlisted could not load older entries',
   noOlderText: 'They may be gone in the meantime.',
   fromNewest: 'Start from the newest',
-  forGood: 'Unlisted keeps these entries for good.',
-  goAfter: (days: number): string => `Entries go some time after ${count(days, 'day')}.`,
+  /** The app does not know whether there was another limit before, so it does not say that none are gone. */
+  howFarBack: (days: number | undefined): string =>
+    days === undefined
+      ? 'Unlisted removes no entries at the moment. Older ones may be gone, if there was a limit before.'
+      : `Entries go some time after ${count(days, 'day')}. Some may have gone earlier, if the limit was shorter before.`,
   noProof: 'Whoever runs Unlisted could change them, so they are no proof.',
 
   refusedTitle: 'Refused sign-ins',
@@ -40,5 +47,5 @@ export const texts = {
   refusedDamaged: (damaged: number): string =>
     `There were more: ${count(damaged, 'entry', 'entries')} about it cannot be read.`,
   refusedHint:
-    'This does not say at whose account. Everybody sees their own under “Your sign-ins”. New ones can take an hour to show up.',
+    'This does not say at whose account. People see wrong tries at their own account under “Your sign-ins”. Tries that had to wait, because there were too many, and those with an address that no account has are only in this number. It also counts wrong passwords that somebody typed under “Your account”. New ones can take an hour to show up.',
 };

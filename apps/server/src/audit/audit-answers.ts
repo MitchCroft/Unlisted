@@ -4,11 +4,13 @@ import {
   asAuditEntryId,
   namedIn,
   showEntry,
+  triedAt,
   type AccessService,
   type AccountId,
   type Accounts,
   type Actor,
   type AuditEntry,
+  type AuditEntryId,
   type AuditLine,
   type AuditRepository,
   type Clock,
@@ -121,7 +123,8 @@ export class AuditAnswers {
     }
     const by = entry.accountId && (names.accounts.get(entry.accountId) ?? SOMEBODY);
     // Who manages the app is not the same for everybody who uses it, and no helper of the person.
-    return { at, what, by: isByAnAdmin(entry) && by?.is === 'somebody' ? SOMEBODY : by };
+    const isAnAdmin = isByAnAdmin(entry) && by !== undefined && by.is !== 'you';
+    return { at: triedAt(entry).toISOString(), what, by: isAnAdmin ? SOMEBODY : by };
   }
 
   private async namesFor(
@@ -131,12 +134,16 @@ export class AuditAnswers {
   ): Promise<Names> {
     const entries = lines.flatMap((line) => (line.kind === 'entry' ? [line.entry] : []));
     const named = entries.map(namedIn);
-    const ids = new Set([
-      ...entries.flatMap(({ accountId }) => (accountId === undefined ? [] : [accountId])),
-      ...named.flatMap(({ accounts }) => accounts),
-    ]);
+    /** Each account, with the newest entry that names it. */
+    const ids = new Map<AccountId, AuditEntryId>();
+    for (const [at, { id, accountId }] of entries.entries()) {
+      const its = [...(accountId === undefined ? [] : [accountId]), ...(named[at]?.accounts ?? [])];
+      for (const account of its) if (!ids.has(account)) ids.set(account, id);
+    }
     const accounts = new Map<AccountId, ShownAccount>();
-    for (const id of ids) accounts.set(id, await this.account(actor, whose, id));
+    for (const [id, entryId] of ids) {
+      accounts.set(id, await this.account(actor, whose, id, entryId));
+    }
 
     const companies = new Map<RequestRef, string>();
     if ('person' in whose && named.some(({ requests }) => requests.length > 0)) {
@@ -147,7 +154,12 @@ export class AuditAnswers {
   }
 
   /** The owner of a person knows who helps. Others who use the app are no business of an account. */
-  private async account(actor: Actor, whose: WhoseTrail, id: AccountId): Promise<ShownAccount> {
+  private async account(
+    actor: Actor,
+    whose: WhoseTrail,
+    id: AccountId,
+    entryId: AuditEntryId,
+  ): Promise<ShownAccount> {
     if (id === actor.accountId) return { is: 'you' };
     try {
       const found = await this.parts.accounts.find(id);
@@ -157,7 +169,7 @@ export class AuditAnswers {
       return isName ? { is: 'somebody', name: found.displayName } : SOMEBODY;
     } catch (error) {
       if (!isDamage(error)) throw error;
-      this.report('names an account that cannot be read', undefined, 'account');
+      this.report('names an account that cannot be read', entryId, 'account');
       return SOMEBODY;
     }
   }

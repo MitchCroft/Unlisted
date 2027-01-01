@@ -48,12 +48,34 @@ function changed(
   return `${by.is === 'you' ? 'You' : 'An admin'} ${did(whose(account))}.`;
 }
 
-const WHY_REFUSED: Readonly<Record<DetailsOf<'login-refused-to-account'>['why'], string>> = {
-  'wrong-password': 'the password was wrong',
-  'account-not-active': 'the account was switched off',
-  'no-access': 'the sign-in service gives no access to Unlisted',
-  'groups-missing': 'the sign-in service did not say in which groups you are',
-  'was-disconnected': 'the sign-in service was disconnected from the account',
+/** The time of the line is that of the first try (`triedAt`). Nothing for a single one. */
+const howOften = (times: number, minutes: number): string => {
+  if (times === 1) return '';
+  const after = minutes > 1 ? `${numbers.format(minutes)} minutes` : 'minute';
+  return ` ${count(times, 'time')} in the ${after} after this time`;
+};
+const refused = (what: string, often: string, why: string): string =>
+  `${what} was refused${often}: ${why}.`;
+/** Where somebody was signed in already, no sign-in was refused. */
+const typed = (what: string, often: string): string =>
+  `Somebody typed a wrong ${what}${often === '' ? '' : `,${often}`}.`;
+
+const REFUSED_TO_ACCOUNT: Readonly<
+  Record<DetailsOf<'login-refused-to-account'>['why'], (signingIn: string, often: string) => string>
+> = {
+  'wrong-password': (what, often) => refused(what, often, 'the password was wrong'),
+  'wrong-old-password': (_, often) => typed('old password under “Change your password”', often),
+  'wrong-password-to-connect': (_, often) =>
+    typed('password to connect or disconnect the sign-in service', often),
+  // Also when the password was changed in the same moment.
+  'account-not-active': (what, often) =>
+    refused(what, often, 'the account was switched off, or its password had just been changed'),
+  'no-access': (what, often) =>
+    refused(what, often, 'the sign-in service gives no access to Unlisted'),
+  'groups-missing': (what, often) =>
+    refused(what, often, 'the sign-in service did not say in which groups you are'),
+  'was-disconnected': (what, often) =>
+    refused(what, often, 'the sign-in service was disconnected from the account'),
 };
 /** Nobody gets to see these: a name that no account has is nobody's. */
 const WHY_NOBODY: Readonly<Record<DetailsOf<'login-refused'>['why'], string>> = {
@@ -68,10 +90,6 @@ const WHY_NOBODY: Readonly<Record<DetailsOf<'login-refused'>['why'], string>> = 
   'address-unusable': 'the address cannot be used',
   'subject-unusable': 'the sign-in service did not say who it was',
 };
-const refused = (what: string, times: number, minutes: number, why: string): string =>
-  times === 1
-    ? `${what} was refused: ${why}.`
-    : `${what} was refused ${count(times, 'time')} within ${count(minutes, 'minute')}: ${why}.`;
 
 /** Of letters of which nobody knew whether they went. */
 const SAID_OF: Readonly<
@@ -108,11 +126,14 @@ export const SENTENCES: {
     by: ShownAccount | undefined,
   ) => string;
 } = {
-  login: (_, by) => `${whoDid(by)} signed in.`,
+  // The app knows that somebody got in, and not that it was the owner of the account.
+  login: () => 'Somebody signed in to your account.',
+  'login-with-password': () => 'Somebody signed in to your account with its password.',
+  'login-with-service': () => 'Somebody signed in to your account through the sign-in service.',
   'login-refused': ({ why, times, minutes }) =>
-    refused('Signing in', times, minutes, WHY_NOBODY[why]),
+    refused('Signing in', howOften(times, minutes), WHY_NOBODY[why]),
   'login-refused-to-account': ({ account, why, times, minutes }) =>
-    refused(`Signing in to ${whose(account)}`, times, minutes, WHY_REFUSED[why]),
+    REFUSED_TO_ACCOUNT[why](`Signing in to ${whose(account)}`, howOften(times, minutes)),
 
   'account-added': ({ account, role }, by) => {
     const as = role === 'admin' ? 'as an admin' : 'as a user';
