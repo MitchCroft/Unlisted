@@ -2,6 +2,7 @@ import type { JobKind, JobState } from '../jobs/job.js';
 import type { FormProblem, WaitingForm } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { RecordProblem } from '../record-check/index.js';
+import type { KeptBackReason } from '../requests/kept-back.js';
 import type { RequestSummary } from '../requests/request.js';
 import type { Bucket, StatusView } from '../status/status-mapping.js';
 import type { NamedLetter, SentLetterAnswer, WaitingLetterAnswer } from './letters.js';
@@ -149,6 +150,8 @@ export interface RequestsAnswer {
 export type TimelineEntry =
   /** A line of the removal tool, as it wrote it. Show it as plain text. */
   | { readonly kind: 'note'; readonly at: IsoTime | undefined; readonly text: string }
+  /** The person set the reminder aside, so none goes. Once, however often the removal tool writes it. */
+  | { readonly kind: 'reminder-left-out'; readonly at: IsoTime | undefined }
   | { readonly kind: 'letter'; readonly at: IsoTime | undefined; readonly letter: SentLetterAnswer }
   /** The person submitted it. The text is what they were given to paste, if it is kept. */
   | { readonly kind: 'form'; readonly at: IsoTime | undefined; readonly text: string | undefined }
@@ -165,6 +168,11 @@ export interface RequestAnswer extends RequestLine {
    * damaged too is only in the number.
    */
   readonly damagedToRead: readonly string[];
+  /**
+   * Why no reminder goes to this company, while one would be due some day. The owner can undo it
+   * (`letReminderGo`).
+   */
+  readonly reminderKeptBack?: KeptBackReason;
   readonly form: FormAnswer | undefined;
   /**
    * The person said that the form does not work or asks for too much, so it waits no more. The fingerprint is
@@ -234,6 +242,15 @@ export const requestRoutes = {
     url: '/api/people/:personId/requests/:ref/complaint',
     access: { person: 'manage' },
     body: object({ isPutAway: yesOrNo }),
+  }),
+  /**
+   * The owner undoes that the reminder was set aside. The next time the app looks for what is due, it is
+   * written again, and it waits for a look like any other. Nothing changes when it was not set aside.
+   */
+  letReminderGo: route<undefined>()({
+    method: 'DELETE',
+    url: '/api/people/:personId/requests/:ref/reminder-left-out',
+    access: { person: 'manage' },
   }),
   /** The newest 100, the newest first. */
   runs: route<{ readonly runs: readonly RunAnswer[] }>()({

@@ -1,6 +1,6 @@
-import type { PersonProfile, UpstreamRequest } from '@unlisted/core';
+import type { KeptBack, PersonProfile, RequestRef, UpstreamRequest } from '@unlisted/core';
 import { NEVER_STOPS } from '@unlisted/testing';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, type TestContext } from 'vitest';
 import {
   requestIn,
   twoLetters,
@@ -184,6 +184,76 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       });
     });
 
+    describe('[review-approve] a reminder that must not go', () => {
+      const NOTHING_NEW = {
+        ...{ brokers: 'all' as const, workContacts: false, mayHaveGone: [] },
+        ...{ letters: 0, forms: 0 },
+      };
+      const leftOut = (...refs: readonly RequestRef[]): KeptBack => ({
+        requests: new Map(refs.map((ref) => [ref, { reason: 'left-out', since: undefined }])),
+        damaged: [],
+      });
+      const waitingIn = async ({ gateway, person }: GatewayHarness) =>
+        (await gateway.readRecord(person)).waiting.map(({ ref, followUp }) => [ref, followUp]);
+      /** Two companies got a letter, and none of them answered in time. */
+      const twoThatAreLate = async (test: TestContext) => {
+        const harness = await create(test.onTestFinished);
+        const [one, other] = await twoLetters(harness);
+        await harness.letterWent(one.ref);
+        await harness.letterWent(other.ref);
+        harness.waitingTimeIsOver();
+        return { harness, one: one.ref, other: other.ref };
+      };
+
+      it('does not wait after upstream wrote it, each time, and every other one does', async (test) => {
+        const { harness, one, other } = await twoThatAreLate(test);
+        const { gateway, person } = harness;
+        const what = { ...NOTHING_NEW, keptBack: leftOut(one) };
+        for (const reminders of [1, 0, 0]) {
+          expect(await gateway.prepare(person, what, NEVER_STOPS)).toMatchObject({ reminders });
+          expect(await waitingIn(harness)).toEqual([[other, 'reminder']]);
+          expect(await requestIn(harness, one)).toMatchObject({ reminder: 'not_written' });
+          expect(await requestIn(harness, one)).not.toHaveProperty('remindedAt');
+        }
+      });
+
+      it('is taken out when it waits from a job that was cut off, also when none are written now', async (test) => {
+        const { harness, one, other } = await twoThatAreLate(test);
+        const { gateway, person } = harness;
+        for (const more of [{}, { withoutReminders: true }]) {
+          await gateway.prepare(person, NOTHING_NEW, NEVER_STOPS);
+          expect(await waitingIn(harness)).toHaveLength(2);
+          const what = { ...NOTHING_NEW, ...more, keptBack: leftOut(one) };
+          expect(await gateway.prepare(person, what, NEVER_STOPS)).toMatchObject({ reminders: 0 });
+          expect(await waitingIn(harness)).toEqual([[other, 'reminder']]);
+        }
+      });
+
+      it('is every one while what is stored about them is damaged, and no other letter', async (test) => {
+        const { harness } = await twoThatAreLate(test);
+        const { gateway, person } = harness;
+        const before = await waitingIn(harness);
+        const keptBack = { requests: new Map(), damaged: ['reminder_kept_back.request_ref'] };
+        const what = { ...NOTHING_NEW, letters: 1, keptBack };
+        const { letters, reminders } = await gateway.prepare(person, what, NEVER_STOPS);
+        expect(reminders).toBe(0);
+        expect(await waitingIn(harness)).toHaveLength(before.length + letters);
+        expect((await waitingIn(harness)).every(([, followUp]) => followUp === undefined)).toBe(
+          true,
+        );
+      });
+
+      it('is written again once it may go', async (test) => {
+        const { harness, one } = await twoThatAreLate(test);
+        const { gateway, person } = harness;
+        await gateway.prepare(person, { ...NOTHING_NEW, keptBack: leftOut(one) }, NEVER_STOPS);
+        expect(await gateway.prepare(person, NOTHING_NEW, NEVER_STOPS)).toMatchObject({
+          reminders: 1,
+        });
+        expect(await requestIn(harness, one)).toMatchObject({ reminder: 'queued' });
+      });
+    });
+
     it('makes the reminder a form when the broker has no address, and that can only be submitted', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
@@ -255,7 +325,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       });
     });
 
-    it('says that no reminder comes when the broker answers before its form was submitted', async (test) => {
+    it('says that the reminder never went when the broker answers before its form was submitted', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
       harness.publishBrokerList();
@@ -278,7 +348,11 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       expect(reminded.reminder).toBe('queued');
 
       await harness.brokerAsksFor('an ID', ref);
-      expect(await requestIn(harness, ref)).toMatchObject({ state: 'answered', reminder: 'none' });
+      expect(await requestIn(harness, ref)).toMatchObject({
+        state: 'answered',
+        reminder: 'never_went',
+        remindedAt: reminded.remindedAt,
+      });
       expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
       const form = { ref, formText: reminded.formText ?? '' };
       await expect(gateway.markSent(person, form, NEVER_STOPS)).rejects.toMatchObject(REFUSED);

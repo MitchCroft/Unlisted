@@ -88,7 +88,8 @@ function world() {
     },
   } as JobRepository;
   const start = () => {
-    const connection: Pick<RequestRepository, 'load' | 'save' | 'replaceMark'> = {
+    const connection: Pick<RequestRepository, 'load' | 'save' | 'replaceMark' | 'listKeptBack'> = {
+      listKeptBack: (...given) => repository.listKeptBack(...given),
       load: async (...given) => {
         await answers('load');
         return (database.load ?? repository.load.bind(repository))(...given);

@@ -26,6 +26,7 @@ import {
   MailboxTests,
   Mailboxes,
   NewPersonFolders,
+  KeptBackReminders,
   OpenQuestions,
   OwnPassword,
   PasswordSignIn,
@@ -404,13 +405,14 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const lettersSoFar = new LettersSoFar();
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const unclearMail = new UnclearMail(clock);
   const letterDecisions = new LetterDecisions({
     ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
     readHistoryLine,
     decide: new Sendings({
       ...{ access, requests, sendings, remindersWait, hash, clock, ids },
-      ...{ people: adapters.people, mailboxes: credentials },
+      ...{ people: adapters.people, mailboxes: credentials, keptBackReminders },
     }),
   });
   return {
@@ -461,6 +463,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       mailboxes,
       replies,
       requests,
+      keptBackReminders,
       places,
       clock,
     }),
@@ -476,6 +479,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       access,
       people,
       requests,
+      keptBackReminders,
       replies,
       jobs: jobRepository,
       sendings,
@@ -487,11 +491,12 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       readHistoryLine,
       hash,
       clock,
+      ids,
       logger,
     }),
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
-      remindersWait,
+      ...{ remindersWait, keptBackReminders },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions,
@@ -768,6 +773,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     looks: repositories.looks,
     mailboxes: credentialRepository,
   });
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const keeper = new ReplyKeeper({ repository: repositories.replies, clock, ids, logger });
   const sending = withoutReadingMail(gateway);
@@ -789,11 +795,12 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
       listing({
         ...createWritingHandlers({
           ...{ people, folderDetails, questions, remindersWait, lettersSoFar, logger },
+          keptBackReminders,
           gateway: onlyWriting(gateway),
         }),
         send_approved: new SendApproved({
           ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
-          ...{ people, remindersWait, requests, sendings },
+          ...{ keptBackReminders, people, remindersWait, requests, sendings },
           mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
           daily: needs.daily,
         }),

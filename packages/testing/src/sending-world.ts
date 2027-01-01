@@ -6,12 +6,14 @@ import {
   consentFingerprint,
   CredentialStore,
   fingerprintOf,
+  KeptBackReminders,
   letterName,
   mailboxFingerprint,
   mayBeSent,
   RemindersWait,
   Sendings,
   storeMailTest,
+  withoutKeptBack,
   type Actor,
   type IdGenerator,
   type MailSettings,
@@ -101,6 +103,7 @@ export interface World {
   readonly sendings: FakeSendingRepository;
   readonly looks: FakeMailboxLookRepository;
   readonly remindersWait: RemindersWait;
+  readonly keptBackReminders: KeptBackReminders;
   readonly access: AccessService;
   readonly service: Sendings;
   readonly ids: IdGenerator;
@@ -152,8 +155,9 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   const ids = new UuidsInOrder();
   const looks = new FakeMailboxLookRepository();
   const remindersWait = new RemindersWait({ looks, mailboxes });
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const service = new Sendings({
-    ...{ access, people, remindersWait, requests, sendings, clock, ids },
+    ...{ access, keptBackReminders, people, remindersWait, requests, sendings, clock, ids },
     mailboxes: new CredentialStore(mailboxes, box, ids),
     hash: testHash,
   });
@@ -165,10 +169,14 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   };
   const page = async (more: Partial<WhatWasShown> = {}): Promise<WhatWasShown> => {
     const { consent, profileVersion } = await person();
+    const visible = withoutKeptBack(
+      await requests.listWaiting(zoe),
+      await keptBackReminders.of(zoe),
+    );
     return {
       listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
       profileVersion,
-      letters: (await requests.listWaiting(zoe)).filter((each) => !each.byHandOnly).map(shown),
+      letters: visible.filter((each) => !each.byHandOnly).map(shown),
       setAside: [],
       consent: consent === undefined ? '' : consentFingerprint(consent, testHash),
       mailbox: MAILBOX,
@@ -190,6 +198,7 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
     listVersion: (await requests.load(zoe))?.lettersVersion ?? '',
     inDoubt: await sendings.listInDoubt(zoe),
     remindersWait: await remindersWait.of(zoe),
+    keptBack: await keptBackReminders.of(zoe),
     waiting: await requests.listWaiting(zoe),
     ...more,
   });
@@ -217,6 +226,6 @@ export async function world(waiting = [FIRST, SECOND, REMINDER, BY_HAND]): Promi
   };
   return {
     ...{ clock, people, mailboxes, jobs, logger, requests, audit, sendings, access, service, ids },
-    ...{ looks, remindersWait, person, page, approved, now, cutOff },
+    ...{ keptBackReminders, looks, remindersWait, person, page, approved, now, cutOff },
   };
 }

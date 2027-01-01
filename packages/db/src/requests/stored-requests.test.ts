@@ -6,6 +6,7 @@ import { inspect } from 'node:util';
 import {
   RequestReadModel,
   asRequestRef,
+  isKeptBack,
   type StoredRequests,
   type UpstreamRecord,
 } from '@unlisted/core';
@@ -17,6 +18,7 @@ import type { SqliteAppDatabase } from '../open-database.js';
 import { openSqlite } from '../sqlite.js';
 import { APP, START, openTestSqlite, withTempFolder } from '../test-support.js';
 import { createRequestRepository } from './index.js';
+import { keptBackRow } from './kept-back-row.js';
 import {
   CONTRACT_PEOPLE,
   ann,
@@ -498,6 +500,25 @@ describe('[read-model] SQLite rows with a value of another type', () => {
       expect((await repository.list(ann)).requests).toHaveLength(2);
     });
   });
+
+  it.each(['request_ref', 'reason', 'since', 'checksum'])(
+    '[review-approve] keeps a reminder back whose %s has a type that it cannot have',
+    async (column) => {
+      await withPeople(openTestSqlite, async (database) => {
+        const repository = createRequestRepository(database);
+        const alpha = ref('alpha');
+        database.db
+          .insert(database.schema.reminderKeptBack)
+          .values(keptBackRow(ann, alpha, 'left-out', new Date(0)))
+          .run();
+        for (const value of [bytes, text]) {
+          database.db.run(sql`update reminder_kept_back set ${sql.identifier(column)} = ${value}`);
+          const kept = await repository.listKeptBack(ann);
+          expect(isKeptBack(kept, { ref: alpha, followUp: 'reminder' })).toBe(true);
+        }
+      });
+    },
+  );
 
   it('keeps a letter that went, and those after it, when its number is damaged', async () => {
     await withPeople(openTestSqlite, async (database) => {

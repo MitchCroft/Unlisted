@@ -1,4 +1,5 @@
 import {
+  NOTHING_KEPT_BACK,
   problemCodeOf,
   UpstreamError,
   type LettersWritten,
@@ -11,6 +12,7 @@ import { decode, isRecord, isString, own, parseJsonRecord } from '../state/json.
 import { readStateFile } from '../state/state-file.js';
 import { isSellerAmong, isUnsent, takeOutNotChosen } from './chosen-companies.js';
 import { ask, askFirst, NoNewListError, requireRecord } from './decisions-upstream.js';
+import { setRemindersAside } from './decisions.js';
 import { refused, unexpected } from './decisions-refusal.js';
 import type { OpenedFolder, PersonJob } from './job.js';
 
@@ -89,7 +91,7 @@ async function prepareOnce<NoList extends NoNewListError>(
   onWritten: LettersWritten | undefined,
   begin: (upstream: McpSession) => Promise<NoList | undefined>,
 ): Promise<PrepareResult | NoList> {
-  const { brokers, letters = Infinity, forms = Infinity } = options;
+  const { brokers, forms = Infinity, keptBack = NOTHING_KEPT_BACK, letters = Infinity } = options;
   if (![letters, forms].every(isCount)) throw refused('this is not a number of letters or forms');
   const type = brokers === 'all' ? '' : brokers;
   return job.run(async (upstream) => {
@@ -126,12 +128,16 @@ async function prepareOnce<NoList extends NoNewListError>(
         `Upstream still wrote more after ${String(mostCalls)} calls to ${tool}, for more brokers than there are`,
       );
     };
+    const writtenLetters = await write('fdb_write_letters', 'letters', mostOf(letters), onWritten);
+    const writtenForms = await write('fdb_forms', 'forms', mostOf(forms));
+    const reminders = options.withoutReminders
+      ? []
+      : await listed(upstream, 'fdb_chase', 'reminders');
+    const setAside = await setRemindersAside(job, upstream, keptBack);
     return {
-      letters: await write('fdb_write_letters', 'letters', mostOf(letters), onWritten),
-      forms: await write('fdb_forms', 'forms', mostOf(forms)),
-      reminders: options.withoutReminders
-        ? 0
-        : (await listed(upstream, 'fdb_chase', 'reminders')).length,
+      letters: writtenLetters,
+      forms: writtenForms,
+      reminders: reminders.filter((ref) => !setAside.has(ref)).length,
       takenOut,
       notTakenOut,
     };

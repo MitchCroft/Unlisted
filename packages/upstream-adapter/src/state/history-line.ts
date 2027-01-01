@@ -17,6 +17,8 @@ export interface HistoryLine {
    * second time for the request.
    */
   readonly toldThem: 'broken' | 'asks-for-more' | undefined;
+  /** The line says that the reminder was written and waits, or that it was set aside. */
+  readonly reminder: 'written' | 'set-aside' | undefined;
 }
 
 const LINE = /^(\d{4}-\d{2}-\d{2}) {2}(.*)$/s;
@@ -29,6 +31,10 @@ const TOLD_THEM: ReadonlyMap<string, HistoryLine['toldThem']> = new Map([
   ['Answer form broken sent.', 'broken'],
   ['Answer form details sent.', 'asks-for-more'],
 ]);
+const REMINDER: ReadonlyMap<string, HistoryLine['reminder']> = new Map([
+  ['Reminder written.', 'written'],
+  ['Reminder set aside, not sent.', 'set-aside'],
+]);
 
 export function readHistoryLine(line: string): HistoryLine {
   const [, day, text = line] = LINE.exec(line) ?? [];
@@ -40,5 +46,6 @@ export function readHistoryLine(line: string): HistoryLine {
     isIdDemandOfForm: text === FORM_DEMANDS_ID,
     hasTheirNumber: THEIR_NUMBER.test(text),
     toldThem: TOLD_THEM.get(text),
+    reminder: REMINDER.get(text),
   };
 }

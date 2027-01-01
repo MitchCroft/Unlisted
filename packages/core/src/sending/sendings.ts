@@ -18,6 +18,8 @@ import type { TextHash } from '../ports/text-hash.js';
 import type { LetterId, WaitingLetter } from '../ports/upstream.js';
 import { saysNoAnswerCame } from '../reading/last-look.js';
 import type { RemindersWait } from '../reading/reminders-wait.js';
+import type { KeptBackReminders } from '../requests/kept-back-reminders.js';
+import { withoutKeptBack } from '../requests/kept-back.js';
 import {
   approvalFingerprint,
   connectionFingerprint,
@@ -38,6 +40,7 @@ export interface SendingsParts {
   };
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly remindersWait: Pick<RemindersWait, 'of'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find' | 'listUndone'>;
   readonly hash: TextHash;
   readonly clock: Clock;
@@ -64,7 +67,10 @@ export interface WhatWasShown {
   readonly listVersion: string;
   /** `Person.profileVersion`. */
   readonly profileVersion: number;
-  /** `letters` and `setAside` together are every letter but those with `byHandOnly`. */
+  /**
+   * `letters` and `setAside` together are every letter but those with `byHandOnly`, and but reminders that
+   * are kept back.
+   */
   readonly letters: readonly ShownToSend[];
   readonly setAside: readonly ShownOnPage[];
   /** The agreement that counted then, from `consentFingerprint`. */
@@ -124,7 +130,8 @@ export class Sendings {
 
   /** Throws only the errors of the database. */
   async approve(actor: Actor, personId: PersonId, shown: WhatWasShown): Promise<SendResponse> {
-    const { clock, hash, ids, people, remindersWait, requests, sendings } = this.parts;
+    const { clock, hash, ids, keptBackReminders, people, remindersWait, requests, sendings } =
+      this.parts;
     const refusal = await this.refusal(actor, personId);
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const person = await people.find(personId);
@@ -133,7 +140,9 @@ export class Sendings {
       return { ok: false, reason: 'no_such_person' };
     if (person.consent === undefined) return { ok: false, reason: 'no-consent' };
     if (shown.letters.length === 0) return { ok: false, reason: 'nothing-to-send' };
-    const { lettersVersion, waiting, damaged } = stored;
+    const { lettersVersion, damaged } = stored;
+    // As the page showed them.
+    const waiting = withoutKeptBack(stored.waiting, await keptBackReminders.of(personId));
     const letters = this.approvedLetters(waiting, shown);
     const undone = (await sendings.listUndone(personId)).filter((each) =>
       waiting.some((letter) => isAbout(each, letter)),

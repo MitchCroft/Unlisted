@@ -74,7 +74,8 @@ function reminderOf(
       // Upstream leaves `form_previous` behind when a reply takes the request out of these two states.
       const isOnHold = state === 'form_blocked' || state === 'form_followup';
       const waits = state === 'form' || (isOnHold && formPrevious === 'form');
-      return waits && outlook !== 'does no more' ? 'queued' : 'none';
+      if (outlook === 'does no more') return 'none';
+      return waits ? 'queued' : 'never_went';
     }
     default:
       return 'unknown';

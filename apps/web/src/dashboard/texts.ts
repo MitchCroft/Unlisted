@@ -240,7 +240,7 @@ export const texts = {
     needsYou:
       'These companies wait for you: a letter to check, a form to fill in or a reply to read.',
     canComplain:
-      'The company refused twice, or gave no result after the reminder. You can take it further, if you like.',
+      'The company refused twice, or gave no result in time. You can take it further, if you like.',
     waiting:
       'The letter has gone. Companies often take weeks to answer. There is nothing for you to do.',
     settled: 'The company says so. Unlisted cannot look into its records.',

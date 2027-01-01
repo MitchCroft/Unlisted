@@ -51,9 +51,19 @@ interface Given {
   readonly more?: Partial<KnownRequest>;
   readonly sent?: readonly (KeptLetter | 'unreadable')[];
   readonly replies?: readonly ReplySummary[];
+  readonly reminderLeftOut?: { readonly since: Date | undefined };
 }
-const timeline = ({ log = [], more = {}, sent = [], replies = [] }: Given): TimelineEntry[] =>
-  timelineOf({ request: request(log, more), sent, replies, history: log.map(readHistoryLine) });
+const timeline = ({
+  log = [],
+  more = {},
+  sent = [],
+  replies = [],
+  reminderLeftOut,
+}: Given): TimelineEntry[] =>
+  timelineOf({
+    ...{ request: request(log, more), sent, replies, reminderLeftOut },
+    history: log.map(readHistoryLine),
+  });
 
 /** In short: what each entry is, and its day. */
 const short = (entries: readonly TimelineEntry[]): string[] =>
@@ -65,9 +75,51 @@ const short = (entries: readonly TimelineEntry[]): string[] =>
           ? entry.letter.text
           : entry.kind === 'reply'
             ? entry.reply.kind
-            : (entry.text ?? 'no text');
+            : entry.kind === 'form'
+              ? (entry.text ?? 'no text')
+              : 'none goes';
     return `${entry.at?.slice(0, 10) ?? 'no day'} ${entry.kind}: ${what}`;
   });
+
+describe('[status-mapping] the history of a request whose reminder somebody set aside', () => {
+  const log = [
+    '2026-12-02  Sent. They have until 2027-01-01.',
+    '2026-12-10  Reminder written.',
+    '2026-12-11  Reminder set aside, not sent.',
+    '2026-12-20  Reminder written.',
+    '2026-12-20  Reminder set aside, not sent.',
+    '2026-12-21  Reminder written.',
+    '2026-12-21  Reminder set aside, not sent.',
+  ];
+  const once = [
+    '2026-12-02 note: Sent. They have until 2027-01-01.',
+    '2026-12-10 note: Reminder written.',
+    '2026-12-11 note: Reminder set aside, not sent.',
+  ];
+
+  it('says it once, however often the removal tool wrote it', () => {
+    expect(short(timeline({ log, reminderLeftOut: { since: at(11) } }))).toEqual([
+      ...once.slice(0, 2),
+      '2026-12-11 reminder-left-out: none goes',
+      ...once.slice(2),
+    ]);
+  });
+
+  it('says it without a day when the day is not known', () => {
+    expect(short(timeline({ log, reminderLeftOut: { since: undefined } }))).toContain(
+      'no day reminder-left-out: none goes',
+    );
+  });
+
+  it('says it once too when the person wants it again, and has the one after that', () => {
+    const after = ['2026-12-28  Reminder written.', '2026-12-29  Reminder sent.'];
+    expect(short(timeline({ log: [...log, ...after] }))).toEqual([
+      ...once,
+      '2026-12-28 note: Reminder written.',
+      '2026-12-29 note: Reminder sent.',
+    ]);
+  });
+});
 
 describe('[timeline] the history of a request', () => {
   it('is one list of letters, replies and what the tool noted, the oldest first', () => {
