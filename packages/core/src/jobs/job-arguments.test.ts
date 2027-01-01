@@ -33,6 +33,7 @@ describe('[isolation-rule-6] checkJobArguments', () => {
         ],
       },
     ],
+    ['an answer that somebody pasted, by the id of the job alone', { action: 'add-reply' }],
     [
       'a form that does not work',
       { action: 'report-form', letters: ['req-549c0580'], problem: 'demands-id' },

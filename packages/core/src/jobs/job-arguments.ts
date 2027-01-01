@@ -15,8 +15,12 @@ export interface JobArguments {
   readonly atMostForms?: number;
   /** `send_approved`: a SHA-256 hash, in hexadecimal, of everything that the person was shown. */
   readonly approved?: string;
-  /** `act`: what the person decided. */
-  readonly action?: 'set-aside' | 'mark-sent' | 'report-form';
+  /**
+   * `act`: what the person decided. `add-reply` is an answer that they pasted: the text is stored in a place
+   * of its own, by the id of the job (`PastedAnswerRepository`). With `letters`, the person said that they
+   * sent this one letter themselves, and that is marked first.
+   */
+  readonly action?: 'set-aside' | 'mark-sent' | 'report-form' | 'add-reply';
   /**
    * `act`: the letters or forms that it is about. Each is upstream's reference of the request, with
    * upstream's name for a follow-up behind it: `req-549c0580` or `req-549c0580:final-notice`.
@@ -88,7 +92,7 @@ const CHECKS = new Map<string, (value: unknown) => boolean>(
     atMostLetters: isCount,
     atMostForms: isCount,
     approved: matches(SHA_256),
-    action: oneOf('set-aside', 'mark-sent', 'report-form'),
+    action: oneOf('set-aside', 'mark-sent', 'report-form', 'add-reply'),
     letters: (value) => Array.isArray(value) && value.every(isLetter),
     shown: (value) => Array.isArray(value) && value.every(matches(SHA_256)),
     problem: oneOf('demands-id', 'broken', 'asks-for-more', 'try-again'),

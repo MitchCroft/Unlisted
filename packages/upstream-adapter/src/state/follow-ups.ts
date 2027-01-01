@@ -192,12 +192,35 @@ function wasRecordedAlong(lines: readonly string[], at: number): boolean {
   return REQUEST_SENT.test(lines[before] ?? '');
 }
 
-/** The lines that say that a reply was read. */
-export const replyLines = (log: readonly string[]): readonly ReplyLogLine[] =>
-  log.flatMap((text, line) => {
+/** The lines that say that a reply was read, without those for what the person said about a form. */
+export function replyLines(log: readonly string[], hasAddress: boolean): readonly ReplyLogLine[] {
+  const said = hasAddress ? linesForOwnWords(log) : NO_LINES;
+  return log.flatMap((text, line) => {
     const { day, replyKind: kind } = readHistoryLine(text);
-    return kind === undefined ? [] : [{ line, kind, ...(day === undefined ? {} : { day }) }];
+    return kind === undefined || said.has(line)
+      ? []
+      : [{ line, kind, ...(day === undefined ? {} : { day }) }];
   });
+}
+
+const NO_LINES: ReadonlySet<number> = new Set();
+
+/**
+ * "Their form demands an ID" makes upstream read a demand that it writes itself, when the request went before
+ * and the company has an address. It notes a reply for that in the same moment, although none came. Without a
+ * letter that went, or without an address, it notes none, and then the next reply is one of the company.
+ */
+function linesForOwnWords(log: readonly string[]): ReadonlySet<number> {
+  const lines = log.map(readHistoryLine);
+  return new Set(
+    lines.flatMap(({ day, isIdDemandOfForm }, demand) => {
+      const went = lines.slice(0, demand).some(({ text }) => REQUEST_SENT.test(text));
+      if (!isIdDemandOfForm || !went) return [];
+      const reply = lines.findIndex((each, at) => at > demand && each.replyKind !== undefined);
+      return lines[reply]?.day === day ? [reply] : [];
+    }),
+  );
+}
 
 /**
  * The lines that say that a letter or a follow-up went. A form that was submitted counts as the first

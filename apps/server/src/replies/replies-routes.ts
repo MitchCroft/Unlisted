@@ -5,6 +5,7 @@ import {
   type ChooseTextsResult,
   type LookedMyselfResult,
   type MailboxLooks,
+  type PasteTextResult,
   type Replies,
   type ReplyResult,
 } from '@unlisted/core';
@@ -45,6 +46,12 @@ export function installRepliesRoutes(
     return result.reason === 'too-often' ? askToWait(reply, result.seconds) : no(reply, result);
   });
 
+  addRoute(app, ROUTES.pasteReplyText, async ({ actor, personId, params, body, reply }) => {
+    const id = asReplyId(params.replyId ?? '');
+    const result = await replyAnswers.pasteText(actor, personId, id, body.text);
+    return result.ok ? result.answer : no(reply, result);
+  });
+
   addRoute(app, ROUTES.chooseReplyTexts, async ({ actor, personId, body, reply }) => {
     const { deletes, replyTexts } = body;
     const yes = deletes === undefined ? undefined : { replies: deletes };
@@ -60,7 +67,7 @@ export function installRepliesRoutes(
 
 type No = Exclude<
   Extract<
-    ChooseTextsResult | LookedMyselfResult | LookResult | ReplyResult,
+    PasteTextResult | ChooseTextsResult | LookedMyselfResult | LookResult | ReplyResult,
     { readonly ok: false }
   >,
   { readonly reason: 'too-often' }
@@ -81,6 +88,21 @@ function no(reply: FastifyReply, result: No): FastifyReply {
         statusCode: 403,
         message: 'Only the owner of this person may do this',
         reason: 'only-the-owner',
+        details: {},
+      });
+    case 'has-text':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'Unlisted has the text of this reply from the mailbox, so nothing was changed',
+        reason: 'has-text',
+        details: {},
+      });
+    case 'texts-off':
+      return refuse(reply, {
+        statusCode: 409,
+        message:
+          'For this person, Unlisted keeps no text of replies. The owner can change that beside the mailbox',
+        reason: 'texts-off',
         details: {},
       });
     case 'another-look':

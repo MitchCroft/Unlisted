@@ -1,6 +1,6 @@
 # 0029. Reading what companies answer: three ways for the texts, and reminders that wait for a look
 
-**Status:** accepted, 31 Dec 2026 (#459), with the job "Check now" added on 1 Jan 2027 (#183). Both choices are the owner's.
+**Status:** accepted, 31 Dec 2026 (#459), with the job "Check now" and the answers that somebody pastes added on 1 Jan 2027 (#183). Both choices are the owner's.
 
 ## Three ways for the texts
 
@@ -83,8 +83,46 @@ Everything else says "read it in your mailbox". A wrong text beside a request is
 
 **Who gets what.** Only this job gets the part of upstream that reads mail and the program for the texts, and it gets nothing that sends. With `pasted` and `nothing`, the text program is not started and nobody signs in for it. Once the mailbox is removed from the app, a reply that still waited for its text says "read it in your mailbox". Before the set-up of a person is finished, nobody looks into their mailbox at all.
 
+## "Add an answer"
+
+**The problem.** Companies also answer by post or by phone, and some mail is in a spam folder that nobody reads. Upstream can take such a text, but what it makes of it counts at once, and a second demand for an ID can make it write a final notice.
+
+**Decision.** The person pastes the text beside the request that it answers. A job `act` with `add-reply` gives it to upstream **once**, and nothing tries it again by itself.
+
+| Step                                                                                                             | If the app ends right after it                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1. The route checks the text, and stores it in `pasted_reply` in one step with its job (`SendingRepository.act`) | Both are there and the job runs, or none is and the person adds it again. A text never waits without a job            |
+| 2. The job takes the text out. In the same step it is deleted, and a mark of its words stays                     | Nobody has the text any more. The next job finds no new reply in the record, so it can be pasted again                |
+| 3. Upstream gets it, and writes down what it means                                                               | The next job finds one reply more than before, and stores it without the words. The same text is refused from then on |
+| 4. The reply is stored with its words, if the person wants texts to be kept                                      | Only the mark is open, and the next job closes it. The reply is there once                                            |
+
+**What became of a text is known from the record.** The mark (`pasted:…` in `seen_mail`) has the number of replies that upstream knew before. Before each job that could add a reply, the app looks at the marks that are still open: one reply more means that it was noted.
+
+**The same words for the same request are refused** once they were noted, while a job waits or runs for them, and when they are the kept text of a mail. Spaces, line breaks and capital letters make no difference. Someone who changes a word can still add it twice, and so can someone whose text from the mailbox was never fetched. If the same text is there from both ways, the history says that both may be the same (`mayBeTwice`). That also holds for words that somebody pasted beside a reply from the mailbox.
+
+**Page breaks** in a text count as line breaks, because a scan has them. The server changes them before it stores or compares a text. Every other control character is refused.
+
+**A letter that still waits.** Upstream takes any answer as proof that the letter went. So the app refuses the answer with `still-waits`, and the page asks "Did you send this yourself?" (#268). Only a yes with the fingerprint of exactly that letter marks it as sent, in the same job and before the answer. If the letter is another one by then, nothing is marked and nothing is noted.
+
+**A text that names only requests to other companies** is refused with `which-request` and those requests.
+
+**Where the text is.** In `pasted_reply` until its job has it, and then beside the reply, as long as texts from the mailbox. With `nothing` it is only in the first place, and only until the job. It is in no log, no error, no audit entry and no argument of a job. Both tables go with the person. Where a deleted text can still be is in [0013](0013-stored-replies.md).
+
+**Words beside a reply** (`pasteReplyText`) are only for the history. Upstream never gets them. They can be written again, and never take the place of a text from the mailbox.
+
+## Forms
+
+**Decision.** Only upstream knows the page of a form and what to enter there, and no request may start upstream. So each job that can change which forms wait (`prepare`, `read_replies`, `act`) lists them at its end (`ListWaitingForms`), and `waiting_form` keeps them for the page of the request. Each has the fingerprint of its text. If another text waits by now, the page shows no form until the next such job. If they cannot be listed, the job ends as it would have, and the log has a warning.
+
+- **"I submitted it"** marks the form as sent, **"it does not work"** and **"it asks for more"** put it on hold, and **"try again"** takes that back. Each is about the form that was on the screen.
+- **"It asks for my ID" can be said once for a request.** The second time could bring a final notice, as if the company had asked twice. The app knows it from the history.
+- **What the person says is no reply of the company.** When the request went before and the company has an address, upstream also notes a "Reply: …" for it. The app leaves that line out: it is no stored reply, it counts as no new one and it raises no message. The history shows only that the form demands an ID.
+
 **Not chosen**
 
+- **Showing beforehand what upstream makes of a text.** It always writes down what it is given. A trial on a copy of the folder would work, and is not worth it now.
+- **Giving the text to the job as an argument.** What a job was about stays in the list of runs, and no personal data may be there.
+- **Trying again after a crash.** Nobody has the text then, and a second demand is worse than a missing note.
 - **Storing the replies from the result of the job** (`JobResult.happened`). That is lost when the app ends in between.
 - **Showing a text that probably belongs to a request,** with a mark. Nobody reads marks, and a wrong text can be an order or an invoice.
 - **Saving the subjects of other mail** until somebody has looked. They are about the private life of the person, and a backup would keep them.

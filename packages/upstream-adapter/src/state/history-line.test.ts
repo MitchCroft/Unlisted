@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readHistoryLine } from './history-line.js';
 
 describe('[timeline] a line of the history', () => {
-  const plain = { day: '2026-12-29', replyKind: undefined, isForm: false };
+  const plain = { day: '2026-12-29', replyKind: undefined, isForm: false, isIdDemandOfForm: false };
 
   it('is its day and what upstream wrote', () => {
     const text = 'Sent. They have until 2027-01-28.';
@@ -20,6 +20,14 @@ describe('[timeline] a line of the history', () => {
     }
   });
 
+  it('says that somebody noted the demand of a form for an identity document', () => {
+    const text = 'Their form demands an identity document.';
+    expect(readHistoryLine(`2026-12-29  ${text}`)).toEqual({
+      ...{ ...plain, text, isIdDemandOfForm: true },
+    });
+    expect(readHistoryLine(`2026-12-29  ${text} And more.`).isIdDemandOfForm).toBe(false);
+  });
+
   it.each([
     'no day here',
     '',
@@ -31,6 +39,7 @@ describe('[timeline] a line of the history', () => {
       text: line,
       replyKind: undefined,
       isForm: false,
+      isIdDemandOfForm: false,
     });
   });
 

@@ -342,6 +342,11 @@ export interface UpstreamRequest {
    * it acted on, and takes none back. Left out when there are none.
    */
   readonly replyLines?: readonly ReplyLogLine[];
+  /**
+   * Somebody said before that the form of this request demands an identity document. To say it a second time
+   * can make upstream write a final notice, as if the company had asked twice.
+   */
+  readonly formDemandsId?: true;
   /** From where the company writes. Left out when upstream knows no address of it. */
   readonly answersFrom?: AnswersFrom;
   /** What goes into the broker's form, or went into it. */

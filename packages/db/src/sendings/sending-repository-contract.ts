@@ -27,6 +27,7 @@ import type {
   LetterPart,
   LetterState,
   NewAuditEntry,
+  PastedAnswerRepository,
   PersonId,
   SaidOnPage,
   RequestRepository,
@@ -50,6 +51,7 @@ export interface SendingRepositoryHarness {
   readonly requests: RequestRepository;
   readonly jobs: JobRepository;
   readonly audit: AuditRepository;
+  readonly pastedAnswers: PastedAnswerRepository;
   /** Gives the person this `profileVersion`, as a change of the details does. */
   setProfileVersion(personId: PersonId, version: number): Promise<void>;
   removePerson(personId: PersonId): Promise<void>;
@@ -906,7 +908,7 @@ export function describeSendingRepositoryContract(
         action: 'mark-sent' | 'set-aside',
         letters: readonly WaitingLetter[],
         person = ann,
-      ): Promise<string> => {
+      ): ReturnType<SendingRepository['act']> => {
         const shown = letters.map((each) => ({
           ...idOf(each),
           fingerprint: fingerprintOf(each, testHash),
@@ -1063,6 +1065,53 @@ export function describeSendingRepositoryContract(
           ['approved', 'on-their-way'],
           ['still-telling', 'queued'],
         ]).toContainEqual([pressed.result, acted]);
+      });
+    });
+
+    describe('[replies] an answer that somebody pasted', () => {
+      const ABOUT = { action: 'add-reply' } as const;
+      const ANSWER = { ref: FIRST.ref, text: 'We need a copy of your passport.' };
+      const give = (number: number, person = ann, answer = ANSWER) =>
+        harness.sendings.act(person, ABOUT, jobOf(number), answer);
+      const isHere = async (number: number): Promise<readonly boolean[]> => [
+        (await harness.jobs.find(ann, jobOf(number).id)) !== undefined,
+        (await harness.pastedAnswers.refFor(ann, jobOf(number).id)) !== undefined,
+      ];
+
+      it('is stored in one step with its job, for that job', async () => {
+        expect(await give(1)).toBe('queued');
+        expect(await isHere(1)).toEqual([true, true]);
+        expect(await harness.pastedAnswers.refFor(ann, jobOf(1).id)).toBe(ANSWER.ref);
+        expect(await harness.pastedAnswers.take(ann, jobOf(1).id, 0)).toMatchObject({
+          text: ANSWER.text,
+        });
+      });
+
+      it('[failure-contract] is not stored when its job cannot be saved, and can be added again', async () => {
+        await harness.jobs.add({ ...jobOf(1), kind: 'prepare', arguments: {}, personId: ben });
+        await expect(give(1)).rejects.toThrow();
+        expect(await isHere(1)).toEqual([false, false]);
+        expect(await give(2)).toBe('queued');
+        expect(await isHere(2)).toEqual([true, true]);
+      });
+
+      it('has no job when the same words wait already, or when nothing may be queued', async () => {
+        await give(1);
+        expect(await give(2)).toEqual({ result: 'same-text', for: jobOf(1).id });
+        expect(await isHere(2)).toEqual([false, false]);
+        await run(1);
+        await finish(1);
+        await approve(3);
+        expect(await give(4)).toBe('on-their-way');
+        expect(await isHere(4)).toEqual([false, false]);
+        await harness.removePerson(ben);
+        expect(await give(5, ben)).toBe('no-such-person');
+      });
+
+      it('is queued once when it is added twice at the same moment', async () => {
+        const all = await Promise.all([give(1), give(2)]);
+        expect(all.filter((each) => each === 'queued')).toHaveLength(1);
+        expect((await isHere(1)).concat(await isHere(2)).filter(Boolean)).toHaveLength(2);
       });
     });
 

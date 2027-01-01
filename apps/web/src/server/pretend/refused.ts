@@ -24,7 +24,8 @@ export class Refused extends Error {
 }
 
 export const refuse = (reason: ReasonAlone, statusCode = 409): Refused =>
-  new Refused(statusCode, { refusal: { reason, details: {} } });
+  // There are more reasons than TypeScript tells apart here, and `ReasonAlone` has those without details.
+  new Refused(statusCode, { refusal: { reason, details: {} } as Refusal });
 
 type ReasonAlone = {
   [R in Refusal['reason']]: Record<string, never> extends Extract<Refusal, { reason: R }>['details']

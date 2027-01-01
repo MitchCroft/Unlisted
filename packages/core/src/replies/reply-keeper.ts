@@ -42,6 +42,8 @@ export interface ReadReply {
   /** As in `NewReply`. */
   readonly content: NewReply['content'];
   readonly line?: LineOfReply;
+  /** As in `NewReply`. */
+  readonly origin?: NewReply['origin'];
 }
 
 /** The text of a reply that is stored without one. */
@@ -164,7 +166,7 @@ export class ReplyKeeper {
 }
 
 const toNew = (
-  { ref, kind, receivedAt, letterSentAt, content, line }: ReadReply,
+  { ref, kind, receivedAt, letterSentAt, content, line, origin }: ReadReply,
   id: ReplyId,
   now: Date,
 ): NewReply => ({
@@ -175,6 +177,7 @@ const toNew = (
   kind: storable(kind, MOST_LINE),
   content: typeof content === 'object' ? toStorable(content) : content,
   ...(line === undefined ? {} : { line }),
+  ...(origin === undefined ? {} : { origin }),
 });
 
 /**
@@ -191,7 +194,7 @@ function rightTime(given: Date | undefined, letterSentAt: Date | undefined, now:
   return isRight ? given : now;
 }
 
-const toStorable = ({
+export const toStorable = ({
   sender,
   subject,
   text,

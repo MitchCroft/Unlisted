@@ -9,6 +9,7 @@ import {
   asReplyId,
   asRequestRef,
   asSendId,
+  formFingerprint,
   newEvent,
   storeMailTest,
   type PasswordHasher,
@@ -263,4 +264,23 @@ export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promis
 /** Nobody looks into a mailbox before that. */
 export async function afterTheSetUp({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.person).set({ status: 'set-up' });
+}
+
+/** Nobody has fetched the text of the reply, so somebody can paste it. */
+export async function withoutTheText({ db, schema }: SqliteAppDatabase): Promise<void> {
+  const none = {
+    sender: null,
+    subject: null,
+    text: null,
+    noContentBecause: 'not-fetched',
+  } as const;
+  await db.update(schema.reply).set(none);
+}
+
+const FORM_TEXT = 'Please delete what you have about me.';
+/** The company of this request has a form, and it waits. */
+export const formOf = (ref: string): string =>
+  formFingerprint({ ref: asRequestRef(ref), formText: FORM_TEXT }, new NodeTextHash());
+export async function withAForm({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.requestView).set({ state: 'draft', via: 'form', formText: FORM_TEXT });
 }

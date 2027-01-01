@@ -133,6 +133,32 @@ describe('[timeline] the history of a request', () => {
     ]);
   });
 
+  it('shows what the person said about a form as their words, and not as a reply', () => {
+    const log = [
+      '2026-12-04  Reply: wants_id.',
+      '2026-12-05  Their form demands an identity document.',
+      '2026-12-05  Reply: wants_id.',
+      '2026-12-05  Answer written (wants_id).',
+      '2026-12-08  Reply: wants_id.',
+    ];
+    const replies = [reply('wants_id', at(4), 'one'), reply('wants_id', at(8), 'two')];
+    const said = [
+      '2026-12-05 note: Their form demands an identity document.',
+      '2026-12-05 note: Answer written (wants_id).',
+    ];
+    expect(short(timeline({ log, replies }))).toEqual([
+      '2026-12-04 reply: wants_id',
+      ...said,
+      '2026-12-08 reply: wants_id',
+    ]);
+    // A reply that nobody has stored yet keeps its line.
+    expect(short(timeline({ log, replies: [] }))).toEqual([
+      '2026-12-04 note: Reply: wants_id.',
+      ...said,
+      '2026-12-08 note: Reply: wants_id.',
+    ]);
+  });
+
   it('keeps the line of a reply that is not the stored one', () => {
     const log = ['2026-12-05  Reply: received.', '2026-12-05  Reply: received.'];
     expect(short(timeline({ log, replies: [reply('received', at(4))] }))).toEqual([

@@ -8,6 +8,12 @@ type Known<R extends Reason> = R;
  * check names every other reason that has no sentence in `refused`, also one that is new.
  */
 type NotSaid = Known<
+  // Answers that somebody pastes
+  | 'which-request'
+  | 'still-waits'
+  | 'same-answer'
+  | 'has-text'
+  | 'texts-off'
   // They have a sentence with the time, or a question for each letter.
   | 'wait'
   | 'may-arrive-twice'

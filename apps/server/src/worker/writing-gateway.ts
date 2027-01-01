@@ -3,14 +3,29 @@ import type { UpstreamGateway } from '@unlisted/core';
 /** All of upstream that the server uses so far. No job gets it whole. */
 export type ServerGateway = Pick<
   UpstreamGateway,
-  'setProfile' | 'prepare' | 'readRecord' | 'setAside' | 'markSent' | 'sendQueued' | 'readReplies'
+  | 'setProfile'
+  | 'prepare'
+  | 'readRecord'
+  | 'setAside'
+  | 'markSent'
+  | 'sendQueued'
+  | 'readReplies'
+  | 'listForms'
+  | 'reportForm'
+  | 'addReply'
 >;
 
 /** What the jobs `send_approved` and `act` get. It has no way to look into a mailbox. */
-export type SendingGateway = Omit<ServerGateway, 'readReplies'>;
+export type SendingGateway = Omit<ServerGateway, 'readReplies' | 'addReply' | 'listForms'>;
+
+/** What gives a pasted answer to the removal tool, and nobody else. */
+export type AnsweringGateway = Pick<ServerGateway, 'addReply' | 'readRecord'>;
 
 /** What the look for replies gets, and nobody else. It has no way to send or to write a letter. */
 export type ReadingGateway = Pick<ServerGateway, 'readReplies' | 'readRecord'>;
+
+/** What lists the forms for the pages, after a job. It changes nothing. */
+export type ListingGateway = Pick<ServerGateway, 'listForms' | 'readRecord'>;
 
 /** What writes letters and reads the record of a person. It has no way to send one. */
 export type WritingGateway = Pick<ServerGateway, 'setProfile' | 'prepare' | 'readRecord'>;
@@ -29,9 +44,23 @@ export const onlyReading = (gateway: ReadingGateway): ReadingGateway => ({
 });
 
 /** As `onlyWriting`. */
-export const onlyForServer = (gateway: UpstreamGateway): ServerGateway => ({
+export const onlyListing = (gateway: ListingGateway): ListingGateway => ({
+  listForms: (...given) => gateway.listForms(...given),
+  readRecord: (...given) => gateway.readRecord(...given),
+});
+
+/** As `onlyWriting`. */
+export const onlyAnswering = (gateway: AnsweringGateway): AnsweringGateway => ({
+  addReply: (...given) => gateway.addReply(...given),
+  readRecord: (...given) => gateway.readRecord(...given),
+});
+
+/** As `onlyWriting`. */
+export const onlyForServer = (gateway: ServerGateway): ServerGateway => ({
   ...withoutReadingMail(gateway),
   ...onlyReading(gateway),
+  ...onlyListing(gateway),
+  ...onlyAnswering(gateway),
 });
 
 /** As `onlyWriting`. */
@@ -40,4 +69,5 @@ export const withoutReadingMail = (gateway: SendingGateway): SendingGateway => (
   setAside: (...given) => gateway.setAside(...given),
   markSent: (...given) => gateway.markSent(...given),
   sendQueued: (...given) => gateway.sendQueued(...given),
+  reportForm: (...given) => gateway.reportForm(...given),
 });

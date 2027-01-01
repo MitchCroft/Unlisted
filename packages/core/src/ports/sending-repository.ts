@@ -8,6 +8,7 @@ import type { SendingYes } from '../sending/may-be-sent.js';
 import type { Approval, LetterInDoubt, Said, StoredSending } from '../sending/sending.js';
 import type { UndoneDecision } from '../sending/undone-decisions.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
+import type { PastedAnswer, SameTextBefore } from './pasted-answer-repository.js';
 import type { LetterId } from './upstream.js';
 
 /** What is stored about a send is damaged. Holds no stored value. */
@@ -104,12 +105,19 @@ export interface SendingRepository {
    * Queues an `act` job about letters that somebody set aside or sent by hand (`whatToAct`). It saves nothing
    * while a send is on or a letter is in doubt, and that is looked at in the same step. So of an approval and
    * of this, whichever comes second is refused.
+   *
+   * An `answer` that somebody pasted is stored in the same step for this job, so there is never one without the
+   * other. `same-text`, and then nothing is saved, when the removal tool has recorded these words for this
+   * request, or when they wait for another job. Spaces, line breaks and capital letters make no difference.
+   * Words of which nobody knows whether the tool recorded them can be added: the job looks before it gives
+   * them out (`PastedAnswerRepository.take`).
    */
   act(
     personId: PersonId,
     about: JobArguments,
     job: JobToQueue,
-  ): Promise<ReturnType<typeof decideAct>>;
+    answer?: Pick<PastedAnswer, 'ref' | 'text'>,
+  ): Promise<ReturnType<typeof decideAct> | SameTextBefore>;
   /** What somebody decided about letters and no job got done, from all `act` jobs of the person. */
   listUndone(personId: PersonId): Promise<readonly UndoneDecision[]>;
 

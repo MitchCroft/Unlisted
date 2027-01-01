@@ -52,6 +52,8 @@ const DETAILS = {
 export const COMPANIES = ['Alpha', 'Bravo', 'Charlie', 'Delta'].map((name) => ({
   name: `${name} Synthetic`,
   email: `privacy@${name.toLowerCase()}.example.org`,
+  // The tool takes its form to be there, once the company asks for that.
+  ...(name === 'Delta' ? { website: 'https://delta.example.org' } : {}),
 }));
 
 async function make(

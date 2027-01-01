@@ -161,7 +161,7 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
           press(number),
           third.sendings.act(ann, about, jobOf(number + 1)),
         ]);
-        const both = `${pressed.result} ${acted}`;
+        const both = `${pressed.result} ${typeof acted === 'string' ? acted : acted.result}`;
         expect(['approved on-their-way', 'still-telling queued']).toContain(both);
         seen.add(both);
         const start = await claim();
