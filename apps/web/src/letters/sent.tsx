@@ -1,6 +1,6 @@
 import { useDeferredValue, useMemo, useState, type ReactElement } from 'react';
 import { ROUTES, type PersonAnswer, type SentLine } from '@unlisted/core';
-import { useAskAbout } from '../navigation/account.js';
+import { useAskAbout, useIsOwn } from '../navigation/account.js';
 import { pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
 import { useAnswer } from '../server/use-server.js';
@@ -209,10 +209,9 @@ function OneSent(props: {
 }): ReactElement {
   const { personId, line, person, marks, onMarks } = props;
   const { at, company, how, kind, ref, text } = line;
+  const isOwn = useIsOwn(personId);
   const isForm = how === 'form';
-  const mark = (
-    <MarkSwitch isOwn={person?.givenFor !== 'guardian'} marks={marks} onMarks={onMarks} />
-  );
+  const mark = <MarkSwitch isOwn={isOwn} marks={marks} onMarks={onMarks} />;
   return (
     <>
       <PageTitle>
@@ -246,6 +245,7 @@ function OneSent(props: {
             <WholeLetter
               letter={{ ...line, text }}
               sentAt={at === undefined ? texts.noDay : withYear(new Date(at))}
+              isOwn={isOwn}
               marks={marks}
               told={person?.details}
             />

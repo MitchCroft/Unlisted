@@ -67,9 +67,9 @@ export function Companies(props: {
                 {titleFor(answer, group)}
               </PageTitle>
               <WhenLoaded from={loaded} what={texts.companiesWhat}>
-                {({ requests, damaged }) => (
+                {({ requests, damaged, damagedReplies }) => (
                   <>
-                    <Damaged count={damaged} />
+                    <Damaged requests={damaged} replies={damagedReplies} />
                     {requests.length === 0 || known?.counts === undefined ? null : (
                       <Found
                         answer={{ requests }}

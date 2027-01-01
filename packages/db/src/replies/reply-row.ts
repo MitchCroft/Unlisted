@@ -85,6 +85,7 @@ export function toList(rows: readonly SummaryValues[]): ReplyList {
         id: isText(id) ? asReplyId(id) : undefined,
         ref: isText(requestRef) ? asRequestRef(requestRef) : undefined,
         place: error.place,
+        ...(isTime(row.readAt) ? { isRead: true } : {}),
       });
     }
   }

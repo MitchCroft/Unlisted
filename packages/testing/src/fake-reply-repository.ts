@@ -107,7 +107,12 @@ export class FakeReplyRepository implements ReplyRepository {
         .sort((a, b) => a.receivedAt.getTime() - b.receivedAt.getTime()),
       damaged: its
         .filter(({ isDamaged }) => isDamaged)
-        .map(({ reply }): ReplyDamage => ({ id: reply.id, ref: reply.ref, place: PLACE })),
+        .map(({ reply }): ReplyDamage => ({
+          id: reply.id,
+          ref: reply.ref,
+          place: PLACE,
+          ...(reply.readAt === undefined ? {} : { isRead: true }),
+        })),
     });
   }
 

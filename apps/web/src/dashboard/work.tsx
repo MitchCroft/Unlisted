@@ -70,6 +70,26 @@ export function WhyStuck(props: {
   );
 }
 
+/**
+ * That somebody stopped in the middle of the set-up, for whoever may go on with it. Any other reason why
+ * nothing goes on has its own note, which says what to do first.
+ */
+export function SetUpNotFinished(props: {
+  readonly person: PersonLine;
+  readonly stuck: Stuck | undefined;
+}): ReactElement | null {
+  const { person, stuck } = props;
+  const mayGoOn = isOwner(person) || (person.mayDo === 'manage' && person.setUp !== 'consent');
+  if (person.setUp === 'none' || stuck !== undefined || !mayGoOn) return null;
+  return (
+    <Note
+      kind="stopped"
+      title={texts.setUpNotFinished}
+      actions={<LeadsTo personId={person.id} page={pageOf.setUp} label={texts.goOnSetUp} />}
+    />
+  );
+}
+
 /** That something is going on right now. */
 export function Running(props: {
   readonly running: RunAnswer | undefined;
@@ -87,11 +107,24 @@ export function Running(props: {
   );
 }
 
-/** How many requests cannot be read, wherever the page shows numbers. */
-export function Damaged({ count }: { readonly count: number }): ReactElement | null {
-  return count === 0 ? null : (
-    <Note kind="stopped" title={texts.damaged(count)}>
-      <p>{texts.damagedText}</p>
-    </Note>
+/** How many requests and replies cannot be read, wherever the page shows numbers. */
+export function Damaged(props: {
+  readonly requests: number;
+  readonly replies: number;
+}): ReactElement {
+  const { requests, replies } = props;
+  return (
+    <>
+      {requests === 0 ? null : (
+        <Note kind="stopped" title={texts.damaged(requests)}>
+          <p>{texts.damagedText}</p>
+        </Note>
+      )}
+      {replies === 0 ? null : (
+        <Note kind="stopped" title={texts.damagedReplies(replies)}>
+          <p>{texts.damagedRepliesText(replies)}</p>
+        </Note>
+      )}
+    </>
   );
 }

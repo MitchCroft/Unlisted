@@ -6,6 +6,7 @@ import { texts } from './texts.js';
 
 /** Whether the letters show what they tell about the person. Everybody begins with the marks on. */
 export function MarkSwitch(props: {
+  /** From `useIsOwn`. */
   readonly isOwn: boolean;
   readonly marks: boolean;
   readonly onMarks: (marks: boolean) => void;
@@ -26,10 +27,12 @@ export function WholeLetter(props: {
   /** Only for one that waits. Of one that went, nobody knows from which address: today's can be another. */
   readonly from?: PersonAnswer;
   readonly sentAt?: string | undefined;
+  /** From `useIsOwn`. */
+  readonly isOwn: boolean;
   readonly marks: boolean;
   readonly told: PersonAnswer['details'];
 }): ReactElement {
-  const { letter, from, sentAt, marks, told } = props;
+  const { letter, from, sentAt, isOwn, marks, told } = props;
   const { company, to, subject, law, text } = letter;
   return (
     <LetterSheetOf
@@ -56,7 +59,9 @@ export function WholeLetter(props: {
             ]),
         ...(sentAt === undefined ? [] : [{ name: texts.sentAt, value: sentAt }]),
         ...(subject === undefined ? [] : [{ name: texts.subject, value: subject }]),
-        ...(law === undefined ? [] : [{ name: texts.law, hint: texts.lawHint, value: law }]),
+        ...(law === undefined
+          ? []
+          : [{ name: texts.law, hint: isOwn ? texts.lawHint : texts.lawHintOther, value: law }]),
       ]}
       text={text}
       marked={marks ? toldBy(told) : []}

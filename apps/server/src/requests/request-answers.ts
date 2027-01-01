@@ -7,6 +7,7 @@ import {
   type AnswerOf,
   type Clock,
   type CredentialStore,
+  type EventRepository,
   type Hold,
   type Job,
   type JobRepository,
@@ -31,6 +32,7 @@ import type { KnownPlaces } from '../people/known-places.js';
 import { DamageReports } from './damage-reports.js';
 import { filtered, lineOf, linesOf, sorted, summaryOf, type Wanted } from './request-lines.js';
 import { isOpen, openJobOf, runAnswer } from './run-answer.js';
+import { RunResults } from './run-results.js';
 import { RunsNeed } from './runs-need.js';
 import { timelineOf } from './timeline.js';
 
@@ -40,7 +42,11 @@ export interface RequestAnswersParts {
   readonly requests: Pick<RequestRepository, 'list' | 'find'>;
   readonly replies: Pick<Replies, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
-  readonly sendings: Pick<SendingRepository, 'findLast' | 'listInDoubt' | 'listUndone'>;
+  readonly sendings: Pick<
+    SendingRepository,
+    'findByJob' | 'findLast' | 'listInDoubt' | 'listUndone'
+  >;
+  readonly events: Pick<EventRepository, 'broughtBy'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
@@ -67,10 +73,12 @@ const MOST_RUNS = 100;
 export class RequestAnswers {
   private readonly damage: DamageReports;
   private readonly runsNeed: RunsNeed;
+  private readonly runResults: RunResults;
 
   constructor(private readonly parts: RequestAnswersParts) {
     this.damage = new DamageReports(parts.logger);
     this.runsNeed = new RunsNeed(parts);
+    this.runResults = new RunResults(parts);
   }
 
   async overview(
@@ -82,7 +90,7 @@ export class RequestAnswers {
     if (!read.ok) return read;
     // When the details are damaged, what is stored about the requests is still there.
     const found = await this.parts.people.find(actor, personId);
-    const { lines, readAt, damaged } = read.answer;
+    const { lines, readAt, damaged, damagedReplies } = read.answer;
     const jobs = await this.parts.jobs.listNewest(personId, MOST_RUNS);
     const open = openJobOf(jobs);
     // While a job is at work, nobody can say whether it leaves the folder as it should be.
@@ -94,6 +102,7 @@ export class RequestAnswers {
       stuck: hold ? 'on-hold' : await this.stuck(found.ok ? found.person : undefined, jobs),
       hold,
       damaged,
+      damagedReplies,
     } as const;
     return { ok: true, answer };
   }
@@ -105,9 +114,9 @@ export class RequestAnswers {
   ): Promise<Answer<AnswerOf<typeof ROUTES.requests>>> {
     const read = await this.readLines(actor, personId);
     if (!read.ok) return read;
-    const { lines, readAt, damaged } = read.answer;
+    const { lines, ...rest } = read.answer;
     const requests = sorted(filtered(lines, filter), sort);
-    return { ok: true, answer: { requests, total: lines.length, damaged, readAt } };
+    return { ok: true, answer: { requests, total: lines.length, ...rest } };
   }
 
   async request(
@@ -132,12 +141,13 @@ export class RequestAnswers {
     return {
       ok: true,
       answer: {
-        ...lineOf(request, waiting, replies, this.context()),
+        ...lineOf(request, waiting, replies, this.context(), received.damaged),
         timeline: timelineOf({ request, sent, replies, history }),
         waiting: waiting.map((letter) =>
           waitingLetterAnswer(this.parts, letter, law, sent, undone),
         ),
         damagedLetters: damaged.length,
+        damagedReplies: received.damaged.length,
         // Only upstream knows the page of a form, and no request may start it. That comes with #183.
         form: undefined,
         expert: { state, law, theirRef, bouncedTo },
@@ -150,7 +160,9 @@ export class RequestAnswers {
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     const jobs = await this.parts.jobs.listNewest(personId, MOST_RUNS);
     const needs = await this.runsNeed.of(personId, jobs);
-    return { ok: true, answer: { runs: jobs.map((job) => runAnswer(job, needs.get(job.id))) } };
+    const results = await this.runResults.of(personId, jobs);
+    const runs = jobs.map((job) => runAnswer(job, needs.get(job.id), results.get(job.id)));
+    return { ok: true, answer: { runs } };
   }
 
   private async readLines(actor: Actor, personId: PersonId) {
@@ -158,8 +170,14 @@ export class RequestAnswers {
     if (!received.ok) return received;
     const { readAt, damaged, ...list } = await this.parts.requests.list(personId);
     this.damage.report(`the list of ${personId}`, personId, damaged);
-    const lines = linesOf({ ...list, replies: received.replies }, this.context());
-    const answer = { lines, readAt: readAt?.toISOString(), damaged: damaged.length };
+    const { replies, damaged: damagedReplies } = received;
+    const lines = linesOf({ ...list, replies, damagedReplies }, this.context());
+    const answer = {
+      lines,
+      readAt: readAt?.toISOString(),
+      damaged: damaged.length,
+      damagedReplies: damagedReplies.length,
+    };
     return { ok: true, answer } as const;
   }
 

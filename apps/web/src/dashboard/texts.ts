@@ -41,6 +41,8 @@ export const texts = {
     identity: (company: string) => `${company} asks for an identity document`,
     details: (company: string) => `See which details ${company} wants`,
     'read-reply': (company: string) => `Read a reply from ${company}`,
+    'reply-damaged': (company: string) => `A reply from ${company} cannot be read`,
+    'answer-missing': (company: string) => `Read a reply from ${company}`,
     complain: (company: string) => `Complain about ${company}`,
     look: (company: string) => `Look at ${company}`,
   } satisfies Record<WhatToDo, (company: string) => string>,
@@ -51,6 +53,8 @@ export const texts = {
     identity: 'You do not have to send one.',
     details: 'An answer is ready for you to check.',
     'read-reply': 'Unlisted cannot tell what they mean.',
+    'reply-damaged': 'Look for it in the mailbox.',
+    'answer-missing': 'They asked for something. No answer is known to have gone.',
     complain: 'They had their time, and gave no result.',
     look: 'Unlisted does not know this state yet.',
   } satisfies Record<WhatToDo, string>,
@@ -90,6 +94,12 @@ export const texts = {
   damaged: (count: number) => `${requests(count)} cannot be read`,
   damagedText:
     'What is stored of them is damaged, so they are in none of the numbers. Ask your admin.',
+  damagedReplies: (count: number) =>
+    count === 1 ? '1 reply cannot be read' : `${String(count)} replies cannot be read`,
+  damagedRepliesText: (count: number) =>
+    count === 1
+      ? 'What is stored of it is damaged. It may still be in the mailbox. Ask your admin.'
+      : 'What is stored of them is damaged. They may still be in the mailbox. Ask your admin.',
 
   // Beside the overview
   noneGone: 'Nothing goes until you have checked them.',
@@ -186,6 +196,8 @@ export const texts = {
       fix: undefined,
     },
   } satisfies Record<Exclude<Stuck, 'on-hold'>, StuckText>,
+  setUpNotFinished: 'The set-up is not finished yet',
+  goOnSetUp: 'Go on with the set-up',
   onlyOwnerAgrees: (name: string) => `Only whoever added ${name} can agree.`,
   onlyOwnerFixes: (name: string) => `Only whoever added ${name} can change that.`,
   onHold: 'The work for these requests is on hold',
