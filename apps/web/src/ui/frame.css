@@ -451,7 +451,8 @@
     background: var(--colour-rail);
   }
   /* Without room for all of it, the word goes to a second line, which is out of sight. The name of the person
-     gets shorter lines first. */
+     goes to several lines first, and breaks inside a word only when nothing else is left to give way: 200px are
+     for the sign of the app and three icons. */
   .ui-top > .ui-brand {
     flex-wrap: wrap;
     min-width: 22px;
@@ -461,6 +462,8 @@
   .ui-top-person {
     display: inline-flex;
     flex-shrink: 1000;
+    min-width: auto;
+    max-width: calc(100vw - 200px);
     align-items: center;
     gap: 4px;
     min-height: 40px;
@@ -470,6 +473,9 @@
     background: none;
     font-weight: 600;
     text-align: right;
+  }
+  .ui-top-name {
+    overflow-wrap: break-word;
   }
   .ui-top-place {
     position: relative;
