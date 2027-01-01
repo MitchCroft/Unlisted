@@ -719,6 +719,7 @@ describe('[timeline] one request', () => {
         byHandOnly: false,
         fingerprint: fingerprintOf(second, hash),
         wentAlready: { at: at(2).toISOString() },
+        goesAgain: { at: at(2).toISOString() },
       },
     ]);
   });
@@ -751,6 +752,39 @@ describe('[timeline] one request', () => {
       expect(other.json<RequestAnswer>().expert.theirRef).toBe(number);
       expect(notes(other.json<RequestAnswer>())).toContain(`Their reference: ${number}.`);
     }
+  });
+
+  it('[sent-log] says that a letter did not go which the tool only counts as sent, and no list has it', async () => {
+    const it = await ready();
+    const { byHandOnly: _, ...first } = waits('a');
+    const letter = { to: 'new@company-a.example.org', subject: first.subject, text: 'Once more.' };
+    await store(it, {
+      changed: [
+        request('a', {
+          state: 'acknowledged',
+          log: [
+            '2026-12-02  Sent. They have until 2026-12-31.',
+            '2026-12-03  Reply: moved.',
+            '2026-12-20  Sent. They have until 2026-12-31.',
+            '2026-12-20  Reply: received.',
+          ],
+          notSent: { line: 2, at: at(20), letter },
+        }),
+      ],
+      sent: [{ ...first, sentAt: at(2) }],
+    });
+    const answer = await one(it, 'a');
+    expect(answer.notSent).toEqual({ at: at(20).toISOString(), letter });
+    expect(answer.timeline.filter(({ kind }) => kind === 'letter')).toHaveLength(1);
+    expect(answer.timeline).toContainEqual({
+      ...{ kind: 'letter-not-sent', at: at(20).toISOString(), to: letter.to },
+    });
+    const notes = answer.timeline.flatMap((entry) => (entry.kind === 'note' ? [entry.text] : []));
+    expect(notes.filter((text) => text.startsWith('Sent.'))).toHaveLength(1);
+    const went = await get<AnswerOf<typeof ROUTES.sentLetters>>(it, 'letters/sent');
+    expect(went).toMatchObject({ total: 1, sent: [{ ref: ref('a') }] });
+    expect(JSON.stringify(went)).not.toContain(letter.to);
+    expect(await one(it, 'a', viewer)).toMatchObject({ notSent: { letter } });
   });
 
   it('says that a letter went already, also when it went to another address', async () => {

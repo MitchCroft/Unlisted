@@ -245,24 +245,26 @@ describe('[review-approve] letters that the person set aside', () => {
   });
 
   it('are left out with the answer before the first letter, as the removal tool wants it', async () => {
-    const it = await sendJob({ first: 1, answers: 1 });
-    const [answer, other] = await it.waiting();
-    if (answer === undefined || other === undefined) throw new Error('No letters');
-    // The company named a new address, so its first letter goes again beside the answer.
-    const { followUp: _followUp, ...rest } = answer;
-    const again = { ...rest, kind: 'first-letter', text: 'The first letter' } as const;
-    let left: readonly WaitingLetter[] = [again, answer, other];
+    const it = await sendJob({ first: 2, answers: 1 });
+    const [waits, first, other] = await it.waiting();
+    if (waits === undefined || first === undefined || other === undefined) {
+      throw new Error('No letters');
+    }
+    // Made up: upstream writes an answer only after something went, and then the first letter cannot be left
+    // out. The job keeps to this order all the same.
+    const answer = { ...waits, ref: first.ref, brokerName: first.brokerName };
+    let left: readonly WaitingLetter[] = [first, answer, other];
     const record = await it.gateway.readRecord(zoe);
     it.gateway.readRecord = () => Promise.resolve({ ...record, waiting: left });
     const leftOut: (string | undefined)[] = [];
     it.gateway.setAside = (_personId, letter) => {
       const followUp = 'kind' in letter ? letter.followUp : undefined;
       leftOut.push(followUp);
-      left = left.filter((each) => each.ref !== answer.ref || each.followUp !== followUp);
+      left = left.filter((each) => each.ref !== first.ref || each.followUp !== followUp);
       return Promise.resolve();
     };
     await it.readModel.rebuild(zoe);
-    await it.approved({ letters: [shown(other)], setAside: [again, answer].map(shown) });
+    await it.approved({ letters: [shown(other)], setAside: [first, answer].map(shown) });
     await it.run();
     expect(leftOut).toEqual(['answer-wants_id', undefined]);
   });

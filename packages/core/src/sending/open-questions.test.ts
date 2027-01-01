@@ -1,4 +1,4 @@
-import { sendingWorld } from '@unlisted/testing';
+import { sendingWorld, noJobsKnown } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { JOB_KINDS, type Job } from '../jobs/job.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
@@ -43,6 +43,7 @@ async function afterCrash(folder: UpstreamRecord = EVERYTHING_WAITS) {
   };
   const { clock, jobs, logger, requests, sendings, service } = it;
   const readModel = new RequestReadModel({
+    jobs: noJobsKnown,
     gateway,
     repository: requests,
     sendings,
@@ -238,9 +239,14 @@ describe('[review-approve] what the record tells about letters in doubt', () => 
     const { clock, logger, requests, sendings } = it;
     const now = record([sentOf(FIRST, { answer: 'sent' })]);
     const gateway = { readRecord: () => Promise.resolve(now) };
-    await new RequestReadModel({ gateway, repository: requests, sendings, clock, logger }).rebuild(
-      zoe,
-    );
+    await new RequestReadModel({
+      jobs: noJobsKnown,
+      gateway,
+      repository: requests,
+      sendings,
+      clock,
+      logger,
+    }).rebuild(zoe);
     expect(await sendings.listInDoubt(zoe)).toMatchObject([{ followUp: answer.followUp }]);
   });
 
@@ -257,9 +263,14 @@ describe('[review-approve] what the record tells about letters in doubt', () => 
     const { clock, logger, requests, sendings } = it;
     const now = record([requestOf(FIRST, { state: 'bounced', bouncedTo: FIRST.to })], []);
     const gateway = { readRecord: () => Promise.resolve(now) };
-    await new RequestReadModel({ gateway, repository: requests, sendings, clock, logger }).rebuild(
-      zoe,
-    );
+    await new RequestReadModel({
+      jobs: noJobsKnown,
+      gateway,
+      repository: requests,
+      sendings,
+      clock,
+      logger,
+    }).rebuild(zoe);
     const inDoubt = await sendings.listInDoubt(zoe);
     expect(inDoubt.map(({ followUp }) => followUp)).toContain(answer.followUp);
     // The first letter is another matter: either it was refused, or it never had its turn.
@@ -279,7 +290,14 @@ describe('[review-approve] what the record tells about letters in doubt', () => 
     const it = await world(WAITING);
     const { clock, logger, requests, sendings } = it;
     const gateway = { readRecord: () => Promise.resolve(EVERYTHING_WAITS) };
-    const model = new RequestReadModel({ gateway, repository: requests, sendings, clock, logger });
+    const model = new RequestReadModel({
+      jobs: noJobsKnown,
+      gateway,
+      repository: requests,
+      sendings,
+      clock,
+      logger,
+    });
     const seen = await it.page();
     await model.rebuild(zoe);
     await model.rebuild(zoe);

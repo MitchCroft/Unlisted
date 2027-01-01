@@ -27,6 +27,7 @@ import {
   asUpstream,
   nobodyIsTold,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
@@ -78,6 +79,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       });
       const repository = new FakeRequestRepository();
       const model = new RequestReadModel({
+        jobs: noJobsKnown,
         sendings: nothingInDoubt,
         gateway: { readRecord: () => readRecordOf(zoe) },
         repository,
@@ -175,6 +177,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         timers: new FakeTimers(),
       });
       const readModel = new RequestReadModel({
+        jobs: noJobsKnown,
         sendings: nothingInDoubt,
         gateway,
         repository,

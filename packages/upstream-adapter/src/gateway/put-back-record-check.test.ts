@@ -22,6 +22,7 @@ import {
   NEVER_STOPS,
   nobodyIsTold,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
@@ -72,6 +73,7 @@ async function world() {
       gateway,
       repository,
       readModel: new RequestReadModel({
+        jobs: noJobsKnown,
         sendings: nothingInDoubt,
         gateway,
         repository,

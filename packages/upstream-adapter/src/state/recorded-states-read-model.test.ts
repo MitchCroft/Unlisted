@@ -7,6 +7,7 @@ import {
   FakeRequestRepository,
   RecordingLogger,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { fixtureHome, fixtureNames, rawFixture } from './fixtures.test-helper.js';
@@ -31,6 +32,7 @@ async function withRecord(fixture: string) {
   const repository = new FakeRequestRepository();
   const logger = new RecordingLogger();
   const model = new RequestReadModel({
+    jobs: noJobsKnown,
     sendings: nothingInDoubt,
     gateway: { readRecord: async () => (await readUpstreamRecord(home)) ?? nothing },
     repository,

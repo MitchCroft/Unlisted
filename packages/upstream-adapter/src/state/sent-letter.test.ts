@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { viewState } from './parse-state.js';
-import { sentLetter } from './sent-letter.js';
+import { perhapsNotSent, sentLetter } from './sent-letter.js';
+import type { RequestView } from './state-view.js';
 
 type Request = Readonly<Record<string, unknown>>;
 
@@ -10,7 +11,7 @@ const FORM_WENT = 'Form submitted. They have until 2027-01-28.';
 const USE_FORM = 'Reply: use_form.';
 const MOVED = 'Reply: moved.';
 
-function read(log: readonly string[], request: Request): unknown {
+function viewOf(log: readonly string[], request: Request): RequestView {
   const { requests } = viewState({
     requests: {
       'req-1': {
@@ -26,8 +27,10 @@ function read(log: readonly string[], request: Request): unknown {
   });
   const [found] = requests;
   if (found === undefined) throw new Error('Expected a request');
-  return sentLetter(found);
+  return found;
 }
+const read = (log: readonly string[], request: Request): unknown =>
+  sentLetter(viewOf(log, request));
 
 const FORM = { via: 'form', body: 'Text for the form' };
 const LETTER = { subject: 'Subject', text: 'Dear Alpha,\n\nPlease delete' };
@@ -168,5 +171,46 @@ describe('[state-contract] whether what the record has is the letter that went',
 
   it('gives no subject when the record has none', () => {
     expect(read([SENT], { subject: undefined })).toEqual({ text: LETTER.text });
+  });
+});
+
+describe('[state-contract] [sent-log] a line that says that a letter went which may have gone nowhere', () => {
+  const RECEIVED = 'Reply: received.';
+  const TO = 'privacy@new.example.org';
+  const DAY = '2026-12-29';
+
+  it.each<readonly [string, readonly string[], Request, number]>([
+    ['a letter had gone', [SENT, MOVED, SENT, RECEIVED], {}, 2],
+    ['only a form had gone', [FORM_WENT, MOVED, SENT, RECEIVED], {}, 2],
+    ['it happened twice', [SENT, MOVED, SENT, MOVED, SENT, RECEIVED], {}, 4],
+    ['more came after it', [SENT, MOVED, SENT, RECEIVED, 'Reply: refused.'], {}, 2],
+  ])('is that line, with the letter, when %s', (_when, log, request, line) => {
+    expect(perhapsNotSent(viewOf(log, request), TO)).toEqual({
+      ...{ line, day: DAY, letter: { to: TO, ...LETTER } },
+    });
+  });
+
+  it.each<readonly [string, readonly string[]]>([
+    ['nothing had gone before', ['Letter written.', SENT, RECEIVED]],
+    [
+      'something else happened between the two',
+      [SENT, MOVED, SENT, 'They are on the list.', RECEIVED],
+    ],
+    ['nobody has answered since', [SENT, MOVED, SENT]],
+    ['a reminder went, and not the letter', [SENT, 'Reminder sent.', RECEIVED]],
+    ['it was the form', [SENT, USE_FORM, FORM_WENT, RECEIVED]],
+  ])('is none when %s', (_when, log) => {
+    expect(perhapsNotSent(viewOf(log, {}), TO)).toBeUndefined();
+  });
+
+  it('has the letter from where upstream keeps it, and none that is not whole', () => {
+    const log = [SENT, MOVED, SENT, USE_FORM];
+    expect(perhapsNotSent(viewOf(log, { ...FORM, ...KEPT }), TO)?.letter?.text).toBe(
+      'The earlier letter',
+    );
+    const whole = { line: 2, day: DAY };
+    expect(perhapsNotSent(viewOf(log, FORM), TO)).toEqual(whole);
+    expect(perhapsNotSent(viewOf(log, { subject: undefined }), TO)).toEqual(whole);
+    expect(perhapsNotSent(viewOf(log, {}), undefined)).toEqual(whole);
   });
 });

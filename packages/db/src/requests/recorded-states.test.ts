@@ -11,6 +11,7 @@ import {
   FakeRequestRepository,
   RecordingLogger,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import {
@@ -69,6 +70,7 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
           fake,
           logger,
           model: new RequestReadModel({
+            jobs: noJobsKnown,
             sendings: nothingInDoubt,
             ...parts,
             repository: {
@@ -80,7 +82,12 @@ describe.each(testDatabases())('[read-model] recorded states in %s', (_name, ope
               },
             },
           }),
-          fakeModel: new RequestReadModel({ sendings: nothingInDoubt, ...parts, repository: fake }),
+          fakeModel: new RequestReadModel({
+            jobs: noJobsKnown,
+            sendings: nothingInDoubt,
+            ...parts,
+            repository: fake,
+          }),
           written,
           home,
           alter: (change) => {

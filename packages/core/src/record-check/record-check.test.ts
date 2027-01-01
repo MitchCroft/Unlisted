@@ -10,6 +10,7 @@ import {
   asUpstream,
   nobodyIsTold,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asAccountId, asJobId, asPersonId, type PersonId } from '../ids.js';
@@ -101,6 +102,7 @@ function world() {
       },
     };
     const readModel = new RequestReadModel({
+      jobs: noJobsKnown,
       sendings: nothingInDoubt,
       gateway,
       repository: connection,

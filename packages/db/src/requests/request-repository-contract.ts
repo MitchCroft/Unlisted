@@ -115,6 +115,15 @@ const whole = (name: string): KnownRequest =>
     theirRef: 'CASE-1',
     bouncedTo: 'old@broker.example.org',
     formText: 'Please delete my data.\n',
+    notSent: {
+      line: 1,
+      at: at(5),
+      letter: {
+        to: 'new@broker.example.org',
+        subject: 'Größe 😀',
+        text: 'Dear broker,\n\nplease.\n',
+      },
+    },
   });
 
 export const letter = (name: string, more: Partial<WaitingLetter> = {}): WaitingLetter => ({
@@ -239,6 +248,7 @@ export function describeRequestRepositoryContract(
               theirRef: _3,
               bouncedTo: _4,
               formText: _5,
+              notSent: _6,
               ...summary
             }) => summary,
           ),

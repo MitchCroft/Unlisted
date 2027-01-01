@@ -127,6 +127,70 @@ describe('[dashboard] one request', () => {
   });
 });
 
+describe('[sent-log] a letter that did not go although the removal tool counts it', () => {
+  const LETTER = {
+    to: 'privacy@new.example.org',
+    subject: 'A request that did not go',
+    text: 'The words that did not go.',
+  };
+  const AT = '2026-12-20T10:00:00.000Z';
+  const notGone = (more: Partial<RequestAnswer> = {}) =>
+    changed(10, {
+      notSent: { at: AT, letter: LETTER },
+      timeline: [{ kind: 'letter-not-sent', at: AT, to: LETTER.to }],
+      ...more,
+    });
+
+  it('is named, with its text to copy and to send by hand', async () => {
+    await openApp(address(10), notGone());
+    expect(pane()).toHaveTextContent('The letter to their new address did not go');
+    expect(pane()).toHaveTextContent('Quiet Example Lists wrote again before it went.');
+    const link = inPane().getByRole('link', { name: 'Open it in your mail program' });
+    expect(link.getAttribute('href')).toContain('mailto:privacy@new.example.org?');
+    fireEvent.click(inPane().getByText('Copy the letter'));
+    for (const text of Object.values(LETTER)) expect(pane()).toHaveTextContent(text);
+    everything();
+    expect(events()[0]).toMatch(/The letter to their new address did not go ?To privacy@new/);
+    expect(pane()).not.toHaveTextContent('The first letter went');
+  });
+
+  it('says so to somebody who may only look, and when its text is not there', async () => {
+    const pretend = notGone();
+    pretend.world.of(ZOE).person.mayDo = 'view';
+    const { unmount } = await openApp(address(10), pretend);
+    expect(pane()).toHaveTextContent('The letter to their new address did not go');
+    expect(inPane().queryByRole('link', { name: /mail program/ })).toBeNull();
+    unmount();
+    await openApp(address(10), notGone({ notSent: { at: AT } }));
+    expect(pane()).toHaveTextContent('Its text is not there any more.');
+  });
+
+  it('is only in the timeline once the company says that it is settled', async () => {
+    const status: RequestAnswer['status'] = {
+      kind: 'mapped',
+      bucket: 'they_say_resolved',
+      label: 'They say it is done',
+    };
+    await openApp(address(10), notGone({ status }));
+    expect(inPane().queryByRole('link', { name: /mail program/ })).toBeNull();
+    everything();
+    expect(events()[0]).toContain('The letter to their new address did not go');
+  });
+
+  it('is announced while it waits, and not called a first letter', async () => {
+    const letter = waitingLetter(0, { to: LETTER.to, goesAgain: { at: AT } });
+    await openApp(address(0), changed(0, { waiting: [letter] }));
+    expect(pane()).toHaveTextContent(
+      `The request went to them before, and they have a new address since. When letters go, this one goes there: ${LETTER.to}.`,
+    );
+    expect(pane()).toHaveTextContent('The letter to their new address is ready');
+    everything();
+    expect(pane()).toHaveTextContent('The letter to their new address is written');
+    expect(pane()).not.toHaveTextContent('The first letter is ready');
+    expect(pane()).not.toHaveTextContent('The first letter is written');
+  });
+});
+
 describe('[dashboard] the words of the removal tool', () => {
   it('stand under "Details" and nowhere else', async () => {
     const noted = 'drafted -> sent, broker answered <b>ok</b>';

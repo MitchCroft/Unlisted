@@ -9,6 +9,7 @@ import {
   messagesSetup,
   nothingInDoubt,
   nobodyIsTold,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import type { Happened } from '../events/raise-events.js';
@@ -86,6 +87,7 @@ function world() {
 
   const start = () => {
     const readModel = new RequestReadModel({
+      jobs: noJobsKnown,
       ...{ repository, clock, logger },
       gateway: { readRecord },
       sendings: nothingInDoubt,
