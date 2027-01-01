@@ -153,6 +153,7 @@ describe('[replies] a look for replies', () => {
     ['wrong-password', 'wrong-password', true],
     ['record-put-back', 'mailbox-stops-reading', false],
     ['disk-full', 'system', false],
+    ['server-not-usable', 'server-not-usable', false],
     ['server-unreachable', 'mailbox-not-read', false],
     ['busy', 'mailbox-not-read', false],
   ])('that stops with %s says why, and tries nothing again', async (problem, why, isRefused) => {

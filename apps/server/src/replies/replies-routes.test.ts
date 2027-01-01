@@ -276,7 +276,10 @@ describe('[replies] "Check now"', () => {
     expect((await body<RepliesAnswer>(it)).look).toEqual(answers[0].json());
   });
 
-  it('gives back the one that is on, and starts another one after it', async () => {
+  it.each([
+    ['mailbox-stops-reading', 'RECORD-01'],
+    ['server-not-usable', 'MAILBOX-10'],
+  ] as const)('gives back the one that is on, and starts another one after %s', async (failure, code) => {
     const it = await ready();
     const { id } = (await look(it)).json<RunAnswer>();
     await it.jobRepository.claimNext({ mark: 'mark', startedAt: new Date(AT), except: [] });
@@ -284,13 +287,13 @@ describe('[replies] "Check now"', () => {
     await it.jobRepository.finish(
       { id: asJobId(id), mark: 'mark' },
       {
-        ...{ state: 'failed', failure: 'mailbox-stops-reading', exitCode: undefined },
+        ...{ state: 'failed', failure, exitCode: undefined },
         finishedAt: new Date(AT),
       },
     );
     expect((await body<RepliesAnswer>(it)).look).toMatchObject({
-      ...{ id, state: 'failed', problemCode: 'RECORD-01' },
-      outcome: whyJobFailed('mailbox-stops-reading'),
+      ...{ id, state: 'failed', problemCode: code },
+      outcome: whyJobFailed(failure),
     });
     expect((await look(it)).json<RunAnswer>().id).not.toBe(id);
     expect(it.jobRepository.queued).toHaveLength(2);
