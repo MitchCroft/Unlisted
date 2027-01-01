@@ -39,7 +39,13 @@ import type {
   WaitingForm,
   WaitingLetter,
 } from '@unlisted/core';
-import type { AuditDetails, AuthProviderKind, Settings, StoredNotSent } from './types.js';
+import type {
+  AuditDetails,
+  AuthProviderKind,
+  Settings,
+  StoredDetails,
+  StoredNotSent,
+} from './types.js';
 
 /**
  * The SQLite schema for the entities in docs/design.md (Data model and isolation). Keep it in step
@@ -509,6 +515,8 @@ export const requestView = sqliteTable(
     lastLetterId: text('last_letter_id'),
     /** `LetterNotSent`: its letter was taken for one that went. Nothing else says so. */
     notSent: json('not_sent').$type<StoredNotSent>(),
+    /** `KnownDetails`: with which details of the person its texts were written. Nothing else says so. */
+    details: json('details').$type<StoredDetails>(),
     /** Tells whether the reference, `sent_at` and `log` are still what was saved. */
     checksum: text('checksum').notNull().default(''),
   },

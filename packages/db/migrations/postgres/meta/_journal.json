@@ -162,6 +162,13 @@
       "when": 1798838588687,
       "tag": "0022_letters_not_sent",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798843692875,
+      "tag": "0023_text_details",
+      "breakpoints": true
     }
   ]
 }

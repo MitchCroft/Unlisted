@@ -3,6 +3,7 @@ import {
   asReplyId,
   asRequestRef,
   formFingerprint,
+  type KnownRequest,
   type ListedForm,
   type ReplyAnswer,
   type RepliesAnswer,
@@ -308,6 +309,34 @@ describe('[action-cards] the form of a company, over HTTP', () => {
     expect([onHold.form, onHold.formOnHold]).toEqual([undefined, printOf('5')]);
     await it.waitingForms.save(ZOE, [listed('4', printOf('4', 'Another text'))]);
     expect((await shown(it, '4')).form).toBeUndefined();
+  });
+
+  it('[review-approve] says that its text has the old name, and nothing when nothing went before', async () => {
+    const it = await world();
+    await it.waitingForms.save(ZOE, [listed('4')]);
+    const PRINTS = { name: 'new', addresses: 'a', where: 'w', place: 'p', law: 'l' };
+    const change = async (more: Partial<KnownRequest>) => {
+      const stored = await it.requests.load(ZOE);
+      const request = stored?.requests.find((each) => each.ref === ref('4'));
+      if (stored === undefined || request === undefined) throw new Error('No request');
+      const changes = { readAt: at(28), readFrom: undefined, removed: [], sent: [] };
+      const changed = [{ ...request, ...more }];
+      expect(
+        await it.requests.save(ZOE, stored.version, { ...changes, changed, waiting: undefined }),
+      ).toBe(true);
+      return (await shown(it, '4')).form?.oldDetails;
+    };
+    const texts = [{ what: 'form' as const, text: 'print', with: { name: 'old' } }];
+    const details = { now: PRINTS, texts };
+    expect(await change({ details })).toBeUndefined();
+    expect(await change({ details, sentAt: at(2) })).toEqual({
+      isCertain: true,
+      changed: ['name'],
+    });
+    expect(await change({ details: { now: PRINTS, texts: [] } })).toEqual({
+      isCertain: false,
+      changed: [],
+    });
   });
 
   it('can be submitted, and reported, each with one job for two presses', async () => {

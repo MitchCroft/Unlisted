@@ -1,4 +1,4 @@
-import type { LetterNotSent } from '@unlisted/core';
+import type { KnownDetails, LetterNotSent } from '@unlisted/core';
 
 /** Column types shared by the SQLite and Postgres schemas. */
 
@@ -12,4 +12,9 @@ export type { AuditDetails } from '@unlisted/core';
 /** `LetterNotSent` in JSON, which has no dates. */
 export interface StoredNotSent extends Omit<LetterNotSent, 'at'> {
   readonly at: string;
+}
+
+/** `KnownDetails` in JSON. */
+export interface StoredDetails extends Omit<KnownDetails, 'setAside'> {
+  readonly setAside?: Omit<NonNullable<KnownDetails['setAside']>, 'at'> & { readonly at: string };
 }

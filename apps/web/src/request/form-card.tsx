@@ -6,6 +6,7 @@ import {
   type PersonLine,
   type RequestAnswer,
 } from '@unlisted/core';
+import { OldDetailsNote } from '../letters/old-details.js';
 import { Refused } from '../letters/refused.js';
 import { useIsOwn } from '../navigation/account.js';
 import { useWork, type Came } from '../replies/use-work.js';
@@ -99,6 +100,7 @@ export function FormCard(props: {
   const { fingerprint, canDemandId, toldThem } = form;
   return (
     <Section title={texts.formTitle}>
+      <OldDetailsNote oldDetails={form.oldDetails} isOwn={isOwn} advice="form" />
       <Steps
         key={fingerprint}
         steps={[

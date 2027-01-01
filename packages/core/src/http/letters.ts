@@ -1,5 +1,6 @@
 import type { SendResult, WaitingLetter } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
+import type { OldDetails } from '../requests/old-details.js';
 import type { LeftToday } from '../sending/daily-limit.js';
 import { ANSWERS, type Said, type SendStop } from '../sending/sending.js';
 import type { LetterAction } from '../sending/undone-decisions.js';
@@ -31,6 +32,11 @@ export interface WaitingLetterAnswer
    * server refuses to set it aside: offer no button for that, and say so. `at` is when that first one went.
    */
   readonly goesAgain?: { readonly at: IsoTime };
+  /**
+   * The person's details changed after it was written, and it still has the old ones. Say so, with what changed.
+   * It goes as it is. When `isCertain` is false, say only that nobody can tell.
+   */
+  readonly oldDetails?: OldDetails;
   /**
    * Somebody set it aside, or said "I sent this myself" (`mark-sent`), and that did not get done, so it still
    * waits. Say so, and offer the same again. "Send" takes it along. After `mark-sent`, it goes only with

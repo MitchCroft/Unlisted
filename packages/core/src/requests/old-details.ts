@@ -1,0 +1,151 @@
+import type { Job } from '../jobs/job.js';
+import type { StoredRequests } from '../ports/request-repository.js';
+import type { DetailPart, DetailPrints, LetterId, TextName } from '../ports/upstream.js';
+import type { ReadRequests } from './from-record.js';
+import type { KnownDetails, KnownRequest, KnownText, RequestSummary } from './request.js';
+
+/**
+ * The same read, with the details that each text was written with. Upstream writes a text once. When the details
+ * of the person change, it writes only those again of which nothing went, so the others keep the old ones.
+ *
+ * A text that is new since the last read has the details of now, if they are the same as they were then. In all
+ * other cases nobody can tell, and the text is kept without them.
+ */
+export function withDetails(
+  stored: StoredRequests,
+  read: ReadRequests,
+  /** The one job that lies between what is stored and this read, when it changed the details. */
+  change: Pick<Job, 'startedAt'> | undefined,
+  /** False when this record does not follow on what is stored. */
+  isNext: boolean,
+): ReadRequests {
+  const known = new Map(stored.requests.map((request) => [request.ref, request]));
+  const ofAnother = stored.requests.find(({ details }) => details !== undefined)?.details?.now;
+  const isDamaged = stored.damaged.requests.length > 0;
+  const detailsOf = (request: KnownRequest): KnownDetails | undefined => {
+    const found = read.details.get(request.ref);
+    if (found === undefined) return undefined;
+    const { now } = found;
+    const before = known.get(request.ref);
+    const isKnown = before === undefined ? !isDamaged : before.details !== undefined;
+    const then = before?.details?.now ?? ofAnother;
+    const isNewOne = isNext && isKnown && then !== undefined && isSame(then, now);
+    const texts = found.texts.map((text): KnownText => {
+      const written = { ...nameOf(text), text: text.text };
+      const isOfNow = isWrittenAgain(request, text);
+      const had = before?.details?.texts.find(
+        (each) => isNamed(each, text) && each.text === text.text,
+      );
+      if (had !== undefined && !isOfNow) return had;
+      if (!isOfNow && !isNewOne) return written;
+      return {
+        ...written,
+        with: Object.fromEntries(text.has.map((part) => [part, now[part]])),
+        ...(text.isCertain === false ? { isCertain: false } : {}),
+      };
+    });
+    const setAside = setAsideOf(before, request, read, now, isNext ? change : undefined);
+    return { now, texts, ...(setAside && { setAside }) };
+  };
+  return {
+    ...read,
+    requests: read.requests.map((request) => {
+      const details = detailsOf(request);
+      return details === undefined ? request : { ...request, details };
+    }),
+  };
+}
+
+/** Upstream writes it again with each change, as long as nothing went for the request. */
+const isWrittenAgain = (
+  { sentAt }: Pick<RequestSummary, 'sentAt'>,
+  { what }: Pick<TextName, 'what'>,
+): boolean => sentAt === undefined && what !== 'follow-up';
+
+const nameOf = ({ what, followUp }: TextName): TextName => ({
+  what,
+  ...(followUp === undefined ? {} : { followUp }),
+});
+const isNamed = (one: TextName, other: TextName): boolean =>
+  one.what === other.what && one.followUp === other.followUp;
+
+const isSame = (one: DetailPrints, other: DetailPrints): boolean =>
+  OF_PERSON.every((part) => one[part] === other[part]);
+const OF_PERSON: readonly DetailPart[] = ['name', 'addresses', 'where', 'place'];
+
+/** What upstream set aside because the person lives elsewhere now. */
+function setAsideOf(
+  before: KnownRequest | undefined,
+  { log, ref }: KnownRequest,
+  read: ReadRequests,
+  now: DetailPrints,
+  change: Pick<Job, 'startedAt'> | undefined,
+): KnownDetails['setAside'] {
+  const newest = read.setAside.get(ref);
+  if (before?.details === undefined || newest === undefined) return undefined;
+  const { line, what } = newest;
+  if (line >= before.log.length) {
+    const at = change?.startedAt;
+    return at !== undefined && before.details.now.place !== now.place
+      ? { line, what, at }
+      : undefined;
+  }
+  const kept = before.details.setAside;
+  const isOver =
+    read.waiting.some((letter) => letter.ref === ref && letter.followUp !== undefined) ||
+    (read.went.get(ref)?.wentLines.some((went) => went.line > line) ?? false);
+  // Upstream may write to the company again when they live elsewhere once more.
+  const isSamePlace = before.details.now.place === now.place;
+  return kept?.line === line && log[line] === before.log[line] && isSamePlace && !isOver
+    ? kept
+    : undefined;
+}
+
+/** Whether `withDetails` has to know which job it was. Nearly always nothing of this kind is new. */
+export const isAnySetAside = (stored: StoredRequests, read: ReadRequests): boolean =>
+  stored.requests.some(({ details, log, ref }) => {
+    const line = read.setAside.get(ref)?.line;
+    return details !== undefined && line !== undefined && line >= log.length;
+  });
+
+/** The one job among `jobsSince`, if it changed the details. Any other can set a follow-up aside for somebody. */
+export const changeAmong = (since: readonly Job[] | undefined): Job | undefined =>
+  since?.length === 1 ? since.find(({ kind }) => kind === 'update_profile') : undefined;
+
+/** What a text says about the person that is different by now. */
+export interface OldDetails {
+  /** False when nobody can tell. Then `changed` is what changed since, if anybody knows. */
+  readonly isCertain: boolean;
+  readonly changed: readonly OldPart[];
+}
+/** `place` is where the person lives, and the law that follows from it. */
+export type OldPart = 'name' | 'addresses' | 'place';
+
+const SHOWN: Readonly<Record<DetailPart, OldPart>> = {
+  name: 'name',
+  addresses: 'addresses',
+  where: 'place',
+  place: 'place',
+  law: 'place',
+};
+
+export const textOfLetter = ({ followUp }: LetterId): TextName =>
+  followUp === undefined ? { what: 'letter' } : { what: 'follow-up', followUp };
+
+/** Undefined when this text, which waits, has the details of now. */
+export function oldDetailsOf(
+  request: Pick<RequestSummary, 'sentAt' | 'details'>,
+  name: TextName,
+): OldDetails | undefined {
+  if (isWrittenAgain(request, name)) return undefined;
+  const { now, texts = [] } = request.details ?? {};
+  const text = texts.find((each) => isNamed(each, name));
+  if (now === undefined || text?.with === undefined) return { isCertain: false, changed: [] };
+  const { isCertain = true, with: then } = text;
+  const changed = [...OF_PERSON, 'law' as const].filter(
+    (part) => then[part] !== undefined && then[part] !== now[part],
+  );
+  return changed.length === 0
+    ? undefined
+    : { isCertain, changed: [...new Set(changed.map((part) => SHOWN[part]))] };
+}

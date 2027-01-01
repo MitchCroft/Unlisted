@@ -146,6 +146,17 @@ export const texts = {
   notAgreedNow: 'The details are saved, but your agreement is not',
   notTakenBack: 'Your agreement could not be taken back',
 
+  // Written before the details changed
+  oldTexts:
+    'The text for these companies was written before the details changed, and it stays as it is. Look at each, and decide whether it should go:',
+  unsureTexts:
+    'Unlisted cannot tell which details the text for these companies has. Read it before it goes:',
+  movedTitle: 'Some letters did not go because the place is another one',
+  movedText:
+    'The tool that Unlisted uses does not write to these companies for the new place, so it set what waited for them aside:',
+  moreCompanies: (count: number) =>
+    `${count === 1 ? '1 company' : `${String(count)} companies`} more. All of them are on the overview.`,
+
   changedSince: 'Somebody else has changed the details in the meantime',
   changedSinceText:
     'This page still shows the older ones, so nothing was agreed to. Load the newest details to see what is there now. They take the place of what you typed here.',

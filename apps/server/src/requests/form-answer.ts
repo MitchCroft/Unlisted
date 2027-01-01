@@ -1,6 +1,7 @@
 import {
   formFingerprint,
   isFormWaiting,
+  oldDetailsOf,
   type FormAnswer,
   type KnownRequest,
   type ListedForm,
@@ -33,7 +34,7 @@ export function formAnswer(
     readonly hash: TextHash;
     readonly readHistoryLine: (line: string) => Pick<HistoryLine, 'isIdDemandOfForm' | 'toldThem'>;
   },
-  request: Pick<KnownRequest, 'ref' | 'formText' | 'state' | 'log'>,
+  request: Pick<KnownRequest, 'ref' | 'formText' | 'state' | 'log' | 'sentAt' | 'details'>,
   listed: ListedForm | undefined,
 ): FormAnswer | undefined {
   const { formText, log, ref } = request;
@@ -42,6 +43,7 @@ export function formAnswer(
   if (listed.fingerprint !== fingerprint) return undefined;
   const { asksFor, enter, instructions, page } = listed.form;
   const history = log.map(readHistoryLine);
+  const oldDetails = formText === '' ? undefined : oldDetailsOf(request, { what: 'form' });
   const known = Object.keys(LABELS);
   const placeOf = (name: string): number =>
     known.includes(name) ? known.indexOf(name) : known.length;
@@ -55,6 +57,7 @@ export function formAnswer(
       .sort(([one], [other]) => placeOf(one) - placeOf(other))
       .map(([name, value]) => ({ label: labelOf(name), value })),
     text: formText === '' ? undefined : formText,
+    ...(oldDetails === undefined ? {} : { oldDetails }),
     canDemandId: !history.some(({ isIdDemandOfForm }) => isIdDemandOfForm),
     toldThem: (['broken', 'asks-for-more'] as const).filter((what) =>
       history.some(({ toldThem }) => toldThem === what),

@@ -115,6 +115,24 @@ const whole = (name: string): KnownRequest =>
     theirRef: 'CASE-1',
     bouncedTo: 'old@broker.example.org',
     formText: 'Please delete my data.\n',
+    details: {
+      now: {
+        name: 'print 1',
+        addresses: 'print 2',
+        where: 'print 3',
+        place: 'print 4',
+        law: 'print 11',
+      },
+      texts: [
+        { what: 'letter', text: 'print 5' },
+        { what: 'form', text: 'print 6', with: { name: 'print 7' } },
+        {
+          ...{ what: 'follow-up', followUp: 'answer-wants_id', text: 'print 8' },
+          ...{ with: { name: 'print 1' }, isCertain: false },
+        },
+      ],
+      setAside: { line: 1, what: 'reminder', at: at(6) },
+    },
     notSent: {
       line: 1,
       at: at(5),

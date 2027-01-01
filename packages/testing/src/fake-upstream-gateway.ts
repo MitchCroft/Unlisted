@@ -947,6 +947,9 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
     ...(replyLines.length === 0 ? {} : { replyLines }),
     ...(notSent === undefined ? {} : { perhapsNotSent: notSent }),
+    ...(person.profile === undefined
+      ? {}
+      : { details: detailsOf(person.profile, person, request) }),
     ...(request.log.includes(FORM_DEMANDS_ID) ? { formDemandsId: true } : {}),
     ...(broker.email === undefined ? {} : { answersFrom: answersFrom(broker.email) }),
     ...(request.letterIds.length === 0 ? {} : { letterIds: [...request.letterIds] }),
@@ -962,6 +965,35 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(sentLetter === undefined ? {} : { sentLetter }),
     ...(bouncedTo === undefined ? {} : { bouncedTo }),
     ...(via === 'form' ? { formText: request.text } : {}),
+  };
+}
+
+/** As upstream writes them (`text-details.ts` in `packages/upstream-adapter`). */
+function detailsOf(
+  profile: PersonProfile,
+  { followUps }: Pick<FakePerson, 'followUps'>,
+  { letterText, ref, text, via }: FakeRequest,
+): NonNullable<UpstreamRequest['details']> {
+  const { city, country, email, name, otherEmails, place, region, replyOnly } = profile;
+  const letter = via === 'form' ? letterText : text;
+  const all = ['name', 'addresses', 'where', 'place'] as const;
+  return {
+    now: {
+      ...{ name, place, law: '' },
+      addresses: JSON.stringify([email, otherEmails ?? [], replyOnly ?? false]),
+      where: JSON.stringify([city ?? '', region ?? '', country ?? '']),
+    },
+    texts: [
+      ...(letter === undefined ? [] : [{ what: 'letter' as const, text: letter, has: all }]),
+      ...(via === 'form' ? [{ what: 'form' as const, text, has: ['name'] as const }] : []),
+      ...followUps
+        .filter((mail) => mail.ref === ref)
+        .map(({ followUp, kind, text: written }) => ({
+          ...{ what: 'follow-up' as const, text: written },
+          ...(followUp === undefined ? {} : { followUp }),
+          has: kind === 'final-notice' ? (['name', 'law'] as const) : (['name'] as const),
+        })),
+    ],
   };
 }
 

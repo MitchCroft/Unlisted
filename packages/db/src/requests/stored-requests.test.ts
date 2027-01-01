@@ -78,6 +78,8 @@ function beforeEachQuery({ db }: SqliteAppDatabase, call: (query: string) => voi
   });
 }
 
+const PRINTS = { name: 'a', addresses: 'b', where: 'c', place: 'd', law: 'e' };
+
 describe.each(testDatabases())('[read-model] requests stored in %s', (name, open) => {
   it('stay as they were when a save fails halfway, and the error tells nothing about them', async () => {
     await withPeople(open, async (database) => {
@@ -123,6 +125,40 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
       ]);
     });
   });
+
+  it.each([
+    ['no object', 5],
+    ['without the details of now', { texts: [] }],
+    ['without one of the details of now', { now: { ...PRINTS, place: undefined }, texts: [] }],
+    ['with a text that is none', { now: PRINTS, texts: [5] }],
+    [
+      'with odd details of a text',
+      { now: PRINTS, texts: [{ what: 'form', text: 'b', with: { name: 5 } }] },
+    ],
+    [
+      'with something odd that was set aside',
+      { now: PRINTS, texts: [], setAside: { line: 1, what: 'made-up', at: '2026-12-20' } },
+    ],
+  ])(
+    'say as much as nothing of the details of their texts when these are %s',
+    async (_case, details) => {
+      await withPeople(open, async (database) => {
+        const { db, schema } = database;
+        await rebuild(database, recordOf(['alpha']));
+        const set = async (stored: unknown) => {
+          await db
+            .update(schema.requestView)
+            .set({ details: sql.raw(`'${JSON.stringify(stored)}'`) });
+          return await storedOf(createRequestRepository(database), ann);
+        };
+        expect((await set({ now: PRINTS, texts: [] })).requests[0]).toHaveProperty('details');
+        const stored = await set(details);
+        expect(stored.damaged.requests).toEqual([]);
+        expect(stored.requests).toHaveLength(1);
+        expect(stored.requests[0]).not.toHaveProperty('details');
+      });
+    },
+  );
 
   it.each([
     ['a history that is no list', { log: sql`'{"marker": 5}'` }, 'request_view.log'],

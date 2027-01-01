@@ -10,6 +10,7 @@ import { viewState } from './parse-state.js';
 import { perhapsNotSent, sentLetter } from './sent-letter.js';
 import { readRecordFile, readStateFile } from './state-file.js';
 import type { RequestView } from './state-view.js';
+import { setAsideLine, textDetailsReader } from './text-details.js';
 import { asUpstreamUses } from './upstream-text.js';
 
 /** The record in one person's folder, or undefined when upstream has saved nothing there. */
@@ -53,11 +54,13 @@ export function parseUpstreamRecord(text: string): Omit<UpstreamRecord, 'fingerp
   const waiting = waitingLetters(state, view);
   const followUpsOf = followUpReader(state, view, waiting);
   const answersFrom = answersFromReader(state);
+  const detailsOf = textDetailsReader(state, view);
   const brokers = own(state, 'brokers');
   return {
     requests: view.requests.map((request) => ({
       ...toUpstreamRequest(request, followUpsOf(request), addressOf(brokers, request)),
       ...given(answersFrom(request.brokerKey)),
+      ...detailsOf(request),
     })),
     waiting,
     mailRead,
@@ -96,6 +99,7 @@ function toUpstreamRequest(
   const reminderAfterDays = daysBetween(sentAt, dueAt);
   const went = wentLines(log);
   const notSent = perhapsNotSent(request, address);
+  const setAside = setAsideLine(log);
   const replies = replyLines(log, address !== undefined);
   return {
     ...{ ref, brokerKey, brokerName, state, via, log, sendRefused, answer, reminder },
@@ -112,6 +116,7 @@ function toUpstreamRequest(
     ...(request.sentIds.length === 0 ? {} : { letterIds: request.sentIds }),
     ...(went.length === 0 ? {} : { wentLines: went }),
     ...(replies.length === 0 ? {} : { replyLines: replies }),
+    ...(setAside === undefined ? {} : { setAside }),
     ...(notSent === undefined ? {} : { perhapsNotSent: toShown(notSent) }),
     ...(log.some((line) => readHistoryLine(line).isIdDemandOfForm) ? { formDemandsId: true } : {}),
     ...(via === 'form' && request.body !== undefined

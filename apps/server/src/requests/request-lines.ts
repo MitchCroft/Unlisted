@@ -3,7 +3,9 @@ import {
   REPLY_DAMAGED,
   REPLY_TO_READ,
   keptBackFor,
+  oldDetailsOf,
   statusOf,
+  textOfLetter,
   waitsToBeRead,
   type AnswerOf,
   type Bucket,
@@ -104,7 +106,34 @@ export function lineOf(
     answeredAt: answered.length === 0 ? undefined : new Date(Math.max(...answered)).toISOString(),
     remindedAt: hasReminded ? remindedAt?.toISOString() : undefined,
     next: first === undefined ? nextOf(request, facts, context) : undefined,
+    ...oldDetailsIn(request, waiting),
+    ...setAsideByMove(request, facts),
   };
+}
+
+function oldDetailsIn(
+  request: RequestSummary,
+  waiting: readonly WaitingNote[],
+): Pick<RequestLine, 'oldDetails'> {
+  const { state, via } = request;
+  const isForm = via === 'form' && (state === 'draft' || state === 'form');
+  const names = [...waiting.map(textOfLetter), ...(isForm ? [{ what: 'form' as const }] : [])];
+  const old = names.flatMap((name) => oldDetailsOf(request, name) ?? []);
+  return old.length === 0
+    ? {}
+    : { oldDetails: { isCertain: old.some(({ isCertain }) => isCertain) } };
+}
+
+/** Nothing of it matters any more once the company says that it is settled. */
+function setAsideByMove(
+  { details }: RequestSummary,
+  status: StatusView,
+): Pick<RequestLine, 'setAsideByMove'> {
+  const aside = details?.setAside;
+  const isSettled = status.kind === 'mapped' && status.bucket === 'they_say_resolved';
+  return aside === undefined || isSettled
+    ? {}
+    : { setAsideByMove: { kind: aside.what, at: aside.at.toISOString() } };
 }
 
 /** What is known about a complaint, as it is kept when somebody puts it away. */

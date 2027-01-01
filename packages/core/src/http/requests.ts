@@ -3,6 +3,7 @@ import type { FormProblem, WaitingForm } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { RecordProblem } from '../record-check/index.js';
 import type { KeptBackReason } from '../requests/kept-back.js';
+import type { OldDetails } from '../requests/old-details.js';
 import type { RequestSummary } from '../requests/request.js';
 import type { Bucket, StatusView } from '../status/status-mapping.js';
 import type { NamedLetter, SentLetterAnswer, WaitingLetterAnswer } from './letters.js';
@@ -46,6 +47,23 @@ export interface RequestLine {
   /** What comes next, and when. `complain` is for the person: the time after the reminder is over then. */
   readonly next:
     { readonly what: 'reminder' | 'final-notice' | 'complain'; readonly at: IsoTime } | undefined;
+  /**
+   * A letter or a form waits that was written before the person's details changed (`WaitingLetterAnswer` and
+   * `FormAnswer` have the same). When `isCertain` is false, nobody can tell.
+   */
+  readonly oldDetails?: Pick<OldDetails, 'isCertain'>;
+  /**
+   * The person moved, and the removal tool does not write to this company for where they live now. So it took
+   * this letter out, and it did not go. Name it: nothing else says why.
+   */
+  readonly setAsideByMove?: SetAsideByMove;
+}
+
+/** A follow-up that the removal tool set aside by itself. */
+export interface SetAsideByMove {
+  readonly kind: 'answer' | 'reminder' | 'final-notice';
+  /** When the details changed. */
+  readonly at: IsoTime;
 }
 
 export type RunNeeds =
@@ -207,6 +225,8 @@ export interface FormAnswer extends Pick<WaitingForm, 'page' | 'asksFor' | 'inst
   readonly enter: readonly { readonly label: string; readonly value: string }[];
   /** The text to paste. */
   readonly text: string | undefined;
+  /** As in `WaitingLetterAnswer`, about `text`. What is in `enter` has the details of now. */
+  readonly oldDetails?: OldDetails;
   /** False when "it demands an identity document" was said already: a second time ends the request. */
   readonly canDemandId: boolean;
   /** What the company was written about this form already. The removal tool takes each only once. */

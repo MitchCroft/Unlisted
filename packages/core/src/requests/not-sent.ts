@@ -1,8 +1,6 @@
-import type { PersonId } from '../ids.js';
 import type { Job, JobKind } from '../jobs/job.js';
-import type { JobRepository } from '../ports/job-repository.js';
 import type { StoredRequests } from '../ports/request-repository.js';
-import type { LetterId, PerhapsNotSent, UpstreamRecord } from '../ports/upstream.js';
+import type { LetterId, PerhapsNotSent } from '../ports/upstream.js';
 import type { ReadRequests } from './from-record.js';
 import type { KnownRequest, LetterNotSent } from './request.js';
 
@@ -80,9 +78,6 @@ export const isAnyTaken = (stored: StoredRequests, { perhapsNotSent }: ReadReque
     (request) => newlyTaken(request, perhapsNotSent.get(request.ref)) !== undefined,
   );
 
-/** Enough to see all that can have begun since the last read. If not, nothing is said. */
-const MOST_JOBS = 100;
-
 /** These send nothing and tell upstream of no letter that it went. */
 const SAYS_OF_NONE_THAT_IT_WENT: ReadonlySet<JobKind> = new Set<JobKind>([
   'read_replies',
@@ -92,31 +87,8 @@ const SAYS_OF_NONE_THAT_IT_WENT: ReadonlySet<JobKind> = new Set<JobKind>([
   'test_mailbox',
 ]);
 
-/**
- * The look for replies that made the difference between what is stored and this record. Undefined when
- * something else may have noted that a letter went, or when nobody can tell.
- */
-export async function readingSince(
-  jobs: Pick<JobRepository, 'find' | 'listNewest'>,
-  personId: PersonId,
-  { mark, readAt, readFrom }: StoredRequests,
-  { fingerprint }: Pick<UpstreamRecord, 'fingerprint'>,
-): Promise<Job | undefined> {
-  if (readAt === undefined || readFrom === undefined) return undefined;
-  if (mark.kind === 'job') {
-    // This job began with the record that was read last.
-    const job = mark.before === readFrom ? await jobs.find(personId, mark.jobId) : undefined;
-    return job?.kind === 'read_replies' ? job : undefined;
-  }
-  if (mark.kind !== 'left' || mark.fingerprint !== fingerprint) return undefined;
-  // The app ended before it had read what its last job left. So all jobs count that may have done something
-  // since the last read, also the one in which that was.
-  const newest = await jobs.listNewest(personId, MOST_JOBS);
-  const isSince = ({ finishedAt, startedAt }: Job): boolean =>
-    startedAt !== undefined && !(finishedAt !== undefined && finishedAt <= readAt);
-  const since = newest.filter(isSince);
-  const isAll = newest.length < MOST_JOBS || newest.length > since.length;
-  return isAll && since.every(({ kind }) => SAYS_OF_NONE_THAT_IT_WENT.has(kind))
+/** The look for replies among `jobsSince`. Undefined when another one may have noted that a letter went. */
+export const readingAmong = (since: readonly Job[] | undefined): Job | undefined =>
+  since?.every(({ kind }) => SAYS_OF_NONE_THAT_IT_WENT.has(kind)) === true
     ? since.find(({ kind }) => kind === 'read_replies')
     : undefined;
-}

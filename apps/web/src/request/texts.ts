@@ -5,6 +5,7 @@ import type {
   NoContentBecause,
   RequestLine,
   SentLetterAnswer,
+  SetAsideByMove,
 } from '@unlisted/core';
 
 type LetterKind = SentLetterAnswer['kind'];
@@ -42,6 +43,13 @@ export const texts = {
   notSentCopy:
     'You can copy it, and send it from your own mailbox if you still want to. Unlisted does not notice that.',
   notSentGone: 'Its text is not there any more.',
+  setAsideByMove: {
+    answer: 'An answer did not go',
+    reminder: 'A reminder did not go',
+    'final-notice': 'A final notice did not go',
+  } satisfies Record<SetAsideByMove['kind'], string>,
+  setAsideByMoveText: (company: string, day: string, isOwn: boolean) =>
+    `The place in ${isOwn ? 'your' : 'the'} details changed on ${day}. The tool that Unlisted uses does not write to ${company} for the new place, so it set the letter aside.`,
   openMail: 'Open it in your mail program',
   copyLetter: 'Copy the letter',
   address: 'Address',

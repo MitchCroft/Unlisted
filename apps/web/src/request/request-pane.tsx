@@ -33,6 +33,7 @@ import {
 } from '../ui/index.js';
 import { hasText, meaningOf, notesIn } from './events.js';
 import { LetterNotSent } from './letter-not-sent.js';
+import { OldLetter, SetAsideByMove } from './old-letter.js';
 import { ReminderLeftOut } from './reminder-left-out.js';
 import { ShownWords, readInOf, useWords } from './reply.js';
 import { Timeline } from './timeline.js';
@@ -212,6 +213,8 @@ function Whole(props: {
         again={again}
         onChanged={changed}
       />
+      <OldLetter person={person} request={request} />
+      <SetAsideByMove person={person} request={request} />
       <LetterNotSent person={person} request={request} />
       <ReminderLeftOut person={person} request={request} onChanged={changed} />
       {pasting === undefined ? null : (

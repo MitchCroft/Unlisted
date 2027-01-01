@@ -3,6 +3,8 @@ import {
   goneBefore,
   isAbout,
   isNotClear,
+  oldDetailsOf,
+  textOfLetter,
   wentBeforeAt,
   type KeptLetter,
   type KnownRequest,
@@ -31,7 +33,7 @@ export function waitingLetterAnswer(
   { hash, places }: WaitingLetterParts,
   letter: WaitingLetter,
   /** Undefined when it is not known. */
-  request: Pick<KnownRequest, 'ref' | 'law' | 'sentAt'> | undefined,
+  request: Pick<KnownRequest, 'ref' | 'law' | 'sentAt' | 'details'> | undefined,
   /** What went for its request, oldest first. */
   sent: readonly (KeptLetter | 'unreadable')[],
   /** From `SendingRepository.listUndone`. */
@@ -42,6 +44,10 @@ export function waitingLetterAnswer(
   const { ref, followUp, kind, brokerName: company, to, subject, text, byHandOnly } = letter;
   const law = request?.law;
   const wentAt = request && wentBeforeAt(letter, [request]);
+  const oldDetails =
+    request === undefined
+      ? { isCertain: false, changed: [] }
+      : oldDetailsOf(request, textOfLetter(letter));
   const before = sent.findLast(
     (one) => one !== 'unreadable' && goneBefore([letter], [one]).length > 0,
   );
@@ -65,6 +71,7 @@ export function waitingLetterAnswer(
         ? undefined
         : { at: before.sentAt?.toISOString() },
     ...(wentAt === undefined ? {} : { goesAgain: { at: wentAt.toISOString() } }),
+    ...(oldDetails === undefined ? {} : { oldDetails }),
     ...(didNotWork === undefined ? {} : { didNotWork }),
     ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
   };
