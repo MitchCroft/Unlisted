@@ -34,11 +34,13 @@ export interface WholeApp {
 
 /**
  * The app as `main.ts` puts it together, in this process, with its real queue and worker, and somebody who is
- * signed in as its first admin. The mail servers in `allowed` are the only ones on this machine that it uses.
+ * signed in as its first admin. The mail servers in `allowed` are the only ones on this machine that it uses, or
+ * with `listInDatabase` those that the admin allows on the page.
  */
 export async function wholeApp(
   config: AppConfig,
   undo: (step: () => Promise<unknown>) => unknown,
+  { listInDatabase = false } = {},
 ): Promise<WholeApp> {
   const [clock, timers, logger] = [new SystemClock(), new NodeTimers(), new RecordingLogger()];
   const url = config.databaseUrl;
@@ -55,7 +57,7 @@ export async function wholeApp(
     ...parts,
     ...repositories,
     passwordHasher: new FakePasswordHasher(),
-    allowedMailServers: allowed,
+    ...(listInDatabase ? {} : { allowedMailServers: allowed }),
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
   const { access, lettersSoFar, mailServers, secretBox } = container;

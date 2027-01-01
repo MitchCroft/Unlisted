@@ -57,13 +57,17 @@ export const nameOfGroup = (group: Group): string =>
   group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
 export const ON_HOLD = '/admin/on-hold';
+export const SERVERS = '/admin/servers';
 /** The last step of the first start. The menu does not lead there. */
 export const START_CHECK = '/admin/start-check';
 
 /** The foot of the menu, whoever it is about: messages, settings and the pages of an admin. */
 export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] => [
   ...(role === 'admin'
-    ? [{ href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true } as const]
+    ? ([
+        { href: SERVERS, label: texts.servers, icon: 'server', top: true },
+        { href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true },
+      ] as const)
     : []),
   { href: ACCOUNT, label: authTexts.account, icon: 'person', top: true },
 ];

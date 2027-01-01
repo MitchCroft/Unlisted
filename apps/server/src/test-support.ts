@@ -1,5 +1,6 @@
 import { PAGE_HEADER, SESSION_ADDRESS, type Actor } from '@unlisted/core';
 import {
+  FakeAllowedMailServers,
   FakeCredentialRepository,
   FakeEventRepository,
   FakeFolderDetails,
@@ -49,6 +50,7 @@ export function fakeAdapters(
     looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
     credentialRepository: new FakeCredentialRepository(),
+    allowedMailServers: new FakeAllowedMailServers(),
     sendings: new FakeSendingRepository({
       people,
       jobs: jobRepository,

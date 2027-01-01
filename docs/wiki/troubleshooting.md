@@ -651,7 +651,16 @@ getent ahosts smtp.example.org
 
 It prints every address of the name, and nothing when nobody knows it. Addresses that begin with `10.`, `127.`, `192.168.`, `fd` or `fe80`, or with `172.16.` to `172.31.`, are not on the internet. There are more of these.
 
-**How to fix it.** Correct the name or the port, if one of them is wrong. A mail server in your own network has to be allowed by an admin, by its name and port, and once for sending and once for reading. This version has no page for that yet, so such a server cannot be used until [#460](https://github.com/MitchCroft/Unlisted/issues/460) is built.
+**How to fix it.** Correct the name or the port, if one of them is wrong. A mail server in your own network, or at another port, has to be allowed by an admin:
+
+1. Sign in as an admin and open **Servers** in the menu.
+2. Enter the name or the IP address exactly as it is in the settings of the mailbox, and the port. A name and its address count as two servers. In a container, `localhost` is the container itself and not the computer that it runs on.
+3. Choose what it is used for, and press **Allow this server**. Do that once for sending and once for reading, if the mailbox uses the server for both.
+4. Test the mailbox again, or save it again if it could not be saved.
+
+Ports 80 and 443 cannot be allowed, because they are for websites. Everybody with an account can use an allowed server for a mailbox.
+
+If it worked before, look at **Servers** first. Somebody may have taken the server back: the next job of each mailbox that uses it then ends with this message, and works again once the server is allowed again. An entry there that "cannot be read" allows nothing. Take it back, and allow the server again.
 
 ## Starting the server
 

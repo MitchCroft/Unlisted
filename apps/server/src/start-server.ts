@@ -27,8 +27,7 @@ import { describeJobLimits } from './job-isolation/describe-job-limits.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { whatWentWrong } from './what-went-wrong.js';
 
-export interface ServerParts
-  extends Omit<Adapters, UsedByRequests | 'allowedMailServers' | 'folders'>, JobAdapters {
+export interface ServerParts extends Omit<Adapters, UsedByRequests | 'folders'>, JobAdapters {
   /** Recorded in the database with each migration. */
   readonly appVersion: string;
   readonly openDatabase: (options: DatabaseOptions) => Promise<OpenRepositories>;

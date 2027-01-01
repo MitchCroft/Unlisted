@@ -1,5 +1,5 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
-import type { Things } from './callers.test-helper.js';
+import { HOUSEHOLDS, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
 import { withAFailedLook, withAnOpenQuestion } from './stored.test-helper.js';
 
@@ -40,6 +40,17 @@ export const ENTRIES: Entries = {
     body: { fromNothing: true },
     // Everybody has a job that waits. The tests of the route have the rest.
     answer: { statusCode: 409, reason: 'work-not-over' },
+  },
+
+  'GET /api/admin/mail-servers': { who: 'admin' },
+  'POST /api/admin/mail-servers': {
+    who: 'admin',
+    body: { host: 'mail.example.org', port: 587, use: 'sending' },
+  },
+  'POST /api/admin/mail-servers/:server/take-back': {
+    who: 'admin',
+    // The server of the mailbox that everybody has.
+    body: { mailboxes: HOUSEHOLDS.length },
   },
 
   'GET /api/admin/start-check': {

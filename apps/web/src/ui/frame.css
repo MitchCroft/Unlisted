@@ -206,7 +206,8 @@
 .ui-list-foot > .ui-buttons {
   margin-top: 0;
 }
-.ui-list > * {
+/* A dialog stays in the middle of the screen. */
+.ui-list > :where(:not(dialog)) {
   margin-inline: 20px;
 }
 /* Rows in a list run to its edges, and the chosen one into what is open beside it. */
