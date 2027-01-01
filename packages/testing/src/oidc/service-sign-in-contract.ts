@@ -1,0 +1,206 @@
+import { inspect } from 'node:util';
+import {
+  describeError,
+  Secret,
+  SERVICE_SIGN_IN_PROBLEMS,
+  ServiceSignInError,
+  type ExternalIdentity,
+  type ServiceAnswer,
+  type ServiceAuthProvider,
+  type StartedLogin,
+} from '@unlisted/core';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+
+/** What the suite needs from one way to sign in, with something that stands in for the service. */
+export interface ServiceSignInHarness {
+  readonly provider: ServiceAuthProvider;
+  /** From now on this is who signs in at the service, and what it says about them. */
+  signsIn(person: ExternalIdentity): void;
+  /** The address of the service, as it stands in the settings. */
+  readonly issuer: string;
+  /** What the browser does: it goes there, and comes back with these fields. */
+  visit(redirectUrl: string): Promise<Readonly<Record<string, string>>>;
+  /** From now on the service says no to everybody, and repeats what it knows about them. */
+  refuse(): void;
+  /** The service is not there any more. */
+  disappear(): Promise<void>;
+  /** All that nobody else may know, as far as it was used: secrets of the app, codes, tokens. */
+  secrets(): readonly string[];
+  close(): Promise<void>;
+}
+
+/** What `work` throws, which has to be something that the log may have. */
+export async function refusalOf(work: Promise<unknown>): Promise<ServiceSignInError> {
+  const thrown = await work.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
+  if (!(thrown instanceof ServiceSignInError)) {
+    throw new Error(`Expected a ServiceSignInError, got ${inspect(thrown)}`);
+  }
+  return thrown;
+}
+
+/** Everything that somebody can find out about an error, in the log or by looking into it. */
+export const allOf = (error: ServiceSignInError): string =>
+  [
+    inspect(error, { depth: Infinity, showHidden: true }),
+    JSON.stringify(describeError(error)),
+    JSON.stringify(error),
+    String(error.stack),
+  ].join('\n');
+
+/** The behaviour that every `ServiceAuthProvider` must have, whether a fake or a real one. */
+export function describeServiceSignInContract(
+  name: string,
+  create: () => Promise<ServiceSignInHarness>,
+): void {
+  describe(`[oidc-login] ServiceAuthProvider: ${name}`, () => {
+    let its: ServiceSignInHarness;
+    const ada = (): ExternalIdentity => ({
+      issuer: its.issuer,
+      subject: 'person-7',
+      email: 'ada@example.org',
+      emailVerified: true,
+      displayName: 'Ada Example',
+      groups: ['household', 'admins'],
+    });
+
+    beforeEach(async () => {
+      its = await create();
+      its.signsIn(ada());
+    });
+    afterEach(() => its.close());
+
+    const visit = async ({ login, redirectUrl }: StartedLogin): Promise<ServiceAnswer> => ({
+      login,
+      returned: await its.visit(redirectUrl),
+    });
+
+    it('says who signed in at the service', async () => {
+      expect(its.provider.kind).toBe('service');
+      const answer = await visit(await its.provider.startLogin());
+      expect(await its.provider.completeLogin(answer)).toEqual(ada());
+    });
+
+    it.each<[string, Partial<ExternalIdentity>]>([
+      ['an address that is not verified', { emailVerified: false }],
+      ['no groups', { groups: [] }],
+      ['an answer that does not say which groups', { groups: undefined }],
+    ])('passes on %s', async (_what, difference) => {
+      const person = { ...ada(), ...difference };
+      its.signsIn(person);
+      const answer = await visit(await its.provider.startLogin());
+      expect(await its.provider.completeLogin(answer)).toStrictEqual(person);
+    });
+
+    it('finishes each login once', async () => {
+      const answer = await visit(await its.provider.startLogin());
+      await its.provider.completeLogin(answer);
+      const again = await refusalOf(its.provider.completeLogin(answer));
+      expect(again.problem).toBe('login-unknown');
+    });
+
+    it('finishes a login once also when the answer comes twice at the same moment', async () => {
+      const answer = await visit(await its.provider.startLogin());
+      const both = await Promise.allSettled([
+        its.provider.completeLogin(answer),
+        its.provider.completeLogin(answer),
+      ]);
+      expect(both.map(({ status }) => status).sort()).toEqual(['fulfilled', 'rejected']);
+    });
+
+    it('keeps two logins at the same time apart', async () => {
+      const first = await its.provider.startLogin();
+      const second = await its.provider.startLogin();
+      expect(second.login.reveal()).not.toBe(first.login.reveal());
+      expect(second.redirectUrl).not.toBe(first.redirectUrl);
+      const hers = await visit(first);
+      const ben = { ...ada(), subject: 'person-8', email: 'ben@example.org' };
+      its.signsIn(ben);
+      const his = await visit(second);
+      const swapped = { login: hers.login, returned: his.returned };
+      expect((await refusalOf(its.provider.completeLogin(swapped))).problem).toBe('another-login');
+      expect(await its.provider.completeLogin(his)).toEqual(ben);
+    });
+
+    it('refuses an answer without the login that this browser began', async () => {
+      const { returned, login } = await visit(await its.provider.startLogin());
+      for (const other of [undefined, new Secret('made-up')]) {
+        const refused = await refusalOf(its.provider.completeLogin({ login: other, returned }));
+        expect(refused.problem).toBe('login-unknown');
+      }
+      // Nobody else can take the login away from the browser that began it.
+      expect(await its.provider.completeLogin({ login, returned })).toEqual(ada());
+    });
+
+    it('does not have in the address what the cookie is for', async () => {
+      const { redirectUrl, login } = await its.provider.startLogin();
+      expect(redirectUrl).not.toContain(login.reveal());
+    });
+
+    it('refuses an answer in which something was changed or is missing', async () => {
+      const names = Object.keys((await visit(await its.provider.startLogin())).returned);
+      expect(names).not.toEqual([]);
+      for (const name of names) {
+        for (const value of ['made-up', undefined]) {
+          const { login, returned } = await visit(await its.provider.startLogin());
+          const changed = Object.fromEntries(
+            Object.entries({ ...returned, [name]: value }).filter(
+              (field): field is [string, string] => field[1] !== undefined,
+            ),
+          );
+          await refusalOf(its.provider.completeLogin({ login, returned: changed }));
+        }
+      }
+    });
+
+    it('says that the service said no, and nothing else', async () => {
+      its.refuse();
+      const answer = await visit(await its.provider.startLogin());
+      const refused = await refusalOf(its.provider.completeLogin(answer));
+      expect(refused.problem).toBe('denied');
+      expect(allOf(refused)).not.toContain('ada@example.org');
+    });
+
+    it('has one of the known words and no secret in each error', async () => {
+      const errors: ServiceSignInError[] = [];
+      const fail = async (answer: ServiceAnswer): Promise<void> => {
+        errors.push(await refusalOf(its.provider.completeLogin(answer)));
+      };
+      const answer = await visit(await its.provider.startLogin());
+      await its.provider.completeLogin(answer);
+      await fail(answer);
+      const changed = await visit(await its.provider.startLogin());
+      await fail({
+        ...changed,
+        returned: Object.fromEntries(
+          Object.entries(changed.returned).map(([field, value]) => [field, `${value}x`]),
+        ),
+      });
+      its.refuse();
+      const last = await visit(await its.provider.startLogin());
+      await fail(last);
+      await its.disappear();
+      const gone = its.provider.startLogin().then(visit).then(fail);
+      await gone.catch(async () => {
+        errors.push(await refusalOf(gone));
+      });
+
+      const secrets = [
+        ...its.secrets(),
+        ...[answer, changed, last].flatMap(({ login, returned }) => [
+          login?.reveal() ?? '',
+          ...Object.values(returned),
+        ]),
+      ].filter((text) => text.length > 3);
+      expect(secrets).not.toEqual([]);
+      for (const error of errors) {
+        expect(SERVICE_SIGN_IN_PROBLEMS).toContain(error.problem);
+        expect(error.cause).toBeUndefined();
+        const all = allOf(error);
+        for (const secret of secrets) expect(all.includes(secret)).toBe(false);
+      }
+    });
+  });
+}

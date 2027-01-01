@@ -32,3 +32,4 @@ export * from './fake-upstream-gateway.js';
 export * from './mail/index.js';
 export * from './notify/index.js';
 export * from './auth/index.js';
+export * from './oidc/index.js';
