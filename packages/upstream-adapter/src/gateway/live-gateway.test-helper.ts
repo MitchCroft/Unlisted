@@ -26,6 +26,7 @@ import { endingConsent } from './ending-consent.test-helper.js';
 import {
   BROKER_MAILS,
   BROKER_WRITES,
+  UNKNOWN_PLACE,
   type CreateGatewayHarness,
   type GatewayHarness,
 } from './gateway-contract.js';
@@ -214,6 +215,24 @@ export function useLiveGateway(): LiveGateway {
         const saved = readFileSync(join(root, 'new', 'state.json'), 'utf8');
         const { brokers } = JSON.parse(saved) as RawState;
         return new Set(Object.keys(brokers).filter((key) => brokers[key]?.['business'] === true));
+      },
+      chosePlaceOfNewerVersion: () => {
+        zoe.editState((state) => {
+          Object.assign((state as unknown as { profile: object }).profile, {
+            place: UNKNOWN_PLACE,
+          });
+        });
+        return Promise.resolve();
+      },
+      lawOfNewerVersion: (ref) => {
+        const { law } = zoe.rawState().requests[ref] ?? {};
+        const change = (to: unknown): void => {
+          zoe.editState(({ requests }) => Object.assign(requests[ref] ?? {}, { law: to }));
+        };
+        change('atlantis_dpa');
+        return () => {
+          change(law);
+        };
       },
       waitingTimeIsOver: () => {
         zoe.editState(({ requests }) => {

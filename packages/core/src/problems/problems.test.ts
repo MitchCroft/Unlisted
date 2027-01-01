@@ -31,6 +31,7 @@ const KNOWN = [
   'JOB-06: A setting for the jobs is not a full path',
   'JOB-07: What people see of their requests is out of date, or a message to them is late',
   'JOB-08: Unlisted cannot tell whether it may keep the text of replies',
+  'JOB-09: This version of Unlisted does not know the place that somebody chose',
   'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
   'MAILBOX-02: The mail server does not accept the username and password',
   'MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs',
