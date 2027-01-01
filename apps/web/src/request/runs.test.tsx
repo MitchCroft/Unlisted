@@ -31,6 +31,7 @@ describe('[dashboard] what Unlisted did', () => {
   it('says how each job ended in plain words, with the code of what went wrong', async () => {
     await openApp(AT);
     expect(items()).toEqual([
+      expect.stringMatching(/Looked for replies.*There is no new reply\./),
       expect.stringMatching(
         /Did not work:.*Looked for replies.*did not accept the password.*\(MAILBOX-02\)/,
       ),

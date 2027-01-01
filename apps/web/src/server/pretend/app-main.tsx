@@ -46,6 +46,9 @@ import {
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
+ * `look=failed` has a look for replies that did not work, so reminders wait, and with `look=on` a look that
+ * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
+ * what is stored of the choice about the texts cannot be read.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -77,6 +80,7 @@ if (asked.has('damaged') && zoe !== undefined) {
           toDo: 'reply-damaged',
           next: undefined,
           damagedReplies: 1,
+          damagedToRead: ['made-up-damaged'],
         }
       : at === 5
         ? { ...request, status: mapped('needs_you', 'Answer not sent'), toDo: 'answer-missing' }
@@ -164,6 +168,39 @@ const behind = asked.get('behind');
 if (behind !== null && zoe !== undefined) {
   zoe.folderBehind = true;
   if (behind === 'now') zoe.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
+}
+const look = asked.get('look');
+if (look !== null && zoe !== undefined) {
+  const begun = { ...run('run-9', 'read_replies'), outcome: undefined };
+  zoe.runs = [
+    look === 'on'
+      ? { ...begun, state: 'running' }
+      : {
+          ...begun,
+          state: 'failed',
+          outcome:
+            'The mail server did not answer, or offers no safe connection. Nothing was read, and nothing is lost.',
+          problemCode: 'MAILBOX-01',
+        },
+    ...zoe.runs,
+  ];
+  zoe.remindersWait = true;
+}
+if (asked.has('link') && zoe !== undefined) {
+  const wantsLink = { kind: 'click_link' } as const;
+  zoe.replies = zoe.replies.map((one) => (one.waitsToBeRead ? { ...one, ...wantsLink } : one));
+  zoe.requests = zoe.requests.map((request) => ({
+    ...request,
+    timeline: request.timeline.map((entry) =>
+      entry.kind === 'reply' && entry.reply.waitsToBeRead
+        ? { ...entry, reply: { ...entry.reply, ...wantsLink } }
+        : entry,
+    ),
+  }));
+}
+if (asked.has('damaged-choice') && zoe !== undefined) {
+  zoe.person.replyTexts = 'nothing';
+  zoe.choiceIsDamaged = true;
 }
 window.history.replaceState(null, '', asked.get('at') ?? '/');
 

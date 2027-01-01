@@ -1,4 +1,10 @@
-import type { JobKind, NoContentBecause, RequestLine, SentLetterAnswer } from '@unlisted/core';
+import type {
+  ForOwnerOnly,
+  JobKind,
+  NoContentBecause,
+  RequestLine,
+  SentLetterAnswer,
+} from '@unlisted/core';
 
 type LetterKind = SentLetterAnswer['kind'];
 type Next = NonNullable<RequestLine['next']>['what'];
@@ -36,12 +42,32 @@ export const texts = {
   formText: 'They take requests only through a form on their own page.',
   formPage: 'Page',
   formAsks: 'It asks for',
-  readTitle: 'What does it mean?',
-  readText: 'Unlisted cannot tell, so somebody has to say how it goes on.',
+  readTitle: 'Read what they wrote',
+  readText: (mailbox: string) =>
+    `Unlisted cannot tell what they mean. If they want something, answer them from ${mailbox}.`,
+  othersReadTitle: 'Somebody else has to read what they wrote',
+  othersReadText: (name: string) =>
+    `Whoever added ${name} has to read it, because nobody else gets to see what it says.`,
+  linkTitle: 'They want a link opened',
+  linkText: (mailbox: string) =>
+    `Unlisted opens no link. Look first whether its page belongs to the company. Then open it from ${mailbox}, if you want to.`,
   answerTitle: 'They asked for something',
-  answerText: 'No answer is known to have gone. Read what they want first.',
+  answerText: (mailbox: string) =>
+    `No answer is known to have gone. Read what they want, and answer them from ${mailbox} if you like.`,
+  yourMailbox: 'your mailbox',
+  theMailbox: 'the mailbox',
   identityTitle: 'They ask for an identity document',
-  identityText: 'You do not have to send one. Nothing is sent to them by itself.',
+  identityText:
+    'You do not have to send one. Their form takes nothing without it, so nothing more goes to them from here. You can complain to the office for your place, if you like.',
+  identityAnswer: 'You do not have to send one. An answer that says no is written.',
+  settledTitle: 'They say it is settled',
+  settledText: 'Unlisted cannot look into their records. There is nothing more for you to do.',
+  nothingTitle: 'They say they hold nothing',
+  nothingText: (mailbox: string) =>
+    `Unlisted cannot check that. If you know that they do, write to them from ${mailbox} and say what you found.`,
+  bouncedTitle: 'The letter did not arrive',
+  bouncedText:
+    'Unlisted knows no other address and no form of this company, so nothing more goes to it. If you know an address, you can write to it from your own mail.',
   complainTitle: 'You can complain, if you like',
   complainText:
     'They had their time, and gave no result or refused. The office for your place can take a complaint. Unlisted sends nothing there.',
@@ -59,11 +85,16 @@ export const texts = {
   attachment: 'There was an attachment. It is only in the mailbox.',
   noText: {
     'not-yet': 'Unlisted has not fetched the text yet. It tries again with the next look.',
-    'not-fetched':
-      'A reply is there. Its text could not be read when it came. It may still be in the mailbox.',
+    'not-fetched': 'A reply is there. Its text is not in Unlisted. It may still be in the mailbox.',
     'switched-off': 'A reply is there. The texts are not kept for this person.',
     'too-old': 'A reply is there. Its text was taken out after the time for which texts are kept.',
-  } satisfies Record<NoContentBecause, string>,
+    'for-owner-only': 'A reply is there. Only whoever added this person can read what it says.',
+  } satisfies Record<NoContentBecause | ForOwnerOnly, string>,
+  linkUncertain: (isOnlyOne: boolean) =>
+    `There is ${isOnlyOne ? 'a' : 'another'} link in it, and Unlisted cannot tell for certain where it leads.`,
+  linksLeadTo: (domains: string, more: number) =>
+    `Links in it lead to: ${domains}${more === 0 ? '' : `, and ${String(more)} more`}. You cannot open them here.`,
+  notChecked: 'Nobody has checked who wrote this. It can look different in the mailbox.',
   noTextHere: 'A reply is there. Its text is not shown here.',
 
   // The history
@@ -92,6 +123,7 @@ export const texts = {
   formSent: 'Their form was filled in',
   meaning: {
     bounced: 'The letter could not be delivered',
+    click_link: 'They want a link opened',
     done: 'They say it is done',
     moved: 'They gave another address',
     no_record: 'They say they hold nothing',

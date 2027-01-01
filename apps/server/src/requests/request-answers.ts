@@ -154,6 +154,9 @@ export class RequestAnswers {
         ),
         damagedLetters: damaged.length,
         damagedReplies: received.damaged.length,
+        damagedToRead: received.damaged.flatMap(({ id, isRead }) =>
+          id === undefined || isRead === true ? [] : [id],
+        ),
         // Only upstream knows the page of a form, and no request may start it. That comes with #268.
         form: undefined,
         expert: { state, law, theirRef, bouncedTo },
