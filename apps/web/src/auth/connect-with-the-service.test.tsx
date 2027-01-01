@@ -209,7 +209,7 @@ describe('[account-link] connecting the own account', () => {
   it('can be done with another account there', async () => {
     const { left } = await openApp('/account', world({ waits: WAITS }));
     expect(there()).not.toHaveTextContent('another one than here');
-    await press('Sign in with another account');
+    await press('Use another account there');
     expect(left).toEqual([AT_THE_SERVICE]);
   });
 

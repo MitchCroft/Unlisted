@@ -98,7 +98,7 @@ function WithService(props: { readonly service: Service; readonly again: Again }
               void again();
             }}
           />
-          {connect(texts.anotherAccount, 'plain')}
+          {connect(texts.useAnother, 'plain')}
         </>
       );
     }

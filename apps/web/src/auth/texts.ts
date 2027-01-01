@@ -184,6 +184,7 @@ export const texts = {
     name === undefined ? 'Connect with the sign-in service' : `Connect with ${name}`,
   againToConnect:
     'Nothing was connected. Try again. If this happens each time, allow cookies for this address in the settings of your browser.',
+  useAnother: 'Use another account there',
   isThisYou: (service: string) =>
     `If that is you, enter your password for Unlisted. After that, you can sign in with ${service} as well.`,
   otherAddress: 'The address may be another one than here.',
@@ -198,7 +199,7 @@ export const texts = {
   disconnect: 'Disconnect',
   disconnecting: 'Disconnecting...',
   disconnectText: (service: string) =>
-    `After that, you sign in only with your email address and your password. Everything in your account stays as it is. Wherever you signed in with ${service}, you are signed out, but not here.`,
+    `If you disconnect it, you sign in only with your email address and your password. Everything in your account stays as it is. Wherever you signed in with ${service}, you are signed out, but not here.`,
   cancel: 'Cancel',
   nowDisconnected: (service: string) =>
     `Your account is not connected with ${service} any more. You sign in with your password.`,
