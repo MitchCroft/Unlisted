@@ -71,6 +71,8 @@ export interface ReplyDamage {
   readonly ref: RequestRef | undefined;
   /** The table and the column, for example `reply.received_at`. */
   readonly place: string;
+  /** Somebody has read it, so it waits for nobody. Left out when that is not known. */
+  readonly isRead?: true;
 }
 
 export interface ReplyList {

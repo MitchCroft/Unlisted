@@ -7,6 +7,7 @@ import { placeRoutes } from './places.js';
 import { replyRoutes } from './replies.js';
 import { requestRoutes } from './requests.js';
 import { sessionRoutes } from './session.js';
+import { startCheckRoutes } from './start-check.js';
 
 export * from './errors.js';
 export type * from './letters.js';
@@ -20,6 +21,7 @@ export type * from './replies.js';
 export type * from './requests.js';
 export type { AnswerOf, Asks, IsoTime, Route, WhoMayCall } from './route.js';
 export * from './signing-in.js';
+export type * from './start-check.js';
 export {
   check as checkShape,
   type Checked,
@@ -42,5 +44,6 @@ export const ROUTES = {
   ...replyRoutes,
   ...messageRoutes,
   ...onHoldRoutes,
+  ...startCheckRoutes,
 } as const;
 export type RouteName = keyof typeof ROUTES;

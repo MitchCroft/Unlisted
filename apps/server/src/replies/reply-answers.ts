@@ -5,7 +5,9 @@ import {
   type Actor,
   type AnswerOf,
   type CredentialStore,
+  type Job,
   type JobRepository,
+  type LastLook,
   type MailboxLookRepository,
   type People,
   type PersonId,
@@ -83,7 +85,8 @@ export class ReplyAnswers {
       ok: true,
       answer: {
         replies: [...wanted].reverse().map(lineOf),
-        look: newest && runAnswer(newest),
+        damagedReplies: found.damaged.length,
+        look: newest && runAnswer(newest, undefined, whatCame(newest, look)),
         unclearMail: {
           count: look?.unclearMail ?? 0,
           subjects: found.isOwner && look ? unclearMail.of(personId, look.jobId) : undefined,
@@ -159,4 +162,14 @@ export class ReplyAnswers {
     const names = new Map(requests.map(({ ref, brokerName }) => [ref, brokerName]));
     return (reply: ShownSummary) => replyLine(reply, names.get(reply.ref) ?? reply.ref);
   }
+}
+
+/** Undefined when the last look that is stored is another one. */
+function whatCame({ id }: Job, look: LastLook | undefined): string | undefined {
+  if (look?.jobId !== id) return undefined;
+  const { newReplies } = look;
+  if (newReplies === 0) return 'There is no new reply.';
+  return newReplies === 1
+    ? 'There is 1 new reply.'
+    : `There are ${String(newReplies)} new replies.`;
 }

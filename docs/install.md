@@ -45,6 +45,8 @@ For somebody who runs the app at home, with Docker. A longer guide for beginners
    docker compose logs | grep setupCode
    ```
 
+   Then Unlisted looks at its settings and says what is not right, with a code for the [troubleshooting page](wiki/troubleshooting.md). An admin finds that page again at `/admin/start-check`.
+
 The usual settings are in `.env`, and `.env.example` explains them. After a change, run `docker compose up -d` again.
 
 ## Settings of your own

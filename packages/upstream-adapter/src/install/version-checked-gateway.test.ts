@@ -7,6 +7,7 @@ import { UPSTREAM_LOCK } from './upstream-lock.js';
 import {
   UnsupportedUpstreamVersionError,
   VersionCheckedGateway,
+  checkInstalledVersion,
 } from './version-checked-gateway.js';
 
 const person = 'p1' as PersonId;
@@ -125,6 +126,15 @@ describe('[upstream-pinning] VersionCheckedGateway', () => {
       expect(calls.map((call) => call.at(-1))).toEqual([isMailMethod(method) ? hold : hold.stop]);
     },
   );
+
+  it('can be asked without a job, with the same answer', async () => {
+    await expect(checkInstalledVersion(installed(UPSTREAM_LOCK.version))).resolves.toBeUndefined();
+    for (const version of [undefined, '1.0.0.post209901010000']) {
+      await expect(checkInstalledVersion(installed(version))).rejects.toMatchObject({
+        problemCode: 'JOB-05',
+      });
+    }
+  });
 
   it('still reads the record, which is a file and starts no job', async () => {
     const upstream = new FakeUpstreamGateway();

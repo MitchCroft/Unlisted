@@ -38,6 +38,8 @@ export const texts = {
   formAsks: 'It asks for',
   readTitle: 'What does it mean?',
   readText: 'Unlisted cannot tell, so somebody has to say how it goes on.',
+  answerTitle: 'They asked for something',
+  answerText: 'No answer is known to have gone. Read what they want first.',
   identityTitle: 'They ask for an identity document',
   identityText: 'You do not have to send one. Nothing is sent to them by itself.',
   complainTitle: 'You can complain, if you like',
@@ -107,6 +109,14 @@ export const texts = {
       ? '1 letter is there and cannot be read'
       : `${String(count)} letters are there and cannot be read`,
   damagedText: 'What is stored of it is damaged. Ask your admin.',
+  damagedReplies: (count: number) =>
+    count === 1
+      ? '1 reply is there and cannot be read'
+      : `${String(count)} replies are there and cannot be read`,
+  damagedRepliesText: (count: number) =>
+    count === 1
+      ? 'What is stored of it is damaged. It may still be in the mailbox. Ask your admin.'
+      : 'What is stored of them is damaged. They may still be in the mailbox. Ask your admin.',
   noDay: 'No date',
   later: (time: string) => `${time} later`,
   today: 'Today',
@@ -146,10 +156,11 @@ export const texts = {
   queued: 'Waits for its turn.',
   noOutcome: 'It has ended.',
   noOutcomeFailed: 'It did not work.',
+  /** Whether a letter was written, or went, is for the outcome to say. */
   job: {
     update_profile: 'Put the details in place',
-    prepare: 'Wrote letters',
-    send_approved: 'Sent letters',
+    prepare: 'Looked for letters to write',
+    send_approved: 'Sending letters',
     read_replies: 'Looked for replies',
     chase: 'Looked for what is due',
     act: 'Did what you asked for',

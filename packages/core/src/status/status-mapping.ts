@@ -20,6 +20,8 @@ export const BUCKET_NAMES: Readonly<Record<Bucket, string>> = {
  * puts it there.
  */
 export const REPLY_TO_READ = 'Reply to read';
+/** The same for a request with a stored reply that is damaged, when nothing else of it needs somebody. */
+export const REPLY_DAMAGED = 'Reply cannot be read';
 
 export type StatusView =
   | {

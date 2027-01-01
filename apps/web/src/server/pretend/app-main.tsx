@@ -1,4 +1,5 @@
 import {
+  REPLY_DAMAGED,
   mailProblemCode,
   type MailProblem,
   type OnHoldAnswer,
@@ -13,7 +14,17 @@ import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { ENDS } from './made-up-sends.js';
 import { PretendServer } from './pretend-server.js';
-import { BEN, NOW, ZOE, nameOf, newPerson, onHold, run, type PersonWorld } from './world.js';
+import {
+  BEN,
+  NOW,
+  ZOE,
+  mapped,
+  nameOf,
+  newPerson,
+  onHold,
+  run,
+  type PersonWorld,
+} from './world.js';
 
 /*
  * The whole app with the pretend server, for developers: `/pretend-app.html`. In the address,
@@ -22,6 +33,10 @@ import { BEN, NOW, ZOE, nameOf, newPerson, onHold, run, type PersonWorld } from 
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
+ * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
+ * the page with the settings (`/admin/start-check`), and `check=limits` something that could be safer.
+ * With `damaged`, the reply to one of her requests cannot be read, no answer went to another one, and jobs say
+ * what they brought. With `unfinished`, her set-up is not finished.
  * `mailbox=none` shows Zoe's set-up before there is one, and `mailbox=wrong-password`, or another problem,
  * lets each test of it end that way.
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
@@ -43,6 +58,36 @@ const zoe = pretend.world.people.get(ZOE);
 if (companies !== null && zoe !== undefined) giveRequests(zoe, Number(companies));
 const work = asked.get('work');
 if (work !== null && zoe !== undefined) zoe.work = workLike(work, companies === '0');
+const written = asked.get('written');
+if (written !== null && zoe?.work?.running !== undefined) {
+  zoe.work = { running: { ...zoe.work.running, lettersWritten: Number(written) } };
+}
+const check = asked.get('check');
+if (check === 'data') pretend.world.checks = [{ data: ['wrong', 'DISK-02'] }];
+if (check === 'limits') pretend.world.checks = [{ limits: ['weaker', 'JOB-03'] }];
+if (asked.has('unfinished') && zoe !== undefined) zoe.person.setUp = 'reply-texts';
+if (asked.has('damaged') && zoe !== undefined) {
+  zoe.work = { ...zoe.work, damagedReplies: 1 };
+  zoe.requests = zoe.requests.map((request, at) =>
+    at === 10
+      ? {
+          ...request,
+          status: mapped('needs_you', REPLY_DAMAGED),
+          toDo: 'reply-damaged',
+          next: undefined,
+          damagedReplies: 1,
+        }
+      : at === 5
+        ? { ...request, status: mapped('needs_you', 'Answer not sent'), toDo: 'answer-missing' }
+        : request,
+  );
+  zoe.runs = [
+    { ...run('run-7', 'send_approved'), outcome: '2 letters went. 1 letter did not go.' },
+    { ...run('run-6', 'prepare'), outcome: '3 new letters were written.' },
+    { ...run('run-5', 'prepare'), outcome: 'Unlisted has looked which letters to write.' },
+    ...zoe.runs,
+  ];
+}
 const mailbox = asked.get('mailbox');
 if (mailbox !== null && zoe !== undefined) {
   zoe.person.setUp = 'mailbox';

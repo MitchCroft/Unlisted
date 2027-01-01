@@ -1,10 +1,12 @@
 import {
   DAYS_AFTER_REMINDER,
+  REPLY_DAMAGED,
   REPLY_TO_READ,
   statusOf,
   waitsToBeRead,
   type AnswerOf,
   type Bucket,
+  type ReplyDamage,
   type ShownSummary,
   type RequestLine,
   type RequestSummary,
@@ -32,25 +34,34 @@ export interface LineFacts {
   /** In the order in which they go. */
   readonly waiting: readonly WaitingNote[];
   readonly replies: readonly ShownSummary[];
+  readonly damagedReplies: readonly ReplyDamage[];
 }
 
 /** Each request with what it asks somebody to do now, in the order in which they are given. */
 export function linesOf(
-  { requests, waiting, replies }: LineFacts,
+  { requests, waiting, replies, damagedReplies }: LineFacts,
   context: StatusContext,
 ): RequestLine[] {
   const waitingFor = byRef(waiting);
   const repliesTo = byRef(replies);
+  const damagedTo = byRef(damagedReplies);
   return requests.map((request) =>
-    lineOf(request, waitingFor.get(request.ref) ?? [], repliesTo.get(request.ref) ?? [], context),
+    lineOf(
+      request,
+      waitingFor.get(request.ref) ?? [],
+      repliesTo.get(request.ref) ?? [],
+      context,
+      damagedTo.get(request.ref),
+    ),
   );
 }
 
-function byRef<Item extends { readonly ref: string }>(
+function byRef<Item extends { readonly ref: string | undefined }>(
   items: readonly Item[],
 ): ReadonlyMap<string, readonly Item[]> {
   const groups = new Map<string, Item[]>();
   for (const item of items) {
+    if (item.ref === undefined) continue;
     const group = groups.get(item.ref);
     if (group === undefined) groups.set(item.ref, [item]);
     else group.push(item);
@@ -63,9 +74,10 @@ export function lineOf(
   waiting: readonly WaitingNote[],
   replies: readonly ShownSummary[],
   context: StatusContext,
+  damagedReplies: readonly Pick<ReplyDamage, 'isRead'>[] = [],
 ): RequestLine {
   const facts = statusOf(request, context);
-  const mustRead = replies.some(waitsToBeRead);
+  const first = replyFirst(facts, replies, damagedReplies);
   const { ref, brokerName: company, via, sentAt, reminder, remindedAt } = request;
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
@@ -73,17 +85,42 @@ export function lineOf(
     ref,
     company,
     // Reading takes a minute, and what waits to be sent may not fit any more after it. So it comes first.
-    status: mustRead ? TO_READ : facts,
-    toDo: mustRead ? 'read-reply' : toDoOf(request, facts, waiting),
+    status: first?.status ?? facts,
+    toDo: first?.toDo ?? toDoOf(request, facts, waiting),
     via,
     sentAt: sentAt?.toISOString(),
     answeredAt: answered.length === 0 ? undefined : new Date(Math.max(...answered)).toISOString(),
     remindedAt: hasReminded ? remindedAt?.toISOString() : undefined,
-    next: mustRead ? undefined : nextOf(request, facts, context),
+    next: first === undefined ? nextOf(request, facts, context) : undefined,
   };
 }
 
-const TO_READ: StatusView = { kind: 'mapped', bucket: 'needs_you', label: REPLY_TO_READ };
+type ReplyFirst = Pick<RequestLine, 'status' | 'toDo'>;
+const TO_READ: ReplyFirst = {
+  status: { kind: 'mapped', bucket: 'needs_you', label: REPLY_TO_READ },
+  toDo: 'read-reply',
+};
+const DAMAGED: ReplyFirst = {
+  status: { kind: 'mapped', bucket: 'needs_you', label: REPLY_DAMAGED },
+  toDo: 'reply-damaged',
+};
+
+/**
+ * Whether the request asks nobody for anything. Only then is a damaged reply the thing to do: nobody can
+ * repair it, so it would hide for good what else there is.
+ */
+export const asksNothing = (status: StatusView): boolean =>
+  status.kind === 'mapped' && status.bucket !== 'needs_you' && status.bucket !== 'needs_escalation';
+
+/** What a reply asks of somebody in place of what the request says. */
+function replyFirst(
+  status: StatusView,
+  replies: readonly ShownSummary[],
+  damaged: readonly Pick<ReplyDamage, 'isRead'>[],
+): ReplyFirst | undefined {
+  if (replies.some(waitsToBeRead)) return TO_READ;
+  return asksNothing(status) && damaged.some(({ isRead }) => isRead !== true) ? DAMAGED : undefined;
+}
 
 function toDoOf(
   { state, via }: RequestSummary,
@@ -91,16 +128,14 @@ function toDoOf(
   [letter]: readonly WaitingNote[],
 ): WhatToDo | undefined {
   if (status.kind === 'unmapped') return 'look';
-  const { bucket } = status;
-  if (bucket !== 'needs_you' && bucket !== 'needs_escalation') return undefined;
+  if (asksNothing(status)) return undefined;
   if (letter !== undefined) {
     if (letter.byHandOnly) return 'send-by-hand';
     return letter.followUp === 'answer-wants_details' ? 'details' : 'check-letter';
   }
   if (state === 'id_wall') return 'identity';
-  if (bucket === 'needs_escalation') return 'complain';
-  // No answer went, or nobody can tell. What the company wants is in its reply.
-  if (state === 'answered') return 'read-reply';
+  if (status.bucket === 'needs_escalation') return 'complain';
+  if (state === 'answered') return 'answer-missing';
   return via === 'form' || state === 'form' || state === 'form_blocked'
     ? 'fill-in-form'
     : 'check-letter';
@@ -136,13 +171,15 @@ const URGENCY: Readonly<Record<WhatToDo, number>> = {
   'check-letter': 0,
   details: 1,
   'read-reply': 2,
-  'fill-in-form': 3,
-  'send-by-hand': 4,
-  look: 5,
-  identity: 6,
-  complain: 7,
+  'answer-missing': 3,
+  'fill-in-form': 4,
+  'send-by-hand': 5,
+  'reply-damaged': 6,
+  look: 7,
+  identity: 8,
+  complain: 9,
 };
-const urgencyOf = ({ toDo }: RequestLine): number => (toDo === undefined ? 8 : URGENCY[toDo]);
+const urgencyOf = ({ toDo }: RequestLine): number => (toDo === undefined ? 10 : URGENCY[toDo]);
 
 /** Of its own, because the language of the system may not be that of the app. */
 const NAMES = new Intl.Collator('en', { sensitivity: 'base', numeric: true });

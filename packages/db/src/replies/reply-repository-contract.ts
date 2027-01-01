@@ -613,6 +613,18 @@ export function describeReplyRepositoryContract(
         expect(await repository.find(ann, id('r3'))).toStrictEqual(stored(reply('r3')));
       });
 
+      it('says that somebody has read it, as long as that is known', async () => {
+        await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
+        await repository.markRead(ann, id('r1'), new Date(0));
+        await harness.damage(id('r1'));
+        await harness.damage(id('r2'));
+        const { damaged } = await repository.list(ann);
+        expect(damaged.map((each) => [each.id, each.isRead])).toEqual([
+          ['r1', true],
+          ['r2', undefined],
+        ]);
+      });
+
       it('loses its content like any other', async () => {
         await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
         await harness.damage(id('r1'));

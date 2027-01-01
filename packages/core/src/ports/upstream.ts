@@ -49,8 +49,16 @@ export interface UpstreamGateway {
    * **Ask the person first about each letter that may have gone,** and name those that nobody has an
    * answer for in `mayHaveGone`. The record says that they never went, so without that they would be
    * taken out, and the company could get a second one later.
+   *
+   * Upstream does not say how many letters come, so nobody can. `onWritten` is told how many there are, after
+   * each part that is written.
    */
-  prepare(personId: PersonId, what: PrepareOptions, stop: StopSignal): Promise<PrepareResult>;
+  prepare(
+    personId: PersonId,
+    what: PrepareOptions,
+    stop: StopSignal,
+    onWritten?: LettersWritten,
+  ): Promise<PrepareResult>;
   /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
    * an answer the request stays, and no new one comes before the broker writes again. A reminder is
@@ -168,6 +176,9 @@ export interface PrepareOptions extends ChosenCompanies {
   /** Write none for now. Those that wait already stay. See `RemindersWait`. */
   readonly withoutReminders?: boolean;
 }
+
+/** Is told how many new first letters one `prepare` has written so far. Forms and reminders are not among them. */
+export type LettersWritten = (letters: number) => void;
 
 export interface PrepareResult {
   /** How many of each were written. */

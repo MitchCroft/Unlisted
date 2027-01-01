@@ -1,10 +1,14 @@
 import {
   UnreadableMessageError,
   asEventId,
+  asJobId,
   asPersonId,
   isEventKind,
   isMessageTime,
   readPayload,
+  type EventKind,
+  type EventPayload,
+  type JobId,
   type Message,
   type MessageDamage,
   type MessagePage,
@@ -47,6 +51,18 @@ export function holdFrom({
     ? undefined
     : { since: occurredAt };
 }
+
+/** What each job brought. `rows` are events of this kind. */
+export const toBrought = (
+  kind: EventKind,
+  rows: readonly Readonly<Record<'jobId' | 'payload', unknown>>[],
+): ReadonlyMap<JobId, EventPayload> =>
+  new Map(
+    rows.flatMap(({ jobId, payload: stored }) => {
+      const payload = readPayload(kind, stored);
+      return isText(jobId) && payload !== undefined ? [[asJobId(jobId), payload]] : [];
+    }),
+  );
 
 const placeOf = ({ id, occurredAt }: MessageValues): PageEnd | undefined =>
   isText(id)

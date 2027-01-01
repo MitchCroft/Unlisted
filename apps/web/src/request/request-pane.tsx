@@ -79,7 +79,7 @@ function Whole(props: {
 }): ReactElement {
   const { person, request, now, onChanged } = props;
   // Whoever has to act on their words needs them first.
-  const above = ['read-reply', 'fill-in-form'].includes(request.toDo ?? '')
+  const above = ['read-reply', 'answer-missing', 'fill-in-form'].includes(request.toDo ?? '')
     ? request.timeline.findLast((entry) => entry.kind === 'reply')?.reply
     : undefined;
   return (

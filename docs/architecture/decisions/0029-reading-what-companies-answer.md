@@ -1,6 +1,6 @@
-# 0029. Three ways to deal with what companies write, and reminders that wait for a look
+# 0029. Reading what companies answer: three ways for the texts, and reminders that wait for a look
 
-**Status:** accepted, 31 Dec 2026 (#459, and the first part of #183). Both choices are the owner's. The job that looks into the mailbox comes with the next part of #183, and adds its steps to this page.
+**Status:** accepted, 31 Dec 2026 (#459), with the job "Check now" added on 1 Jan 2027 (#183). Both choices are the owner's.
 
 ## Three ways for the texts
 
@@ -38,3 +38,47 @@
 - **Nothing waits for somebody without a mailbox in the app.** They send by hand and look themselves. Nothing waits either as long as nobody has looked yet.
 - **What is damaged there counts as a look that failed,** so that no reminder goes by mistake. The next look repairs it.
 - **It holds nothing of any mail:** no sender, no subject, only counts, times and a word from the fixed list of [0023](0023-why-a-job-failed.md).
+
+## "Check now"
+
+**Decision.** `read_replies` (`ReadReplies` in `packages/core/src/reading`) looks into the mailbox once. It sends nothing, changes nothing there, and nothing tries it again by itself. So a password that is refused is used once.
+
+| Step                                                                          | If the app ends right after it                                                                                     |
+| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| 1. Opens the mailbox that passed its test, and notes that a look has begun    | Reminders wait. The next look does everything                                                                      |
+| 2. Upstream reads the mailbox and writes down what each mail means            | The record has it. The next start, or an admin after "use what is there", tells people what is new                 |
+| 3. Stores one reply for each line of the record that tells of one             | The replies are there with "the text comes with the next look"                                                     |
+| 4. The text program gets the mails whose text is missing, in a second sign-in | As after step 3                                                                                                    |
+| 5. Stores the texts that surely belong to one reply                           | All is there. Only the note that the look got to its end is missing, so reminders wait                             |
+| 6. Notes that the look got to its end, and how many mails nobody could place  | `AfterJobs` tells what is new, at the next start at the latest ([0026](0026-the-list-and-what-people-are-told.md)) |
+
+**What came is known from the record, and not from the answer of upstream.** The history of a request only grows, and upstream writes one line for each reply that it acted on. A stored reply has the place of its line and a hash of it, and no two replies have the same one. So "what is still to do" is the lines without a stored reply, also after a crash, and a second look stores nothing twice. What people are told comes from the same lines: `reply_received` when nothing is asked of them, and `action_needed` for a link to open and for a reply that somebody has to read.
+
+**A text goes to a request only if it surely belongs there.** The line says that a company answered, and the mailbox has mails. They are matched in `match-texts.ts`:
+
+- The mail names the request in its subject, or answers a letter of it ([0022](0022-text-of-replies.md)).
+- Its sender has the address of the company, or one below a domain that upstream takes answers of this company from (`UpstreamRequest.answersFrom`).
+- There are exactly as many such mails as replies of this request that wait for a text. They go to them in the order in which upstream reads mail. With more or fewer, none of these replies gets a text.
+- No two mails with the same id. Upstream reads only one of them, and nobody can tell which.
+
+Everything else says "read it in your mailbox". A wrong text beside a request is worse than none, because somebody acts on it.
+
+**Mail that belongs to no request.** The app stores how many there were. Their subjects can be about anything, so they stay in memory (`UnclearMail`) for a day at most, or until the next look, and only the owner of the person gets them. They are in no table, log or error. After a restart there is only the number.
+
+**What a look may cost**
+
+| Limit                                                      | Why                                                                                                       |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| 3 looks at once, then one each 20 minutes, for each person | Each look signs in, and some providers lock an account after many. They count apart from other jobs       |
+| One that waits or is on is given back, not doubled         | Two presses, or two people, make one look                                                                 |
+| 20 minutes for upstream                                    | 2,000 mails that name a request took 208 seconds, measured on loopback. A real mail server is much slower |
+| 300 mails for texts in a look, 100 in each sign-in         | The rest comes with the next look. Nothing new starts after 24 of the 30 minutes of a job                 |
+| 3 tries for a mail that the server does not give           | Then it is "read it in your mailbox", so that it does not take the place of others for ever               |
+
+**Who gets what.** Only this job gets the part of upstream that reads mail and the program for the texts, and it gets nothing that sends. With `pasted` and `nothing`, the text program is not started and nobody signs in for it. Before the set-up of a person is finished, nobody looks into their mailbox at all.
+
+**Not chosen**
+
+- **Storing the replies from the result of the job** (`JobResult.happened`). That is lost when the app ends in between.
+- **Showing a text that probably belongs to a request,** with a mark. Nobody reads marks, and a wrong text can be an order or an invoice.
+- **Saving the subjects of other mail** until somebody has looked. They are about the private life of the person, and a backup would keep them.

@@ -36,6 +36,8 @@ export interface ReplyAnswer extends ReplyLine {
 export interface RepliesAnswer {
   /** The newest first. */
   readonly replies: readonly ReplyLine[];
+  /** Replies that are there and cannot be read. */
+  readonly damagedReplies: number;
   /** The newest look into the mailbox, also one that is on. Undefined when there was none lately. */
   readonly look: RunAnswer | undefined;
   /**

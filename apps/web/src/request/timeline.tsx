@@ -86,6 +86,11 @@ export function Timeline(props: {
           <p>{texts.damagedText}</p>
         </Note>
       )}
+      {request.damagedReplies === 0 ? null : (
+        <Note kind="stopped" title={texts.damagedReplies(request.damagedReplies)}>
+          <p>{texts.damagedRepliesText(request.damagedReplies)}</p>
+        </Note>
+      )}
       {events.length === 0 ? <p>{texts.nothingYet}</p> : null}
       {isComplete ? (
         <EventLine

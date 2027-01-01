@@ -5,6 +5,7 @@ import {
   type RequestSummary,
   type StatusContext,
   type WaitingNote,
+  type WhatToDo,
 } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { filtered, lineOf, linesOf, sorted, summaryOf } from './request-lines.js';
@@ -89,7 +90,13 @@ describe('[dashboard] what a request asks somebody to do', () => {
       'check-letter',
     ],
     ['no result after the reminder', { reminder: 'sent', remindedAt: daysAgo(15) }, [], 'complain'],
-    ['an answer that no letter takes', { state: 'answered' }, [], 'read-reply'],
+    ['an answer that did not go', { state: 'answered' }, [], 'answer-missing'],
+    [
+      'an answer that may not have gone',
+      { state: 'answered', answer: 'unknown' },
+      [],
+      'answer-missing',
+    ],
     ['a state that nobody knows', { state: 'made_up' }, [], 'look'],
     ['a letter that went', {}, [], undefined],
     ['a request that is done', { state: 'done' }, [], undefined],
@@ -110,6 +117,82 @@ describe('[dashboard] what a request asks somebody to do', () => {
       expect(read).toEqual({ ...line({ state }, [note()]), answeredAt: read.answeredAt });
     },
   );
+});
+
+describe('[dashboard] a reply that cannot be read', () => {
+  const damaged = [{}];
+  const lineWith = (more: Partial<RequestSummary>, waiting: readonly WaitingNote[] = []) =>
+    lineOf(request(more), waiting, [], context, damaged);
+
+  it.each(['sent', 'done', 'bounced'])(
+    'is the thing to do where there would be nothing else: %s',
+    (state) => {
+      const its = lineWith({ state });
+      expect(its.toDo).toBe('reply-damaged');
+      expect(its.status).toEqual({
+        kind: 'mapped',
+        bucket: 'needs_you',
+        label: 'Reply cannot be read',
+      });
+      expect(its.next).toBeUndefined();
+    },
+  );
+
+  it.each<[string, WhatToDo, Partial<RequestSummary>, readonly WaitingNote[]]>([
+    ['a first letter', 'check-letter', { state: 'draft' }, [note({ kind: 'first-letter' })]],
+    ['a final notice', 'check-letter', { state: 'refused' }, [note({ kind: 'final-notice' })]],
+    [
+      'an answer with details',
+      'details',
+      { state: 'answered', answer: 'queued' },
+      [note({ followUp: 'answer-wants_details' })],
+    ],
+    [
+      'a letter by hand',
+      'send-by-hand',
+      { state: 'draft', byHandOnly: true },
+      [note({ byHandOnly: true })],
+    ],
+    ['a complaint', 'complain', { state: 'refused' }, []],
+    [
+      'a complaint after the reminder',
+      'complain',
+      { reminder: 'sent', remindedAt: daysAgo(15) },
+      [],
+    ],
+    ['an identity question', 'identity', { state: 'id_wall', via: 'form' }, []],
+    ['a form', 'fill-in-form', { state: 'form', via: 'form' }, []],
+    ['an answer that did not go', 'answer-missing', { state: 'answered' }, []],
+    ['a state that nobody knows', 'look', { state: 'made_up' }, []],
+  ])('never hides %s, because nobody can repair it', (_case, toDo, more, waiting) => {
+    expect(lineWith(more, waiting).toDo).toBe(toDo);
+    expect(lineWith(more, waiting)).toEqual(line(more, waiting));
+  });
+
+  it('comes after a reply that can be read', () => {
+    const other = lineOf(request(), [], [reply()], context, damaged);
+    expect(other.toDo).toBe('read-reply');
+  });
+
+  it('asks for nothing when somebody has read it before', () => {
+    expect(lineOf(request(), [], [], context, [{ isRead: true }])).toEqual(line({}));
+  });
+
+  it('belongs to its own request', () => {
+    const lines = linesOf(
+      {
+        requests: [request(), request({ ref: asRequestRef('req-0000000b') })],
+        waiting: [],
+        replies: [],
+        damagedReplies: [
+          { id: undefined, ref, place: 'reply.class' },
+          { id: undefined, ref: undefined, place: 'reply.request_ref' },
+        ],
+      },
+      context,
+    );
+    expect(lines.map(({ toDo }) => toDo)).toEqual(['reply-damaged', undefined]);
+  });
 });
 
 describe('[dashboard] what comes next', () => {
@@ -146,6 +229,13 @@ describe('[dashboard] the times of a request', () => {
     expect(line({ ...gone, reminder: 'queued' }).remindedAt).toBeUndefined();
     expect(line({}).answeredAt).toBeUndefined();
   });
+
+  it('have the day of the reminder also when there is no further one', () => {
+    const last = line({ reminder: 'no_further', remindedAt: daysAgo(2) });
+    expect(last.remindedAt).toBe(daysAgo(2).toISOString());
+    expect(last.next).toBeUndefined();
+    expect(line({ reminder: 'none', remindedAt: daysAgo(2) }).remindedAt).toBeUndefined();
+  });
 });
 
 describe('[dashboard] the list of requests', () => {
@@ -159,7 +249,7 @@ describe('[dashboard] the list of requests', () => {
     named('5', 'Alpha 10', { state: 'made_up', sentAt: daysAgo(5) }),
     named('6', 'Alpha 9', { sentAt: daysAgo(4), reminder: 'sent', remindedAt: daysAgo(3) }),
   ];
-  const lines = linesOf({ requests, waiting: [], replies: [] }, context);
+  const lines = linesOf({ requests, waiting: [], replies: [], damagedReplies: [] }, context);
   const names = (of: typeof lines): string[] => of.map(({ company }) => company);
 
   it('is sorted as somebody asks for it', () => {
@@ -198,6 +288,7 @@ describe('[dashboard] the list of requests', () => {
         requests,
         waiting: [note({ ref: second, followUp: 'answer-wants_details' })],
         replies: [reply({ ref: first })],
+        damagedReplies: [],
       },
       context,
     );

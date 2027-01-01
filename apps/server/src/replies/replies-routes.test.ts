@@ -137,6 +137,7 @@ describe('[replies] the list of replies', () => {
         ...{ id, ref: 'req-00000001', company: 'req-00000001', kind: 'unclear', text: 'kept' },
         ...{ receivedAt: AT, isRead: false, waitsToBeRead: true },
       })),
+      damagedReplies: 0,
       unclearMail: { count: 0 },
       choiceIsDamaged: false,
     });
@@ -151,6 +152,34 @@ describe('[replies] the list of replies', () => {
     expect(await idsOf('?show=to-read')).toEqual(['r2']);
     expect(await idsOf('')).toEqual(['r2', 'r1']);
     expect((await it.ask(owner, 'GET', `${REPLIES}?show=all`)).statusCode).toBe(400);
+  });
+
+  it('says how many cannot be read, and what the last look brought', async () => {
+    const it = await withReplies();
+    it.replies.damage(asReplyId('r1'));
+    const jobId = asJobId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9b01');
+    const at = new Date(AT);
+    await it.jobRepository.add({
+      ...{ id: jobId, personId: ZOE, kind: 'read_replies', arguments: {} },
+      ...{ requestedBy: owner.accountId, createdAt: at },
+    });
+    await it.jobRepository.claimNext({ mark: 'mark', startedAt: at, except: [] });
+    const end = { state: 'done', exitCode: 0, finishedAt: at } as const;
+    await it.jobRepository.finish({ id: jobId, mark: 'mark' }, end);
+    for (const [look, newReplies, outcome] of [
+      [jobId, 0, 'There is no new reply.'],
+      [jobId, 1, 'There is 1 new reply.'],
+      [jobId, 2, 'There are 2 new replies.'],
+      [asJobId('another'), 2, 'Unlisted has looked for replies.'],
+    ] as const) {
+      await it.looks.save(ZOE, {
+        ...{ jobId: look, startedAt: at, gotToEnd: true, whyNot: undefined },
+        ...{ newReplies, unclearMail: 0, hadMore: false },
+      });
+      const answer = await body<RepliesAnswer>(it);
+      expect(answer).toMatchObject({ damagedReplies: 1, look: { outcome } });
+      expect(answer.replies.map(({ id }) => id)).toEqual(['r2']);
+    }
   });
 
   it('says when nobody can tell which way the texts get in', async () => {

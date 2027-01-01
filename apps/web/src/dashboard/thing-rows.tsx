@@ -12,6 +12,8 @@ const ICONS: Readonly<Record<WhatToDo, IconName>> = {
   identity: 'shield',
   details: 'letter',
   'read-reply': 'reply',
+  'reply-damaged': 'warning',
+  'answer-missing': 'reply',
   complain: 'flag',
   look: 'warning',
 };
