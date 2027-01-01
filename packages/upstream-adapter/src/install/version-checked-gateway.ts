@@ -37,6 +37,14 @@ export class UnsupportedUpstreamVersionError extends UpstreamError {
   }
 }
 
+/** Fails with an `UpstreamError` unless the installed upstream is a supported version. */
+export async function checkInstalledVersion(installed: InstalledVersionReader): Promise<void> {
+  const version = await installed.read();
+  if (version === undefined || !isSupportedUpstreamVersion(version)) {
+    throw new UnsupportedUpstreamVersionError(version);
+  }
+}
+
 /**
  * Wraps the real gateway and refuses to start a job unless the installed upstream is a supported
  * version (docs/design.md, Integration rules, rule 3). It checks before every job, because the
@@ -120,9 +128,6 @@ export class VersionCheckedGateway implements UpstreamGateway {
   /** The inner gateway refuses a job that was told to stop, so its version does not matter. */
   private async requireSupportedVersion(stop: StopSignal): Promise<void> {
     if (stop.aborted) return;
-    const version = await this.installed.read();
-    if (version === undefined || !isSupportedUpstreamVersion(version)) {
-      throw new UnsupportedUpstreamVersionError(version);
-    }
+    await checkInstalledVersion(this.installed);
   }
 }

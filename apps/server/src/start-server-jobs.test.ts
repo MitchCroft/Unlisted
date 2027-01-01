@@ -153,6 +153,7 @@ async function world(settings: Environment = {}) {
     appVersion: '0.0.0-test',
     openDatabase: () => Promise.resolve(database),
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
+    checkUpstream: () => Promise.resolve(),
     createFolders: () => folders,
     createGateway: ({ runs }) => {
       /** Tells of each call, as the real one does, so that the check of the records knows what is left. */
@@ -731,7 +732,7 @@ describe('[job-cycle] a start without jobs', () => {
   it('[start-check] says so until the next start, also once the folders are there', async () => {
     const { folders, start } = await world();
     const right = await checkAfter(start);
-    expect(right.map(({ state }) => state)).toEqual(['right', 'right', 'right', 'right']);
+    expect(right.map(({ state }) => state)).toEqual(Array(5).fill('right'));
     vi.spyOn(folders, 'setUp').mockRejectedValueOnce(
       new PersonFolderError('no-data', 'The folders are not there', 'everybody'),
     );

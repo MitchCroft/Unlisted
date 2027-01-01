@@ -14,6 +14,7 @@ import {
   FakeCredentialRepository,
   FakePersonFolders,
   FakePersonRepository,
+  FakeTimers,
 } from '@unlisted/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from '../app.js';
@@ -32,7 +33,8 @@ const PASSWORD = 'synthetic-app-password';
 
 /** The real app, in which nothing is wrong unless a test says so. */
 async function world(settings: Readonly<Record<string, string>> = {}) {
-  const adapters = fakeAdapters();
+  const timers = new FakeTimers();
+  const adapters = { ...fakeAdapters(), timers };
   const people = new FakePersonRepository();
   const credentialRepository = new FakeCredentialRepository();
   const folders = new FakePersonFolders(people);
@@ -61,7 +63,7 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
       secret: new Secret(PASSWORD),
     });
   };
-  const { logger, timers } = adapters;
+  const { logger } = adapters;
   return {
     ...{
       ask,

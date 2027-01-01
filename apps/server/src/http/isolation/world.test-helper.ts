@@ -218,6 +218,7 @@ async function openServer(
   const startCheck = composeStartCheck(container, {
     ...{ folders, worker, repositories },
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
+    checkUpstream: () => Promise.resolve(),
   });
   const app = buildApp(container, { onHold, startCheck });
   addRoutes(app, { container, repositories, database });

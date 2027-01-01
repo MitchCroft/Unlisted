@@ -110,7 +110,7 @@ describe('[start-check] the check after the first start', () => {
     await openApp(PAGE, checking({ [what]: ['not-known', 'APP-01'] }, {}));
     expect(title()).toHaveTextContent('Not everything could be looked at');
     expect(main()).not.toHaveTextContent(/ready/);
-    expect(rows().filter((row) => row?.includes(says))).toHaveLength(1);
+    expect(rows().filter((row) => row.includes(says))).toHaveLength(1);
     expect(screen.getByRole('link', { name: 'Go to the requests' })).toBeInTheDocument();
     await press('Look again');
     expect(title()).toHaveTextContent('Everything is ready');

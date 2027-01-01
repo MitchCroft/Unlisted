@@ -513,14 +513,17 @@ export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
   ...more,
 });
 
-type Checked = Partial<Record<StartCheckPoint['what'], readonly ['weaker' | 'wrong', ProblemCode]>>;
+type Checked = Partial<
+  Record<StartCheckPoint['what'], readonly ['weaker' | 'wrong' | 'not-known', ProblemCode]>
+>;
 
 /** Everything is right but these. */
 export const pointsWith = (wrong: Checked): readonly StartCheckPoint[] =>
-  (['address', 'data', 'key', 'limits'] as const).map((what) => {
+  (['address', 'data', 'key', 'limits', 'tool'] as const).map((what) => {
     const found = wrong[what];
     if (found === undefined) return { what, state: 'right' };
     const [state, code] = found;
+    if (state === 'not-known') return { what, state, code };
     const detail = 'Made-up words about what to do, for whoever runs Unlisted.';
     return { what, state, problem: { code, sentence: PROBLEM_CODES[code], detail } };
   });

@@ -1,7 +1,9 @@
 import {
   PROBLEM_CODES,
   PersonFolderError,
+  UpstreamError,
   folderProblemCode,
+  problemCodeOf,
   type Actor,
   type CredentialStore,
   type Logger,
@@ -11,11 +13,14 @@ import {
   type StartCheckAnswer,
   type StartCheckPoint,
   type StartProblem,
+  type Timers,
 } from '@unlisted/core';
 import type { AppConfig } from '../config.js';
 import { describeJobLimits } from '../job-isolation/describe-job-limits.js';
 import type { JobLimits } from '../job-isolation/find-job-limits.js';
+import { whatWentWrong } from '../what-went-wrong.js';
 import type { Worker } from '../worker/worker.js';
+import { OneLook } from './one-look.js';
 
 export interface StartCheckParts {
   readonly config: Pick<AppConfig, 'baseUrl' | 'isSignInWithoutEncryption' | 'jobIsolation'>;
@@ -25,13 +30,17 @@ export interface StartCheckParts {
   /** Only says whether a saved password opens. */
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly findJobLimits: () => Promise<JobLimits>;
+  /** The one that goes before each job. */
+  readonly checkUpstream: () => Promise<void>;
+  readonly timers: Timers;
   readonly logger: Logger;
 }
 
 /** A point without its name. */
 type Finding =
   | { readonly state: 'right' }
-  | { readonly state: 'weaker' | 'wrong'; readonly problem: StartProblem };
+  | { readonly state: 'weaker' | 'wrong'; readonly problem: StartProblem }
+  | { readonly state: 'not-known'; readonly code: ProblemCode };
 const RIGHT: Finding = { state: 'right' };
 
 /**
@@ -40,25 +49,42 @@ const RIGHT: Finding = { state: 'right' };
  * key that is none, never gets here: the app does not start with one.
  */
 export class StartCheck {
-  /** While one is under way. Many at once would each start a program. */
-  private limits: Promise<JobLimits> | undefined;
+  private readonly looks;
 
-  constructor(private readonly parts: StartCheckParts) {}
+  constructor(private readonly parts: StartCheckParts) {
+    const { timers } = parts;
+    this.looks = {
+      data: new OneLook(timers, () => this.data()),
+      key: new OneLook(timers, () => this.key()),
+      limits: new OneLook(timers, () => this.jobLimits()),
+      tool: new OneLook(timers, () => this.tool()),
+    };
+  }
 
   /** Undefined for whoever is no admin. `openedAt` is the address in the address bar, without the path. */
   async look(actor: Actor, openedAt: string): Promise<StartCheckAnswer | undefined> {
     if (actor.role !== 'admin') return undefined;
     const { baseUrl } = this.parts.config;
-    const [data, { key, hasMailboxes }, limits] = await Promise.all([
-      this.data(),
-      this.key(),
-      this.jobLimits(),
+    const { looks } = this;
+    let hasMailboxes = false;
+    const [data, key, limits, tool] = await Promise.all([
+      this.orNotKnown('data', looks.data.find()),
+      this.orNotKnown(
+        'key',
+        looks.key.find().then((found) => {
+          hasMailboxes = found.hasMailboxes;
+          return found.key;
+        }),
+      ),
+      this.orNotKnown('limits', looks.limits.find()),
+      this.orNotKnown('tool', looks.tool.find()),
     ]);
     const points: readonly StartCheckPoint[] = [
       { what: 'address', ...this.address(openedAt) },
       { what: 'data', ...data },
       { what: 'key', ...key },
       { what: 'limits', ...limits },
+      { what: 'tool', ...tool },
     ];
     for (const point of points) {
       if (point.state !== 'wrong') continue;
@@ -67,6 +93,23 @@ export class StartCheck {
       });
     }
     return { address: baseUrl, hasMailboxes, points };
+  }
+
+  /** One look that fails unexpectedly does not take the others with it, and never counts as right. */
+  private async orNotKnown(
+    what: StartCheckPoint['what'],
+    look: Promise<Finding>,
+  ): Promise<Finding> {
+    try {
+      return await look;
+    } catch (error) {
+      const fields = whatWentWrong(error);
+      this.parts.logger.warn('Something could not be looked at for the check of the settings', {
+        ...fields,
+        what,
+      });
+      return { state: 'not-known', code: problemCodeOf(error) };
+    }
   }
 
   private address(openedAt: string): Finding {
@@ -130,15 +173,23 @@ export class StartCheck {
   }
 
   private async jobLimits(): Promise<Finding> {
-    this.limits ??= this.parts.findJobLimits().finally(() => {
-      this.limits = undefined;
-    });
-    const { jobIsolation } = this.parts.config;
-    const described = describeJobLimits(await this.limits, jobIsolation);
+    const { config, findJobLimits } = this.parts;
+    const described = describeJobLimits(await findJobLimits(), config.jobIsolation);
     const { level, message, reason, problemCode } = described;
     if (problemCode === undefined) return RIGHT;
     const because = reason === undefined ? '' : ` The reason: ${reason}.`;
     return problem(level === 'error' ? 'wrong' : 'weaker', problemCode, `${message}.${because}`);
+  }
+
+  private async tool(): Promise<Finding> {
+    try {
+      await this.parts.checkUpstream();
+      return RIGHT;
+    } catch (error) {
+      if (!(error instanceof UpstreamError)) throw error;
+      const detail = `Until that is solved, no letter is written or sent. ${error.message}.`;
+      return problem('wrong', error.problemCode, detail);
+    }
   }
 }
 

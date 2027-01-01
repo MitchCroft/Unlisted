@@ -99,6 +99,7 @@ import {
   UpstreamMcpClient,
   upstreamMcpCommand,
   VersionCheckedGateway,
+  checkInstalledVersion,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
 import { SessionActorSource } from './auth/session-actor-source.js';
@@ -428,6 +429,8 @@ export interface JobAdapters {
   readonly createMailboxTester: (
     needs: Pick<GatewayNeeds, 'mailServers' | 'logger'>,
   ) => MailboxTester;
+  /** The check that goes before each job. It fails with an `UpstreamError`, and starts nothing. */
+  readonly checkUpstream: () => Promise<void>;
 }
 
 /** Both only sign in and leave. Neither can send a letter or give a mail. */
@@ -454,7 +457,10 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
     temporaryFolder: resolve(tmpdir()),
     mailServers,
   });
+  // The version that is checked is the one that runs, because both look into the same folder.
+  const installedHere = () => new PackageFolderVersionReader(config.upstreamFolder);
   return {
+    checkUpstream: async () => checkInstalledVersion(installedHere()),
     createMailboxTester: ({ mailServers, logger }) => {
       const programs = mailPrograms(mailServers);
       const reader = new SubprocessReplyTextReader({ ...programs, logger });
@@ -480,9 +486,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
         people,
         timers,
       });
-      // The version that was checked is the one that runs, because both look into the same folder.
-      const installed = new PackageFolderVersionReader(upstream.packageFolder);
-      return withoutReadingMail(new VersionCheckedGateway(gateway, installed));
+      return withoutReadingMail(new VersionCheckedGateway(gateway, installedHere()));
     },
   };
 }
@@ -651,18 +655,18 @@ function composeMailboxTests(
 
 /** `worker` and `folders` are the ones of the jobs. */
 export function composeStartCheck(
-  { config, ids, logger, secretBox }: Container,
-  needs: {
+  { config, ids, logger, secretBox, timers }: Container,
+  needs: Pick<JobAdapters, 'checkUpstream'> & {
     readonly folders: PersonFolders;
     readonly worker: Pick<Worker, 'hasSetUp'>;
     readonly repositories: Pick<Repositories, 'credentialRepository' | 'people'>;
     readonly findJobLimits: (settings: JobSettings) => Promise<JobLimits>;
   },
 ): StartCheck {
-  const { findJobLimits, folders, repositories, worker } = needs;
+  const { checkUpstream, findJobLimits, folders, repositories, worker } = needs;
   const { credentialRepository, people } = repositories;
   return new StartCheck({
-    ...{ config, folders, logger, people, worker },
+    ...{ checkUpstream, config, folders, logger, people, timers, worker },
     mailboxes: new CredentialStore(credentialRepository, secretBox, ids),
     findJobLimits: () => findJobLimits(config),
   });

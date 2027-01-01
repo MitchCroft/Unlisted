@@ -415,7 +415,7 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
 ### 1. First run (admin)
 
 1. Open the app, enter the setup token from the container log, create the local admin.
-2. See whether the settings are right: the public base URL, the data folder, the encryption key and, where something is wrong with them, the limits of the jobs. Each problem has its code. The app says only what it has looked at in that moment, and “Look again” looks at all of it anew. Somebody can go on while something is wrong, because everything but the letters still works. HTTPS belongs to the reverse proxy, so the app only says whether the address fits. Only an admin can see this page.
+2. See whether the settings are right: the public base URL, the data folder, the encryption key and, where something is wrong with them, the limits of the jobs and the installed program that writes the letters. What could not be looked at is named, and then the page does not say that everything is ready. Each problem has its code. The app says only what it has looked at in that moment, and “Look again” looks at all of it anew. Somebody can go on at any time, also while the app looks and when that fails, and while something is wrong, because everything but the letters still works. HTTPS belongs to the reverse proxy, so the app only says whether the address fits. Only an admin can see this page.
 3. Optionally add OIDC providers, a system mail sender and a default ntfy server.
 4. Invite users or enable auto-provisioning.
 

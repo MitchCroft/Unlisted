@@ -40,7 +40,22 @@ export function StartCheck(): ReactElement {
           loaded.state === 'there' ? <Found found={found} again={loaded.again} /> : null
         }
       </WhenLoaded>
+      {loaded.state === 'there' ? null : (
+        <Buttons>
+          <GoOn look="plain" />
+        </Buttons>
+      )}
     </DoorFrame>
+  );
+}
+
+/** The way on, which is there whatever the check says, and also without an answer. */
+function GoOn({ look }: { readonly look: 'main' | 'plain' }): ReactElement {
+  const { people, unreadable } = useAccount();
+  return (
+    <AppLink href="/" className={`ui-button ui-button-big ui-button-${look}`}>
+      {people.length + unreadable.length === 0 ? texts.setUp : texts.toRequests}
+    </AppLink>
   );
 }
 
@@ -50,13 +65,13 @@ const count = ({ points }: StartCheckAnswer, state: StartCheckPoint['state']): n
 function saysOf(answer: StartCheckAnswer): readonly [title: string, lead: string] {
   const [wrong, weaker] = [count(answer, 'wrong'), count(answer, 'weaker')];
   if (wrong > 0) return [texts.wrong(wrong), texts.wrongText(wrong)];
+  if (count(answer, 'not-known') > 0) return [texts.notKnown, texts.notKnownText];
   if (weaker > 0) return [texts.weaker, texts.weakerText(weaker)];
   return [texts.ready, texts.readyText];
 }
 
 function Found(props: { readonly found: StartCheckAnswer; readonly again: Again }): ReactElement {
   const { found, again } = props;
-  const { people, unreadable } = useAccount();
   const { saving, failure, save } = useSaving();
   const [looked, setLooked] = useState(false);
   const wasLooking = useRef(false);
@@ -66,8 +81,8 @@ function Found(props: { readonly found: StartCheckAnswer; readonly again: Again 
     wasLooking.current = saving;
   }, [saving]);
 
-  const isWrong = count(found, 'wrong') > 0;
-  const isAllRight = !isWrong && count(found, 'weaker') === 0;
+  const isOpen = count(found, 'wrong') + count(found, 'not-known') > 0;
+  const isAllRight = !isOpen && count(found, 'weaker') === 0;
   const look = () => {
     setLooked(false);
     save(async () => {
@@ -76,13 +91,9 @@ function Found(props: { readonly found: StartCheckAnswer; readonly again: Again 
       return failed;
     });
   };
-  const goOn = (
-    <AppLink href="/" className={`ui-button ui-button-big ui-button-${isWrong ? 'plain' : 'main'}`}>
-      {people.length + unreadable.length === 0 ? texts.setUp : texts.toRequests}
-    </AppLink>
-  );
+  const goOn = <GoOn look={isOpen ? 'plain' : 'main'} />;
   const lookAgain = (
-    <Button look={isWrong ? 'main' : 'plain'} size="big" onClick={look} disabled={saving}>
+    <Button look={isOpen ? 'main' : 'plain'} size="big" onClick={look} disabled={saving}>
       {saving ? texts.lookingAgain : texts.lookAgain}
     </Button>
   );
@@ -96,8 +107,8 @@ function Found(props: { readonly found: StartCheckAnswer; readonly again: Again 
       <Checks
         name={texts.tab}
         checks={found.points
-          // On nearly every system there is nothing to say about them.
-          .filter(({ what, state }) => what !== 'limits' || state !== 'right')
+          // On nearly every system there is nothing to say about these two.
+          .filter(({ what, state }) => !['limits', 'tool'].includes(what) || state !== 'right')
           .map((point) => {
             const { what } = point;
             if (point.state === 'right') {
@@ -106,6 +117,12 @@ function Found(props: { readonly found: StartCheckAnswer; readonly again: Again 
                 isRight: true,
                 title: texts.nameOf[what],
                 text: rightOf(what, found),
+              };
+            }
+            if (point.state === 'not-known') {
+              return {
+                ...{ id: what, isRight: false, text: texts.notLookedAtText },
+                title: <WithCode sentence={texts.notLookedAt(what)} code={point.code} />,
               };
             }
             const { problem } = point;
@@ -117,7 +134,7 @@ function Found(props: { readonly found: StartCheckAnswer; readonly again: Again 
       />
       {isAllRight ? null : <p className="ui-below">{texts.more}</p>}
       <Outcome>{looked ? texts.looked : undefined}</Outcome>
-      {isWrong ? (
+      {isOpen ? (
         <Buttons>
           {lookAgain}
           {goOn}
@@ -143,6 +160,7 @@ function rightOf(what: StartCheckPoint['what'], found: StartCheckAnswer): string
     case 'key':
       return found.hasMailboxes ? texts.keyOpens : texts.keyIsSet;
     case 'limits':
+    case 'tool':
       return '';
   }
 }

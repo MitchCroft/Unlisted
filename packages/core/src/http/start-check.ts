@@ -14,13 +14,15 @@ export interface StartProblem {
 export type StartCheckPoint = {
   /**
    * `address` is only whether the page was opened at the address in the settings, and whether signing in is
-   * encrypted there. `limits` are those of the jobs.
+   * encrypted there. `limits` are those of the jobs, and `tool` is the installed program that writes the letters.
    */
-  readonly what: 'address' | 'data' | 'key' | 'limits';
+  readonly what: 'address' | 'data' | 'key' | 'limits' | 'tool';
 } & (
   | { readonly state: 'right' }
   /** `weaker`: it works, with less protection than there could be. */
   | { readonly state: 'weaker' | 'wrong'; readonly problem: StartProblem }
+  /** The look itself failed or took too long, so nobody knows. */
+  | { readonly state: 'not-known'; readonly code: ProblemCode }
 );
 
 export interface StartCheckAnswer {

@@ -85,6 +85,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     createFolders,
     createGateway,
     createMailboxTester,
+    checkUpstream,
     alwaysLogger,
     showSetupCode,
     appVersion,
@@ -128,7 +129,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       repositories: database,
     });
     await worker.setUp();
-    const checked = { folders, worker, repositories: database, findJobLimits };
+    const checked = { folders, worker, repositories: database, findJobLimits, checkUpstream };
     const startCheck = composeStartCheck(container, checked);
     const app = buildApp(container, { ...fromJobs, startCheck });
     // Before the first request, so that nobody finds the setup closed.

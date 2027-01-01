@@ -5,6 +5,7 @@ const nameOf = {
   data: 'The place for the data',
   key: 'The key for passwords',
   limits: 'The limits for the work in the background',
+  tool: 'The program that writes the letters',
 } satisfies Record<StartCheckPoint['what'], string>;
 
 /** The check after the first start, in one place so that it can be translated. */
@@ -24,6 +25,11 @@ export const texts = {
     count === 1 ? 'One thing is not right yet' : `${String(count)} things are not right yet`,
   wrongText: (count: number) =>
     `Put ${count === 1 ? 'it' : 'them'} right and look again. Your account is made.`,
+
+  notKnown: 'Not everything could be looked at',
+  notKnownText: 'Look again in a moment. Your account is made.',
+  notLookedAt: (what: StartCheckPoint['what']) => `${nameOf[what]} could not be looked at`,
+  notLookedAtText: 'So Unlisted does not know whether it is right. Its log says more.',
 
   nameOf,
   address: (address: string) => `${address}. Links and sign-in use it.`,
