@@ -898,6 +898,16 @@ describe('[job-cycle] what the app did for a person', () => {
     });
   });
 
+  it('says what helps when this version does not know the place', async () => {
+    const it = await ready();
+    await job(it, 'read_replies', 3, failed(4, 'unknown-place'));
+    const [refused] = await runs(it);
+    expect(refused).toMatchObject({
+      outcome: expect.stringContaining('run the newer version again, or choose another') as string,
+      problemCode: 'JOB-09',
+    });
+  });
+
   it('is no more than 100', async () => {
     const it = await ready();
     for (let count = 0; count < 103; count += 1) await job(it, 'act', 1 + (count % 28));

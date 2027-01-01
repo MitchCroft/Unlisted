@@ -24,6 +24,9 @@ describe('[job-cycle] why a job failed', () => {
       'letters-in-doubt':
         'This did not start: nobody has said yet whether some letters were sent. Answer that first, ' +
         'and then start it again.',
+      'unknown-place':
+        'This version of Unlisted does not know the place in the details, so it did nothing. Ask whoever ' +
+        'runs Unlisted to run the newer version again, or choose another place in the details.',
       folder:
         'Unlisted cannot use the folder of this person as it is. Starting this again does not help. ' +
         `Ask whoever runs Unlisted. ${ONE_LETTER}`,
@@ -90,6 +93,7 @@ describe('[job-cycle] why a job failed', () => {
             'not-allowed',
             'no-details',
             'letters-in-doubt',
+            'unknown-place',
             'letters-changed',
             // A look for replies sends nothing.
             'no-mailbox',
@@ -111,7 +115,7 @@ describe('[job-cycle] why a job failed', () => {
   it('says of a pasted answer whether to add it again, and never to start it again', () => {
     const notNoted = [
       ...['not-started', 'not-allowed', 'letters-in-doubt', 'letters-changed'],
-      ...['which-request', 'still-waits', 'same-answer'],
+      ...['which-request', 'still-waits', 'same-answer', 'unknown-place'],
     ];
     for (const each of JOB_FAILURES) {
       const words = whyAnswerFailed(each);
@@ -140,6 +144,7 @@ describe('[job-cycle] why a job failed', () => {
     busy: 'upstream',
     'unreadable-record': 'folder',
     'other-mail-settings': 'folder',
+    'unknown-place': 'unknown-place',
     disk: 'system',
     'no-sandbox': 'system',
     'not-finished': 'upstream',

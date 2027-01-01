@@ -17,6 +17,7 @@ import { describeReadRecordContract } from './read-record-contract.js';
 import { describeReadRepliesContract } from './read-replies-contract.js';
 import { describeSendContract, describeStoppedSendContract } from './send-contract.js';
 import { describeSetProfileContract } from './set-profile-contract.js';
+import { describeUnknownPlaceContract } from './unknown-place-contract.js';
 
 /** One gateway, and what the suite needs to do behind its back. */
 export interface GatewayHarness {
@@ -50,6 +51,11 @@ export interface GatewayHarness {
   readonly isPeopleSearch: (brokerKey: string) => boolean;
   /** The brokers on the list of `newPerson` that sell the contact details of people at work. */
   readonly sellersOfWorkContacts: () => ReadonlySet<string>;
+  /**
+   * The person chose a place in a newer version of the app, and this is an older one that does not know it.
+   * It is `UNKNOWN_PLACE`.
+   */
+  readonly chosePlaceOfNewerVersion: () => Promise<void>;
   /** 40 days pass, which is more than a broker gets to answer. */
   readonly waitingTimeIsOver: () => void;
   /** Sends what waits, and gives who got a letter, in that order. */
@@ -80,6 +86,9 @@ export interface GatewayHarness {
   readonly brokerSpoilsRecord: (ref: RequestRef) => Promise<() => void>;
 }
 
+/** No release of upstream has it. */
+export const UNKNOWN_PLACE = 'atlantis';
+
 /** What a broker writes, in words that upstream understands. */
 export const BROKER_WRITES = {
   'asks for an ID': 'Please send a copy of your government-issued photo ID.',
@@ -107,7 +116,12 @@ export type CreateGatewayHarness = (
  * of these parts in a test file of its own, `contract-<part>-live-upstream.test.ts`, side by side.
  */
 export const GATEWAY_CONTRACT = {
-  record: [describeFolderContract, describeSetProfileContract, describeReadRecordContract],
+  record: [
+    describeFolderContract,
+    describeSetProfileContract,
+    describeUnknownPlaceContract,
+    describeReadRecordContract,
+  ],
   prepare: [describePrepareContract],
   companies: [describeChosenCompaniesContract],
   decisions: [describeDecisionsContract],
