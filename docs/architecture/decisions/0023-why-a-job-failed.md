@@ -20,6 +20,7 @@
 | `sending-stopped`       | Some letters went or may have gone, and then the send ended                                                                                                           |
 | `letters-changed`       | A letter to set aside or to mark as sent says something else by now, so it was left as it is                                                                          |
 | `no-mailbox`            | A look for replies found no mailbox that passed its test ([0029](0029-reading-what-companies-answer.md))                                                              |
+| `server-not-usable`     | A look for replies could not look up the name of a mail server, nobody knows it, or no admin has allowed it (MAILBOX-10)                                              |
 | `mailbox-not-read`      | The look did not get to its end, for example because the connection was lost. Replies may be missing                                                                  |
 | `mailbox-stops-reading` | Mail in the mailbox makes the record unusable, so the one from before is back. It is so each time (RECORD-01)                                                         |
 | `upstream`              | Upstream did not do its work                                                                                                                                          |

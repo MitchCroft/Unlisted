@@ -30,6 +30,11 @@ export const JOB_FAILURES = [
   'wrong-password',
   /** Only for a look for replies: there is no mailbox that has passed its test. None was opened. */
   'no-mailbox',
+  /**
+   * Only for a look for replies: the name of a mail server could not be looked up or nobody knows it, or no
+   * admin has allowed it. Which of these it was is only in the log, so the words have to fit all of them.
+   */
+  'server-not-usable',
   /** Only for a look for replies, which did not get to its end. */
   'mailbox-not-read',
   /**
@@ -94,6 +99,10 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'no-mailbox':
     'Unlisted did not look for replies, because no mailbox is connected that has passed its test. Connect ' +
     'the mailbox, or test it again.',
+  'server-not-usable':
+    'Unlisted cannot use the mail server of this mailbox, so there may be replies that it does not know of. ' +
+    'If it worked before, look again later. If this stays so, the name of the server is not known, or an ' +
+    'admin has to allow it: look at the settings of the mailbox, or ask your admin.',
   'mailbox-not-read':
     'Unlisted could not read the mailbox to the end, so there may be replies that it does not know of. ' +
     'Look again later. If this stays so, let Unlisted read fewer folders of the mailbox.',

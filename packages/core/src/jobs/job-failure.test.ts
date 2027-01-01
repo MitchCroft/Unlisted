@@ -39,6 +39,10 @@ describe('[job-cycle] why a job failed', () => {
       'no-mailbox':
         'Unlisted did not look for replies, because no mailbox is connected that has passed its test. ' +
         'Connect the mailbox, or test it again.',
+      'server-not-usable':
+        'Unlisted cannot use the mail server of this mailbox, so there may be replies that it does not know ' +
+        'of. If it worked before, look again later. If this stays so, the name of the server is not known, ' +
+        'or an admin has to allow it: look at the settings of the mailbox, or ask your admin.',
       'mailbox-not-read':
         'Unlisted could not read the mailbox to the end, so there may be replies that it does not know ' +
         'of. Look again later. If this stays so, let Unlisted read fewer folders of the mailbox.',
@@ -89,6 +93,7 @@ describe('[job-cycle] why a job failed', () => {
             'letters-changed',
             // A look for replies sends nothing.
             'no-mailbox',
+            'server-not-usable',
             'mailbox-not-read',
             'mailbox-stops-reading',
             // An answer that somebody pasted is no letter.

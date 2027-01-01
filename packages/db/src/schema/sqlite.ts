@@ -24,6 +24,7 @@ import type {
   News,
   LetterPart,
   LetterState,
+  MailUse,
   NoContentBecause,
   PersonRight,
   ReminderProgress,
@@ -309,6 +310,23 @@ export const mailConnection = sqliteTable(
     lastTestResult: text('last_test_result'),
   },
   (table) => [index('mail_connection_person_idx').on(table.personId)],
+);
+
+/**
+ * The mail servers on a private network, or at an unusual port, that an admin allowed (#460). The names are
+ * personal to whoever runs the app, so the audit trail and the log have only the number.
+ */
+export const allowedMailServer = sqliteTable(
+  'allowed_mail_server',
+  {
+    /** No other server gets it, also after this one is gone, so an old entry in the audit trail stays true. */
+    id: integer('id').primaryKey({ autoIncrement: true }),
+    /** As `checkAllowable` gives it. Everything here is checked again each time that it is read. */
+    host: text('host').notNull(),
+    port: integer('port').notNull(),
+    use: text('use').$type<MailUse>().notNull(),
+  },
+  (table) => [uniqueIndex('allowed_mail_server_idx').on(table.host, table.port, table.use)],
 );
 
 export const notificationChannel = sqliteTable(

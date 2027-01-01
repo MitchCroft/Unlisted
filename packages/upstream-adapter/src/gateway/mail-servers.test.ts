@@ -113,7 +113,7 @@ describe('[outbound-urls] a mail server that may be used', () => {
     await read();
     expect(scripted.jobs).toBe(2);
     expect(scripted.job?.mailAddresses?.reading).toEqual(['192.168.1.11']);
-    for (const server of HOME) allowed.takeBack(server);
+    for (const server of HOME) allowed.disallow(server);
     expect(await read()).toMatchObject({ stopped: 'server-not-usable' });
     expect(scripted.jobs).toBe(2);
   });

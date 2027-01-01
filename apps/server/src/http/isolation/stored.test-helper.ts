@@ -17,6 +17,7 @@ import {
   type WaitingLetter,
 } from '@unlisted/core';
 import {
+  createAllowedMailServers,
   createChannelRepository,
   createEventRepository,
   createJobRepository,
@@ -77,6 +78,8 @@ export async function store(
     await db.insert(schema.localLogin).values({ accountId: id, loginName: email, passwordHash });
   }
   for (const its of HOUSEHOLDS) await storeHousehold(database, its, secretBox);
+  const { host, port } = mailSettingsOf('').sending;
+  await createAllowedMailServers(database).add({ host, port, use: 'sending' });
 }
 
 async function storeHousehold(

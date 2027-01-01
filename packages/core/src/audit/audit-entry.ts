@@ -92,6 +92,12 @@ export const AUDIT_ACTIONS = {
   'used-what-is-there': {
     problem: ['lost', 'older', 'other', 'cut-off', 'unknown', 'damaged'],
   },
+  /**
+   * An admin allowed a mail server on a private network, and took that back (#460). `server` is its number on
+   * the list. What it is called is never here. `mailboxes` is how many used it at that moment.
+   */
+  'mail-server-allowed': { server: 'count' },
+  'mail-server-taken-back': { server: 'count', mailboxes: 'count' },
   'letter-skipped': { request: 'request-ref' },
   /** `texts` is what counts from now on, and `deleted` is how many replies lost their text by it. */
   'reply-storing-switched': {

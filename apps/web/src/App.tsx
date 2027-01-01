@@ -1,6 +1,8 @@
 import { useState, type ReactElement } from 'react';
 import { PeopleOnHold, PersonOnHold } from './admin/on-hold.js';
 import { StartCheck } from './admin/start-check.js';
+import { Servers } from './admin/servers.js';
+import { texts as serverTexts } from './admin/servers-texts.js';
 import { texts as checkTexts } from './admin/start-check-texts.js';
 import { texts as adminTexts } from './admin/texts.js';
 import { AccountPage } from './auth/account-page.js';
@@ -15,7 +17,7 @@ import { SentLetters } from './letters/sent.js';
 import { texts as letterTexts } from './letters/texts.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
-import { ON_HOLD, START_CHECK, nameOfGroup } from './navigation/places.js';
+import { ON_HOLD, SERVERS, START_CHECK, nameOfGroup } from './navigation/places.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
 import { NewSetUp, SetUpOf } from './onboarding/set-up.js';
@@ -49,6 +51,7 @@ const screens: readonly Screen[] = [
     show: ({ person = '' }) => <Runs personId={person} />,
   },
   { address: START_CHECK, title: checkTexts.tab, show: () => <StartCheck /> },
+  { address: SERVERS, title: serverTexts.title, show: () => <Servers /> },
   { address: ON_HOLD, title: adminTexts.title, show: () => <PeopleOnHold /> },
   {
     address: `${ON_HOLD}/:held`,

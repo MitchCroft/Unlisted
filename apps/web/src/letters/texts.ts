@@ -37,6 +37,8 @@ type NotSaid = Known<
   // The page "On hold" of the admins
   | 'work-not-over'
   | 'folder-unreadable'
+  // The page "Servers" of the admins
+  | 'confirm-take-back'
 >;
 
 const letters = (count: number) => (count === 1 ? '1 letter' : `${String(count)} letters`);

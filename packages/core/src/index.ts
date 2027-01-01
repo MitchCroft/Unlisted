@@ -11,9 +11,18 @@ export * from './http/index.js';
 export * from './jobs/index.js';
 export { Allowance } from './limits/allowance.js';
 export { OneAtATime } from './limits/one-at-a-time.js';
+export {
+  PORTS_OF_WEBSITES,
+  checkAllowable,
+  isSameServer,
+  isUsedBy,
+  readAllowable,
+  type AllowableCheck,
+} from './mail/allowable-server.js';
 export * from './mail/mail-password.js';
 export * from './mail/mail-presets.js';
 export * from './mail/mail-server-check.js';
+export * from './mail/mail-server-list.js';
 export * from './mail/mail-settings.js';
 export { isSameMachine } from './mail/server-name.js';
 export { FIELD_NAMES as MAIL_FIELD_NAMES } from './mail/strings.js';
