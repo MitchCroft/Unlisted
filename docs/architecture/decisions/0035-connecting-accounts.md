@@ -35,7 +35,7 @@
 Sessions follow the service by how they began ([decision 0033](0033-sessions-follow-the-service.md)), and not by whether the account is connected.
 
 - **After the first way, the session began at the service.** So it gets the refresh token of that login. Until the password is there, the token is only in memory, with the person who waits. It goes with them: when the account is connected, after 15 minutes, or with the app.
-- **The answer of the service counts from when it was given,** and not from when the password came. So a change of the groups takes no longer to arrive here than with any other session.
+- **The answer of the service counts from when it was given,** and not from when the password came. So a change of the groups takes no longer to arrive here than with any other session. The 8 hours of a session without a refresh token count from there too.
 - **If the account was connected in the meantime,** the answer that waited can take the admin right and not give it, as with any older answer.
 - **From "Your account", the login asks for no refresh token.** No session begins with it. The one that is there began with the password, and goes on without a question to the service.
 - **After disconnecting,** the sessions from the service are gone with their tokens, also if the service is being asked at that moment.

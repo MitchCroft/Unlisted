@@ -562,7 +562,7 @@ describe('connecting a password account with the service', () => {
     });
 
     it.each(['gives none', 'refuses the login for it'])(
-      'ends after 8 hours when the service %s, and the log says so',
+      'ends 8 hours after the sign-in there when the service %s, and the log says so',
       async (how) => {
         provider.givesRefreshTokens = how !== 'gives none';
         provider.refusesRefresh = how !== 'gives none';
@@ -572,9 +572,10 @@ describe('connecting a password account with the service', () => {
           const returned = provider.visit(redirectUrl);
           result = await signIn.finish({ login, returned, from: HERE, session: undefined });
         }
+        await pass(10 * MINUTE);
         const token = await connected(waitingOf(result));
         expect(isLogged('SIGNIN-14')).toBe(true);
-        await pass(8 * 60 * MINUTE - 1);
+        await pass(8 * 60 * MINUTE - 10 * MINUTE - 1);
         expect(await roleOf(token)).toBe('admin');
         await pass(1);
         expect(await roleOf(token)).toBeUndefined();

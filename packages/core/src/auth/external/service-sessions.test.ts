@@ -9,7 +9,6 @@ import { ForAWhile } from './for-a-while.js';
 import { RefreshTokens } from './refresh-tokens.js';
 import {
   LOST_AFTER_MS,
-  WITHOUT_ANSWER_MS,
   WITHOUT_REFRESH_TOKEN_MS,
   type ServiceSessionsParts,
 } from './service-sessions.js';
@@ -206,6 +205,28 @@ describe('[service-sessions] a session from the sign-in service', () => {
       expect(codes()).toEqual([['SIGNIN-15', problem]]);
     });
 
+    it.each<ServiceSignInProblem>(['refresh-refused', 'denied', 'another-person'])(
+      'is over at the first no, also when an answer before it was lost: %s',
+      async (problem) => {
+        for (const lost of ['not-reached', 'no-answer', 'answer-unusable'] as const) {
+          const token = await signIn();
+          app.service.asksFailWith = lost;
+          await pass(15 * MINUTE);
+          expect(await role(token)).toBe('admin');
+          app.service.asksFailWith = problem;
+          await pass(MINUTE);
+          // Nobody waits for this one.
+          await role(token);
+          await pass(0);
+          expect(await sessions.find(token)).toBeUndefined();
+          expect(app.data.sessions.size).toBe(0);
+          expect(codes().at(-1)).toEqual(['SIGNIN-15', problem]);
+          app.service.asksFailWith = undefined;
+          await pass(HOUR);
+        }
+      },
+    );
+
     it('is over when the person has another account now, or none', async () => {
       const token = await signIn();
       const id = rowOf(token)?.accountId;
@@ -227,6 +248,7 @@ describe('[service-sessions] a session from the sign-in service', () => {
       'not-reached',
       'no-answer',
       'client-refused',
+      'refresh-not-allowed',
       'answer-unusable',
     ])(
       'goes on for an hour after the last answer, and then until there is one: %s',
@@ -243,7 +265,7 @@ describe('[service-sessions] a session from the sign-in service', () => {
         app.service.asksFailWith = undefined;
         await pass(LOST_AFTER_MS);
         expect(await role(token)).toBe('admin');
-        expect(codes()).toEqual([[expect.stringMatching(/^SIGNIN-(07|10|11)$/), problem]]);
+        expect(codes()).toEqual([[expect.stringMatching(/^SIGNIN-(07|10|11|15)$/), problem]]);
       },
     );
 
@@ -325,6 +347,23 @@ describe('[service-sessions] a session from the sign-in service', () => {
       expect(await role(token)).toBe('admin');
       expect(questions()).toBe(1);
       await pass(30 * MINUTE);
+      expect(await role(token)).toBeUndefined();
+    });
+
+    it('knows the age from when the answer was stored, also when nobody has used the session since', async () => {
+      const token = await signIn();
+      await pass(15 * MINUTE);
+      const answer = hang();
+      const used = sessions.find(token);
+      await pass(3 * SECOND);
+      expect((await used)?.role).toBe('admin');
+      answer();
+      await pass(0);
+      app.service.asksFailWith = 'not-reached';
+      await pass(50 * MINUTE);
+      app.clock.advanceMs(-50 * MINUTE);
+      expect(await role(token)).toBe('admin');
+      await pass(10 * MINUTE);
       expect(await role(token)).toBeUndefined();
     });
 
@@ -453,23 +492,19 @@ describe('[service-sessions] a session from the sign-in service', () => {
       expect(codes()).toEqual([]);
     });
 
-    it('goes on for an hour after the last answer when the new token is lost, with no old right', async () => {
-      await anotherAdmin();
+    it('is over when the service takes the old token no more, because the new one is lost', async () => {
       const token = await signIn();
+      const other = await signIn();
       await pass(20 * MINUTE);
       const after = await endIn(token, true);
-      isIn('ada', ['users']);
       await pass(LOST_AFTER_MS);
-      // The service has said no by now. It says so because of the app, and not because of the person.
       await role(token, after);
       await pass(0);
-      expect(await role(token, after)).toBe('admin');
-      expect(rowOf(token)).toMatchObject({ refreshToken: undefined });
-      expect(codes()).toEqual([['SIGNIN-15', 'refresh-refused']]);
-      await pass(WITHOUT_ANSWER_MS - 20 * MINUTE - LOST_AFTER_MS);
       expect(await role(token, after)).toBeUndefined();
-      expect(app.data.sessions.size).toBe(0);
-      expect(questions()).toBe(2);
+      expect([...app.data.sessions.keys()]).toEqual([app.tokens.hashOf(other)]);
+      expect(codes()).toEqual([['SIGNIN-15', 'refresh-refused']]);
+      // The service can be there again at once, and they sign in once more.
+      expect(await role(await signIn(), after)).toBe('admin');
     });
   });
 

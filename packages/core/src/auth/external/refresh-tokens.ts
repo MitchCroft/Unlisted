@@ -33,16 +33,19 @@ export class RefreshTokens {
 
   /**
    * The session with what the app asks the service with later, if the service gave something. `ageMs` is how
-   * long ago that was.
+   * long ago the service spoke. That counts also when it gave nothing.
    */
   sealInto(
     added: SessionToAdd,
     { token, subject }: { readonly token: Secret | undefined; readonly subject: string },
     ageMs = 0,
   ): SessionToAdd {
-    if (token === undefined) return added;
-    const refreshToken = this.seal({ token, subject }, added.session);
-    return { ...added, session: { ...added.session, refreshToken, answerAgeMs: ageMs } };
+    const session = { ...added.session, answerAgeMs: ageMs };
+    if (token === undefined) return { ...added, session };
+    return {
+      ...added,
+      session: { ...session, refreshToken: this.seal({ token, subject }, session) },
+    };
   }
 
   /**

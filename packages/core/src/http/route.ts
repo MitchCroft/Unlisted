@@ -4,7 +4,8 @@ import type { Meant, Shape } from './shape.js';
 /**
  * Who may call a route, in the words of the server's access check (docs/design.md, isolation rule 2).
  */
-export type WhoMayCall = 'public' | 'signed-in' | 'admin' | { readonly person: PersonRight };
+export type WhoMayCall =
+  'public' | 'own-session' | 'signed-in' | 'admin' | { readonly person: PersonRight };
 
 /** Times cross as text, such as `2026-12-31T09:30:00.000Z`. */
 export type IsoTime = string;

@@ -208,8 +208,23 @@ describe('signing in through the service', () => {
       expect([...app.data.sessions.values()]).toEqual([
         expect.not.objectContaining({ refreshToken: expect.anything() as unknown }),
       ]);
+      // The first one says that it was refused, and the second one what follows from it.
       expect(app.logger.entries.map(({ fields }) => fields)).toEqual([
+        { problemCode: 'SIGNIN-14', problem: 'refresh-not-given' },
         { problemCode: 'SIGNIN-14' },
+      ]);
+    });
+
+    it('has every other word that it uses for it in the log, also within the hour', async () => {
+      const completes = vi.spyOn(provider, 'completeLogin');
+      for (const code of ['NOT_ALLOWED', 'INVALID_GRANT', 'NOT_ALLOWED', undefined]) {
+        completes.mockRejectedValueOnce(new ServiceSignInError('refresh-not-given', code));
+        expect(await comeIn()).toMatchObject({ ok: false, outcome: 'begin-again' });
+      }
+      expect(app.logger.entries.map(({ fields }) => fields['code'])).toEqual([
+        'NOT_ALLOWED',
+        'INVALID_GRANT',
+        undefined,
       ]);
     });
 
@@ -222,7 +237,10 @@ describe('signing in through the service', () => {
         ok: false,
         outcome: 'not-possible',
       });
-      expect(app.logger.entries).toMatchObject([{ fields: { problemCode: 'SIGNIN-07' } }]);
+      expect(app.logger.entries.map(({ fields }) => fields['problemCode'])).toEqual([
+        'SIGNIN-14',
+        'SIGNIN-07',
+      ]);
     });
   });
 

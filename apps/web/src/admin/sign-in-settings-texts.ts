@@ -35,7 +35,7 @@ export const texts = {
       'If only the address of the service has changed, set the old one again.',
     ].join(' '),
   groupsWhen: (minutes: number) =>
-    `Unlisted looks at the groups when somebody signs in, and again every ${minutes === 1 ? 'minute' : `${String(minutes)} minutes`} while they use it. Whoever is in none of them any more is signed out. If the service does not let Unlisted ask again, people have to sign in again after 8 hours.`,
+    `Unlisted looks at the groups when somebody signs in, and again every ${minutes === 1 ? 'minute' : `${String(minutes)} minutes`} while they use it. Whoever is in none of them any more is signed out. If the service does not let Unlisted ask again, people have to sign in again, after 8 hours at most.`,
   groupsNotFor: (service: string) =>
     `It asks only about people who came in with ${service}. Whoever signed in with a password stays signed in, also when their account is connected.`,
   passwords: 'Passwords',

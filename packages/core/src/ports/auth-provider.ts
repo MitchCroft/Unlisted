@@ -141,14 +141,16 @@ export const SERVICE_SIGN_IN_PROBLEMS = [
   /** The service does not know the code that the browser brought back, or not any more. */
   'code-refused',
   /**
-   * It gives nobody a refresh token, and refused the whole login because the app had asked for one. The app
-   * asks for it by itself, so the login works without.
+   * It refused the whole login, and the app had asked for a refresh token by itself. Services have several words
+   * for refusing that, so nobody knows whether that was the reason. The login can work without.
    */
   'refresh-not-given',
 
   // The app asked about somebody who is signed in.
   /** The service does not know the refresh token any more. It can have been used up, or taken back. */
   'refresh-refused',
+  /** It gives this app refresh tokens, and does not let it use any. That says nothing about the person. */
+  'refresh-not-allowed',
 
   // What the service says about the person is not proven.
   'proof-not-signed',

@@ -150,9 +150,11 @@ const PROBLEMS: Readonly<Record<ServiceSignInProblem, readonly [ProblemCode, str
   'claim-unusable': ['SIGNIN-11', UNUSABLE],
   'refresh-not-given': [
     'SIGNIN-14',
-    'The sign-in service refuses a login that asks for a refresh token',
+    'The sign-in service refused a login that asked for a refresh token, so the browser goes there once more ' +
+      'without that',
   ],
   'refresh-refused': ['SIGNIN-15', 'The sign-in service does not vouch for somebody any more'],
+  'refresh-not-allowed': ['SIGNIN-15', 'The sign-in service does not let Unlisted ask it again'],
   denied: ['SIGNIN-12', 'The sign-in service did not let somebody through to Unlisted'],
   'service-refused': ['SIGNIN-12', 'The sign-in service refused what Unlisted asked for'],
   'login-unknown': ['SIGNIN-13', NOT_FINISHED],
@@ -179,7 +181,7 @@ export class ServiceSignIn {
     TRIES_WITHOUT_ACCOUNT.tries,
     TRIES_WITHOUT_ACCOUNT.inMs,
   );
-  private readonly told = new Map<ServiceSignInProblem, OnceAnHour>();
+  private readonly told = new Map<string, OnceAnHour>();
   /** The logins that are for connecting an account, by what the browser has of them. */
   private readonly connecting: ForAWhile<AccountId>;
   private readonly withoutRefresh: OnceAnHour;
@@ -222,11 +224,13 @@ export class ServiceSignIn {
     try {
       finished = await provider.completeLogin({ login, returned });
     } catch (error) {
-      const needsNone =
-        error instanceof ServiceSignInError && error.problem === 'refresh-not-given';
-      // The next login would be one to sign in with, and not for the account that they are in.
-      if (needsNone && connects === undefined) return await this.beginWithoutRefresh();
-      return { ok: false, outcome: outcomeOf(this.log(error)) };
+      // What the service has said can be about something else, so it is in the log in any case.
+      const problem = this.log(error);
+      // For an account that they are in already, the next login would be the wrong one: it signs somebody in.
+      if (problem === 'refresh-not-given' && connects === undefined) {
+        return await this.beginWithoutRefresh();
+      }
+      return { ok: false, outcome: outcomeOf(problem) };
     }
     const { who, refreshToken } = finished;
     const { subject } = who;
@@ -304,8 +308,10 @@ export class ServiceSignIn {
     if (!(error instanceof ServiceSignInError)) throw error;
     const { problem, code, namedIssuer } = error;
     const [problemCode, message] = PROBLEMS[problem];
-    const once = this.told.get(problem) ?? new OnceAnHour(this.parts.timers);
-    this.told.set(problem, once);
+    // Each code of its own, so that one does not hide another one. They are from a fixed list.
+    const key = `${problem} ${code ?? ''}`;
+    const once = this.told.get(key) ?? new OnceAnHour(this.parts.timers);
+    this.told.set(key, once);
     once.run(() => {
       this.parts.logger.warn(`${message}. This is logged once an hour at most`, {
         problemCode,

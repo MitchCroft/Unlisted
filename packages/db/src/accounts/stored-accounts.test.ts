@@ -484,6 +484,33 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
     postgres: `'2026-12-29T01:00:02.345Z'`,
   };
 
+  it('[service-sessions] from before the app asked for refresh tokens do not count as given none', async () => {
+    await withUpgrades(async (migrations, open) => {
+      // The one after it brought the refresh token.
+      await keepFirstMigrations(migrations, 19);
+      const at = time[dialect];
+      await withDatabase(open, async (database) => {
+        for (const statement of [
+          `insert into account (id, display_name, email, role, status, created_at, updated_at)
+            values ('${ann}', 'Ann Example', 'ann@example.org', 'admin', 'active', ${at}, ${at})`,
+          `insert into session (token_hash, account_id, method, started_at, last_seen_at)
+            values ('old', '${ann}', 'service', ${at}, ${at})`,
+        ]) {
+          await run(database, statement);
+        }
+      });
+      await cp(migrationsFolderFor(dialect), migrations, { recursive: true });
+      await withDatabase(open, async (database) => {
+        const later = { now: () => new Date('2026-12-30T01:00:00.000Z') };
+        const sessions = createSessionRepository(database, later);
+        expect(await sessions.find('old')).toMatchObject({ method: 'service' });
+        expect(await sessions.cameWithoutRefreshToken()).toBe(false);
+        await sessions.add({ ...session('new', ann), method: 'service' }, entry());
+        expect(await sessions.cameWithoutRefreshToken()).toBe(true);
+      });
+    });
+  });
+
   it.each(shipped.map((_, index) => index + 1))(
     'from version %i stay as they were with their people, and can sign in after the upgrade',
     async (version) => {

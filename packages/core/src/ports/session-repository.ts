@@ -31,11 +31,11 @@ export interface NewSession {
   readonly replaces?: string | undefined;
   /**
    * For one from the sign-in service: what the app asks the service with about them again, sealed by
-   * `RefreshTokens`. It is gone with the session. Without it, the service gave none, or it works no more.
+   * `RefreshTokens`. It is gone with the session. Without it, the service gave none.
    */
   readonly refreshToken?: string | undefined;
   /**
-   * With `refreshToken`: how long before the session the service vouched for them. That is a while when they
+   * For one from the sign-in service: how long before the session the service vouched for them. That is a while when they
    * had to enter a password in between. 0 if absent.
    */
   readonly answerAgeMs?: number | undefined;
@@ -56,11 +56,11 @@ export interface StoredSession extends Omit<NewSession, 'answerAgeMs'> {
   readonly startedAt: Date;
   /** Up to a few minutes old, see `Sessions`. */
   readonly lastSeenAt: Date;
-  /** When the service last vouched for them. Only for a session that had a refresh token when it began. */
+  /** When the service last vouched for them. Not for a session from before the app asked for refresh tokens. */
   readonly answeredAt?: Date | undefined;
   /**
-   * When the app asked the service and has not stored an answer. That can be at this moment. Or the answer was
-   * lost, and then the service may have replaced the token, and nobody here knows the new one.
+   * When the app asked the service and has not stored an answer. That can be at this moment, or the answer was
+   * lost.
    */
   readonly askedAt?: Date | undefined;
 }
@@ -113,10 +113,12 @@ export interface SessionRepository {
   beginQuestion(session: StoredSession): Promise<SessionQuestion | undefined>;
   /**
    * Keeps another refresh token without an answer about the person, so it is still a question without one.
-   * Undefined forgets the one that is there. Does nothing when this question is not the last one.
+   * Does nothing when this question is not the last one.
    */
-  keepRefreshToken(question: SessionQuestion, refreshToken: string | undefined): Promise<void>;
-  /** Whether the session that began last at the service has never had a refresh token. */
+  keepRefreshToken(question: SessionQuestion, refreshToken: string): Promise<void>;
+  /**
+   * Whether the session that began last at the service has no refresh token although the app had asked for one.
+   */
   cameWithoutRefreshToken(): Promise<boolean>;
   /** Writes down that it is in use now. Does nothing when it has ended. */
   touch(tokenHash: string): Promise<void>;

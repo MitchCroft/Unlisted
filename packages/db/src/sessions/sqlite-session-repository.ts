@@ -81,13 +81,10 @@ export class SqliteSessionRepository implements SessionRepository {
     return changes === 0 ? undefined : { tokenHash: read.tokenHash, askedAt };
   }
 
-  async keepRefreshToken(
-    question: SessionQuestion,
-    refreshToken: string | undefined,
-  ): Promise<void> {
+  async keepRefreshToken(question: SessionQuestion, refreshToken: string): Promise<void> {
     await this.db
       .update(session)
-      .set({ encryptedRefreshToken: refreshToken ?? null })
+      .set({ encryptedRefreshToken: refreshToken })
       .where(isAskedWith(question));
   }
 
@@ -98,7 +95,7 @@ export class SqliteSessionRepository implements SessionRepository {
       .where(eq(session.method, 'service'))
       .orderBy(desc(session.startedAt), desc(session.tokenHash))
       .limit(1);
-    return last?.token === null && last.answeredAt === null;
+    return last?.token === null && last.answeredAt !== null;
   }
 
   async touch(tokenHash: string): Promise<void> {

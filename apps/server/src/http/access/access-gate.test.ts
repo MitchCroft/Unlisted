@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { FastifyContextConfig, FastifyInstance } from 'fastify';
+import type { FastifyContextConfig, FastifyInstance, FastifyRequest } from 'fastify';
 import { AccessService, ProblemError, asAccountId, asPersonId, type Actor } from '@unlisted/core';
 import { FakeAccessRepository, RecordingLogger } from '@unlisted/testing';
 import { buildApp } from '../../app.js';
@@ -101,7 +101,7 @@ describe('[isolation-rule-2] a route must declare who may use it', () => {
     expect(message).toContain('personId');
   });
 
-  it.each(['public', 'signed-in', 'admin'] as const)(
+  it.each(['public', 'own-session', 'signed-in', 'admin'] as const)(
     'refuses a personId parameter on a %s route, where nothing would check it',
     async (access) => {
       const { app } = setup();
@@ -184,6 +184,19 @@ describe('[isolation-rule-2] the handler runs only when the check says yes', () 
     app.get('/who', { config: { access: 'signed-in' } }, (request) => request.actor);
     const response = await app.inject({ url: '/who', headers: as(viewer) });
     expect(response.json()).toEqual(viewer);
+  });
+
+  it('tells nobody who has the session to a route that only ends it', async () => {
+    const { config, adapters } = setup();
+    const actorFor = vi.fn(() => Promise.resolve({ ...owner, pageToken: 'made-up' }));
+    const app = buildApp(compose(config, { ...adapters, actorSource: { actorFor } }));
+    const answer = (request: FastifyRequest) => ({ actor: request.actor });
+    app.get('/end', { config: { access: 'own-session' } }, answer);
+    app.get('/mine', { config: { access: 'signed-in' } }, answer);
+    expect((await app.inject('/end')).json()).toEqual({ actor: null });
+    expect(actorFor).toHaveBeenLastCalledWith(expect.anything(), { asItIs: true });
+    expect((await app.inject('/mine')).json()).toEqual({ actor: owner });
+    expect(actorFor).toHaveBeenLastCalledWith(expect.anything(), { asItIs: false });
   });
 
   it('knows nobody without a session, whatever else a request says', async () => {
