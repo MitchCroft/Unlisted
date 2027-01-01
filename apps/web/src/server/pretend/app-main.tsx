@@ -33,6 +33,10 @@ import {
  * `with=Our home` has a sign-in service of that name, and `with` one without a name. `only` has no passwords, and
  * `code` takes the code although there is an admin. Its button signs somebody in at once. `at=/?service=denied`
  * comes back from it, with one of the words in `SERVICE_OUTCOMES`, and `away` has a service that is not there.
+ * With `waits`, whoever is there is to be connected with an account, and with `waits=unconfirmed` the service does
+ * not vouch for the address. `loses` takes the right of an admin from that account, `connected` has one that is
+ * connected, and with `connected=only` there is no other way to sign in to it. `others=3` has so many accounts of
+ * another service.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
@@ -45,7 +49,8 @@ import {
  * lets each test of it end that way.
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
- * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone.
+ * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
+ * only so many more may go today.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -62,6 +67,33 @@ if (asked.has('first')) Object.assign(pretend.world, { signedIn: false, needsFir
 const service = asked.get('with');
 if (service !== null) pretend.world.service = service === '' ? {} : { name: service };
 if (asked.has('only')) pretend.world.takesPasswords = false;
+const waits = asked.get('waits');
+if (waits !== null) {
+  const isVerified = waits !== 'unconfirmed';
+  pretend.world.waits = { email: 'zoe@example.org', isVerified, displayName: 'Zoe Example' };
+}
+if (asked.has('loses')) pretend.world.losesAdminRight = true;
+const connected = asked.get('connected');
+if (connected !== null) {
+  Object.assign(pretend.world, {
+    ...{ connectedWith: { email: 'zoe@example.org' }, signedInWith: 'service' },
+    canDisconnect: connected !== 'only',
+  });
+}
+if (asked.has('others')) {
+  pretend.world.signInSettings = {
+    takesPasswords: pretend.world.takesPasswords,
+    service: {
+      ...{ accountsOfOthers: Number(asked.get('others')), name: service ?? undefined },
+      ...{ address: 'https://auth.example.org/application/o/unlisted/', clientId: 'unlisted' },
+      returnAddress: 'https://unlisted.example.org/api/oidc/callback',
+      scopes: ['openid', 'profile', 'email'],
+      fields: { email: 'email', emailVerified: 'email_verified', name: 'name', groups: 'groups' },
+      ...{ adminGroup: 'unlisted-admins', makesAccounts: true },
+      ...{ allowsHttp: false, allowsPrivateAddress: false, askAgainMinutes: 15 },
+    },
+  };
+}
 if (asked.has('code')) pretend.world.takesCode = true;
 if (asked.has('away')) {
   const away = { reason: 'service-not-ready', details: {}, problemCode: 'APP-01' };
@@ -141,6 +173,10 @@ if (asked.has('servers')) {
 }
 const letters = asked.get('letters');
 if (letters !== null && zoe !== undefined) giveLetters(zoe, Number(letters));
+const left = asked.get('left');
+if (left !== null && zoe !== undefined) {
+  zoe.today = { limit: 50, left: Number(left), isOneMoreUsed: false };
+}
 const ends = Object.entries(ENDS).find(([name]) => name === asked.get('ends'))?.[1];
 if (ends !== undefined && zoe !== undefined) zoe.sendEnds = ends;
 const why = asked.get('why');
@@ -160,7 +196,10 @@ if ((helper === 'manage' || helper === 'view') && zoe !== undefined && ben !== u
 const going = asked.get('going');
 if (going !== null && zoe !== undefined) {
   const went = zoe.letters.slice(0, Number(going)).map(nameOf);
-  zoe.sending = { state: 'running', id: 'send-1', went, of: zoe.letters.length };
+  const of = Math.min(zoe.today?.left ?? zoe.letters.length, zoe.letters.length);
+  const later = zoe.letters.length - of;
+  const held = later === 0 ? {} : { forAnotherDay: later };
+  zoe.sending = { state: 'running', id: 'send-1', went, of, ...held };
 }
 if (asked.has('undone') && zoe !== undefined) {
   const [aside, sent] = zoe.letters.slice(3, 5);

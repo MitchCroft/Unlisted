@@ -16,7 +16,14 @@ import type {
 import { eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin } from '../schema/postgres.js';
-import { addedAccount, addedLogin, isActiveWithoutWay, toAccount, toLogin } from './account-row.js';
+import {
+  addedAccount,
+  addedLogin,
+  isActiveWithoutWay,
+  isOnlyOfOtherServices,
+  toAccount,
+  toLogin,
+} from './account-row.js';
 import {
   adminsWhoCanSignIn,
   endSessions,
@@ -69,6 +76,10 @@ export class PostgresAccountRepository implements AccountRepository {
       .from(account)
       .where(isActiveWithoutWay(ways));
     return rows.length;
+  }
+
+  async countOfOtherServices(service: string): Promise<number> {
+    return await this.db.$count(account, isOnlyOfOtherServices(service));
   }
 
   addFirstAdmin(

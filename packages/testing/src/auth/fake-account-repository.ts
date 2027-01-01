@@ -9,12 +9,18 @@ import type {
   AdminsBefore,
   AnswerForSession,
   Clock,
+  Connection,
+  ConnectStep,
+  Disconnect,
+  Disconnected,
   FoundForAnswer,
+  FoundForConnection,
   FoundForService,
   LocalLogin,
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
+  ProvenAccount,
   ServiceAccountRepository,
   ServiceAddress,
   ServiceAnswerStep,
@@ -48,6 +54,8 @@ export class FakeAccountData {
   readonly logins = new Map<string, LocalLogin>();
   readonly sessions = new Map<string, Session>();
   readonly identities: FakeIdentity[] = [];
+  /** Whom somebody has disconnected, and from which account. */
+  readonly disconnected: Pick<FakeIdentity, 'accountId' | 'issuer' | 'subject'>[] = [];
   /** What was written into the audit trail. */
   readonly entries: NewAuditEntry[] = [];
 
@@ -72,9 +80,29 @@ export class FakeAccountData {
     return this.identities.some(({ accountId, issuer }) => accountId === id && issuer === service);
   }
 
+  hasPassword(id: AccountId): boolean {
+    return [...this.logins.values()].some(({ accountId }) => accountId === id);
+  }
+
   canSignIn(id: AccountId, { password, service }: WaysToSignIn): boolean {
-    const hasPassword = [...this.logins.values()].some(({ accountId }) => accountId === id);
-    return (password && hasPassword) || this.isFrom(id, service);
+    return (password && this.hasPassword(id)) || this.isFrom(id, service);
+  }
+
+  /** The account, if it is active and this is its password. */
+  proven({ accountId, passwordHash }: ProvenAccount): Account | undefined {
+    const isProven = [...this.logins.values()].some(
+      (login) => login.accountId === accountId && login.passwordHash === passwordHash,
+    );
+    const account = this.accounts.get(accountId);
+    return isProven && account?.status === 'active' ? account : undefined;
+  }
+
+  /** Forgets whose this person was. */
+  forget(issuer: string, subject: string): void {
+    const index = this.disconnected.findIndex(
+      (each) => each.issuer === issuer && each.subject === subject,
+    );
+    if (index >= 0) this.disconnected.splice(index, 1);
   }
 
   hasAdmin(): boolean {
@@ -114,7 +142,7 @@ export class FakeAccountData {
   /** The account has to be active. Throws before anything is changed. */
   addSession({ session, entry, over }: SessionToAdd): void {
     const { clock, sessions } = this;
-    const { accountId, method, tokenHash, replaces, refreshToken } = session;
+    const { accountId, method, tokenHash, replaces, refreshToken, answerAgeMs = 0 } = session;
     if (sessions.has(tokenHash)) throw new Error('This hash is taken');
     this.record(entry);
     if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
@@ -127,7 +155,7 @@ export class FakeAccountData {
     sessions.set(tokenHash, {
       ...{ tokenHash, accountId, method, startedAt: now, lastSeenAt: now },
       ...(refreshToken === undefined ? {} : { refreshToken }),
-      ...(method === 'service' ? { answeredAt: now } : {}),
+      ...(method === 'service' ? { answeredAt: new Date(now.getTime() - answerAgeMs) } : {}),
     });
   }
 
@@ -182,6 +210,18 @@ export class FakeAccountRepository implements AccountRepository {
       () =>
         [...this.data.accounts.values()].filter(
           ({ id, status }) => status === 'active' && !this.data.canSignIn(id, ways),
+        ).length,
+    );
+  }
+
+  countOfOtherServices(service: string): Promise<number> {
+    return later(
+      () =>
+        [...this.data.accounts.values()].filter(
+          ({ id, status }) =>
+            status === 'active' &&
+            !this.data.isFrom(id, service) &&
+            this.data.identities.some(({ accountId }) => accountId === id),
         ).length,
     );
   }
@@ -272,7 +312,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
     decide: (found: FoundForService) => ServiceSignInStep<Answer>,
   ): Promise<Answer> {
     return later(() => {
-      const { accounts, identities, logins } = this.data;
+      const { accounts, identities, disconnected } = this.data;
       const index = identities.findIndex(
         (each) => each.issuer === issuer && each.subject === subject,
       );
@@ -282,13 +322,16 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
         known: account && {
           account,
           address: { email: identity.email, isVerified: identity.isVerified },
-          hasPassword: [...logins.values()].some(({ accountId }) => accountId === account.id),
+          hasPassword: this.data.hasPassword(account.id),
           isLastAdmin: this.data.isLastAdmin(account.id, ways),
         },
         hasAdmin: this.data.hasAdmin(),
         isAddressTaken: [...accounts.values()].some(
           (each) => each.id !== account?.id && loginNameOf(each.email) === loginName,
         ),
+        disconnectedFrom: disconnected.find(
+          (each) => each.issuer === issuer && each.subject === subject,
+        )?.accountId,
       });
       // All of them are looked at before the first one is kept.
       for (const entry of entries ?? []) checkAuditEntry(entry);
@@ -361,6 +404,76 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       });
       if (step.endsSessions === true) this.data.endSessions(accountId);
       return step.answer;
+    });
+  }
+
+  connectionOf(accountId: AccountId, issuer: string): Promise<Connection> {
+    return later(() => {
+      const identity = this.data.identities.find(
+        (each) => each.accountId === accountId && each.issuer === issuer,
+      );
+      return {
+        connectedWith: identity && { email: identity.email, isVerified: identity.isVerified },
+        hasPassword: this.data.hasPassword(accountId),
+      };
+    });
+  }
+
+  connect<Answer>(
+    { issuer, subject }: Pick<ServicePerson, 'issuer' | 'subject'>,
+    proven: ProvenAccount,
+    ways: WaysToSignIn,
+    decide: (found: FoundForConnection) => ConnectStep<Answer>,
+  ): Promise<Answer | undefined> {
+    return later(() => {
+      const { accounts, identities } = this.data;
+      const account = this.data.proven(proven);
+      if (account === undefined) return undefined;
+      const { id } = account;
+      const ofService = identities.filter((each) => each.issuer === issuer);
+      const holder = ofService.find((each) => each.subject === subject);
+      const own = ofService.find(({ accountId }) => accountId === id);
+      const { answer, connect, role, entries, session } = decide({
+        account,
+        connectedWith: own?.subject,
+        isPersonTaken: holder !== undefined && holder.accountId !== id,
+        isOnlyAdmin: this.data.adminsWho(ways).every((admin) => admin === id),
+      });
+      if (connect !== undefined && (own ?? holder) !== undefined) {
+        throw new Error('One of the two is connected already');
+      }
+      for (const entry of entries ?? []) checkAuditEntry(entry);
+      if (session !== undefined) checkAuditEntry(session.entry);
+      for (const entry of entries ?? []) this.data.record(entry);
+      if (session !== undefined) this.data.addSession(session);
+      if (connect !== undefined) {
+        this.data.connect(id, { issuer, subject, ...connect.address });
+        this.data.forget(issuer, subject);
+      }
+      if (role !== undefined) accounts.set(id, { ...account, role });
+      return answer;
+    });
+  }
+
+  disconnect({ issuer, proven, entry, session }: Disconnect): Promise<Disconnected> {
+    return later(() => {
+      const { identities, disconnected, sessions } = this.data;
+      const account = this.data.proven(proven);
+      if (account === undefined) return 'not-proven';
+      const { id } = account;
+      const index = identities.findIndex((each) => each.accountId === id && each.issuer === issuer);
+      const identity = identities[index];
+      if (identity === undefined) return 'not-connected';
+      checkAuditEntry(entry);
+      if (session !== undefined) checkAuditEntry(session.entry);
+      this.data.record(entry);
+      identities.splice(index, 1);
+      disconnected.push({ accountId: id, issuer, subject: identity.subject });
+      for (const [tokenHash, { accountId, method }] of sessions) {
+        if (accountId === id && method === 'service') sessions.delete(tokenHash);
+      }
+      if (session !== undefined) this.data.addSession(session);
+      return 'disconnected';
     });
   }
 }

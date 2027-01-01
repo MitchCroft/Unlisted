@@ -10,7 +10,7 @@ When something does not work, people see a code. [The troubleshooting page](trou
 
 - **Unlisted runs,** as [the installation](../install.md) says, and everybody opens it at one address. In this guide that is `https://unlisted.example.org`.
 - **The container of Unlisted can reach the service** at the same address as the browsers of people.
-- **Is Unlisted in use already? Then leave passwords on.** An account with a password cannot be connected with the service yet ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). Without passwords, whoever has such an account is locked out, also an admin. With passwords on, they go on as before.
+- **Is Unlisted in use already?** People keep their accounts and can [connect them with the service](#connect-an-account-that-is-there-already). Leave passwords on until they have. **Whoever has another address in the service than in Unlisted must not press the button of the service before that:** they sign in with their password first, and connect the account under "Your account". Tell people so before they begin.
 
 ## 1. Tell the service about Unlisted
 
@@ -106,15 +106,34 @@ After that you see a page that checks the settings. It also says whether the ser
 - **Without `OIDC_USER_GROUP`, everybody whom the service signs in may use Unlisted.** With `OIDC_AUTO_ACCOUNTS`, each of them gets an account. With a service that is open to the world, such as Google, that is anybody. Use a group or `OIDC_ALLOWED_DOMAINS` there.
 - **Without `OIDC_AUTO_ACCOUNTS`, nobody new gets in,** only the first admin. Others read "There is no account for you yet".
 - **The group for admins decides who is an admin,** for everybody who comes through the service, when they sign in and while they are signed in. The last admin who can sign in keeps the right. The log says so (`SIGNIN-04`).
-- **Somebody who has an account with a password already** goes on with the password. The service does not let them in with the same email address (`SIGNIN-03`), because Unlisted cannot know whether it is the same person.
+- **Somebody who has an account with a password already** is asked for that password once. See the next part.
 
-**A change of the groups reaches people who are signed in, too.** While somebody uses Unlisted, it asks the service again every 15 minutes:
+## Connect an account that is there already
+
+Somebody who has an account with a password can use the service for it too. Nothing in the account changes, and the password goes on working. There are two ways:
+
+- **At the next sign-in.** They press the button of the service. If their address there is that of their account, Unlisted asks for the password of the account once. From then on the service is enough.
+- **Under "Your account",** also with another address. They sign in with their password, choose "Connect with Our home", sign in there, see who they are, and enter their password once more.
+
+**If the address in the service is another one than in Unlisted, only the second way works, and it has to come first.** Unlisted cannot know who it is. So whoever presses the button of the service before that gets a second, empty account at once, if `OIDC_AUTO_ACCOUNTS` is on or passwords are off. Then the first account cannot be connected any more, because the person has the second one. That one has no password, so nobody can disconnect it yet ([#540](https://github.com/MitchCroft/Unlisted/issues/540), [#542](https://github.com/MitchCroft/Unlisted/issues/542)). Nothing in the first account is lost, and its password goes on working while passwords are on.
+
+Each account goes with one person of the service. An admin who is not in `OIDC_ADMIN_GROUP` would be no admin any more after that, and the page says so first. Only the last admin keeps the right.
+
+Under "Your account" somebody can also disconnect it again, with the password, as long as there is another way to sign in.
+
+**Nobody gets into an account because of the same email address alone.** An account without a password, such as one from another service that you used before, cannot be connected yet.
+
+## When groups change, and signing out
+
+**A change of the groups reaches people who are signed in with the service, too.** While somebody uses Unlisted, it asks the service again every 15 minutes:
 
 - **In none of the groups any more:** they are signed out.
 - **No admin any more:** they lose that right, and stay signed in.
 - **The service says no,** because it was told not to let them in, or does not know them any more: they are signed out. That can also happen once to somebody when an answer got lost on its way. Then they sign in again.
 - **The service does not answer:** they go on for an hour at most after its last answer. After that they can go on as soon as it answers again.
 - **The service gives no refresh token:** then Unlisted cannot ask, and people have to sign in again after 8 hours. The log says so (`SIGNIN-14`).
+
+**Whoever signed in with a password is not asked about,** also when their account is connected. They stay signed in and keep their right, and can sign in with the password again, while passwords are on. Only when they come in with the service do the groups count, and then for the whole account.
 
 To keep somebody out at once, disable their account in Unlisted. And write the groups into the settings of Unlisted, not only into the service: a rule there that counts only when somebody signs in does not reach those who are signed in.
 
@@ -130,7 +149,7 @@ PASSWORD_SIGN_IN: 'false'
 
 Then the page to sign in has only the button, and everybody new whom the groups let in gets an account at the first sign-in. It needs `OIDC_ADMIN_GROUP`.
 
-**Do not do this in an app that is in use before [#449](https://github.com/MitchCroft/Unlisted/issues/449) is there.** All accounts with a password would be locked out, also those of admins. Each start says so in the log (`START-36`). Nothing is lost, and it can be undone in the same way as in the next part.
+**In an app that is in use, let people [connect their accounts](#connect-an-account-that-is-there-already) first.** Each start says in the log how many accounts are not connected (`START-36`). Whoever still knows their password, and has the same address in the service, can connect it after the change too. **Whoever has another address there has to connect it before the change,** because afterwards the button gives them a second account. Nothing in the accounts is lost, and the change can be undone in the same way as in the next part.
 
 ## How to get back in
 
@@ -169,7 +188,7 @@ They go under `environment:` in `docker-compose.override.yml`, as above. Values 
 | `OIDC_ALLOW_PRIVATE_ADDRESS` | `'true'`                                           | The service is in your own network. Without it, Unlisted connects to addresses on the internet only (`SIGNIN-08`)                          |
 | `OIDC_ALLOW_HTTP`            | `'true'`                                           | The service has no `https`. Read the next part first                                                                                       |
 
-**Do not change `OIDC_ISSUER` later.** It is stored with everybody who has signed in, and with another address they are all somebody new to Unlisted.
+**Do not change `OIDC_ISSUER` later.** It is stored with everybody who has signed in, and with another address they are all somebody new to Unlisted. Each start then says how many accounts that concerns (`START-37`).
 
 ### A service without https
 

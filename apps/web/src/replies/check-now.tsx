@@ -35,8 +35,10 @@ export function CheckNow(props: {
   /** Asks for the overview once more. */
   readonly again: Again;
   readonly now: Date;
+  /** Without it, nothing is said of a look as long as none is on or has failed. */
+  readonly canFindReplies?: boolean;
 }): ReactElement {
-  const { person, overview, again, now } = props;
+  const { person, overview, again, now, canFindReplies = true } = props;
   const { running, stuck } = overview;
   const loaded = useAnswer(ROUTES.replies, {
     params: { personId: person.id },
@@ -83,7 +85,7 @@ export function CheckNow(props: {
     if (isOn && running?.id !== look.id) return texts.comesNext;
     // While a look is on, the page says that it is, and whether it could ask.
     if (isBehind && heard === undefined) return texts.notAsked;
-    return isQuiet || hasFailed ? null : lineOf(look, now);
+    return isQuiet || hasFailed || !canFindReplies ? null : lineOf(look, now);
   };
   return (
     <KeepKeys>
@@ -97,7 +99,7 @@ export function CheckNow(props: {
       <SmallText>
         {/* Only what is put into a place that is there already is read out. */}
         <span role="status">{line()}</span>{' '}
-        {isQuiet || hasFailed || !mayLook ? null : button('link')}
+        {isQuiet || hasFailed || !mayLook || !canFindReplies ? null : button('link')}
       </SmallText>
       {hasFailed ? <LookFailed look={look} button={mayLook ? button('plain') : undefined} /> : null}
       {refused}

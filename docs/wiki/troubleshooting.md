@@ -657,7 +657,7 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 ### MAILBOX-10: The mail server was not found, or an admin has to allow it first
 
-**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, so that nobody can find out in this way which machines there are in your network. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
+**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, and to check its name and port, so that nobody can find out in this way which machines there are in your network. An admin also gets a link to the page **Servers**. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
 
 - `nobody knows its name`, `its name cannot be looked up` or `looking up its name takes too long`: there is a typing mistake, or the computer with Unlisted has no working name server at that moment.
 - `an address of it is not on the internet`: it is in a private network or on the same computer. One such address is enough, also beside others.
@@ -1360,15 +1360,31 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 
 **How to fix it.** Give the service an `https://` address, write that one into `OIDC_ISSUER`, and take `OIDC_ALLOW_HTTP` out. Then make a new client secret in the service.
 
-Do that before people begin to use the service. Its address is stored with everybody who has signed in through it. **With another address, all of them are somebody new to Unlisted,** and whoever has an account with the same email address is refused (SIGNIN-03).
+Do that before people begin to use the service. Its address is stored with everybody who has signed in through it. **With another address, all of them are somebody new to Unlisted,** and only whoever has a password can connect their account again (START-37).
 
 ### START-36: Passwords are switched off, and some accounts have no other way to sign in
 
-**What it means.** `PASSWORD_SIGN_IN` is `false`, and the sign-in service knows nobody for some accounts. `accounts` says how many. Nobody can sign in to them, and everybody who was signed in with a password is signed out. The sign-in service does not help these people either: whoever has the address of an account that is there already is refused (SIGNIN-03). **That counts for admins too.** Nothing is lost: the accounts and all that belongs to them stay as they are. This warning comes with each start, whatever `LOG_LEVEL` says.
+**What it means.** `PASSWORD_SIGN_IN` is `false`, and the sign-in service knows nobody for some accounts. `accounts` says how many. Nobody can sign in to them, and everybody who was signed in with a password is signed out. The sign-in service alone does not help these people either: whoever has the address of an account that is there already is asked for its password (SIGNIN-03). **That counts for admins too.** Nothing is lost: the accounts and all that belongs to them stay as they are. This warning comes with each start, whatever `LOG_LEVEL` says.
 
 **How to check.** If you have used Unlisted with passwords before, these are most likely the people who did. They can also have come through a service that had another address in `OIDC_ISSUER`.
 
-**How to fix it.** Take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then they sign in with their password as before. Keep passwords on until an account with a password can be connected with the service ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). Accounts that are disabled do not count.
+**How to fix it.** It depends on the address that somebody has in the service:
+
+- **The same as in Unlisted:** whoever knows their password does not need you. They sign in with the service, and are asked for the password once. Then the account is connected.
+- **Another one:** they must not press the button of the service now, because it gives them a second, empty account at once. Take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then they sign in with their password first, and connect the account under "Your account". Whoever has pressed the button already cannot connect the first account for now (SIGNIN-16). They sign in to it with the password as before, so leave passwords on for them.
+
+If you want more time for it, also take `PASSWORD_SIGN_IN` out and start again: everybody signs in with their password as before. Accounts that are disabled do not count.
+
+### START-37: Some accounts belong to another sign-in service than the one that is set
+
+**What it means.** People signed in to some accounts through a service with another address than the one that is in `OIDC_ISSUER` now. `accounts` says how many. Unlisted knows people of a service by its address, so the service that is set now knows nobody for these accounts. Nothing is lost: the accounts and everything in them stay as they are. But nobody gets in there by the same email address, because somebody else could have it at the other service. This warning comes with each start, whatever `LOG_LEVEL` says. An admin also sees it on the page **Signing in**.
+
+**How to check.** Compare `OIDC_ISSUER` with what it was before, letter by letter. Also a slash at the end, or `http` in place of `https`, makes it another address.
+
+**How to fix it.** It depends on why the address is another one:
+
+- **It is the same service as before:** put the old address back into `OIDC_ISSUER`, and start Unlisted again. Everybody is known again.
+- **It is another service on purpose:** whoever has a password for their account signs in with the new service, is asked for the password once, and then the account is connected. That needs the same address there. With another one, they sign in with the password and connect under "Your account" first, and do not press the button before that (SIGNIN-16). An account that was made by the old service has no password, and there is no way yet to connect it. Keep the old service for these people for now.
 
 ## The record of a person's requests
 
@@ -1544,12 +1560,12 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 **What it means.** There are two cases, and `why` says which one it is.
 
-- `address-has-account`: somebody came through the service for the first time, and an account has their address. Unlisted does not know whether both are the same person, so it refused them and connected nothing.
+- `address-has-account`: somebody came through the service for the first time, and an account has their address. Unlisted does not know whether both are the same person, so it asked for the password of that account, and connected nothing by itself.
 - `new-address-has-account`: the address of somebody has changed in the service, and another account has the new one. They came in, and their account keeps the old address.
 
 **How to check.** Look who in the service has the same address as an account in Unlisted. Two people in the service can also share one.
 
-**How to fix it.** Somebody who has an account with a password signs in with that password. They cannot connect it with the service yet ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). If two people share an address, give each of them one of their own in the service.
+**How to fix it.** If the account is theirs, they enter its password on that page. Then it is connected, and the service leads to it from then on. If they do not know the password, or never had one, Unlisted cannot give them a new one yet. If two people share an address, give each of them one of their own in the service.
 
 While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admin. The way back in:
 
@@ -1717,6 +1733,21 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 **How to check.** If it is one person now and then, there is nothing to do: they sign in again. If it happens to everybody about 15 minutes after they have signed in, or after an hour with `refresh-not-allowed`, the service gives refresh tokens and does not take them.
 
 **How to fix it.** If it happens to everybody, allow the grant type "refresh token" for Unlisted in the service. In Authentik, that is **Refresh token** in the list of **Grant Types** of the provider.
+
+### SIGNIN-16: An account could not be connected with somebody from the sign-in service
+
+**What it means.** Somebody signed in with the service and gave the right password of an account here. But each account goes with one person of the service, and each person with one account. `why` says which of the two stood in the way. Nothing was changed.
+
+- `person-has-account`: whoever signed in at the service has another account here already.
+- `account-has-service`: the account is connected with somebody else of the service already.
+
+**How to check.** Ask them whether they have two accounts here, or two at the service. That is the usual reason.
+
+**How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
+
+If it has no password, **it cannot be disconnected yet,** also not by an admin. That is so when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. They go on with the password of the first account for now, and everything in it is still there. So `PASSWORD_SIGN_IN` must not be `false` for them.
+
+To spare others that: **if the address in the service is another one, sign in with the password and connect under "Your account" first, and do not press the button before that.**
 
 ## The pages in the browser
 

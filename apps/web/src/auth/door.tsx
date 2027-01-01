@@ -99,6 +99,11 @@ function OpenDoor(
         onAnotherWay={() => {
           setCameBack(undefined);
         }}
+        onConnected={async () => {
+          await onSignedIn();
+          // Still here if the browser has kept nothing.
+          setCameBack(undefined);
+        }}
       />
     );
   }

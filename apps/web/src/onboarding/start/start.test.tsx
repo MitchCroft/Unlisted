@@ -65,7 +65,25 @@ describe('[onboarding] the end of the set-up', () => {
     expect(ends(opened)).toEqual([]);
     // The keys go to what is missing, and a screen reader reads it.
     expect(document.activeElement).toHaveTextContent('this is missing');
-    expect(document.body).toHaveTextContent('0 of 4 parts done');
+    expect(document.body).toHaveTextContent('0 of 5 parts done');
+  });
+
+  it('counts the same parts in the text, in the menu and at the top of a phone', async () => {
+    const pretend = new PretendServer();
+    pretend.world.people.clear();
+    await openApp('/', pretend);
+    const menu = within(screen.getByRole('navigation', { name: 'Parts of the set-up' }));
+    expect(menu.getAllByRole('listitem')).toHaveLength(5);
+    expect(document.body).toHaveTextContent('Five short parts');
+    expect(document.body).toHaveTextContent('0 of 5 parts done');
+    // All but the first wait for the details, so there is an order.
+    expect(document.body).toHaveTextContent('You can stop at any time. What you saved is kept.');
+    expect(document.body).not.toHaveTextContent('any order');
+  });
+
+  it('counts every part as done once the set-up is over', async () => {
+    await openSetUp(atTheMailbox({ setUp: 'none' }, connected()));
+    expect(document.body).toHaveTextContent('5 of 5 parts done');
   });
 
   it('switches the button off with the reason beside it, where the keys still reach it', async () => {
@@ -134,7 +152,7 @@ describe('[onboarding] the end of the set-up', () => {
     expect(start()).toHaveTextContent('Nothing is sent: every letter waits until somebody has');
     expect(start()).toHaveTextContent('then you find them under “Check and send”.');
     expect(document.body).not.toHaveTextContent('still being built');
-    expect(document.body).toHaveTextContent('4 of 4 parts done');
+    expect(document.body).toHaveTextContent('4 of 5 parts done');
     await press(WRITE);
     expect(ends(opened)).toEqual([{ byHand: false }]);
     expect(window.location.pathname).toBe(`/people/${ZOE}`);

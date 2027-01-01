@@ -90,9 +90,19 @@ export const texts = {
   noAccountLead: 'Your sign-in worked.',
   noAccountWhy: 'Unlisted made no account for you',
   noAccountText: 'Ask your admin and give them the code. After that, sign in the same way.',
-  addressTaken: 'Your email address is taken already',
-  addressTakenWhy: 'There is an account with it, and Unlisted cannot tell whether it is yours',
-  addressTakenText: 'So you are not signed in. Ask your admin and give them the code.',
+  addressTaken: 'There is already an account with your address',
+  addressTakenText: (service: string) =>
+    `If it is yours, enter its password once. After that, you get into it with ${service}.`,
+  addressTakenAsk:
+    'If you do not know it, or never had one, ask your admin and give them the code SIGNIN-03.',
+  disconnected: (service: string) => `Your account is not connected with ${service} any more`,
+  disconnectedText: 'Enter its password to connect it again.',
+  disconnectedAsk: 'If you do not know the password, ask your admin.',
+  whoThere: (service: string, name: string, email: string) =>
+    `At ${service}, you are signed in as ${name}, ${email}.`,
+  notConfirmed: 'Go on only if that is you',
+  notConfirmedText: (service: string) =>
+    `${upper(service)} does not say whether this address is confirmed. Whoever signs in there with this account gets into your account here from then on.`,
   notPossible: 'Signing in did not work',
   notPossibleText:
     'It is nothing that you did. Try again later. If it goes on, ask your admin and give them the code.',
@@ -106,6 +116,28 @@ export const texts = {
 
   noAccess: 'You do not have access',
   noAccessText: 'Your sign-in worked, but this account may not use Unlisted. Ask your admin.',
+
+  // The password once more, to connect an account or to disconnect it
+  passwordHere: 'Your password for Unlisted',
+  passwordHereHint: 'The one for your account here, not the one of the sign-in service.',
+  connect: 'Connect',
+  connectAndSignIn: 'Connect and sign in',
+  connecting: 'Connecting...',
+  notIt: 'This is not the password of the account',
+  notItText: 'Check it. Capital letters count. If you do not know it, ask your admin.',
+  hasAnother: (service: string) => `You have another account here with ${service}`,
+  hasAnotherText: (service: string) =>
+    `Nothing was changed. Sign in with ${service} to get into that one. An account there goes with one account here.`,
+  hasSomebody: (service: string) =>
+    `The account is connected with somebody else at ${service} already`,
+  hasSomebodyText:
+    'Nothing was changed. Whoever can sign in to it can disconnect it under “Your account”. Otherwise, ask your admin and give them the code.',
+  notLetIn: (service: string) => `You may not use Unlisted with this account at ${service}`,
+  notLetInText: 'Nothing was changed. Ask your admin.',
+  losesRight: 'You would not be an admin any more',
+  losesRightText: (service: string) =>
+    `At ${service}, you are not in the group for admins. If you connect this account, it is no admin from then on. Everything else stays as it is.`,
+  connectWithoutRight: 'Connect, and be no admin',
 
   // The first admin
   firstStart: 'Making an admin',
@@ -139,9 +171,38 @@ export const texts = {
   account: 'Your account',
   signedInAs: (name: string, email: string) => `You are signed in as ${name}, ${email}.`,
   howYouSignIn: 'How you sign in',
+  howYouSignInWhat: 'how you sign in',
   withPassword: 'You sign in with your email address and a password.',
+  withBoth: (service: string) =>
+    `You sign in with ${service}, or with your email address and a password.`,
   withService: (service: string) =>
     `You sign in with ${service}. Your password is changed there, and not here.`,
+  accountAt: (service: string) => `Your account at ${service}`,
+  notConnected: (service: string) =>
+    `It is not connected with this one. If you connect it, you can sign in with ${service} as well. Your password and everything in your account stay as they are.`,
+  connectWith: (name: string | undefined) =>
+    name === undefined ? 'Connect with the sign-in service' : `Connect with ${name}`,
+  againToConnect:
+    'Nothing was connected. Try again. If this happens each time, allow cookies for this address in the settings of your browser.',
+  useAnother: 'Use another account there',
+  isThisYou: (service: string) =>
+    `If that is you, enter your password for Unlisted. After that, you can sign in with ${service} as well.`,
+  otherAddress: 'The address may be another one than here.',
+  nowConnected: (service: string) =>
+    `Your account is connected. From now on, you can sign in with ${service} as well.`,
+  connectedWith: (email: string) => `It is connected, as ${email}.`,
+  onlyWay: (service: string) =>
+    `It cannot be disconnected, because ${service} is the only way to sign in to this account.`,
+  onlyWayText: 'Nothing was changed.',
+  disconnectFrom: (name: string | undefined) =>
+    name === undefined ? 'Disconnect from the sign-in service' : `Disconnect from ${name}`,
+  disconnect: 'Disconnect',
+  disconnecting: 'Disconnecting...',
+  disconnectText: (service: string) =>
+    `If you disconnect it, you sign in only with your email address and your password. Everything in your account stays as it is. Wherever you signed in with ${service}, you are signed out, but not here.`,
+  cancel: 'Cancel',
+  nowDisconnected: (service: string) =>
+    `Your account is not connected with ${service} any more. You sign in with your password.`,
   signOut: 'Sign out',
   notOut: 'You are not signed out yet',
   toStart: 'Go to the start page',

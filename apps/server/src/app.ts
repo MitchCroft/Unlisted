@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { installVisitorAddress } from './app-visitor-address.js';
+import { installConnectingRoutes } from './auth/connecting-routes.js';
 import { installServiceSignInRoutes } from './auth/service-sign-in-routes.js';
 import { installSignInRoutes } from './auth/sign-in-routes.js';
 import type { Container, JobParts } from './compose.js';
@@ -56,6 +57,7 @@ export function buildApp(
   }));
   installSignInRoutes(app, container);
   installServiceSignInRoutes(app, container);
+  installConnectingRoutes(app, container);
   installPeopleRoutes(app, container);
   installMailboxRoutes(app, container);
   installRequestsRoutes(app, container, holdOf);

@@ -5,6 +5,7 @@ import type { Secret } from '../../credentials/secret.js';
 import type { AccountId } from '../../ids.js';
 import type { ServiceSignInProblem } from '../../ports/auth-provider.js';
 import { DEFAULT_SESSION_LIMITS, type Sessions, type SignedIn } from '../sessions.js';
+import { ForAWhile } from './for-a-while.js';
 import { RefreshTokens } from './refresh-tokens.js';
 import {
   LOST_AFTER_MS,
@@ -27,9 +28,12 @@ describe('[service-sessions] a session from the sign-in service', () => {
   beforeEach(() => {
     app = new SignInSetup();
     sessions = process().sessions;
-    const { service: provider, refreshTokens, logger, timers } = app;
-    const accounts = app.serviceAccountsWith(RULES);
-    way = new ServiceSignIn({ provider, refreshTokens, logger, timers, accounts, sessions });
+    const { service: provider, refreshTokens, tokens, logger, timers } = app;
+    way = new ServiceSignIn({
+      ...{ provider, refreshTokens, tokens, logger, timers, sessions },
+      accounts: app.serviceAccountsWith(RULES),
+      waiting: new ForAWhile(timers),
+    });
   });
 
   /** The app once more on the same data, as after a start, or beside the first one. */

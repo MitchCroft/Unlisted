@@ -1,5 +1,6 @@
 import type { AddsCompanies } from '../people/index.js';
 import { PROBLEM_CODES, type ProblemCode } from '../problems/problems.js';
+import type { ConnectingRefusal } from './connecting.js';
 import type { NamedLetter } from './letters.js';
 import type { FieldProblem } from './shape.js';
 import type { PageRefusal, SignInRefusal } from './signing-in.js';
@@ -8,7 +9,7 @@ import type { PageRefusal, SignInRefusal } from './signing-in.js';
 type NoDetails = Readonly<Record<string, never>>;
 
 type SignInRefusals = {
-  readonly [R in SignInRefusal | PageRefusal as R['reason']]: R['details'];
+  readonly [R in SignInRefusal | ConnectingRefusal | PageRefusal as R['reason']]: R['details'];
 };
 
 /**
@@ -108,6 +109,13 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'nothing-to-set-up': true,
   'no-service': true,
   'service-not-ready': true,
+  'wrong-password': true,
+  'nothing-to-connect': true,
+  'person-has-account': true,
+  'account-has-service': true,
+  'not-let-in': true,
+  'loses-admin-right': true,
+  'no-other-way': true,
   'page-out-of-date': true,
   'no-channel-server': true,
   'changed-since': true,

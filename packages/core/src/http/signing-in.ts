@@ -84,6 +84,8 @@ export const SERVICE_OUTCOMES = [
    * it may be the account of somebody else.
    */
   'address-taken',
+  /** They have disconnected their account from the service. With its password it can be connected again. */
+  'disconnected',
   /** Something is wrong that they cannot change. The log says what. */
   'not-possible',
 ] as const;
@@ -107,6 +109,11 @@ export interface SignInSettingsAnswer {
   /** Without the client secret. The names are those of the service. */
   readonly service?:
     | {
+        /**
+         * How many active accounts belong to another sign-in service than this one, and not to this one. Above
+         * 0 after a move to another service, or when its address has changed.
+         */
+        readonly accountsOfOthers: number;
         readonly name?: string | undefined;
         /** What it calls itself, as in the settings. */
         readonly address: string;

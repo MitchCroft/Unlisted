@@ -195,6 +195,8 @@ describe('[http-messages] the list of routes', () => {
       'signIn',
       'makeFirstAdmin',
       'beginAtService',
+      'whoWaits',
+      'connectAndSignIn',
     ]);
   });
 });
