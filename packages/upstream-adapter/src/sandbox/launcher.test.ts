@@ -348,6 +348,7 @@ os.rmdir('folder')`;
       `sandbox: files that an earlier job left were removed: ${String(count)}\n`;
     const left = (count: number): string =>
       `sandbox: files that an earlier job left are still there: ${String(count)}\n`;
+    const NOT_LOOKED = 'sandbox: an error ended the look for files that an earlier job left\n';
     const write = (name: string, text = 'made-up'): string => {
       const path = join(place.own, name);
       writeFileSync(path, text);
@@ -374,6 +375,28 @@ print(json.dumps(sorted(os.listdir('.') + ['outbox/' + name for name in os.listd
       const ended = await start({ script: LISTS, strict: true });
       expect(ended).toMatchObject({ code: 0, problem: removed(3) });
       expect(found(ended)).toEqual(['outbox', 'state.bak', 'state.json', 'state.lock']);
+    });
+
+    // So a mistake in it could reach nothing outside the folder.
+    it.skipIf(landlock === 0)('only once the limits hold', async () => {
+      write(LEFT_OVER);
+      const change = startAfter(`
+import os, socket
+unlink = os.unlink
+def tell(*names, **more):
+    for attempt in (lambda: os.listdir('/proc/self'), lambda: socket.socket(socket.AF_UNIX).close()):
+        try:
+            attempt()
+            print('not refused')
+        except OSError:
+            print('refused')
+    unlink(*names, **more)
+os.unlink = tell`);
+      expect(await start({ change })).toMatchObject({
+        code: 0,
+        output: 'refused\nrefused\n',
+        problem: removed(1),
+      });
     });
 
     it('and nothing else: no link, folder, letter or file with a similar name', async () => {
@@ -502,6 +525,66 @@ ${what} = refuse`;
       write(LEFT_OVER);
       expect(await removeWith(fails(what, code))).toMatchObject({ code: 0, problem: left(1) });
       expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+    });
+
+    // As on a damaged disk.
+    const FAILS_IN_FOLDER = `
+scandir, looks = os.scandir, []
+def look(folder):
+    looks.append(folder)
+    if len(looks) == NUMBER:
+        raise OSError(errno.EIO, 'made-up', 'marker')
+    return scandir(folder)
+os.scandir = look`;
+
+    it.each([
+      ['the record', fails('os.lstat', 'EIO'), ''],
+      ['a folder', fails('os.open', 'EIO'), ''],
+      ['the files', FAILS_IN_FOLDER.replace('NUMBER', '1'), ''],
+      ['the files of outbox', FAILS_IN_FOLDER.replace('NUMBER', '2'), ''],
+      ['the files a second time', FAILS_IN_FOLDER.replace('NUMBER', '3'), ''],
+      ['the files of outbox a second time', FAILS_IN_FOLDER.replace('NUMBER', '4'), removed(1)],
+    ])('and says it once, without a name, when it cannot look at %s', async (_, change, before) => {
+      for (const name of [LEFT_OVER, `outbox/${LEFT_OVER}`]) write(name);
+      const ended = await removeWith(change);
+      expect(ended).toMatchObject({ code: 0, output: '', problem: before + NOT_LOOKED });
+      expect(existsSync(join(place.own, 'outbox', LEFT_OVER))).toBe(true);
+    });
+
+    it('and says so when the record is a link or has a second name, and removes none', async () => {
+      write(LEFT_OVER);
+      linkSync(join(place.own, 'state.json'), join(place.own, 'second'));
+      expect(await start({})).toMatchObject({ code: 0, problem: NOT_LOOKED });
+      rmSync(join(place.own, 'state.json'));
+      symlinkSync('second', join(place.own, 'state.json'));
+      expect(await start({})).toMatchObject({ code: 0, problem: NOT_LOOKED });
+      expect(existsSync(join(place.own, LEFT_OVER))).toBe(true);
+    });
+
+    /** Another process that has the lock, and what it has done by the next time that this one asks. */
+    const meanwhile = (code: string): string => `
+import fcntl
+flock, asked = fcntl.flock, []
+def busy(*how):
+    asked.append(how)
+    if len(asked) == 1:
+        raise BlockingIOError(errno.EWOULDBLOCK, 'made-up', 'marker')
+    flock(*how)
+def pause(_):
+    ${code}
+fcntl.flock = busy
+launcher['time'].sleep = pause`;
+
+    it('and says nothing when another process removes them at that moment', async () => {
+      write(LEFT_OVER);
+      const ended = await removeWith(meanwhile(`os.unlink('${LEFT_OVER}')`));
+      expect(ended).toMatchObject({ code: 0, output: '', problem: '' });
+    });
+
+    it('and removes them itself when the other process ends without that', async () => {
+      write(LEFT_OVER);
+      const ended = await removeWith(meanwhile('pass'));
+      expect(ended).toMatchObject({ code: 0, output: '', problem: removed(1) });
     });
 
     it('but none of somebody else', async () => {

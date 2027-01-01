@@ -352,6 +352,33 @@ fcntl.flock = refuse`;
     expect(logger.contains('zoe')).toBe(false);
   });
 
+  it('[logging] goes on after an error while it looks for them, and the log says so once', async () => {
+    const refuse = `
+import errno, os
+scandir = os.scandir
+def refuse(folder):
+    if isinstance(folder, int):
+        raise OSError(errno.EIO, 'made-up', 'zoe')
+    return scandir(folder)
+os.scandir = refuse`;
+    const { jobFor } = oneClient((environment) =>
+      startAfter(refuse)(upstreamMcpCommand(upstream)(environment)),
+    );
+    leave('zoe', 'tmpzoe_0000');
+    for (let job = 1; job <= 2; job += 1) {
+      const work = (session: McpSession) => attempt(session, LISTS);
+      expect(await jobFor('zoe', work)).toEqual({ done: ['tmpzoe_0000'] });
+    }
+    expect(logger.entries.filter(({ level }) => level === 'warn')).toEqual([
+      {
+        level: 'warn',
+        message:
+          "An error ended the look for files that an earlier job may have left in a person's folder, so some can still be there. Jobs go on, because they do not use them",
+      },
+    ]);
+    expect(logger.contains('zoe')).toBe(false);
+  });
+
   it.each([
     [
       'the launcher is missing',
