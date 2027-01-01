@@ -96,7 +96,10 @@ export const SERVICE_SIGN_IN_PROBLEMS = [
   'answer-unusable',
 
   // The settings here do not fit those at the service.
-  /** The service at this address calls itself by another one. */
+  /**
+   * The service at this address calls itself by another one, which is in `namedIssuer`. A slash at the end
+   * is enough. The settings need exactly that one, if it is the right service.
+   */
   'another-issuer',
   /** It does not accept the client id or the secret. */
   'client-refused',
@@ -139,20 +142,36 @@ export const SERVICE_SIGN_IN_PROBLEMS = [
 ] as const;
 export type ServiceSignInProblem = (typeof SERVICE_SIGN_IN_PROBLEMS)[number];
 
+/** In characters. Longer than any real address of a service. */
+export const LONGEST_NAMED_ISSUER = 300;
+
 /**
  * What a sign-in service throws. The message is fixed. It has no `cause`, because what went wrong there
  * often has a code, a token or the name of somebody in it.
  */
 export class ServiceSignInError extends Error {
   override readonly name = 'ServiceSignInError';
+  /**
+   * With `another-issuer`: what the service calls itself, for whoever runs the app. It is no secret, and it
+   * comes from outside. So it has no hidden characters, and ends with "…" if it was too long.
+   */
+  readonly namedIssuer: string | undefined;
 
   constructor(
     readonly problem: ServiceSignInProblem,
     /** More for the log, such as `ECONNREFUSED`. One of a fixed list, and never text from outside. */
     readonly code?: string,
+    namedIssuer?: string,
   ) {
     super(`Nobody could be signed in with the service (${problem})`);
+    this.namedIssuer = namedIssuer === undefined ? undefined : fitToShow(namedIssuer);
   }
+}
+
+function fitToShow(text: string): string {
+  const seen = Array.from(text.replace(/[\p{C}\p{Zl}\p{Zp}\p{DI}]/gu, ''));
+  const start = seen.slice(0, LONGEST_NAMED_ISSUER).join('');
+  return seen.length > LONGEST_NAMED_ISSUER ? `${start}…` : start;
 }
 
 /**

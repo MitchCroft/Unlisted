@@ -147,7 +147,7 @@ export class OidcSignIn implements ServiceAuthProvider {
   }
 
   private async askForDescription(): Promise<Configuration> {
-    const { address, clientId, mayBePlain } = this.settings;
+    const { issuer, address, clientId, mayBePlain } = this.settings;
     const service = await withoutSecrets({ withSecret: false }, () =>
       discovery(address, clientId, { [clockTolerance]: CLOCKS_APART_SECONDS }, this.showSecret(), {
         [customFetch]: fetchFromService(this.parts),
@@ -160,9 +160,10 @@ export class OidcSignIn implements ServiceAuthProvider {
     );
     // The library lets two large services call themselves by another address, because one address of theirs
     // is for the users of every customer. Here it has to be one service, so that one subject is one person.
-    if (new URL(service.serverMetadata().issuer).href !== address.href) {
-      throw new ServiceSignInError('another-issuer');
-    }
+    // It also takes two ways to write one address for the same. Here the texts have to be the same, because
+    // the one in the settings is stored with each person, who would be somebody new if it were tidied up.
+    const named = service.serverMetadata().issuer;
+    if (named !== issuer) throw new ServiceSignInError('another-issuer', undefined, named);
     return service;
   }
 

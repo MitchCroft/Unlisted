@@ -75,7 +75,7 @@ export function fetchFromService(parts: ServiceConnectionParts): CustomFetch {
       if (!addresses.every((address) => mayConnect({ host, port, address }))) {
         throw new ServiceSignInError('address-not-allowed');
       }
-      const answer = await ask(isEncrypted ? httpsRequest : httpRequest, body, {
+      const asked = ask(isEncrypted ? httpsRequest : httpRequest, body, {
         method,
         host,
         port,
@@ -90,7 +90,9 @@ export function fetchFromService(parts: ServiceConnectionParts): CustomFetch {
         rejectUnauthorized: true,
         ca: certificates,
       });
-      return await read(answer);
+      // The signal alone is not enough: for some answers, such as a change to another protocol, Node ends the
+      // connection and never says so.
+      return await unlessStopped(asked.then(read), stop);
     } catch (error) {
       if (stop.aborted) throw new ServiceSignInError('no-answer');
       throw error instanceof ServiceSignInError ? error : failed(error);

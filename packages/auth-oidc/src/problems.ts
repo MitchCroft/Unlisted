@@ -53,7 +53,7 @@ export interface Asking {
 /**
  * Runs something of the library, and throws only a `ServiceSignInError`. The library puts what it was
  * looking at into its errors, such as tokens, the state and the whole proof, so nothing of them is kept but
- * a code.
+ * a code, and the address that the service gives itself if that is the wrong one.
  */
 export async function withoutSecrets<Result>(
   asking: Asking,
@@ -77,7 +77,14 @@ function problemIn(error: unknown, { withSecret, state }: Asking): ServiceSignIn
     const isAboutSecret = withSecret && error.status === 401;
     return new ServiceSignInError(isAboutSecret ? 'client-refused' : 'answer-unusable', code);
   }
-  return new ServiceSignInError(problemFor(code, detail, state) ?? 'answer-unusable', code);
+  const problem = problemFor(code, detail, state) ?? 'answer-unusable';
+  return new ServiceSignInError(problem, code, issuerIn(detail));
+}
+
+/** What the service calls itself, if that is what the library was comparing. */
+function issuerIn({ attribute, body }: Readonly<Record<string, unknown>>): string | undefined {
+  if (attribute !== 'issuer' || typeof body !== 'object' || body === null) return undefined;
+  return 'issuer' in body && typeof body.issuer === 'string' ? body.issuer : undefined;
 }
 
 function saidByTheService(word: string): ServiceSignInError {
