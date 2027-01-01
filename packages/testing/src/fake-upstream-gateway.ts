@@ -914,7 +914,7 @@ function reminderOf(request: FakeRequest): ReminderProgress {
   if (reminderSent) return 'sent';
   // It is a form. That waits, or the person has a problem with it, or nothing sends it any more.
   const isOnHold = ['form_blocked', 'form_followup'].includes(state) && stateBefore === 'form';
-  return state === 'form' || isOnHold ? 'queued' : 'none';
+  return state === 'form' || isOnHold ? 'queued' : 'never_went';
 }
 
 function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {

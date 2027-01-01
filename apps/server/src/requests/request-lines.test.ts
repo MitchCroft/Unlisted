@@ -211,6 +211,16 @@ describe('[dashboard] what comes next', () => {
     expect(line({ ...reminded, remindedAt: daysAgo(15) }).next).toBeUndefined();
   });
 
+  it('is the same after a reminder that never went, which is no reminder on any day', () => {
+    const stuck = { reminder: 'never_went', remindedAt: daysAgo(4) } as const;
+    expect(line(stuck).next).toEqual({ what: 'complain', at: daysAgo(-10).toISOString() });
+    expect(line(stuck).remindedAt).toBeUndefined();
+    expect(line({ ...stuck, law: 'nowhere' }).next).toBeUndefined();
+    const over = line({ ...stuck, remindedAt: daysAgo(15) });
+    expect(over).toMatchObject({ toDo: 'complain', status: { bucket: 'needs_escalation' } });
+    expect(over.next).toBeUndefined();
+  });
+
   it('is nothing for what waits for the person, or is over', () => {
     for (const state of ['draft', 'done', 'refused', 'bounced', 'made_up']) {
       expect(line({ state }).next, state).toBeUndefined();

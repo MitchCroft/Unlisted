@@ -57,6 +57,7 @@ const REMINDERS = keys<ReminderProgress>({
   not_written: true,
   queued: true,
   sent: true,
+  never_went: true,
   none: true,
   no_further: true,
   unknown: true,
@@ -410,6 +411,61 @@ describe('[status-mapping] a broker whose letters go by hand only', () => {
   });
 });
 
+describe('[status-mapping] a reminder that never went', () => {
+  const stuck: Facts = { ...base, reminder: 'never_went', remindedAt: REMINDED_AT };
+  const over = later(DAYS_AFTER_REMINDER * DAY + 1000);
+  const COMPLAIN_WITHOUT = `No reminder went to this company. You can complain to ${REGULATOR}.`;
+
+  it.each(WAITING)('names the regulator once its 14 days are over: %s', (_name, input, before) => {
+    expect(mapStatus({ ...stuck, ...input, now: over })).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_escalation',
+      label: 'No result, and no reminder went',
+      note: `${before}${COMPLAIN_WITHOUT}`,
+    });
+  });
+
+  it.each([
+    ['not_sent', 'Answer not sent', 'and no answer went from here.'],
+    ['unknown', 'Answer may not have gone', 'and we cannot tell whether an answer went.'],
+  ] as const)('stays with the person, and says both: answer "%s"', (answer, label, end) => {
+    const mine: Facts = { ...stuck, upstreamState: 'answered', answer };
+    const note = `The company asked for something, ${end}`;
+    const shown = { kind: 'mapped', bucket: 'needs_you', label };
+    expect(mapStatus({ ...mine, now: over })).toEqual({
+      ...shown,
+      note: `${note} ${COMPLAIN_WITHOUT}`,
+    });
+    expect(mapStatus({ ...mine, now: later(14 * DAY) })).toEqual({ ...shown, note });
+  });
+
+  it.each([
+    ['at exactly 14 days', { now: later(14 * DAY) }],
+    ['without a date', { remindedAt: undefined, now: over }],
+    ['in a place without a regulator', { regulator: null, now: over }],
+  ])('goes on waiting, and says that none will go, %s', (_name, more) => {
+    expect(mapStatus({ ...stuck, ...more })).toEqual({
+      kind: 'mapped',
+      bucket: 'waiting_on_broker',
+      label: 'Sent and waiting',
+      note: 'No reminder will go to this company.',
+    });
+  });
+
+  it('names nobody while an answer waits to go', () => {
+    const waits: Facts = { ...stuck, upstreamState: 'answered', answer: 'queued', now: over };
+    expect(mapStatus(waits)).toMatchObject({ bucket: 'needs_you', label: 'Answer drafted' });
+  });
+
+  // Upstream names nobody there. A company that was skipped or is off the list has `none`.
+  it('stays where it is when the company was skipped or is off the list', () => {
+    expect(mapStatus({ ...stuck, reminder: 'none', now: over })).toMatchObject({
+      bucket: 'waiting_on_broker',
+      note: 'No reminder will go to this company.',
+    });
+  });
+});
+
 describe('[status-mapping] a reminder that went', () => {
   const reminded: Facts = { ...base, reminder: 'sent', remindedAt: REMINDED_AT };
   const over = later(DAYS_AFTER_REMINDER * DAY + 1000);
@@ -636,7 +692,16 @@ describe('[honest-wording] mapStatus', () => {
     const named = shown.filter(({ text }) => text.includes('You can complain to'));
     expect(named).not.toEqual([]);
     for (const { input } of named) {
-      expect(input).toMatchObject({ reminder: 'sent', regulator: REGULATOR, now: later(15 * DAY) });
+      expect(['sent', 'never_went']).toContain(input.reminder);
+      expect(input).toMatchObject({ regulator: REGULATOR, now: later(15 * DAY) });
+    }
+  });
+
+  it('never says that a reminder went of one that did not', () => {
+    for (const { input, text } of shown.filter(({ input }) => input.reminder !== 'sent')) {
+      expect(text, input.reminder).not.toMatch(
+        /the reminder (?:went|has gone)|after the reminder/i,
+      );
     }
   });
 

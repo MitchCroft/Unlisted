@@ -315,7 +315,7 @@ describe
         await person.call('fdb_form_problem', { ref, reason: 'broken' });
         expect(await read(person)).toMatchObject({ state: 'form_blocked', reminder: 'queued' });
         await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
-        expect(await read(person)).toMatchObject({ state: 'answered', reminder: 'none' });
+        expect(await read(person)).toMatchObject({ state: 'answered', reminder: 'never_went' });
         expect(await person.call('fdb_forms')).toMatchObject({ forms: [] });
         expect(await person.call('fdb_chase')).toMatchObject({ reminders: [] });
       });
@@ -330,7 +330,11 @@ describe
         await person.call('fdb_send');
         expect(person.delivered).toEqual([ALPHA.email]);
         const request = await read(person);
-        expect(request).toMatchObject({ state: 'answered', answer: 'sent', reminder: 'none' });
+        expect(request).toMatchObject({
+          state: 'answered',
+          answer: 'sent',
+          reminder: 'never_went',
+        });
         expect(status(request)).toMatchObject({
           bucket: 'waiting_on_broker',
           note: 'No reminder will go to this company.',
@@ -352,7 +356,7 @@ describe
         expect(await read(person)).toMatchObject({
           state: 'answered',
           answer: 'not_sent',
-          reminder: 'none',
+          reminder: 'never_went',
         });
         // The form cannot be submitted any more, and upstream says that the broker was reminded.
         const before = person.savedState;

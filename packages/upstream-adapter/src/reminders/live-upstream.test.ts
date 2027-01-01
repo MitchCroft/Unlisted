@@ -9,7 +9,7 @@ import {
   type Installation,
   type Letter,
 } from '../person.test-helper.js';
-import { readUpstreamState } from '../state/index.js';
+import { readUpstreamRecord, readUpstreamState } from '../state/index.js';
 
 // What the words for a waiting request rest on: when upstream reminds, what it records then, and what
 // becomes of an answer (docs/research/upstream-findings.md, section 7), on the real pinned release.
@@ -275,6 +275,39 @@ describe
         const days = ((dueAt?.getTime() ?? 0) / 1000 - daysAgo(0)) / DAY;
         expect(Math.round(days)).toBe(DAYS_AFTER_REMINDER);
       });
+
+      it.for([
+        ['names the regulator', 'stays on the list', 'never_went'],
+        ['names nobody', 'is skipped', 'none'],
+        ['names nobody', 'is off the list', 'none'],
+      ] as const)(
+        '%s 14 days after a reminder that never went, when its company %s',
+        async ([, company, reminder], test) => {
+          const [person, letter] = await overdue(test);
+          removeAddress(person);
+          expect((await chase(person)).reminders).toHaveLength(1);
+          // The demand takes the request out of the forms, so nobody can submit the reminder any more.
+          await reply(person, letter, ID_DEMAND);
+          expect(await person.call('fdb_forms')).toMatchObject({ forms: [] });
+          expect(await person.states([letter])).toEqual(['answered']);
+          expect(person.delivered).toEqual([]);
+          if (company === 'is skipped') {
+            await person.call('fdb_skip_brokers', { text: ALPHA.name });
+          } else if (company === 'is off the list') {
+            person.editState((state) => {
+              const { brokers } = state as unknown as { brokers: Record<string, object> };
+              for (const broker of Object.values(brokers))
+                Object.assign(broker, { left_out: true });
+            });
+          }
+
+          const isOnList = company === 'stays on the list';
+          expect(await isNamedAfter(DAYS_AFTER_REMINDER - 1, person, letter)).toBe(false);
+          expect(await isNamedAfter(DAYS_AFTER_REMINDER + 1, person, letter)).toBe(isOnList);
+          const record = await readUpstreamRecord(person.home);
+          expect(record?.requests).toMatchObject([{ ref: letter.ref, reminder }]);
+        },
+      );
 
       it.for([
         ['sent', 'fdb_send', {}, ['wants_id'], 'Answer wants id sent.'],

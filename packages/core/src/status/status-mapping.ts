@@ -54,6 +54,11 @@ export type ReminderProgress =
   /** It waits: the next send takes it, the person sends it by hand, or it is a form to submit. */
   | 'queued'
   | 'sent'
+  /**
+   * One was there for the person to submit, and a reply took the request on before they did. So none went,
+   * and upstream writes no other. It names the regulator all the same, as if the broker had been reminded.
+   */
+  | 'never_went'
   /** None went, and none will go, for example because the person skipped the broker. */
   | 'none'
   /** One went, and upstream does no more about it, because the broker was skipped or taken off since. */
@@ -86,7 +91,12 @@ export interface RequestFacts {
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
 export type ReminderFacts =
-  | { readonly reminder: Exclude<ReminderProgress, 'not_written' | 'queued' | 'sent'> }
+  | {
+      readonly reminder: Exclude<
+        ReminderProgress,
+        'not_written' | 'queued' | 'sent' | 'never_went'
+      >;
+    }
   | {
       readonly reminder: Extract<ReminderProgress, 'not_written'>;
       /**
@@ -105,15 +115,18 @@ export type ReminderFacts =
       readonly autopilotSendsIt: boolean;
     }
   | {
-      readonly reminder: Extract<ReminderProgress, 'sent'>;
-      /** When it went: upstream sets its time again on sending. Undefined where it has none. */
+      readonly reminder: Extract<ReminderProgress, 'sent' | 'never_went'>;
+      /**
+       * When it went: upstream sets its time again on sending. For one that never went, when it was written,
+       * or when the letter went again after that. Undefined where upstream has no time.
+       */
       readonly remindedAt: Date | undefined;
       readonly now: Date;
     };
 
 export type StatusInput = RequestFacts & ReminderFacts;
 
-/** How long upstream waits after the reminder went before it names the regulator. */
+/** How long upstream waits after the reminder before it names the regulator. */
 export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
@@ -258,21 +271,33 @@ function movedByReminder(input: StatusInput, known?: string): StatusView | undef
   const next = complaint(input);
   return next === undefined
     ? undefined
-    : mapped('needs_escalation', 'No result after the reminder', joined(known, next));
+    : mapped(
+        'needs_escalation',
+        input.reminder === 'sent'
+          ? 'No result after the reminder'
+          : 'No result, and no reminder went',
+        joined(known, next),
+      );
 }
 
 /**
  * Who to complain to once the days after the reminder are over. As upstream does, this counts whole
  * days of 24 hours from the sending, whatever the broker wrote in between, and names nobody where
- * the place has no regulator or an answer still waits to go.
+ * the place has no regulator or an answer still waits to go. For a reminder that never went, upstream
+ * says that the broker was reminded, so these are never its words.
  */
 function complaint(input: StatusInput): string | undefined {
-  if (input.reminder !== 'sent' || input.regulator === null || input.answer === 'queued') return;
+  if (input.reminder !== 'sent' && input.reminder !== 'never_went') return;
+  if (input.regulator === null || input.answer === 'queued') return;
   // Without a readable date this is NaN, which is never more than the 14 days.
   const waited = input.now.getTime() - (input.remindedAt?.getTime() ?? Number.NaN);
   const isOver = waited > DAYS_AFTER_REMINDER * DAY_IN_MS;
   if (!isOver) return;
-  return `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago. You can complain to ${input.regulator}.`;
+  const what =
+    input.reminder === 'sent'
+      ? `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago.`
+      : 'No reminder went to this company.';
+  return `${what} You can complain to ${input.regulator}.`;
 }
 
 function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
@@ -298,6 +323,7 @@ function whatComesNext(input: StatusInput): string {
       return input.regulator === null
         ? 'The reminder has gone. We have no regulator to name for this place.'
         : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${input.regulator}.`;
+    case 'never_went':
     case 'none':
       return 'No reminder will go to this company.';
     case 'no_further':

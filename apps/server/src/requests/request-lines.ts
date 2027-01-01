@@ -215,8 +215,8 @@ function nextOf(
     return dueAt && { what: 'reminder', at: dueAt.toISOString() };
   }
   // Without somebody to complain to, nothing comes after the reminder.
-  if (reminder !== 'sent' || law === undefined || regulatorOf(law) === null) return undefined;
-  if (remindedAt === undefined) return undefined;
+  if (reminder !== 'sent' && reminder !== 'never_went') return undefined;
+  if (remindedAt === undefined || law === undefined || regulatorOf(law) === null) return undefined;
   const at = new Date(remindedAt.getTime() + DAYS_AFTER_REMINDER * DAY_IN_MS);
   return { what: 'complain', at: at.toISOString() };
 }

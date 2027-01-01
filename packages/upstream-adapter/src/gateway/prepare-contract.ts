@@ -255,7 +255,7 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       });
     });
 
-    it('says that no reminder comes when the broker answers before its form was submitted', async (test) => {
+    it('says that the reminder never went when the broker answers before its form was submitted', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;
       harness.publishBrokerList();
@@ -278,7 +278,11 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       expect(reminded.reminder).toBe('queued');
 
       await harness.brokerAsksFor('an ID', ref);
-      expect(await requestIn(harness, ref)).toMatchObject({ state: 'answered', reminder: 'none' });
+      expect(await requestIn(harness, ref)).toMatchObject({
+        state: 'answered',
+        reminder: 'never_went',
+        remindedAt: reminded.remindedAt,
+      });
       expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
       const form = { ref, formText: reminded.formText ?? '' };
       await expect(gateway.markSent(person, form, NEVER_STOPS)).rejects.toMatchObject(REFUSED);
