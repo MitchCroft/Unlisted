@@ -31,7 +31,9 @@ export type ReplyOrigin = 'mailbox' | 'pasted';
 
 /** Why there is no content. The mail may still be in the mailbox. */
 export type NoContentBecause =
-  /** The mail could not be read again after upstream had read it, although its content was wanted. */
+  /** The text was not fetched yet. The same look does it, or the next one. */
+  | 'not-yet'
+  /** The mail could not be read again after upstream had read it, or nobody can tell which one it was. */
   | 'not-fetched'
   /** The person wants no text of replies to be kept. */
   | 'switched-off'
@@ -48,6 +50,9 @@ export interface ReplySummary {
   readonly kind: string;
   /** When somebody first said that it is read. Undefined until then. */
   readonly readAt: Date | undefined;
+  readonly origin: ReplyOrigin;
+  /** What it says can be about anything, so nobody gets the content but the owner of the person (#474). */
+  readonly forOwnerOnly: boolean;
   readonly content: 'kept' | NoContentBecause;
 }
 

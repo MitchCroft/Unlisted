@@ -1,12 +1,14 @@
-import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
+import { FIRST_LETTERS, MOST_TRIES, asReplyId, asRequestRef, retentionStep } from '@unlisted/core';
 import type {
   ChosenReplyTexts,
+  FetchedTexts,
   PersonId,
   Reply,
   ReplyId,
   ReplyList,
   ReplyRepository,
   ReplyTexts,
+  ReplyWithoutText,
   RequestRef,
   RetentionLook,
   SeenMail,
@@ -30,14 +32,15 @@ import {
   HIGHEST_NUMBER,
   chosenIn,
   contentColumns,
-  idsOf,
-  markOf,
+  firstTry,
   marksOf,
   replyRows,
   toAge,
+  toAskFor,
   toList,
   toReply,
   toReplyTexts,
+  whatToSave,
   type SummaryValues,
 } from './reply-row.js';
 
@@ -57,6 +60,8 @@ const SUMMARY = {
   class: asStored(reply.class),
   readAt: asStored(reply.readAt),
   noContentBecause: asStored(reply.noContentBecause),
+  origin: asStored(reply.origin),
+  forOwnerOnly: asStored(reply.forOwnerOnly),
   // Does not read the text itself.
   hasAll: sql<unknown>`(${reply.sender} is not null and ${reply.subject} is not null and ${reply.text} is not null)`,
 };
@@ -67,6 +72,18 @@ const WHOLE = {
   text: asStored(reply.text),
   isCut: asStored(reply.isCut),
   hasAttachments: asStored(reply.hasAttachments),
+};
+const MARK = {
+  mail: asStored(seenMail.mail),
+  tries: asStored(seenMail.tries),
+  isDone: asStored(seenMail.isDone),
+};
+const MAIL = [seenMail.personId, seenMail.mail];
+/** In the order of its index. */
+const LINE = [reply.personId, reply.requestRef, reply.historyLine, reply.lineHash];
+const ONE_MORE_TRY = {
+  tries: sql`${seenMail.tries} + 1`,
+  isDone: sql`${seenMail.isDone} or ${seenMail.tries} + 1 >= ${MOST_TRIES}`,
 };
 const CHOICE = { texts: asStored(person.replyTexts) };
 /** SQLite's own number of a row. Nothing that is stored can damage it. */
@@ -81,13 +98,11 @@ export class SqliteReplyRepository implements ReplyRepository {
 
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {
     return answered(() => {
-      const rows = this.db
-        .select({ mail: asStored(seenMail.mail) })
-        .from(seenMail)
-        .where(eq(seenMail.personId, personId))
-        .all();
-      const lookedAt = new Set(rows.map(({ mail }) => mail));
-      return mailIds.filter((mailId) => !lookedAt.has(markOf(mailId)));
+      const rows = this.db.select(MARK).from(seenMail).where(eq(seenMail.personId, personId)).all();
+      return toAskFor(
+        mailIds,
+        rows.map((row) => ({ ...row, isDone: toFlag(row.isDone) })),
+      );
     });
   }
 
@@ -116,8 +131,66 @@ export class SqliteReplyRepository implements ReplyRepository {
         last?.number ?? 0,
         its.texts,
       );
-      for (const portion of inPortions(rows)) tx.insert(reply).values(portion).run();
-      return idsOf(rows);
+      return inPortions(rows).flatMap((portion) =>
+        tx
+          .insert(reply)
+          .values(portion)
+          .onConflictDoNothing({ target: LINE })
+          .returning({ id: reply.id })
+          .all()
+          .map(({ id }) => asReplyId(id)),
+      );
+    });
+  }
+
+  listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {
+    return answered(() =>
+      this.db
+        .select({ id: reply.id, ref: reply.requestRef, place: reply.historyLine })
+        .from(reply)
+        .where(waitForText(personId))
+        .orderBy(reply.requestRef, reply.historyLine)
+        .all()
+        .map(({ id, ref, place }) => ({
+          id: asReplyId(id),
+          ref: asRequestRef(ref),
+          place: place ?? 0,
+        })),
+    );
+  }
+
+  addTexts(personId: PersonId, fetched: FetchedTexts): Promise<boolean> {
+    return this.alone((tx) => {
+      const its = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
+      if (its === undefined) return false;
+      const { done, otherwise, texts, tried } = whatToSave(personId, its.texts, fetched);
+      for (const { id, receivedAt, storedAt, content } of texts) {
+        tx.update(reply)
+          .set({ ...contentColumns(content), receivedAt, storedAt })
+          .where(and(eq(reply.id, id), waitForText(personId)))
+          .run();
+      }
+      for (const portion of inPortions(done)) {
+        tx.insert(seenMail)
+          .values(portion.map((mail) => ({ personId, mail, isDone: true })))
+          .onConflictDoUpdate({ target: MAIL, set: { isDone: true } })
+          .run();
+      }
+      for (const portion of inPortions(tried)) {
+        tx.insert(seenMail)
+          .values(portion.map((mail) => ({ personId, mail, ...firstTry })))
+          .onConflictDoUpdate({ target: MAIL, set: ONE_MORE_TRY })
+          .run();
+      }
+      const rows = tx.select(MARK).from(seenMail).where(eq(seenMail.personId, personId)).all();
+      const left = toAskFor(
+        fetched.all,
+        rows.map((row) => ({ ...row, isDone: toFlag(row.isDone) })),
+      );
+      if (left.length === 0) {
+        tx.update(reply).set(contentColumns(otherwise)).where(waitForText(personId)).run();
+      }
+      return true;
     });
   }
 
@@ -266,6 +339,9 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
 const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
   and(eq(reply.id, id), eq(reply.personId, personId));
 
+const waitForText = (personId: PersonId): SQL | undefined =>
+  and(eq(reply.personId, personId), eq(reply.noContentBecause, 'not-yet'));
+
 const toTime = (value: unknown): unknown => (typeof value === 'number' ? new Date(value) : value);
 const toFlag = (value: unknown): unknown => (value === 0 || value === 1 ? value === 1 : value);
 
@@ -274,4 +350,5 @@ const typed = <Row extends SummaryValues>(row: Row): Row => ({
   receivedAt: toTime(row.receivedAt),
   readAt: toTime(row.readAt),
   hasAll: toFlag(row.hasAll),
+  forOwnerOnly: toFlag(row.forOwnerOnly),
 });

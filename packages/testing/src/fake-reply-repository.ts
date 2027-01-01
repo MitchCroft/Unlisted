@@ -1,6 +1,8 @@
-import { UnreadableReplyError, retentionStep } from '@unlisted/core';
+import { MOST_TRIES, UnreadableReplyError, retentionStep } from '@unlisted/core';
 import type {
   ChosenReplyTexts,
+  FetchedTexts,
+  NewReply,
   NoContentBecause,
   PersonId,
   Reply,
@@ -11,6 +13,7 @@ import type {
   ReplyRepository,
   ReplySummary,
   ReplyTexts,
+  ReplyWithoutText,
   RequestRef,
   RetentionLook,
   SeenMail,
@@ -22,6 +25,12 @@ interface Stored {
   readonly storedAt: Date;
   readonly notedAt: Date | undefined;
   readonly isDamaged: boolean;
+  readonly line: NewReply['line'];
+}
+
+interface Asked {
+  readonly tries: number;
+  readonly isDone: boolean;
 }
 
 /**
@@ -31,7 +40,7 @@ interface Stored {
 export class FakeReplyRepository implements ReplyRepository {
   /** In the order in which they were stored. */
   private readonly stored = new Map<ReplyId, Stored>();
-  private readonly lookedAt = new Map<PersonId, ReadonlySet<string>>();
+  private readonly lookedAt = new Map<PersonId, ReadonlyMap<string, Asked>>();
   private readonly texts = new Map<PersonId, ReplyTexts | 'damaged'>();
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
@@ -64,7 +73,12 @@ export class FakeReplyRepository implements ReplyRepository {
 
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {
     const lookedAt = this.lookedAt.get(personId);
-    return Promise.resolve(mailIds.filter((mailId) => lookedAt?.has(mailId) !== true));
+    const triesOf = (mailId: string): number => lookedAt?.get(mailId)?.tries ?? 0;
+    return Promise.resolve(
+      mailIds
+        .filter((mailId) => lookedAt?.get(mailId)?.isDone !== true)
+        .sort((a, b) => triesOf(a) - triesOf(b)),
+    );
   }
 
   // Async, so that a refused id is a rejection as with the real ones.
@@ -75,7 +89,7 @@ export class FakeReplyRepository implements ReplyRepository {
     await Promise.resolve();
     if (!this.isThere(personId)) return undefined;
     const before = this.lookedAt.get(personId);
-    const lookedAt = new Set(before);
+    const lookedAt = new Map(before);
     const said = new Set<string>();
     const added = new Map<ReplyId, Stored>();
     for (const { mailId, reply } of structuredClone(mails)) {
@@ -83,20 +97,25 @@ export class FakeReplyRepository implements ReplyRepository {
         const what = JSON.stringify([mailId, reply?.ref, reply?.kind, reply?.content]);
         if (before?.has(mailId) === true || said.has(what)) continue;
         said.add(what);
-        lookedAt.add(mailId);
+        lookedAt.set(mailId, { tries: 0, isDone: true });
       }
       if (reply === undefined) continue;
-      const { storedAt, content, ...rest } = reply;
+      const { storedAt, content, line, ...rest } = reply;
       if (this.stored.has(rest.id) || added.has(rest.id)) throw new Error('This id is taken');
+      const isStored = [...this.of(personId).map(([, its]) => its), ...added.values()].some(
+        (its) => line !== undefined && its.reply.ref === rest.ref && isSame(its.line, line),
+      );
+      if (isStored) continue;
       const texts = this.texts.get(personId) ?? 'read-by-the-app';
-      if (texts === 'damaged' && content !== undefined) throw choiceDamaged(personId);
-      const kept =
-        texts === 'nothing'
-          ? OFF
-          : ((texts === 'read-by-the-app' ? content : undefined) ?? 'not-fetched');
+      if (texts === 'damaged' && typeof content === 'object') throw choiceDamaged(personId);
       added.set(rest.id, {
         personId,
-        reply: { ...rest, readAt: undefined, content: kept },
+        reply: {
+          ...rest,
+          ...{ readAt: undefined, origin: 'mailbox', forOwnerOnly: false },
+          content: contentToKeep(texts, content),
+        },
+        line,
         storedAt,
         notedAt: undefined,
         isDamaged: false,
@@ -105,6 +124,40 @@ export class FakeReplyRepository implements ReplyRepository {
     this.lookedAt.set(personId, lookedAt);
     for (const [id, stored] of added) this.stored.set(id, stored);
     return [...added.keys()];
+  }
+
+  listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {
+    return answer(
+      this.waiting(personId)
+        .map(({ reply, line }) => ({ id: reply.id, ref: reply.ref, place: line?.place ?? 0 }))
+        .sort((a, b) => (a.ref === b.ref ? a.place - b.place : a.ref < b.ref ? -1 : 1)),
+    );
+  }
+
+  async addTexts(personId: PersonId, fetched: FetchedTexts): Promise<boolean> {
+    const texts = await this.replyTexts(personId);
+    if (texts === undefined) return false;
+    const isWanted = texts === 'read-by-the-app';
+    for (const { id, receivedAt, storedAt, content } of isWanted ? fetched.texts : []) {
+      const its = this.waiting(personId).find(({ reply }) => reply.id === id);
+      if (its === undefined) continue;
+      const reply = { ...its.reply, receivedAt, content: structuredClone(content) };
+      this.stored.set(id, { ...its, storedAt, reply });
+    }
+    const lookedAt = new Map(this.lookedAt.get(personId));
+    for (const mailId of isWanted ? fetched.tried : []) {
+      const { tries, isDone } = lookedAt.get(mailId) ?? { tries: 0, isDone: false };
+      lookedAt.set(mailId, { tries: tries + 1, isDone: isDone || tries + 1 >= MOST_TRIES });
+    }
+    for (const mailId of isWanted ? fetched.done : fetched.all) {
+      lookedAt.set(mailId, { tries: lookedAt.get(mailId)?.tries ?? 0, isDone: true });
+    }
+    this.lookedAt.set(personId, lookedAt);
+    if (fetched.all.every((mailId) => lookedAt.get(mailId)?.isDone === true)) {
+      const why = texts === 'nothing' ? OFF : 'not-fetched';
+      for (const its of this.waiting(personId)) this.stored.set(its.reply.id, without(its, why));
+    }
+    return true;
   }
 
   list(personId: PersonId, ref?: RequestRef): Promise<ReplyList> {
@@ -188,6 +241,12 @@ export class FakeReplyRepository implements ReplyRepository {
     return !this.deleted.has(personId) && this.people?.has(personId) !== false;
   }
 
+  private waiting(personId: PersonId): Stored[] {
+    return this.of(personId)
+      .map(([, its]) => its)
+      .filter(({ reply }) => reply.content === 'not-yet');
+  }
+
   private of(personId: PersonId): (readonly [ReplyId, Stored])[] {
     return [...this.stored].filter(([, stored]) => stored.personId === personId);
   }
@@ -198,6 +257,18 @@ const PLACE = 'reply.no_content_because';
 const OFF: NoContentBecause = 'switched-off';
 const choiceDamaged = (personId: PersonId): UnreadableReplyError =>
   new UnreadableReplyError(personId, 'person.reply_texts');
+
+const isSame = (one: NewReply['line'], other: NewReply['line']): boolean =>
+  one?.place === other?.place && one?.text === other?.text;
+
+function contentToKeep(
+  texts: ReplyTexts | 'damaged',
+  content: NewReply['content'],
+): ReplyContent | NoContentBecause {
+  if (texts === 'nothing') return OFF;
+  if (texts === 'pasted') return 'not-fetched';
+  return content === 'later' ? 'not-yet' : (content ?? 'not-fetched');
+}
 
 const isContent = (reply: Reply): reply is Reply & { readonly content: ReplyContent } =>
   typeof reply.content !== 'string';

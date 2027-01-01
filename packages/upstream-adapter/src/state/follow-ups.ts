@@ -195,8 +195,8 @@ function wasRecordedAlong(lines: readonly string[], at: number): boolean {
 /** The lines that say that a reply was read. */
 export const replyLines = (log: readonly string[]): readonly ReplyLogLine[] =>
   log.flatMap((text, line) => {
-    const kind = readHistoryLine(text).replyKind;
-    return kind === undefined ? [] : [{ line, kind }];
+    const { day, replyKind: kind } = readHistoryLine(text);
+    return kind === undefined ? [] : [{ line, kind, ...(day === undefined ? {} : { day }) }];
   });
 
 /**

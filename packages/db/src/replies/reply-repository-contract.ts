@@ -8,6 +8,7 @@ import {
 } from '@unlisted/core';
 import type {
   AccountId,
+  FetchedTexts,
   NewReply,
   PersonId,
   Reply,
@@ -79,7 +80,9 @@ const stored = (its: NewReply): Reply => ({
   receivedAt: its.receivedAt,
   kind: its.kind,
   readAt: undefined,
-  content: its.content ?? 'not-fetched',
+  origin: 'mailbox',
+  forOwnerOnly: false,
+  content: its.content === 'later' ? 'not-yet' : (its.content ?? 'not-fetched'),
 });
 
 const id = asReplyId;
@@ -241,6 +244,107 @@ export function describeReplyRepositoryContract(
         await repository.add(ann, [mail(reply('r1'), mailId)]);
         expect(await repository.notLookedAt(ann, [mailId, ...different])).toEqual(different);
         expect(await repository.add(ann, [mail(reply('r2'), mailId)])).toEqual([]);
+      });
+    });
+
+    describe('[replies] a reply that is known by its line in the history', () => {
+      const line = (place: number, text = '2026-12-29  Reply: wants_id.') => ({ place, text });
+      const later = (its: string, place: number, request = 'alpha'): SeenMail => ({
+        mailId: undefined,
+        reply: reply(its, request, { content: 'later', line: line(place) }),
+      });
+      const text = (its: string, more: Partial<ReplyContent> = {}) => ({
+        ...{ id: id(its), receivedAt: daysLater(-1), storedAt: daysLater(1) },
+        content: content(more),
+      });
+      const fetched = (more: Partial<FetchedTexts>): FetchedTexts => ({
+        ...{ texts: [], done: [], tried: [], all: [] },
+        ...more,
+      });
+
+      it('is stored once, however often its line is brought', async () => {
+        expect(await repository.add(ann, [later('r1', 2), later('r2', 3)])).toEqual(['r1', 'r2']);
+        expect(await repository.add(ann, [later('r3', 2), later('r4', 3), later('r5', 4)])).toEqual(
+          ['r5'],
+        );
+        // Another request, another line at the same place, and another person.
+        const other = reply('r6', 'alpha', { line: line(2, '2026-12-30  Reply: done.') });
+        expect(await repository.add(ann, [{ mailId: undefined, reply: other }])).toEqual(['r6']);
+        expect(await repository.add(ann, [later('r7', 2, 'bravo')])).toEqual(['r7']);
+        expect(await repository.add(ben, [later('r8', 2)])).toEqual(['r8']);
+        expect(await repository.listWithoutText(ann)).toEqual([
+          { id: 'r1', ref: 'alpha', place: 2 },
+          { id: 'r2', ref: 'alpha', place: 3 },
+          { id: 'r5', ref: 'alpha', place: 4 },
+          { id: 'r7', ref: 'bravo', place: 2 },
+        ]);
+      });
+
+      it('gets its text later, and never another one after that', async () => {
+        await repository.add(ann, [later('r1', 2), later('r2', 3)]);
+        expect(await contentOf('r1')).toBe('not-yet');
+        const all = ['a', 'b'];
+        const first = fetched({ texts: [text('r1')], done: ['a'], all });
+        expect(await repository.addTexts(ann, first)).toBe(true);
+        expect(await repository.find(ann, id('r1'))).toMatchObject({
+          receivedAt: daysLater(-1),
+          content: content(),
+        });
+        expect(await contentOf('r2')).toBe('not-yet');
+        expect(await repository.notLookedAt(ann, all)).toEqual(['b']);
+
+        const again = fetched({
+          texts: [text('r1', { text: 'Another one' }), text('r2')],
+          done: ['b'],
+          all,
+        });
+        await repository.addTexts(ann, again);
+        expect(await contentOf('r1')).toEqual(content());
+        expect(await contentOf('r2')).toEqual(content());
+        expect(await repository.listWithoutText(ann)).toEqual([]);
+        // Its time begins with the text.
+        expect(await repository.removeOld(lookOn(100.5))).toBe(0);
+      });
+
+      it('waits no more once there is no mail left to ask for', async () => {
+        await repository.add(ann, [later('r1', 2)]);
+        const all = ['a', 'b'];
+        for (const left of [
+          ['b', 'a'],
+          ['b', 'a'],
+        ]) {
+          await repository.addTexts(ann, fetched({ tried: ['a'], all }));
+          // The one that did not work comes last.
+          expect(await repository.notLookedAt(ann, all)).toEqual(left);
+        }
+        await repository.addTexts(ann, fetched({ tried: ['a'], all }));
+        expect(await repository.notLookedAt(ann, all)).toEqual(['b']);
+        expect(await contentOf('r1')).toBe('not-yet');
+        await repository.addTexts(ann, fetched({ done: ['b'], tried: ['b'], all }));
+        expect(await contentOf('r1')).toBe('not-fetched');
+      });
+
+      it.each([
+        ['nothing', 'switched-off'],
+        ['pasted', 'not-fetched'],
+      ] as const)('gets none when the person has chosen %s since', async (choice, why) => {
+        await repository.add(ann, [later('r1', 2)]);
+        await repository.chooseReplyTexts(ann, choice, 0);
+        const all = ['a', 'b'];
+        await repository.addTexts(ann, fetched({ texts: [text('r1')], tried: ['a'], all }));
+        expect(await contentOf('r1')).toBe(why);
+        // Going back fetches only what comes from then on.
+        expect(await repository.notLookedAt(ann, all)).toEqual([]);
+        await repository.add(ann, [later('r2', 3)]);
+        expect(await contentOf('r2')).toBe(why);
+      });
+
+      it('[isolation-rule-1] gets no text of another person', async () => {
+        await repository.add(ann, [later('r1', 2)]);
+        await repository.addTexts(ben, fetched({ texts: [text('r1')], done: ['a'], all: ['a'] }));
+        expect(await contentOf('r1')).toBe('not-yet');
+        expect(await repository.notLookedAt(ann, ['a'])).toEqual(['a']);
+        expect(await repository.addTexts(nobody, fetched({ done: ['a'], all: ['a'] }))).toBe(false);
       });
     });
 

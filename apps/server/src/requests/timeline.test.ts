@@ -42,6 +42,8 @@ const reply = (kind: string, receivedAt: Date, id = kind): ReplySummary => ({
   receivedAt,
   kind,
   readAt: undefined,
+  origin: 'mailbox',
+  forOwnerOnly: false,
   content: 'kept',
 });
 interface Given {

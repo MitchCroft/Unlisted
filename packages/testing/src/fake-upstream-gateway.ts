@@ -28,6 +28,7 @@ import {
   type SentLetter,
   type ShownLetter,
   type StopSignal,
+  type UnconfirmedMail,
   type UpstreamGateway,
   type UpstreamRecord,
   type UpstreamRequest,
@@ -102,6 +103,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
    * recorded, and this is what the gateway can say about it.
    */
   cutOff: 'one' | 'any' | undefined;
+  /** What the next look for replies says about mail that changed nothing. */
+  readonly unconfirmed: UnconfirmedMail[] = [];
   /** Called by every job once it has begun, before it changes anything. */
   whileRunning: (() => Promise<void> | void) | undefined;
 
@@ -118,9 +121,9 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     private readonly consents?: Pick<PersonRepository, 'find'>,
   ) {}
 
-  /** Puts a broker's answer in the person's mailbox. `readReplies` finds it. */
-  receive(personId: PersonId, reply: BrokerReply): void {
-    this.person(personId).mailbox.push(reply);
+  /** Puts a broker's answer in the person's mailbox. `readReplies` finds it. Left out, it gets an id. */
+  receive(personId: PersonId, reply: BrokerReply, mailId?: string): void {
+    this.person(personId).mailbox.push({ ...reply, ...(mailId === undefined ? {} : { mailId }) });
   }
 
   async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
@@ -426,7 +429,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const open = person.requests.filter(({ sentAt, state }) => sentAt && state !== 'draft');
     const refs = new Set(open.map(({ ref }) => ref));
     const mailbox = person.mailbox.splice(0);
-    for (const reply of mailbox.filter(({ ref }) => refs.has(ref))) {
+    for (const { mailId, ...reply } of mailbox.filter(({ ref }) => refs.has(ref))) {
       const request = requestOf(person, reply.ref);
       if (request.state === 'draft') {
         const { sentLetter } = request;
@@ -437,9 +440,9 @@ export class FakeUpstreamGateway implements UpstreamGateway {
         takenAsSent.push(reply.ref);
       }
       replies.push(answer(person, reply));
-      person.mailRead.push(`<${this.nextId()}@example.org>`);
+      person.mailRead.push(mailId ?? `<${this.nextId()}@example.org>`);
     }
-    return { ...nothing, replies, takenAsSent };
+    return { ...nothing, unconfirmed: this.unconfirmed.splice(0), replies, takenAsSent };
   }
 
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
@@ -510,7 +513,7 @@ interface FakePerson {
   readonly requests: FakeRequest[];
   readonly followUps: (LetterId & Pick<WaitingLetter, 'kind' | 'subject' | 'text'>)[];
   readonly leftOut: Set<string>;
-  readonly mailbox: BrokerReply[];
+  readonly mailbox: (BrokerReply & { readonly mailId?: string })[];
   readonly mailRead: string[];
 }
 
@@ -855,6 +858,10 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
   const { ref, broker, state, via, sentAt, dueAt, remindedAt, sentLetter, bouncedTo } = request;
   const waits = (kind: WaitingLetter['kind']): boolean =>
     person.followUps.some((mail) => mail.ref === ref && mail.kind === kind);
+  const replyLines = request.log.flatMap((text, line) => {
+    const kind = /^Reply: (\w+)\.$/.exec(text)?.[1];
+    return kind === undefined ? [] : [{ line, kind }];
+  });
   return {
     ref,
     brokerKey: broker.key,
@@ -864,6 +871,10 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     via,
     log: [...request.log],
     ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
+    ...(replyLines.length === 0 ? {} : { replyLines }),
+    ...(broker.email === undefined
+      ? {}
+      : { answersFrom: { address: broker.email, domains: [broker.email.split('@')[1] ?? ''] } }),
     ...(request.letterIds.length === 0 ? {} : { letterIds: [...request.letterIds] }),
     sendRefused: false,
     answer: waits('answer') ? 'queued' : (request.answer ?? 'not_sent'),

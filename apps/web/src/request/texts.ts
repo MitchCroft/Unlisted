@@ -56,6 +56,7 @@ export const texts = {
   isCut: 'Only the start of the text is here. The whole mail is in the mailbox.',
   attachment: 'There was an attachment. It is only in the mailbox.',
   noText: {
+    'not-yet': 'Unlisted has not fetched the text yet. It tries again with the next look.',
     'not-fetched':
       'A reply is there. Its text could not be read when it came. It may still be in the mailbox.',
     'switched-off': 'A reply is there. The texts are not kept for this person.',

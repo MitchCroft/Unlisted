@@ -348,6 +348,8 @@ export interface ReplyLogLine {
   readonly line: number;
   /** `BrokerReply.kind` */
   readonly kind: string;
+  /** When upstream wrote it, such as `2026-12-29`, by the clock of the server. Left out when it is odd. */
+  readonly day?: string;
 }
 
 /** Whose mail upstream takes for an answer of a company. Everything is in small letters. */

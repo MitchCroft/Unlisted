@@ -416,10 +416,10 @@ describe('[events] the lines that say that something went', () => {
       '2026-12-07  Reply: done.',
     ];
     expect(read({ request: { log } }).replyLines).toEqual([
-      { line: 1, kind: 'received' },
-      { line: 2, kind: 'received' },
+      { line: 1, kind: 'received', day: '2026-12-04' },
+      { line: 2, kind: 'received', day: '2026-12-04' },
       { line: 3, kind: 'odd' },
-      { line: 6, kind: 'done' },
+      { line: 6, kind: 'done', day: '2026-12-07' },
     ]);
     expect(read({ request: { log: log.slice(0, 1) } }).replyLines).toBeUndefined();
   });

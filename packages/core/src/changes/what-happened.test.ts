@@ -369,7 +369,7 @@ describe('[events] [replies] what is told of the replies of companies', () => {
   it('is nothing for somebody of whom nothing was known, nor for a request that was damaged', () => {
     const after = stored([replied(inWork, ['unclear'])]);
     expect(told(undefined, after)).toEqual([]);
-    const damaged = [{ ref: ref(A), place: 'request.log', saved: true }];
+    const damaged = [{ ref: ref(A), place: 'request.log', went: true }];
     expect(told(stored([sent(B)], [], { requests: damaged }), after)).toEqual([]);
   });
 });

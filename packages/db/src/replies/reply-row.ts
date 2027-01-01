@@ -2,12 +2,14 @@ import { createHash } from 'node:crypto';
 import { REPLY_TEXTS, UnreadableReplyError, asReplyId, asRequestRef } from '@unlisted/core';
 import type {
   ContentAge,
+  FetchedTexts,
+  NewReply,
   NoContentBecause,
   PersonId,
   Reply,
   ReplyContent,
-  ReplyId,
   ReplyList,
+  ReplyOrigin,
   ReplySummary,
   ReplyTexts,
   SeenMail,
@@ -20,7 +22,15 @@ type ReplyRow = typeof schema.reply.$inferSelect;
 /** Whatever is in the columns that a list reads. Times are dates, and flags are booleans. */
 export type SummaryValues = Readonly<
   Record<
-    'id' | 'requestRef' | 'receivedAt' | 'class' | 'readAt' | 'noContentBecause' | 'hasAll',
+    | 'id'
+    | 'requestRef'
+    | 'receivedAt'
+    | 'class'
+    | 'readAt'
+    | 'noContentBecause'
+    | 'hasAll'
+    | 'origin'
+    | 'forOwnerOnly',
     unknown
   >
 >;
@@ -28,6 +38,7 @@ export type ReplyValues = SummaryValues &
   Readonly<Record<'sender' | 'subject' | 'text' | 'isCut' | 'hasAttachments', unknown>>;
 
 const REASONS: Readonly<Record<NoContentBecause, true>> = {
+  'not-yet': true,
   'not-fetched': true,
   'switched-off': true,
   'too-old': true,
@@ -58,6 +69,9 @@ export const isTime = (value: unknown): value is Date =>
 const isReason = (value: unknown): value is NoContentBecause =>
   isText(value) && Object.hasOwn(REASONS, value);
 
+const isOrigin = (value: unknown): value is ReplyOrigin =>
+  value === 'mailbox' || value === 'pasted';
+
 function toSummary(row: SummaryValues): ReplySummary {
   const { readAt, noContentBecause, hasAll } = row;
   // A reply that lacks its text and does not say why, or the other way round.
@@ -68,6 +82,8 @@ function toSummary(row: SummaryValues): ReplySummary {
     receivedAt: check(isTime, row.receivedAt, 'received_at'),
     kind: check(isText, row.class, 'class'),
     readAt: readAt === null ? undefined : check(isTime, readAt, 'read_at'),
+    origin: check(isOrigin, row.origin, 'origin'),
+    forOwnerOnly: check(isFlag, row.forOwnerOnly, 'for_owner_only'),
     content:
       noContentBecause === null ? 'kept' : check(isReason, noContentBecause, 'no_content_because'),
   };
@@ -166,7 +182,8 @@ export const HIGHEST_NUMBER = 2_000_000_000;
  */
 function whatItSays({ mailId, reply }: SeenMail): string {
   const { ref, kind, content } = reply ?? {};
-  const { sender, subject, text, isCut, hasAttachments } = content ?? {};
+  const { sender, subject, text, isCut, hasAttachments } =
+    typeof content === 'object' ? content : {};
   const all = [mailId, ref, kind, sender, subject, text, isCut, hasAttachments];
   return createHash('sha256').update(JSON.stringify(all)).digest('base64url');
 }
@@ -194,7 +211,7 @@ export function replyRows(
       return true;
     })
     .flatMap(({ reply }) => (reply === undefined ? [] : [reply]))
-    .map(({ id, ref, receivedAt, storedAt, kind, content }, index) => ({
+    .map(({ id, ref, receivedAt, storedAt, kind, content, line }, index) => ({
       id,
       personId,
       requestRef: ref,
@@ -204,22 +221,71 @@ export function replyRows(
       class: kind,
       readAt: null,
       ...contentColumns(contentToKeep(personId, content, chosen)),
-      historyLine: null,
-      lineHash: null,
+      historyLine: line?.place ?? null,
+      lineHash: line === undefined ? null : hashOfLine(line.text),
       origin: 'mailbox',
       forOwnerOnly: false,
     }));
 }
 
+const hashOfLine = (text: string): string =>
+  createHash('sha256').update(text, 'utf16le').digest('base64url');
+
 function contentToKeep(
   personId: PersonId,
-  content: ReplyContent | undefined,
+  content: NewReply['content'],
   chosen: unknown,
 ): ReplyContent | NoContentBecause {
-  const texts = content === undefined ? chosenIn(chosen) : toReplyTexts(personId, chosen);
+  const isText = typeof content === 'object';
+  const texts = isText ? toReplyTexts(personId, chosen) : chosenIn(chosen);
   if (texts === 'nothing') return 'switched-off';
-  return (texts === 'read-by-the-app' ? content : undefined) ?? 'not-fetched';
+  if (texts === 'pasted') return 'not-fetched';
+  // Also while the choice is damaged. Then no text is fetched until somebody has chosen again.
+  return content === 'later' ? 'not-yet' : (content ?? 'not-fetched');
 }
 
-export const idsOf = (rows: readonly ReplyRow[]): readonly ReplyId[] =>
-  rows.map(({ id }) => asReplyId(id));
+/** What `addTexts` has to save, by what the person wants at this moment. */
+export function whatToSave(
+  personId: PersonId,
+  chosen: unknown,
+  { all, done, texts, tried }: FetchedTexts,
+): {
+  readonly texts: FetchedTexts['texts'];
+  /** Marks of mails. */
+  readonly done: readonly string[];
+  readonly tried: readonly string[];
+  /** Why a reply that goes on without its text has none, once no mail is left. */
+  readonly otherwise: NoContentBecause;
+} {
+  const choice = toReplyTexts(personId, chosen);
+  const marks = (mailIds: readonly string[]): string[] => [...new Set(mailIds.map(markOf))];
+  if (choice !== 'read-by-the-app') {
+    const otherwise = choice === 'nothing' ? 'switched-off' : 'not-fetched';
+    return { texts: [], done: marks(all), tried: [], otherwise };
+  }
+  const isDone = new Set(done);
+  return {
+    texts,
+    done: marks(done),
+    tried: marks(tried.filter((mailId) => !isDone.has(mailId))),
+    otherwise: 'not-fetched',
+  };
+}
+
+/** A mail that was asked for once. It is done after `MOST_TRIES`. */
+export const firstTry = { tries: 1, isDone: false };
+
+/** Those that are not done, with the ones that nobody has asked for yet in front. */
+export function toAskFor(
+  mailIds: readonly string[],
+  rows: readonly { readonly mail: unknown; readonly isDone: unknown; readonly tries: unknown }[],
+): readonly string[] {
+  const known = new Map(rows.map((row) => [row.mail, row]));
+  const left = mailIds.flatMap((mailId) => {
+    const row = known.get(markOf(mailId));
+    // What is damaged counts as done: asking for it again could tell a reply twice.
+    if (row !== undefined && row.isDone !== false) return [];
+    return [{ mailId, tries: typeof row?.tries === 'number' ? row.tries : 0 }];
+  });
+  return left.sort((a, b) => a.tries - b.tries).map(({ mailId }) => mailId);
+}
