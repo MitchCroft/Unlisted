@@ -53,6 +53,10 @@ export type WaitingPerson = { readonly who: ExternalIdentity } & (
       readonly of: 'sign-in';
       /** The account that they were disconnected from. Without it, the one that has their address. */
       readonly disconnectedFrom: AccountId | undefined;
+      /** For the session that begins after the password. Undefined when the service gave none. */
+      readonly refreshToken: Secret | undefined;
+      /** When the service proved it, in the time of `Timers`. */
+      readonly since: number;
     }
   /** Somebody who is signed in wanted to connect this account of theirs. */
   | { readonly of: 'account'; readonly accountId: AccountId }
@@ -86,9 +90,9 @@ export interface ServiceSignInParts {
   readonly tokens: Pick<TokenGenerator, 'newToken'>;
   /** The same one as that of `ServiceConnections`. */
   readonly waiting: ForAWhile<WaitingPerson>;
-  readonly refreshTokens: Pick<RefreshTokens, 'seal'>;
+  readonly refreshTokens: Pick<RefreshTokens, 'sealInto'>;
   readonly logger: Logger;
-  readonly timers: Pick<Timers, 'now'>;
+  readonly timers: Pick<Timers, 'now' | 'after'>;
 }
 
 /** Whoever reads the page cannot do anything about the first three, so it does not tell them apart. */
@@ -199,8 +203,9 @@ export class ServiceSignIn {
     try {
       const { provider } = this.parts;
       if (connects === undefined) return { ok: true, ...(await provider.startLogin()) };
-      // So that it is not whoever was at the service last in this browser.
-      const begun = await provider.startLogin({ fresh: true });
+      // So that it is not whoever was at the service last in this browser. No session begins with it, so there
+      // is nobody to ask about later.
+      const begun = await provider.startLogin({ fresh: true, withoutRefresh: true });
       this.connecting.keep(begun.login, connects);
       return { ok: true, ...begun };
     } catch (error) {
@@ -217,12 +222,14 @@ export class ServiceSignIn {
     try {
       finished = await provider.completeLogin({ login, returned });
     } catch (error) {
-      if (error instanceof ServiceSignInError && error.problem === 'refresh-not-given') {
-        return await this.beginWithoutRefresh();
-      }
+      const needsNone =
+        error instanceof ServiceSignInError && error.problem === 'refresh-not-given';
+      // The next login would be one to sign in with, and not for the account that they are in.
+      if (needsNone && connects === undefined) return await this.beginWithoutRefresh();
       return { ok: false, outcome: outcomeOf(this.log(error)) };
     }
     const { who, refreshToken } = finished;
+    const { subject } = who;
     if (connects !== undefined) {
       if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
       this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
@@ -233,9 +240,9 @@ export class ServiceSignIn {
       };
     }
     const now = timers.now();
-    if (this.withoutAccount.waitFor(who.subject, now) > 0) return { ok: false, outcome: 'wait' };
+    if (this.withoutAccount.waitFor(subject, now) > 0) return { ok: false, outcome: 'wait' };
     // Before the answer is known, so that many at the same moment do not get through.
-    this.withoutAccount.take(who.subject, now);
+    this.withoutAccount.take(subject, now);
 
     const { token, of } = sessions.prepare('service', session);
     let isNewAdmin = false;
@@ -244,31 +251,36 @@ export class ServiceSignIn {
     try {
       const result = await accounts.accountFor(who, (accountId, becomesAdmin) => {
         isNewAdmin = becomesAdmin;
-        const added = of(accountId);
-        if (refreshToken === undefined) return added;
-        const opened = { token: refreshToken, subject: who.subject };
-        const sealed = refreshTokens.seal(opened, added.session);
-        return { ...added, session: { ...added.session, refreshToken: sealed } };
+        return refreshTokens.sealInto(of(accountId), { token: refreshToken, subject });
       });
       outcome = result.ok ? undefined : REFUSED[result.reason];
       if (!result.ok) ({ disconnectedFrom } = result);
     } finally {
       if (outcome === undefined || !SAYS_WHO_HAS_ACCOUNT.has(outcome)) {
-        this.withoutAccount.giveBack(who.subject);
+        this.withoutAccount.giveBack(subject);
       }
     }
     if (outcome === 'address-taken' || outcome === 'disconnected') {
-      const waiting = this.letWait({ who, of: 'sign-in', disconnectedFrom });
-      return { ok: false, outcome, waiting };
+      this.noteRefreshToken(refreshToken);
+      const more = { disconnectedFrom, refreshToken, since: now };
+      return { ok: false, outcome, waiting: this.letWait({ who, of: 'sign-in', ...more }) };
     }
     if (outcome !== undefined) return { ok: false, outcome };
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
-    if (refreshToken === undefined) {
-      this.withoutRefresh.run(() => {
-        this.parts.logger.warn(...WITHOUT_REFRESH_TOKEN);
-      });
-    }
+    this.noteRefreshToken(refreshToken);
     return { ok: true, token, isNewAdmin };
+  }
+
+  /** Somebody is connected with an account now. From then on no answer tells them who else has one. */
+  hasAccountNow({ subject }: ExternalIdentity): void {
+    this.withoutAccount.forget(subject);
+  }
+
+  private noteRefreshToken(given: Secret | undefined): void {
+    if (given !== undefined) return;
+    this.withoutRefresh.run(() => {
+      this.parts.logger.warn(...WITHOUT_REFRESH_TOKEN);
+    });
   }
 
   private letWait(person: WaitingPerson): Secret {

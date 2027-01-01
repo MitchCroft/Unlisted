@@ -4,11 +4,12 @@ import type { AccountRepository, WaysToSignIn } from '../../ports/account-reposi
 import type { Connection } from '../../ports/service-account-repository.js';
 import { loginNameOf } from '../login-name.js';
 import { PasswordCheck, type PasswordCheckParts } from '../password-check.js';
-import type { Sessions } from '../sessions.js';
+import type { PreparedSession, Sessions } from '../sessions.js';
 import type { ConnectRefusal } from './decide-connection.js';
 import type { ForAWhile } from './for-a-while.js';
+import type { RefreshTokens } from './refresh-tokens.js';
 import type { ServiceAccounts } from './service-accounts.js';
-import type { WaitingPerson } from './service-sign-in.js';
+import type { ServiceSignIn, WaitingPerson } from './service-sign-in.js';
 
 /** What the page shows of somebody whom the service has just proven. */
 export interface WhoWaits {
@@ -78,6 +79,8 @@ export interface ServiceConnectionsParts extends PasswordCheckParts {
   readonly accounts: Pick<AccountRepository, 'find' | 'findLogin'>;
   readonly service: Pick<ServiceAccounts, 'connect' | 'disconnect' | 'connectionOf'>;
   readonly sessions: Pick<Sessions, 'prepare'>;
+  readonly refreshTokens: Pick<RefreshTokens, 'sealInto'>;
+  readonly signIn: Pick<ServiceSignIn, 'hasAccountNow'>;
   /** The same one as that of `ServiceSignIn`. */
   readonly waiting: ForAWhile<WaitingPerson>;
   readonly ways: WaysToSignIn;
@@ -119,9 +122,12 @@ export class ServiceConnections {
     const { waiting, accountId, withoutAdminRight, session, ...typed } = asks;
     const person = this.find(waiting, accountId);
     if (waiting === undefined || person === undefined) return NOTHING_WAITS;
-    const { service, sessions } = this.parts;
+    const { service, sessions, signIn } = this.parts;
     const { who } = person;
-    const begins = accountId === undefined ? sessions.prepare('service', session) : undefined;
+    const begins =
+      person.of === 'sign-in'
+        ? this.prepare(person, sessions.prepare('service', session))
+        : undefined;
     const checked = await this.passwords.whenRight(
       { ...typed, ...(await this.loginOf(person)) },
       async (login) => {
@@ -136,7 +142,10 @@ export class ServiceConnections {
       },
     );
     if (!checked.ok) return checked;
-    if (checked.value.ok) this.parts.waiting.forget(waiting);
+    if (checked.value.ok) {
+      this.parts.waiting.forget(waiting);
+      signIn.hasAccountNow(who);
+    }
     return checked.value;
   }
 
@@ -154,6 +163,23 @@ export class ServiceConnections {
       },
     );
     return checked.ok ? { ok: true, token: checked.value.token } : checked;
+  }
+
+  /** The service spoke before they typed the password, so its answer is that old when the session begins. */
+  private prepare(
+    { who, refreshToken: token, since }: Extract<WaitingPerson, { readonly of: 'sign-in' }>,
+    { token: ofSession, of }: PreparedSession,
+  ): PreparedSession {
+    const { refreshTokens, timers } = this.parts;
+    return {
+      token: ofSession,
+      of: (accountId) =>
+        refreshTokens.sealInto(
+          of(accountId),
+          { token, subject: who.subject },
+          timers.now() - since,
+        ),
+    };
   }
 
   private find(

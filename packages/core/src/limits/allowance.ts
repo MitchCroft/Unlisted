@@ -34,6 +34,11 @@ export class Allowance {
     if (allBackAt !== undefined) this.allBackAt.set(key, allBackAt - this.eachMs);
   }
 
+  /** It has all its tries back. */
+  forget(key: string): void {
+    this.allBackAt.delete(key);
+  }
+
   /** Forgets those that have all tries back, and if that is not enough, a tenth: those that have the most. */
   private makeRoom(now: number): void {
     const missing = [...this.allBackAt].filter(([, allBackAt]) => allBackAt > now);

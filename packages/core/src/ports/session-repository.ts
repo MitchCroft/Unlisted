@@ -34,6 +34,11 @@ export interface NewSession {
    * `RefreshTokens`. It is gone with the session. Without it, the service gave none, or it works no more.
    */
   readonly refreshToken?: string | undefined;
+  /**
+   * With `refreshToken`: how long before the session the service vouched for them. That is a while when they
+   * had to enter a password in between. 0 if absent.
+   */
+  readonly answerAgeMs?: number | undefined;
 }
 
 /** A session together with what belongs into the same step. */
@@ -46,7 +51,7 @@ export interface SessionToAdd {
 }
 
 /** A session with what its account may do at this moment, not when it began. */
-export interface StoredSession extends NewSession {
+export interface StoredSession extends Omit<NewSession, 'answerAgeMs'> {
   readonly role: AccountRole;
   readonly startedAt: Date;
   /** Up to a few minutes old, see `Sessions`. */

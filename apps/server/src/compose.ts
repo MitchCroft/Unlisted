@@ -343,7 +343,11 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     });
   const serviceConnections =
     fromService &&
-    new ServiceConnections({ ...forPasswords, service: fromService.accounts, waiting, ways });
+    serviceSignIn &&
+    new ServiceConnections({
+      ...{ ...forPasswords, waiting, ways, signIn: serviceSignIn },
+      ...{ service: fromService.accounts, refreshTokens: fromService.refreshTokens },
+    });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
   const queue = new JobQueue(jobRepository, access, clock, ids);

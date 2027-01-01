@@ -142,7 +142,7 @@ export class FakeAccountData {
   /** The account has to be active. Throws before anything is changed. */
   addSession({ session, entry, over }: SessionToAdd): void {
     const { clock, sessions } = this;
-    const { accountId, method, tokenHash, replaces, refreshToken } = session;
+    const { accountId, method, tokenHash, replaces, refreshToken, answerAgeMs = 0 } = session;
     if (sessions.has(tokenHash)) throw new Error('This hash is taken');
     this.record(entry);
     if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
@@ -154,7 +154,9 @@ export class FakeAccountData {
     const now = clock.now();
     sessions.set(tokenHash, {
       ...{ tokenHash, accountId, method, startedAt: now, lastSeenAt: now },
-      ...(refreshToken === undefined ? {} : { refreshToken, answeredAt: now }),
+      ...(refreshToken === undefined
+        ? {}
+        : { refreshToken, answeredAt: new Date(now.getTime() - answerAgeMs) }),
     });
   }
 

@@ -103,8 +103,11 @@ export class OidcSignIn implements ServiceAuthProvider {
     const { tokens } = this.parts;
     const { redirectUri, scope } = this.settings;
     const service = await this.describedService();
-    const isSet = scope.split(' ').includes(REFRESH_SCOPE);
-    const asksToRefresh = !isSet && !withoutRefresh && givesRefreshTokens(service);
+    const scopes = scope.split(' ');
+    const others = scopes.filter((each) => each !== REFRESH_SCOPE);
+    const asksToRefresh =
+      others.length === scopes.length && !withoutRefresh && givesRefreshTokens(service);
+    const asked = withoutRefresh ? others : asksToRefresh ? [...scopes, REFRESH_SCOPE] : scopes;
     const login = {
       asksToRefresh,
       service,
@@ -115,7 +118,7 @@ export class OidcSignIn implements ServiceAuthProvider {
     const address = await withoutSecrets({ withSecret: false }, async () =>
       buildAuthorizationUrl(service, {
         redirect_uri: redirectUri.href,
-        scope: asksToRefresh ? `${scope} ${REFRESH_SCOPE}` : scope,
+        scope: asked.join(' '),
         state: login.state.reveal(),
         nonce: login.nonce.reveal(),
         code_challenge: await calculatePKCECodeChallenge(login.verifier.reveal()),

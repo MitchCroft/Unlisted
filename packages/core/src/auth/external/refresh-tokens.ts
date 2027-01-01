@@ -1,6 +1,6 @@
 import { Secret } from '../../credentials/secret.js';
 import type { SecretBox } from '../../ports/secret-box.js';
-import type { NewSession } from '../../ports/session-repository.js';
+import type { NewSession, SessionToAdd } from '../../ports/session-repository.js';
 
 /** What the app asks the service with about somebody, and about whom. */
 export interface OpenedRefreshToken {
@@ -29,6 +29,20 @@ export class RefreshTokens {
       JSON.stringify([this.issuer, subject, token.reveal()]),
       contextOf(session),
     );
+  }
+
+  /**
+   * The session with what the app asks the service with later, if the service gave something. `ageMs` is how
+   * long ago that was.
+   */
+  sealInto(
+    added: SessionToAdd,
+    { token, subject }: { readonly token: Secret | undefined; readonly subject: string },
+    ageMs = 0,
+  ): SessionToAdd {
+    if (token === undefined) return added;
+    const refreshToken = this.seal({ token, subject }, added.session);
+    return { ...added, session: { ...added.session, refreshToken, answerAgeMs: ageMs } };
   }
 
   /**

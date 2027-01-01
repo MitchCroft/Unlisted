@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { ROUTES, SERVICE_RETURN_ADDRESS } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it, onTestFinished } from 'vitest';
@@ -164,6 +165,42 @@ describe('[account-link] somebody from the service whose address has an account'
     ]);
   });
 
+  it('[service-sessions] has a session that follows the service, as if nothing had been asked', async () => {
+    const its = await world({ OIDC_ADMIN_GROUP: 'admins', OIDC_USER_GROUP: 'users' });
+    const { browser, service, setup } = its;
+    await setup.addAccount('ben@example.org', 'admin');
+    const pass = async (milliseconds: number): Promise<void> => {
+      setup.clock.advanceMs(milliseconds);
+      await setup.timers.advance(milliseconds);
+    };
+    service.person = { ...service.person, groups: ['admins'] };
+    await signInAtService(service, browser);
+    service.person = { ...service.person, groups: ['users'] };
+    await pass(14 * MINUTE);
+    expect((await inBrowser(browser).connectAndSignIn()).statusCode).toBe(204);
+    expect(await whoIs(browser)).toMatchObject({ role: 'admin' });
+    await pass(MINUTE);
+    expect(await whoIs(browser)).toMatchObject({ role: 'user' });
+    expect(setup.logger.entries.map(({ fields }) => fields['problemCode'])).toEqual(['SIGNIN-03']);
+    const tokens = service.secrets.filter((secret) => secret.startsWith('refresh-'));
+    expect(tokens).toHaveLength(2);
+    const places = inspect([setup.data, setup.logger.entries, its.app], { depth: 12 });
+    for (const token of tokens) expect(places).not.toContain(token);
+  });
+
+  it('can do it also when the service refuses a login that asks for a refresh token', async () => {
+    const { browser, service, setup } = await world();
+    service.refusesOfflineAccess = true;
+    const [, address] = sentTo(await signInAtService(service, browser)) as [number, string];
+    const back = await comeBack(browser, service.visit(address));
+    expect(sentTo(back)).toEqual([303, '/?service=address-taken']);
+    expect((await inBrowser(browser).connectAndSignIn()).statusCode).toBe(204);
+    setup.clock.advanceMs(8 * 60 * MINUTE - 1);
+    expect(await browser.status()).toBe(200);
+    setup.clock.advanceMs(1);
+    expect(await browser.status()).toBe(401);
+  });
+
   it('has to say it first when the account would be no admin any more', async () => {
     const { app, browser, service, setup } = await serviceWorld({
       OIDC_ADMIN_GROUP: 'admins',
@@ -214,6 +251,8 @@ describe('[account-link] somebody who is signed in with a password', () => {
     const goTo = new URL(begun.json<{ goTo: string }>().goTo);
     // Whoever was there last in this browser has to sign in again.
     expect(goTo.searchParams.get('prompt')).toBe('login');
+    // Their session begins with the password, so nobody asks the service about it later.
+    expect(goTo.searchParams.get('scope')).toBe('openid profile email');
     expect(browser.cookies.has(LOGIN_COOKIE)).toBe(true);
     const back = await comeBack(browser, visit(service, begun));
     expect(sentTo(back)).toEqual([303, '/account']);

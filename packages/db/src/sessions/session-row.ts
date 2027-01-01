@@ -11,14 +11,14 @@ interface SessionRow {
 
 type SessionValues = SessionRow['session'];
 
-/** The service has just vouched for somebody who signs in, so that counts as its first answer. */
+/** The service has vouched for somebody who signs in, so that counts as its first answer. */
 export const addedSession = (
-  { tokenHash, accountId, method, refreshToken }: NewSession,
+  { tokenHash, accountId, method, refreshToken, answerAgeMs = 0 }: NewSession,
   now: Date,
 ): SessionValues => ({
   ...{ tokenHash, accountId, method, startedAt: now, lastSeenAt: now },
   encryptedRefreshToken: refreshToken ?? null,
-  answeredAt: refreshToken === undefined ? null : now,
+  answeredAt: refreshToken === undefined ? null : new Date(now.getTime() - answerAgeMs),
   askedAt: null,
 });
 

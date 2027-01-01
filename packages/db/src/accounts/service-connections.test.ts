@@ -258,7 +258,8 @@ describe.each(accountHarnesses())(
         ).toBeUndefined();
         expect((await harness.accounts.find(ann))?.role).toBe('user');
         expect(await isSignedIn('new')).toBe(false);
-        expect(await sessions.find('next', BOTH)).toMatchObject({ refreshToken: undefined });
+        expect((await sessions.find('next', BOTH))?.refreshToken).toBeUndefined();
+        expect(await isSignedIn('next')).toBe(true);
       });
 
       it('does nothing unless the password is still that of an active account', async () => {

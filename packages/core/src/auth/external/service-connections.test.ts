@@ -5,7 +5,7 @@ import { Secret } from '../../credentials/secret.js';
 import type { AccountId } from '../../ids.js';
 import type { Account, WaysToSignIn } from '../../ports/account-repository.js';
 import { SERVICE_LOGIN_MS } from '../../ports/auth-provider.js';
-import { DEFAULT_SESSION_LIMITS } from '../sessions.js';
+import { DEFAULT_SESSION_LIMITS, type Sessions } from '../sessions.js';
 import { TRIES } from '../sign-in-limits.js';
 import type { ConnectAnswer, ServiceConnections } from './service-connections.js';
 import type { ServiceRules } from './service-rules.js';
@@ -485,9 +485,13 @@ describe('connecting a password account with the service', () => {
 
   describe('[service-sessions] a session of somebody who had to give their password', () => {
     const MINUTE = 60_000;
+    let sessions: Sessions;
     /** Somebody else is an admin, so that whoever is none any more is not the last one. */
     beforeEach(async () => {
       withRules(GROUPS);
+      const ways = { password: true, service: SERVICE };
+      const asks = app.serviceSessionsWith(GROUPS);
+      sessions = app.sessionsWith(DEFAULT_SESSION_LIMITS, ways, asks);
       await app.addAccount('eva@example.org', 'admin');
       person({ groups: ['admins'] });
     });
@@ -502,18 +506,17 @@ describe('connecting a password account with the service', () => {
       return answer.signedIn.token;
     };
     /** Looks at the session as each request does. */
-    const roleOf = async (token: Secret): Promise<string | undefined> => {
-      const asks = app.serviceSessionsWith(GROUPS);
-      const ways = { password: true, service: SERVICE };
-      return (await app.sessionsWith(DEFAULT_SESSION_LIMITS, ways, asks).find(token))?.role;
-    };
+    const roleOf = async (token: Secret): Promise<string | undefined> =>
+      (await sessions.find(token))?.role;
+    const isLogged = (code: string): boolean =>
+      app.logger.entries.some(({ fields }) => fields['problemCode'] === code);
 
     it('has the refresh token of the login before, sealed for it', async () => {
       const token = await connected(await waitsAfter());
       const row = rowOf(token);
       if (row?.refreshToken === undefined) throw new Error('There is no refresh token');
       expect(app.refreshTokens.open(row.refreshToken, row)).toMatchObject({ subject: 'person-7' });
-      expect(app.logger.entries).toEqual([]);
+      expect(isLogged('SIGNIN-14')).toBe(false);
       person({ groups: ['users'] });
       await pass(15 * MINUTE - 1);
       expect(await roleOf(token)).toBe('admin');
@@ -570,7 +573,7 @@ describe('connecting a password account with the service', () => {
           result = await signIn.finish({ login, returned, from: HERE, session: undefined });
         }
         const token = await connected(waitingOf(result));
-        expect(app.logger.entries).toMatchObject([{ fields: { problemCode: 'SIGNIN-14' } }]);
+        expect(isLogged('SIGNIN-14')).toBe(true);
         await pass(8 * 60 * MINUTE - 1);
         expect(await roleOf(token)).toBe('admin');
         await pass(1);

@@ -132,22 +132,14 @@ export class SignInSetup {
     const { accountRepository, refreshTokens } = this;
     const service = this.serviceAccountsWith(rules, ways);
     const waiting = new ForAWhile<WaitingPerson>(timers);
+    const signIn = new ServiceSignIn({
+      ...{ provider, accounts: service, sessions, refreshTokens, tokens, waiting, logger, timers },
+    });
     return {
-      signIn: new ServiceSignIn({
-        ...{
-          provider,
-          accounts: service,
-          sessions,
-          refreshTokens,
-          tokens,
-          waiting,
-          logger,
-          timers,
-        },
-      }),
+      signIn,
       connections: new ServiceConnections({
-        ...{ accounts: accountRepository, service, sessions, waiting, ways },
-        ...{ hasher, browsers, limits, failed, logger, timers },
+        ...{ accounts: accountRepository, service, sessions, refreshTokens, waiting, ways },
+        ...{ signIn, hasher, browsers, limits, failed, logger, timers },
       }),
     };
   }

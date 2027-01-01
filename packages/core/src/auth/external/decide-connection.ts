@@ -41,7 +41,11 @@ export function decideConnection(
   if (connectedWith !== undefined && !isConnected) return refused('account-has-service');
   if (access === undefined) return refused('groups-missing');
   if (!access.mayEnter) return refused('no-access');
-  const { role, notDone, entries } = nextRole(account, access, isOnlyAdmin, newId);
+  const next = nextRole(account, access, isOnlyAdmin, newId);
+  // The service said this before they typed the password. If they were connected by then, it can have said
+  // something newer since. So as with an open session, this may take a right away, and not give one.
+  const isOlder = isConnected && next.role === 'admin';
+  const { role, notDone, entries } = isOlder ? { ...next, role: undefined, entries: [] } : next;
   if (role === 'user' && !withoutAdminRight) return refused('loses-admin-right');
 
   return {
