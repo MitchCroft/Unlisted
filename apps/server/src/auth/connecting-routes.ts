@@ -5,6 +5,7 @@ import {
   type AccountId,
   type ConnectAnswer,
   type DisconnectAnswer,
+  type FirstPassword,
   type ServiceConnections,
   type ServiceSignIn,
   type Sessions,
@@ -18,9 +19,10 @@ import type { SessionActorSource } from './session-actor-source.js';
 import type { SignInCookies } from './sign-in-cookies.js';
 
 export interface ConnectingRoutesDependencies {
-  /** Both are undefined when nobody signs in through a service. */
+  /** All three are undefined when nobody signs in through a service. */
   readonly serviceSignIn: Pick<ServiceSignIn, 'begin'> | undefined;
   readonly serviceConnections: ServiceConnections | undefined;
+  readonly firstPassword: Pick<FirstPassword, 'next'> | undefined;
   readonly sessions: Pick<Sessions, 'find' | 'end'>;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
   readonly signInCookies: SignInCookies;
@@ -97,6 +99,7 @@ export function installConnectingRoutes(
   {
     serviceSignIn,
     serviceConnections,
+    firstPassword,
     sessions,
     sessionActors,
     signInCookies,
@@ -151,13 +154,16 @@ export function installConnectingRoutes(
       const { service, waysToSignIn } = config;
       if (serviceConnections === undefined) return reply.send({});
       const accountId = asking(request);
-      const { connectedWith, hasPassword } = await serviceConnections.connectionOf(accountId);
+      const connection = await serviceConnections.connectionOf(accountId);
+      const { connectedWith, hasPassword } = connection;
       const canDisconnect = connectedWith !== undefined && hasPassword && waysToSignIn.password;
-      const waits = serviceConnections.waitingFor(signInCookies.waitingOf(request), accountId);
+      const waiting = signInCookies.waitingOf(request);
+      const waits = serviceConnections.waitingFor(waiting, accountId);
       return reply.send({
         service: {
           ...{ name: service?.name, canDisconnect, waits },
           connectedWith: connectedWith && { email: connectedWith.email },
+          firstPassword: firstPassword?.next({ accountId, signedIn: waiting }, connection),
         },
       });
     },
@@ -213,7 +219,7 @@ export function installConnectingRoutes(
 }
 
 /** Who is signed in. The access check has refused everybody else before this. */
-function asking({ actor }: FastifyRequest): AccountId {
+export function asking({ actor }: FastifyRequest): AccountId {
   if (actor === null) throw withStatus(401);
   return actor.accountId;
 }

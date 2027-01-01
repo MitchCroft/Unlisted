@@ -229,8 +229,12 @@ type AnswerName = {
 
 describe('[isolation-rule-6] nothing secret in any answer', () => {
   it('has no field for a password, a token or a key: the type check fails otherwise', () => {
-    // Those say whether the page has a field for it, and whether there is one to change.
-    type YesOrNo = 'takesPasswords' | 'canChangePassword';
+    // Those say whether the page has a field for it, and whether there is one to change or to choose.
+    type YesOrNo = 'takesPasswords' | 'canChangePassword' | 'firstPassword';
+    type OwnService = NonNullable<AnswerOf<typeof ROUTES.ownService>['service']>;
+    expectTypeOf<OwnService['firstPassword']>().toEqualTypeOf<
+      'after-sign-in' | 'now' | undefined
+    >();
     expectTypeOf<Secretive<Exclude<AnswerName, YesOrNo>>>().toBeNever();
     expectTypeOf<
       AnswerOf<typeof ROUTES.whoIsSignedIn>['canChangePassword']

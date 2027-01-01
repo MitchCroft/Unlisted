@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { ROUTES, type OwnServiceAnswer, type ServiceOutcome } from '@unlisted/core';
+import { ROUTES, type OwnServiceAnswer } from '@unlisted/core';
 import { useAccount } from '../navigation/account.js';
 import { useAnswer, useServer, type Again } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
-import { Button, Buttons, Note, Outcome, Section, WithCode } from '../ui/index.js';
+import { Button, Buttons, Outcome, Section } from '../ui/index.js';
 import { ConnectForm } from './connect-form.js';
+import { DidNotWork } from './did-not-work.js';
+import { FirstPassword } from './first-password.js';
 import { PasswordForm } from './password-form.js';
 import { ServiceSignIn } from './service-sign-in.js';
 import { texts } from './texts.js';
@@ -15,15 +17,33 @@ type Service = NonNullable<OwnServiceAnswer['service']>;
 /** How somebody signs in to their own account, and what it has to do with the sign-in service. */
 export function OwnService(): ReactElement {
   const own = useAnswer(ROUTES.ownService, {});
+  const [said, setSaid] = useState<string>();
+  const place = useRef<HTMLDivElement>(null);
   return (
     <WhenLoaded from={own} what={texts.howYouSignInWhat}>
       {({ service }) => (
         <>
           <Section title={texts.howYouSignIn}>
-            <p>{waysOf(service)}</p>
+            <div ref={place} tabIndex={-1}>
+              <Outcome>{said}</Outcome>
+              <p>{waysOf(service)}</p>
+            </div>
           </Section>
           {service !== undefined && own.state === 'there' ? (
             <WithService service={service} again={own.again} />
+          ) : null}
+          {service?.firstPassword !== undefined && own.state === 'there' ? (
+            <FirstPassword
+              next={service.firstPassword}
+              service={texts.theService(service.name)}
+              again={own.again}
+              onDone={async (news) => {
+                // This part goes away, and the keys have to go on from here.
+                place.current?.focus();
+                await own.again();
+                setSaid(news);
+              }}
+            />
           ) : null}
         </>
       )}
@@ -39,7 +59,7 @@ function waysOf(service: Service | undefined): string {
 
 function WithService(props: { readonly service: Service; readonly again: Again }): ReactElement {
   const { service, again } = props;
-  const { connectedWith, waits } = service;
+  const { connectedWith, waits, firstPassword } = service;
   const { cameBack, seen } = useOwnSession();
   // Once: whoever comes to this page again later has not just come from the service.
   const [outcome, setOutcome] = useState(cameBack);
@@ -112,7 +132,10 @@ function WithService(props: { readonly service: Service; readonly again: Again }
   return (
     <Section title={texts.accountAt(name)}>
       <div ref={place} tabIndex={-1}>
-        {outcome === undefined ? null : <DidNotWork outcome={outcome} service={name} />}
+        {/* Somebody who can choose a first password was there for that. */}
+        {outcome === undefined || firstPassword !== undefined ? null : (
+          <DidNotWork outcome={outcome} service={name} againText={texts.againToConnect} />
+        )}
         <Outcome>{said}</Outcome>
         {part()}
       </div>
@@ -156,7 +179,10 @@ function Connected(props: {
     return (
       <>
         {connected}
-        <p>{texts.onlyWay(name)}</p>
+        <p>
+          {texts.onlyWay(name)}
+          {service.firstPassword === undefined ? null : ` ${texts.chooseFirst}`}
+        </p>
       </>
     );
   }
@@ -204,28 +230,4 @@ function Connected(props: {
       )}
     </>
   );
-}
-
-/** They came back from the service, and it did not work. They are still signed in here. */
-function DidNotWork(props: {
-  readonly outcome: ServiceOutcome;
-  readonly service: string;
-}): ReactElement | null {
-  const { outcome, service } = props;
-  const note = (kind: 'stopped' | 'error', sentence: string, code: string, text: string) => (
-    <Note kind={kind} title={<WithCode sentence={sentence} code={code} />}>
-      <p>{text}</p>
-    </Note>
-  );
-  switch (outcome) {
-    case 'again':
-      return note('stopped', texts.againWhy, 'SIGNIN-13', texts.againToConnect);
-    case 'denied':
-      return note('error', texts.deniedWhy(service), 'SIGNIN-12', texts.deniedText);
-    case 'not-possible':
-      return note('error', texts.notReady(service), 'APP-01', texts.notPossibleText);
-    default:
-      // The others are about somebody who is not signed in here.
-      return null;
-  }
 }

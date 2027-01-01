@@ -128,6 +128,7 @@ export const PROBLEM_CODES = {
   'SIGNIN-14': 'The sign-in service gives Unlisted no refresh token',
   'SIGNIN-15': 'The sign-in service does not vouch for somebody any more',
   'SIGNIN-16': 'An account could not be connected with somebody from the sign-in service',
+  'SIGNIN-17': 'Somebody could not choose a first password',
 
   // The pages that the browser shows.
   'WEB-01': 'The pages of Unlisted are missing or cannot be read',

@@ -215,10 +215,17 @@ describe('[own-password] how long ago they signed in at the service', () => {
   it('is not known without it, and nothing else counts', async () => {
     expect(await agoWith({ auth_time: undefined })).toBeUndefined();
     expect(await agoWith({ auth_time: undefined }, { auth_time: NOW, iat: NOW })).toBeUndefined();
-    expect(await agoWith({ auth_time: null })).toBeUndefined();
     // A time that has not come yet, as with milliseconds in place of seconds.
     expect(await agoWith({ iat: NOW, auth_time: NOW * 1000 })).toBeUndefined();
-    expect(await agoWith({ iat: NOW, auth_time: NOW + 1 })).toBeUndefined();
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 31 })).toBeUndefined();
+    // A service can have several clocks.
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 30 })).toBe(0);
+  });
+
+  it.each([null, 'a minute ago', -1])('is no number: %s', async (signedIn) => {
+    await expect(agoWith({ auth_time: signedIn })).rejects.toMatchObject({
+      problem: 'answer-unusable',
+    });
   });
 });
 

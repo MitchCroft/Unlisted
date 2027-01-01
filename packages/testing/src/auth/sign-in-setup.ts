@@ -3,6 +3,7 @@ import {
   DEFAULT_SESSION_LIMITS,
   FailedSignIns,
   FirstAdmin,
+  FirstPassword,
   ForAWhile,
   OwnPassword,
   PasswordSignIn,
@@ -26,6 +27,7 @@ import type {
   ServiceSessionsParts,
   SessionLimits,
   SignInResult,
+  SignedInAnew,
   VouchesForSessions,
   WaitingPerson,
   WaysToSignIn,
@@ -123,24 +125,33 @@ export class SignInSetup {
     });
   }
 
-  /** Signing in through this service, and connecting accounts with it. */
+  /** Signing in through this service, and what somebody who is signed in does with it. */
   serviceWith(
     provider: ServiceAuthProvider,
     rules: Partial<ServiceRules> = {},
     ways: WaysToSignIn = { password: true, service: SERVICE },
-  ): { readonly signIn: ServiceSignIn; readonly connections: ServiceConnections } {
+  ): {
+    readonly signIn: ServiceSignIn;
+    readonly connections: ServiceConnections;
+    readonly firstPassword: FirstPassword;
+  } {
     const { sessions, tokens, hasher, browsers, limits, failed, logger, timers } = this;
     const { accountRepository, refreshTokens } = this;
     const service = this.serviceAccountsWith(rules, ways);
     const waiting = new ForAWhile<WaitingPerson>(timers);
+    const signedInAnew = new ForAWhile<SignedInAnew>(timers);
     const signIn = new ServiceSignIn({
-      ...{ provider, accounts: service, sessions, refreshTokens, tokens, waiting, logger, timers },
+      ...{ provider, accounts: service, sessions, refreshTokens, tokens, logger, timers },
+      ...{ waiting, signedInAnew },
     });
     return {
       signIn,
       connections: new ServiceConnections({
         ...{ accounts: accountRepository, service, sessions, refreshTokens, waiting, ways },
         ...{ signIn, hasher, browsers, limits, failed, logger, timers },
+      }),
+      firstPassword: new FirstPassword({
+        ...{ service, signIn, signedInAnew, sessions, hasher, timers, ways },
       }),
     };
   }

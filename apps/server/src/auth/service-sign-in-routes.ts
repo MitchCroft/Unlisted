@@ -45,8 +45,8 @@ export const NOT_READY = {
 /** Whoever has just become an admin sees first whether the app is set up right, as the first one does. */
 const PAGE_OF_NEW_ADMIN = '/admin/start-check';
 const FIRST_PAGE = '/';
-/** The page about one's own account, which asks for the password to connect it. */
-const PAGE_TO_CONNECT = '/account';
+/** The page about one's own account. It asks for the password to connect it, or for the first one. */
+const PAGE_OF_ACCOUNT = '/account';
 
 /**
  * What the standard and its extensions put into the return address (RFC 6749, RFC 9207), and far more than
@@ -145,7 +145,9 @@ export function installServiceSignInRoutes(
         return reply.redirect(result.isNewAdmin ? PAGE_OF_NEW_ADMIN : FIRST_PAGE, 303);
       }
       if (result.waiting !== undefined) signInCookies.keepWaiting(reply, result.waiting);
-      if (result.outcome === 'connect') return reply.redirect(PAGE_TO_CONNECT, 303);
+      if (result.outcome === 'connect' || result.outcome === 'first-password') {
+        return reply.redirect(PAGE_OF_ACCOUNT, 303);
+      }
       // Whoever may not use the app is not to stay in it as somebody else.
       if (result.outcome === 'no-access') signInCookies.dropSession(reply);
       return reply.redirect(pageAfterService(result.outcome), 303);

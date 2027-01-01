@@ -33,6 +33,8 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   failsWith: ServiceSignInProblem | undefined;
   /** Whether those who sign in next get one. Each works once, and then the next one takes its place. */
   givesRefreshTokens = true;
+  /** How long before its answer those who sign in next have done so. Undefined when it does not say. */
+  signedInAgoMs: number | undefined = 0;
   /** It refuses every login that asks for a refresh token. */
   refusesRefresh = false;
   /** Each question about somebody who is signed in fails with this from now on. */
@@ -125,6 +127,6 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     const { who, login: number } = ended;
     const isGiven = this.givesRefreshTokens && !this.withoutRefresh.has(number);
     const refreshToken = isGiven ? this.newRefreshToken(who.subject) : undefined;
-    return Promise.resolve({ who, refreshToken });
+    return Promise.resolve({ who, refreshToken, signedInAgoMs: this.signedInAgoMs });
   }
 }

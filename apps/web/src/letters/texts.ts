@@ -35,6 +35,11 @@ type NotSaid = Known<
   | 'loses-admin-right'
   | 'will-be-second-account'
   | 'no-other-way'
+  // Choosing a first password
+  | 'has-password'
+  | 'not-connected'
+  | 'sign-in-again'
+  | 'address-taken'
   // People, their details and settings
   | 'changed-since'
   | 'already-added'

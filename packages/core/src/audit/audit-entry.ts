@@ -62,13 +62,15 @@ export const AUDIT_ACTIONS = {
     minutes: 'count',
   },
   /**
-   * In these nine, `account` is the one that was changed. The entry itself has no account when the
+   * In these ten, `account` is the one that was changed. The entry itself has no account when the
    * sign-in service decided it.
    */
   'account-added': { account: 'app-id', role: ['admin', 'user'] },
   'account-disabled': { account: 'app-id' },
   'account-enabled': { account: 'app-id' },
   'password-changed': { account: 'app-id' },
+  /** Of an account from the sign-in service, by its owner. */
+  'first-password-chosen': { account: 'app-id' },
   'address-changed': { account: 'app-id' },
   'admin-right-given': { account: 'app-id' },
   'admin-right-taken': { account: 'app-id' },

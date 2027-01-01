@@ -24,12 +24,15 @@ const PASSWORD = 'marker horse battery staple';
 const MINUTE = 60_000;
 
 /** The app with a service, and Ada in front of it, who came from there and has no password. */
-async function world(...options: Parameters<typeof serviceWorld>) {
-  const its = await serviceWorld(...options);
+async function world(
+  env: Parameters<typeof serviceWorld>[0] = {},
+  person: Readonly<Record<string, unknown>> = {},
+) {
+  const its = await serviceWorld(env);
   onTestFinished(() => its.close());
+  its.service.person = { ...its.service.person, ...person };
   const browser = new FakeBrowser(its.app);
-  await signInAtService(its.service, browser);
-  const { id } = (await whoIs(browser)) as { id: string };
+  const { id } = await comeIn(its, browser);
   return { ...its, browser, id, hasPassword: () => its.setup.data.logins.size > 0 };
 }
 type World = Awaited<ReturnType<typeof world>>;
@@ -48,6 +51,11 @@ const goThere = async (
   browser: FakeBrowser,
 ): Promise<LightMyRequestResponse> =>
   comeBack(browser, visit(service, await browser.ask('POST', BEGIN)));
+/** Signs in there, and learns what the page has to bring along with each change. */
+const comeIn = async ({ service }: Pick<World, 'service'>, browser: FakeBrowser) => {
+  await signInAtService(service, browser);
+  return (await whoIs(browser)) as { readonly id: string };
+};
 /** What the service says about when they signed in there, in seconds before it says so. */
 const signedInAgo = ({ service }: Pick<World, 'service'>, seconds: number): void => {
   const now = Math.floor(Date.now() / 1000);
@@ -176,7 +184,7 @@ describe('choosing a first password', () => {
     const its = await world();
     const { app, browser, service } = its;
     const other = new FakeBrowser(app);
-    await signInAtService(service, other);
+    await comeIn(its, other);
     // Begun in one browser, and brought back by another one of the same person.
     const returned = visit(service, await browser.ask('POST', BEGIN));
     expect(sentTo(await comeBack(other, returned))).toEqual([303, '/?service=again']);
@@ -192,7 +200,7 @@ describe('choosing a first password', () => {
     const { app, browser, service } = its;
     service.person = { ...service.person, sub: 'person-8', email: 'ben@example.org' };
     const ben = new FakeBrowser(app);
-    await signInAtService(service, ben);
+    await comeIn(its, ben);
     await goThere(its, ben);
     const waiting = ben.cookies.get(WAITING_COOKIE);
     if (waiting !== undefined) browser.cookies.set(WAITING_COOKIE, waiting);
@@ -215,7 +223,7 @@ describe('choosing a first password', () => {
     await comeBack(browser, visit(service, await browser.ask('POST', `${OWN_SERVICE}/login`)));
     expect(browser.cookies.has(WAITING_COOKIE)).toBe(true);
     expect(refusedWith(await choose(browser))).toEqual([409, 'sign-in-again']);
-    await signInAtService(service, browser);
+    await comeIn(its, browser);
     expect(refusedWith(await choose(browser))).toEqual([409, 'sign-in-again']);
   });
 
@@ -251,7 +259,10 @@ describe('choosing a first password', () => {
   });
 
   it('[own-password] is not there with passwords switched off', async () => {
-    const its = await world({ PASSWORD_SIGN_IN: 'false' });
+    const its = await world(
+      { PASSWORD_SIGN_IN: 'false', OIDC_ADMIN_GROUP: 'admins' },
+      { groups: ['admins'] },
+    );
     const { browser, hasPassword } = its;
     expect(await own(browser)).not.toHaveProperty('firstPassword');
     expect(refusedWith(await browser.ask('POST', BEGIN))).toEqual([403, 'passwords-off']);
@@ -291,15 +302,11 @@ describe('choosing a first password', () => {
 
   it('[oidc-groups] leaves nobody in who is in no group any more, and takes the admin right with the rest', async () => {
     const groups = { OIDC_ADMIN_GROUP: 'admins', OIDC_USER_GROUP: 'users' };
-    const service = { groups: ['admins', 'users'] };
-    const its = await serviceWorld(groups);
-    onTestFinished(() => its.close());
-    its.service.person = { ...its.service.person, ...service };
-    const browser = new FakeBrowser(its.app);
-    await signInAtService(its.service, browser);
+    const its = await world(groups, { groups: ['admins', 'users'] });
+    const { browser } = its;
     const ben = new FakeBrowser(its.app);
     its.service.person = { ...its.service.person, sub: 'person-8', email: 'ben@example.org' };
-    await signInAtService(its.service, ben);
+    await comeIn(its, ben);
     its.service.person = { ...its.service.person, groups: ['users'] };
     expect(sentTo(await goThere(its, ben))).toEqual([303, '/account']);
     expect((await choose(ben)).statusCode).toBe(204);

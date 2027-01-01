@@ -94,6 +94,15 @@ export const ENTRIES: Entries = {
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
   },
+  'POST /api/account/first-password/login': {
+    who: 'signed-in',
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/first-password': {
+    who: 'signed-in',
+    body: { password: 'made-up' },
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
   // Whoever asks changes their own, and nobody else's. The tests of the route have what it says no to.
   'POST /api/account/password': {
     who: 'signed-in',

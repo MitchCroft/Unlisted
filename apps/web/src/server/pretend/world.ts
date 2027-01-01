@@ -586,6 +586,8 @@ export class World {
   connectedWith: { readonly email: string } | undefined;
   /** The account has a password as well. */
   canDisconnect = true;
+  /** They have just signed in at the service once more, to choose a first password. */
+  hasSignedInAnew = false;
   /** Whoever waits is in no group for admins at the service. */
   losesAdminRight = false;
   /** For the page of the admins. */

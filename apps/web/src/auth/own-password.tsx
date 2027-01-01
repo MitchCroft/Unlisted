@@ -160,7 +160,8 @@ function check({ oldPassword, newPassword }: PasswordChangeRequest): Errors | un
   };
 }
 
-function problemOf(newPassword: string): string | undefined {
+/** What is wrong with a new password. */
+export function problemOf(newPassword: string): string | undefined {
   if (newPassword === '') return texts.noNewPassword;
   const [problem] = passwordProblems(new Secret(newPassword));
   return problem && withoutFieldName(problem.message);

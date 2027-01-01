@@ -98,6 +98,11 @@ export function describeServiceSignInContract(
       expect((await its.provider.completeLogin(answer)).who).toStrictEqual(person);
     });
 
+    it('[own-password] says how long ago they signed in there', async () => {
+      const answer = await visit(await its.provider.startLogin({ fresh: true }));
+      expect((await its.provider.completeLogin(answer)).signedInAgoMs).toBe(0);
+    });
+
     it('finishes each login once', async () => {
       const answer = await visit(await its.provider.startLogin());
       await its.provider.completeLogin(answer);
