@@ -15,6 +15,7 @@ import { NO_OTHER_TABS } from './tabs.js';
 
 /** All data is synthetic, and the sign-in service is a pretend one on this machine. */
 const NAME = 'Our home';
+const PASSWORD = 'marker a long password';
 const BUTTON = `Sign in with ${NAME}`;
 const ADMINS = { OIDC_ADMIN_GROUP: 'unlisted-admins' };
 const NO_PASSWORDS = { PASSWORD_SIGN_IN: 'false' };
@@ -74,8 +75,8 @@ function open(address: string): void {
 }
 
 /** Presses the button, goes to the service, comes back, and loads the page where the server leads. */
-async function goThere(): Promise<void> {
-  fireEvent.click(await screen.findByRole('button', { name: BUTTON }));
+async function goThere(button = BUTTON): Promise<void> {
+  fireEvent.click(await screen.findByRole('button', { name: button }));
   await waitFor(() => {
     expect(left).toHaveLength(1);
   });
@@ -88,6 +89,88 @@ async function goThere(): Promise<void> {
 const person = (sub: string, ...groups: readonly string[]) => ({
   ...{ sub, email: `${sub}@example.org`, email_verified: true, name: `${sub} Example` },
   groups,
+});
+
+const press = (name: string) => {
+  fireEvent.click(screen.getByRole('button', { name }));
+};
+const type = (label: string, value: string) => {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+};
+/** Makes the first admin with the code, as Dia, and signs in. */
+async function asDia(setupCode: string): Promise<void> {
+  open('/');
+  await heading('Welcome to Unlisted');
+  type('Code', setupCode);
+  press('Go on');
+  await heading('Your account');
+  type('Your name', 'Dia Example');
+  type('Email address', 'dia@example.org');
+  type('Password', PASSWORD);
+  press('Make my account');
+  await heading('Everything is ready');
+}
+
+describe('[account-link] the pages with the real server and a service', { timeout: 60_000 }, () => {
+  const HERE = 'Your password for Unlisted';
+
+  it('connect an account, disconnect it, and connect it again at the next sign-in', async () => {
+    const { setupCode, browserAt, log } = await start({ ...ADMINS, OIDC_AUTO_ACCOUNTS: 'true' });
+    await asDia(setupCode);
+    // Another address than here, and in the group for admins.
+    service.person = person('dia.private', 'unlisted-admins');
+    open('/account');
+    await goThere(`Connect with ${NAME}`);
+    expect(window.location.pathname).toBe('/account');
+    await screen.findByText(/you are signed in as dia.private Example, dia.private@example.org/);
+    type(HERE, 'made-up');
+    press('Connect');
+    await screen.findByText('This is not the password of the account');
+    type(HERE, PASSWORD);
+    press('Connect');
+    await screen.findByText('It is connected, as dia.private@example.org.');
+
+    // In another browser it is the same account, without a password.
+    browser = browserAt(window.location.origin);
+    open('/account');
+    await goThere();
+    await heading('Your account');
+    expect(document.body).toHaveTextContent('You are signed in as Dia Example, dia@example.org.');
+
+    fireEvent.click(await screen.findByRole('button', { name: `Disconnect from ${NAME}` }));
+    type(HERE, PASSWORD);
+    press('Disconnect');
+    await screen.findByText(/is not connected with Our home any more/);
+    // With the new session, a change goes through.
+    press('Sign out');
+    await heading('Sign in');
+    await goThere();
+    await heading('Your account is not connected with Our home any more');
+    type(HERE, PASSWORD);
+    press('Connect and sign in');
+    await waitFor(() => {
+      expect(screen.queryByLabelText(HERE)).toBeNull();
+    });
+    open('/account');
+    await screen.findByText('It is connected, as dia.private@example.org.');
+    expect(log()).not.toMatch(/dia|marker/);
+  });
+
+  it('let somebody in with the password once whose address has an account', async () => {
+    const { setupCode, browserAt } = await start(ADMINS);
+    await asDia(setupCode);
+    browser = browserAt(window.location.origin);
+    service.person = person('dia', 'others');
+    open('/account');
+    await goThere();
+    await heading('There is already an account with your address');
+    type(HERE, PASSWORD);
+    press('Connect and sign in');
+    // She is in no group for admins. But she is the only admin, so she stays one.
+    await heading('Your account');
+    open('/admin/sign-in');
+    await heading('Signing in');
+  });
 });
 
 describe('[first-start] the pages with the real server and a service', { timeout: 60_000 }, () => {

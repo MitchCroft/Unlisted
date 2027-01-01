@@ -130,10 +130,10 @@ describe.each(accountHarnesses())(
     });
 
     it('[account-link] says who has the person already, and with whom the account is connected', async () => {
-      const { accounts, connect: connected } = harness;
+      const { accounts } = harness;
       await accounts.addLocal(local(ann), entry());
       await accounts.addLocal(local(ben), entry());
-      await connected(ben, 'of-ben');
+      await harness.connect(ben, 'of-ben');
       expect(await connect(ofAnn, who('of-ben'))).toMatchObject({
         ...{ isPersonTaken: true, connectedWith: undefined },
       });

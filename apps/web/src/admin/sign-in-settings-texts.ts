@@ -17,7 +17,23 @@ export const texts = {
   everybody: (service: string) =>
     `No group for users and no domains are set, so everybody whom ${service} signs in gets an account.`,
   nobody: (service: string) =>
-    `Nobody gets an account by themselves. With ${service}, only people who have an account from it already can sign in.`,
+    `Nobody gets an account by themselves. With ${service}, only people whose account is connected with it can sign in.`,
+  connecting: (service: string) =>
+    `Whoever has an account with a password can connect it with ${service}. They need the password for that, once.`,
+  ofOthers: (accounts: number) =>
+    accounts === 1
+      ? 'One account belongs to another sign-in service'
+      : `${String(accounts)} accounts belong to another sign-in service`,
+  ofOthersText: (accounts: number, service: string, takesPasswords: boolean) =>
+    [
+      `${accounts === 1 ? 'It was' : 'They were'} used with a service at another address than the one that is set now.`,
+      `The same email address is not enough to get in there with ${service}, because somebody else could have it there.`,
+      `Everything in ${accounts === 1 ? 'it' : 'them'} is still there.`,
+      takesPasswords
+        ? `Whoever has a password can sign in with it, or connect the account with ${service}.`
+        : `Whoever has a password can connect the account with ${service}.`,
+      'If only the address of the service has changed, set the old one again.',
+    ].join(' '),
   groupsWhen:
     'Unlisted looks at the groups each time that somebody signs in. Whoever is taken out of them stays signed in until then, or until their session ends.',
   passwords: 'Passwords',

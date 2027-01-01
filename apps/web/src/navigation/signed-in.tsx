@@ -6,7 +6,7 @@ import { LeaveToContext, type LeaveTo } from '../auth/leave-to.js';
 import { SignOut } from '../auth/sign-out.js';
 import type { OtherTabs } from '../auth/tabs.js';
 import { texts as authTexts } from '../auth/texts.js';
-import { SignedOutContext, useWho } from '../auth/use-who.js';
+import { OwnSessionContext, SignedOutContext, useWho } from '../auth/use-who.js';
 import type { Fetch } from '../server/send.js';
 import { ServerContext, useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
@@ -25,7 +25,7 @@ export function SignedIn(props: {
   readonly leaveTo: LeaveTo;
   readonly children: ReactNode;
 }): ReactElement {
-  const { server, who, startAgain, signedIn, signedOut } = useWho(props);
+  const { server, who, startAgain, signedIn, signedOut, ownSession } = useWho(props);
   const page = () => {
     switch (who.state) {
       case 'in':
@@ -69,7 +69,9 @@ export function SignedIn(props: {
   return (
     <ServerContext value={server}>
       <SignedOutContext value={signedOut}>
-        <LeaveToContext value={props.leaveTo}>{page()}</LeaveToContext>
+        <OwnSessionContext value={ownSession}>
+          <LeaveToContext value={props.leaveTo}>{page()}</LeaveToContext>
+        </OwnSessionContext>
       </SignedOutContext>
     </ServerContext>
   );
