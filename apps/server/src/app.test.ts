@@ -35,10 +35,13 @@ describe('[endpoint-coverage] routes open to anyone', () => {
     expect(open.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
       'GET /api/door',
       'GET /api/oidc/callback',
+      'GET /api/oidc/waiting',
       'GET /healthz',
       'HEAD /api/door',
+      'HEAD /api/oidc/waiting',
       'HEAD /healthz',
       'POST /api/first-admin',
+      'POST /api/oidc/connect',
       'POST /api/oidc/login',
       'POST /api/session',
     ]);

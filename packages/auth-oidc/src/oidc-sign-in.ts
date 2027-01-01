@@ -99,12 +99,15 @@ export class OidcSignIn implements ServiceAuthProvider {
     this.logins = new OpenLogins(parts.tokens, parts.timers);
   }
 
-  async startLogin({ withoutRefresh } = { withoutRefresh: false }): Promise<StartedLogin> {
+  async startLogin({ withoutRefresh = false, fresh = false } = {}): Promise<StartedLogin> {
     const { tokens } = this.parts;
     const { redirectUri, scope } = this.settings;
     const service = await this.describedService();
-    const isSet = scope.split(' ').includes(REFRESH_SCOPE);
-    const asksToRefresh = !isSet && !withoutRefresh && givesRefreshTokens(service);
+    const scopes = scope.split(' ');
+    const others = scopes.filter((each) => each !== REFRESH_SCOPE);
+    const asksToRefresh =
+      others.length === scopes.length && !withoutRefresh && givesRefreshTokens(service);
+    const asked = withoutRefresh ? others : asksToRefresh ? [...scopes, REFRESH_SCOPE] : scopes;
     const login = {
       asksToRefresh,
       service,
@@ -115,11 +118,13 @@ export class OidcSignIn implements ServiceAuthProvider {
     const address = await withoutSecrets({ withSecret: false }, async () =>
       buildAuthorizationUrl(service, {
         redirect_uri: redirectUri.href,
-        scope: asksToRefresh ? `${scope} ${REFRESH_SCOPE}` : scope,
+        scope: asked.join(' '),
         state: login.state.reveal(),
         nonce: login.nonce.reveal(),
         code_challenge: await calculatePKCECodeChallenge(login.verifier.reveal()),
         code_challenge_method: 'S256',
+        // OpenID Connect Core 1.0, section 3.1.2.1. A service that does not know it goes on without.
+        ...(fresh ? { prompt: 'login' } : {}),
       }),
     );
     return { redirectUrl: address.href, login: this.logins.add(login) };

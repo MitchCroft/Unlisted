@@ -8,7 +8,7 @@ import type { TokenGenerator } from '../ports/token-generator.js';
 import type { Accounts } from './accounts.js';
 import type { AccountProblem, NewLogin } from './new-login.js';
 import { OnceAnHour } from './once-an-hour.js';
-import { SECONDS_WHEN_BUSY } from './password-sign-in.js';
+import { SECONDS_WHEN_BUSY } from './password-check.js';
 import { SignInLimits } from './sign-in-limits.js';
 import { visitorOf } from './visitor.js';
 

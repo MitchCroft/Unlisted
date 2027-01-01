@@ -13,6 +13,7 @@ beforeEach(() => {
 const PAGE = '/admin/sign-in';
 type Service = NonNullable<SignInSettingsAnswer['service']>;
 const SERVICE: Service = {
+  accountsOfOthers: 0,
   name: 'Our home',
   address: 'https://auth.example.org/application/o/unlisted/',
   clientId: 'unlisted-client',
@@ -38,6 +39,22 @@ const part = (name: string) => screen.getByRole('region', { name });
 const whoGetsIn = () => part('Who gets in');
 
 describe('[oidc-admin] the page "Signing in" of an admin', () => {
+  it('says how many accounts belong to another service, and that an address is not enough', async () => {
+    const first = await open({ accountsOfOthers: 3 });
+    const note = () => screen.getByText(/\(START-37\)|START-37/).closest('.ui-note');
+    expect(note()).toHaveTextContent(/3 accounts belong to another sign-in service/);
+    expect(note()).toHaveTextContent(
+      /The same email address is not enough.*still there.*sign in with it, or connect the account with Our home.*set the old one again/,
+    );
+    first.unmount();
+    const second = await open({ accountsOfOthers: 1 }, false);
+    expect(note()).toHaveTextContent(/One account belongs/);
+    expect(note()).not.toHaveTextContent('sign in with it');
+    second.unmount();
+    await open({});
+    expect(document.body).not.toHaveTextContent('START-37');
+  });
+
   it('is in the menu, shows what is set, and has nothing to change it with', async () => {
     const pretend = new PretendServer();
     pretend.world.signInSettings = { takesPasswords: true, service: SERVICE };
@@ -116,9 +133,14 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
     expect(part('Who is an admin')).toHaveTextContent(
       /decides, also while somebody is signed in\./,
     );
+    // Nobody asks the service about a session that began with a password.
+    const notFor =
+      /only about people who came in with Our home\. Whoever signed in with a password stays signed in, also when their account is connected/;
+    expect(whoGetsIn()).toHaveTextContent(notFor);
     first.unmount();
-    await open({ askAgainMinutes: 1 });
+    await open({ askAgainMinutes: 1 }, false);
     expect(whoGetsIn()).toHaveTextContent(/and again every minute while they use it/);
+    expect(whoGetsIn()).not.toHaveTextContent(notFor);
   });
 
   it('says who is an admin, and how to get back in', async () => {

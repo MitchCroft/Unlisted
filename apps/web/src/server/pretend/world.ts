@@ -31,6 +31,7 @@ import type {
   WaitingLetterAnswer,
   WhatToDo,
   WhoIsSignedIn,
+  WhoIsToBeConnected,
   WhyNotSend,
 } from '@unlisted/core';
 
@@ -577,6 +578,14 @@ export class World {
   service: { readonly name?: string } | undefined;
   /** How whoever is signed in did it. */
   signedInWith: SignInMethod = 'local';
+  /** Who has just signed in at the service and is to be connected with an account. */
+  waits: WhoIsToBeConnected | undefined;
+  /** With whom from the service the account of this person is connected. */
+  connectedWith: { readonly email: string } | undefined;
+  /** The account has a password as well. */
+  canDisconnect = true;
+  /** Whoever waits is in no group for admins at the service. */
+  losesAdminRight = false;
   /** For the page of the admins. */
   signInSettings: SignInSettingsAnswer = { takesPasswords: true };
   needsHttps = false;

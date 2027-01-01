@@ -81,6 +81,11 @@ export interface AccountRepository {
   /** How many active accounts have none of these ways to sign in. */
   countWithoutWay(ways: WaysToSignIn): Promise<number>;
   /**
+   * How many active accounts belong to another sign-in service than the one with this issuer, and not to
+   * this one.
+   */
+  countOfOtherServices(service: string): Promise<number>;
+  /**
    * The same as `addLocal`, only while `hasLocalAdmin` says no, and while `adminsFrom` gives nobody who was
    * not there `before`. Without that one, admins from a service do not matter. Of several at once, one gets
    * through, also when the other one comes from the service.

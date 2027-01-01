@@ -1,5 +1,6 @@
 import { asAuditEntryId, type NewAuditEntry } from '../../audit/audit-entry.js';
 import { asAccountId, type AccountId } from '../../ids.js';
+import type { Account } from '../../ports/account-repository.js';
 import type {
   FoundForAnswer,
   FoundForService,
@@ -24,6 +25,8 @@ export type ServiceRefusal =
   | 'account-not-active'
   /** An account has their address, and nobody knows whether it is theirs. Nothing was connected or made. */
   | 'address-has-account'
+  /** Somebody has disconnected an account from them, on purpose. So nothing is connected or made. */
+  | 'was-disconnected'
   /** They may use the app, have no account, and get none by signing in. */
   | 'no-account'
   /** As `no-account`: there is a list of domains, and the service does not vouch for their address. */
@@ -38,10 +41,10 @@ export type ServiceRefusal =
 /** The same for the audit trail, with the account that they have, if they have one. */
 export type ServiceFailure =
   | {
-      readonly why: 'no-access' | 'groups-missing' | 'account-not-active';
+      readonly why: 'no-access' | 'groups-missing' | 'account-not-active' | 'was-disconnected';
       readonly account: AccountId;
     }
-  | { readonly why: Exclude<ServiceRefusal, 'account-not-active'> };
+  | { readonly why: Exclude<ServiceRefusal, 'account-not-active' | 'was-disconnected'> };
 
 /** What was not done about somebody who has an account. Whoever runs the app can do something about it. */
 export type NotDone =
@@ -104,7 +107,7 @@ export function decideAgain(
   // That is no answer about them, so nobody loses anything by it, and nobody stays any longer either.
   if (access === undefined)
     return { answer: { why: 'groups-missing', notDone: [] }, vouches: false };
-  const { role, notDone, entries } = nextRole(known, access, newId);
+  const { role, notDone, entries } = nextRole(known.account, access, known.isLastAdmin, newId);
   if (!access.mayEnter) {
     const answer = { why: 'no-access', notDone } as const;
     return { answer, role, entries, endsSessions: true, vouches: false };
@@ -113,25 +116,6 @@ export function decideAgain(
   // This answer can be the older one. It may take a right away, and never give one back that is gone.
   if (role === 'admin' && hasNewerAnswer) return { answer, vouches: true };
   return { answer, role, entries, vouches: true };
-}
-
-/** Whether somebody becomes an admin or is none any more, with its entry for the audit trail. */
-function nextRole(
-  { account, isLastAdmin }: KnownServiceAccount,
-  { isAdmin }: Access,
-  newId: () => string,
-): {
-  readonly role: AccountRole | undefined;
-  readonly notDone: NotDone[];
-  readonly entries: NewAuditEntry[];
-} {
-  const wanted = isAdmin === undefined ? account.role : isAdmin ? 'admin' : 'user';
-  if (wanted === account.role) return { role: undefined, notDone: [], entries: [] };
-  if (wanted === 'user' && isLastAdmin) {
-    return { role: undefined, notDone: ['last-admin-stays'], entries: [] };
-  }
-  const action = wanted === 'admin' ? 'admin-right-given' : 'admin-right-taken';
-  return { role: wanted, notDone: [], entries: [about(account, action, newId)] };
 }
 
 function decideKnown(
@@ -147,7 +131,9 @@ function decideKnown(
   // Not the same as being in no group, so nobody loses anything by it.
   if (access === undefined) return refused('groups-missing');
 
-  const { role, notDone, entries } = nextRole(known, access, newId);
+  const { role, ...changes } = nextRole(account, access, known.isLastAdmin, newId);
+  const notDone = [...changes.notDone];
+  const entries = [...changes.entries];
   if (!access.mayEnter) {
     const result = { why: 'no-access', account: account.id } as const;
     return { answer: { result, notDone }, role, endsSessions: true, entries };
@@ -158,7 +144,7 @@ function decideKnown(
   if (typeof address === 'string') notDone.push(address);
   // Whoever has a password signs in with the address of the account, so that one changes only here.
   const email = isAddressNew && !known.hasPassword ? address.email : undefined;
-  if (email !== undefined) entries.push(about(account, 'address-changed', newId));
+  if (email !== undefined) entries.push(changeOf(account, 'address-changed', newId));
   return {
     answer: { result: account.id, notDone },
     role,
@@ -167,6 +153,27 @@ function decideKnown(
     entries,
     session: sessionOf?.(account.id, role === 'admin'),
   };
+}
+
+/** What the groups change about the admin right. `isLastAdmin` is whether nobody else would be left. */
+export function nextRole(
+  account: Account,
+  { isAdmin }: Access,
+  isLastAdmin: boolean,
+  newId: () => string,
+): {
+  /** Undefined when it stays as it is. */
+  readonly role: AccountRole | undefined;
+  readonly notDone: readonly NotDone[];
+  readonly entries: readonly NewAuditEntry[];
+} {
+  const wanted = isAdmin === undefined ? account.role : isAdmin ? 'admin' : 'user';
+  if (wanted === account.role) return { role: undefined, notDone: [], entries: [] };
+  if (wanted === 'user' && isLastAdmin) {
+    return { role: undefined, notDone: ['last-admin-stays'], entries: [] };
+  }
+  const action = wanted === 'admin' ? 'admin-right-given' : 'admin-right-taken';
+  return { role: wanted, notDone: [], entries: [changeOf(account, action, newId)] };
 }
 
 /** What becomes of the stored address, or why it stays. Undefined when the service says the same as before. */
@@ -189,6 +196,10 @@ function decideNew(
   found: FoundForService,
   { person, access, rules, makesAccounts, newId, sessionOf }: Asked,
 ): ServiceSignInStep<Decided> {
+  const { disconnectedFrom: account } = found;
+  if (account !== undefined && access?.mayEnter === true) {
+    return { answer: { result: { why: 'was-disconnected', account }, notDone: [] } };
+  }
   const why = whyNoneIsMade(found, { person, access, rules, makesAccounts });
   if (why !== undefined) return { answer: { result: { why }, notDone: [] } };
   const id = asAccountId(newId());
@@ -205,7 +216,7 @@ function decideNew(
 function whyNoneIsMade(
   { isAddressTaken, hasAdmin }: FoundForService,
   { person, access, rules, makesAccounts }: Omit<Asked, 'newId' | 'sessionOf'>,
-): Exclude<ServiceRefusal, 'account-not-active'> | undefined {
+): Exclude<ServiceRefusal, 'account-not-active' | 'was-disconnected'> | undefined {
   if (access === undefined) return 'groups-missing';
   if (!access.mayEnter) return 'no-access';
   // Before anything about new accounts: somebody who has one already is not to get another, empty one.
@@ -220,8 +231,8 @@ function whyNoneIsMade(
     : 'domain-not-allowed';
 }
 
-const about = (
-  { id }: Pick<KnownServiceAccount['account'], 'id'>,
+const changeOf = (
+  { id }: Account,
   action: 'admin-right-given' | 'admin-right-taken' | 'address-changed',
   newId: () => string,
 ): NewAuditEntry => ({ ...nobodyHere(newId), action, details: { account: id } });

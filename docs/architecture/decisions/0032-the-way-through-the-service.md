@@ -26,26 +26,28 @@
 
 ## Where the browser goes
 
-**Only to three places that are written in the code:** the first page, the check of the settings for somebody who has just become an admin, and `/?service=` with one word. Or once more to the service in the settings, when that refuses to give a refresh token ([decision 0033](0033-sessions-follow-the-service.md#asking-for-the-token)). No part of the request says where to. The page to sign in stands in place of whatever was asked for ([decision 0021](0021-signing-in-over-http.md#what-the-pages-do)), and after the service that address is gone. So the page can keep it in the memory of the tab, and nobody else learns it.
+**Only to four places that are written in the code:** the first page, the check of the settings for somebody who has just become an admin, the page "Your account" for somebody who connects theirs, and `/?service=` with one word. Or once more to the service in the settings, when that refuses to give a refresh token ([decision 0033](0033-sessions-follow-the-service.md#asking-for-the-token)). No part of the request says where to. The page to sign in stands in place of whatever was asked for ([decision 0021](0021-signing-in-over-http.md#what-the-pages-do)), and after the service that address is gone. So the page can keep it in the memory of the tab, and nobody else learns it.
 
 **The words are fixed** (`SERVICE_OUTCOMES`), and the page has a sentence for each. What the service wrote into the address (`error_description`) is never shown, because anybody can write it. Anybody can also send a link with such a word. It only shows a sentence.
 
-| Word            | When                                                                                     |
-| --------------- | ---------------------------------------------------------------------------------------- |
-| `again`         | The login took too long, was used, or did not begin in this browser                      |
-| `denied`        | The service did not let the person through, or they said no                              |
-| `wait`          | Too many tries without an account                                                        |
-| `no-access`     | The groups, a disabled account, and everything else that only others can change          |
-| `no-account`    | They may come in, but get no account by themselves                                       |
-| `address-taken` | An account has their address ([#449](https://github.com/MitchCroft/Unlisted/issues/449)) |
-| `not-possible`  | The service or a setting is at fault. The log says which                                 |
+| Word            | When                                                                                                 |
+| --------------- | ---------------------------------------------------------------------------------------------------- |
+| `again`         | The login took too long, was used, or did not begin in this browser                                  |
+| `denied`        | The service did not let the person through, or they said no                                          |
+| `wait`          | Too many tries without an account                                                                    |
+| `no-access`     | The groups, a disabled account, and everything else that only others can change                      |
+| `no-account`    | They may come in, but get no account by themselves                                                   |
+| `address-taken` | An account has their address ([decision 0035](0035-connecting-accounts.md))                          |
+| `disconnected`  | They have disconnected their account from the service ([decision 0035](0035-connecting-accounts.md)) |
+| `not-possible`  | The service or a setting is at fault. The log says which                                             |
 
 ## What the pages do
 
 - **Each word has a page of its own** in place of the page to sign in, with what to do next. "You do not have access" gives no reason and no code. The others have the code that is in the log, except for `not-possible`, which has `APP-01`.
 - **The tab remembers where somebody wanted to go,** in its `sessionStorage`, while they are at the service. It is used once, when the first page is opened after that, and only if it is a page of the app. Whoever is signed in by then goes there, and so does whoever comes back with one of the words, because the next try begins at the same page. Whoever gives up at the service and opens the first page themselves stays there, and the tab forgets the other one.
 - **The button asks the server first,** so a service that cannot be reached is said on the same page, and nobody lands on an error of the browser. It can be pressed again after 10 seconds: if somebody stops the browser on the way, or the service sends no page, nothing tells the page so.
-- **`GET /api/session` says how somebody signed in** (`signedInWith`), because the page about the own account has to know whether there is a password.
+- **Two words ask for the password of the account** (`address-taken` and `disconnected`), so that somebody can connect it ([decision 0035](0035-connecting-accounts.md)).
+- **`GET /api/session` says how somebody signed in** (`signedInWith`), because the check of the settings looks different for somebody who entered no code.
 - **The code from the log stays within reach** on the page to sign in while the server has one, so an admin can get back in when the service is away.
 - **After signing out, the page says that the service still knows the person,** if there is a service.
 

@@ -72,6 +72,27 @@ export const ENTRIES: Entries = {
   // There is no sign-in service here. The tests of its routes have one.
   'POST /api/oidc/login': { who: 'anyone', answer: { statusCode: 409, reason: 'no-service' } },
   'GET /api/oidc/callback': { who: 'anyone', answer: { statusCode: 409, reason: 'no-service' } },
+  'GET /api/oidc/waiting': { who: 'anyone', answer: { statusCode: 409, reason: 'no-service' } },
+  'POST /api/oidc/connect': {
+    who: 'anyone',
+    body: { password: 'made-up' },
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'GET /api/account/service': { who: 'signed-in' },
+  'POST /api/account/service/login': {
+    who: 'signed-in',
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/service': {
+    who: 'signed-in',
+    body: { password: 'made-up' },
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/service/disconnect': {
+    who: 'signed-in',
+    body: { password: 'made-up' },
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
   'POST /api/first-admin': {
     who: 'anyone',
     body: {

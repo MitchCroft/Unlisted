@@ -2,6 +2,7 @@ import {
   ROUTES,
   SERVICE_RETURN_ADDRESS,
   pageAfterService,
+  type Accounts,
   type GoToService,
   type Logger,
   type ServiceSignIn,
@@ -17,6 +18,7 @@ import type { SignInCookies } from './sign-in-cookies.js';
 import { describeSignIn } from './sign-in-settings.js';
 
 export interface ServiceSignInRoutesDependencies {
+  readonly accounts: Pick<Accounts, 'countOfOtherServices'>;
   /** Undefined when nobody signs in through a service. */
   readonly serviceSignIn: Pick<ServiceSignIn, 'begin' | 'finish'> | undefined;
   readonly sessions: Pick<Sessions, 'end'>;
@@ -25,14 +27,14 @@ export interface ServiceSignInRoutesDependencies {
   readonly logger: Logger;
 }
 
-const NO_SERVICE = {
+export const NO_SERVICE = {
   statusCode: 409,
   message: 'Nobody signs in through a service here. Go to the page to sign in',
   reason: 'no-service',
   details: {},
 } as const;
 /** Strangers can ask for this, so it does not say what is wrong. The log does. */
-const NOT_READY = {
+export const NOT_READY = {
   statusCode: 503,
   message: 'Signing in through the service does not work at the moment. Try again later',
   reason: 'service-not-ready',
@@ -43,6 +45,8 @@ const NOT_READY = {
 /** Whoever has just become an admin sees first whether the app is set up right, as the first one does. */
 const PAGE_OF_NEW_ADMIN = '/admin/start-check';
 const FIRST_PAGE = '/';
+/** The page about one's own account, which asks for the password to connect it. */
+const PAGE_TO_CONNECT = '/account';
 
 /**
  * What the standard and its extensions put into the return address (RFC 6749, RFC 9207), and far more than
@@ -66,9 +70,18 @@ type ReturnQuery = Readonly<Partial<Record<(typeof FIELDS)[number], string>>>;
  */
 export function installServiceSignInRoutes(
   app: FastifyInstance,
-  { serviceSignIn, sessions, signInCookies, config, logger }: ServiceSignInRoutesDependencies,
+  {
+    accounts,
+    serviceSignIn,
+    sessions,
+    signInCookies,
+    config,
+    logger,
+  }: ServiceSignInRoutesDependencies,
 ): void {
-  addRoute(app, ROUTES.signInSettings, () => Promise.resolve(describeSignIn(config)));
+  addRoute(app, ROUTES.signInSettings, async () =>
+    describeSignIn(config, await accounts.countOfOtherServices()),
+  );
 
   app.route({
     ...optionsOf(ROUTES.beginAtService),
@@ -131,6 +144,8 @@ export function installServiceSignInRoutes(
         signInCookies.keepSession(reply, result.token);
         return reply.redirect(result.isNewAdmin ? PAGE_OF_NEW_ADMIN : FIRST_PAGE, 303);
       }
+      if (result.waiting !== undefined) signInCookies.keepWaiting(reply, result.waiting);
+      if (result.outcome === 'connect') return reply.redirect(PAGE_TO_CONNECT, 303);
       // Whoever may not use the app is not to stay in it as somebody else.
       if (result.outcome === 'no-access') signInCookies.dropSession(reply);
       return reply.redirect(pageAfterService(result.outcome), 303);

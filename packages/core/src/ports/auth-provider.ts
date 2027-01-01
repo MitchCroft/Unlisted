@@ -219,9 +219,16 @@ export interface ServiceAuthProvider {
   readonly kind: 'service';
   /**
    * Begins a login. It asks for a refresh token too, unless the service says that it knows no such thing, or
-   * with `withoutRefresh`: that is for a login after one that failed with `refresh-not-given`.
+   * with `withoutRefresh`. That is for a login that starts no session, and for one after another that failed
+   * with `refresh-not-given`.
+   *
+   * With `fresh`, the service is asked to have them sign in again, even when it knows who they are. Not every
+   * service does so, and the app cannot tell.
    */
-  startLogin(how?: { readonly withoutRefresh: boolean }): Promise<StartedLogin>;
+  startLogin(how?: {
+    readonly withoutRefresh?: boolean;
+    readonly fresh?: boolean;
+  }): Promise<StartedLogin>;
   /**
    * Says who it is. Each login can be finished once, whether it works or not. It knows nothing of the
    * accounts here, so whoever calls it decides whether this person gets in.

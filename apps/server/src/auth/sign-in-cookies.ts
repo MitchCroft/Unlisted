@@ -29,6 +29,7 @@ export class SignInCookies {
   private readonly session: string;
   private readonly browser: string;
   private readonly login: string;
+  private readonly waiting: string;
   private readonly attributes: string;
   private readonly sessionSeconds: number;
 
@@ -38,6 +39,7 @@ export class SignInCookies {
     this.session = `${prefix}unlisted-session`;
     this.browser = `${prefix}unlisted-browser`;
     this.login = `${prefix}unlisted-login`;
+    this.waiting = `${prefix}unlisted-waiting`;
     this.attributes = `Path=/; HttpOnly; SameSite=Lax${isEncrypted ? '; Secure' : ''}`;
     this.sessionSeconds = seconds(sessionLimits.absoluteMs);
   }
@@ -81,6 +83,20 @@ export class SignInCookies {
 
   dropBegun(reply: FastifyReply): void {
     reply.header('set-cookie', this.cookie(this.login, '', 0));
+  }
+
+  /** Of somebody who has to be connected with an account, see `ServiceSignInResult`. */
+  waitingOf(request: CookieRequest): Secret | undefined {
+    return readCookie(request, this.waiting);
+  }
+
+  keepWaiting(reply: FastifyReply, waiting: Secret): void {
+    const maxAge = seconds(SERVICE_LOGIN_MS);
+    reply.header('set-cookie', this.cookie(this.waiting, waiting.reveal(), maxAge));
+  }
+
+  dropWaiting(reply: FastifyReply): void {
+    reply.header('set-cookie', this.cookie(this.waiting, '', 0));
   }
 
   /** After signing out. The browser stays known. */
