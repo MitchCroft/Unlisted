@@ -1,5 +1,6 @@
 import {
   UnreadableSendingError,
+  asRequestRef,
   changesAtEnd,
   changesByAnswer,
   changesBySettling,
@@ -11,6 +12,8 @@ import {
   isYesFor,
   keptOf,
   letterName,
+  remindersLeftOut,
+  remindersLeftOutBy,
   undoneDecisions,
 } from '@unlisted/core';
 import type {
@@ -130,6 +133,7 @@ export class FakeSendingRepository implements SendingRepository {
         arguments: { approved: approval.fingerprint },
       });
       await audit.add(entry);
+      requests.keepBack(personId, remindersLeftOut(approval.letters), approval.approvedAt);
       this.entries.push({
         sending: structuredClone({
           ...approval,
@@ -155,7 +159,7 @@ export class FakeSendingRepository implements SendingRepository {
     answer?: Pick<PastedAnswer, 'ref' | 'text'>,
   ): Promise<ReturnType<typeof decideAct> | SameTextBefore> {
     return this.alone(async () => {
-      const { jobs, pastedAnswers, people } = this.parts;
+      const { jobs, pastedAnswers, people, requests } = this.parts;
       const unfinished = this.of(personId).find(({ sending }) => sending.ended === undefined);
       const result = decideAct({
         isPersonThere: (await people.find(personId)) !== undefined,
@@ -181,6 +185,8 @@ export class FakeSendingRepository implements SendingRepository {
         await pastedAnswers?.remove(personId, jobId);
         throw error;
       }
+      const leftOut = remindersLeftOutBy(about).map((ref) => asRequestRef(ref));
+      requests.keepBack(personId, leftOut, job.createdAt);
       return result;
     });
   }

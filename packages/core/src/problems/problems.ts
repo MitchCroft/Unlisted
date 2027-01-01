@@ -46,6 +46,8 @@ export const PROBLEM_CODES = {
   'JOB-07': 'What people see of their requests is out of date, or a message to them is late',
   'JOB-08': 'Unlisted cannot tell whether it may keep the text of replies',
   'JOB-09': 'This version of Unlisted does not know the place that somebody chose',
+  'JOB-10': 'Unlisted cannot tell which reminders somebody set aside',
+  'JOB-11': 'Unlisted cannot tell for how long it keeps the texts of replies',
 
   // The mailbox that a person has connected, and its two servers. See mail-problems.ts.
   'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
@@ -97,6 +99,7 @@ export const PROBLEM_CODES = {
   'START-35': 'The sign-in service is asked without encryption',
   'START-36': 'Passwords are switched off, and some accounts have no other way to sign in',
   'START-37': 'Some accounts belong to another sign-in service than the one that is set',
+  'START-38': 'AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
@@ -128,6 +131,7 @@ export const PROBLEM_CODES = {
   'SIGNIN-14': 'The sign-in service gives Unlisted no refresh token',
   'SIGNIN-15': 'The sign-in service does not vouch for somebody any more',
   'SIGNIN-16': 'An account could not be connected with somebody from the sign-in service',
+  'SIGNIN-17': 'Somebody could not choose a first password',
 
   // Messages outside the app.
   'MESSAGES-01': 'Messages do not get through to a channel outside the app',

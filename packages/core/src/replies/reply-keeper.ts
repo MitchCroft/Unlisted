@@ -1,26 +1,28 @@
 import { describeError } from '../errors/describe-error.js';
+import { problemCodeOf } from '../problems/problems.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
-import type {
-  FetchedTexts,
-  LineOfReply,
-  NewReply,
-  ReadInLook,
-  ReplyRepository,
-  ReplyWithoutText,
+import {
+  KEPT_FOR_PLACE,
+  UnreadableReplyError,
+  type FetchedTexts,
+  type LineOfReply,
+  type NewReply,
+  type ReadInLook,
+  type ReplyRepository,
+  type ReplyWithoutText,
 } from '../ports/reply-repository.js';
+import type { ProblemCode } from '../problems/problems.js';
 import { asReplyId, type ReplyContent, type ReplyId } from './reply.js';
-import { DEFAULT_KEPT_FOR_DAYS, FIRST_LETTERS, isKeptFor, lookAt } from './retention.js';
+import { FIRST_LETTERS } from './retention.js';
 
 export interface ReplyKeeperParts {
   readonly repository: ReplyRepository;
   readonly clock: Clock;
   readonly ids: IdGenerator;
   readonly logger: Logger;
-  /** For how long the content of a reply is kept. One setting for everybody. 12 months if left out. */
-  readonly keptForDays?: number;
 }
 
 /** A mail as it was found in the mailbox. Nothing in it can be relied on. */
@@ -70,15 +72,11 @@ const CLOCKS_DIFFER_MS = 24 * 60 * 60 * 1000;
  * Methods throw the errors of the database, which are for the caller to log and hold nothing of a reply.
  */
 export class ReplyKeeper {
-  private readonly keptForDays: number;
   private isRemovingBroken = false;
+  /** Of whom the log says that nobody can tell how long their texts are kept. */
+  private damaged: ReadonlySet<PersonId> = new Set();
 
-  constructor(private readonly parts: ReplyKeeperParts) {
-    this.keptForDays = parts.keptForDays ?? DEFAULT_KEPT_FOR_DAYS;
-    if (!isKeptFor(this.keptForDays)) {
-      throw new RangeError('The text of replies cannot be kept for this number of days');
-    }
-  }
+  constructor(private readonly parts: ReplyKeeperParts) {}
 
   /** Whether the app is to read the text of new replies. If not, nothing may fetch one. */
   async readsTexts(personId: PersonId): Promise<boolean> {
@@ -143,15 +141,16 @@ export class ReplyKeeper {
   }
 
   /**
-   * Deletes the content that is too old, of everybody. Call it at every start as well: somebody whose
+   * Deletes the content that is older than each person wants to keep it. Call it at every start as well: somebody whose
    * mailbox nobody looks into any more has old replies too. It never fails. What it could not do is in
    * the log, and the next look tries again.
    */
   async removeOld(): Promise<void> {
     const { repository, clock, logger } = this.parts;
     try {
-      const replies = await repository.removeOld(lookAt(clock.now(), this.keptForDays));
+      const { replies, damaged } = await repository.removeOld(clock.now());
       this.isRemovingBroken = false;
+      this.reportDamaged(damaged);
       if (replies > 0) {
         logger.info('Deleted the text of replies that were too old', { replies });
       }
@@ -160,12 +159,31 @@ export class ReplyKeeper {
       this.isRemovingBroken = true;
       logger.error(
         'The text of old replies could not be deleted. The app tries again each time it looks for ' +
-          'replies, and at each start',
-        describeError(error),
+          'replies, once a day, and at each start',
+        { problemCode: problemCodeOf(error), ...describeError(error) },
       );
     }
   }
+
+  /** Once for each person, and again only after it could be read. */
+  private reportDamaged(people: readonly PersonId[]): void {
+    for (const personId of people) {
+      if (this.damaged.has(personId)) continue;
+      this.parts.logger.error(
+        'Nobody can tell for how long the texts of the replies to a person are kept. None of them is ' +
+          'deleted until somebody chooses again. Nobody else is affected',
+        {
+          ...{ personId, problemCode: TIME_DAMAGED },
+          ...describeError(new UnreadableReplyError(personId, KEPT_FOR_PLACE)),
+        },
+      );
+    }
+    this.damaged = new Set(people);
+  }
 }
+
+/** The choice how long the texts are kept is damaged. Choosing again repairs it. */
+export const TIME_DAMAGED: ProblemCode = 'JOB-11';
 
 const toNew = (
   { ref, kind, receivedAt, letterSentAt, content, line, origin }: ReadReply,

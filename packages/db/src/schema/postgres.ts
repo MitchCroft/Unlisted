@@ -180,6 +180,8 @@ export const person = pgTable(
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     workContacts: flag('work_contacts').notNull().default(false),
     replyTexts: text('reply_texts').$type<ReplyTexts>().notNull().default('read-by-the-app'),
+    /** For how many days they are kept (`KeptFor`). Empty: until somebody deletes them. As `replyTexts`. */
+    replyTextsKeptFor: integer('reply_texts_kept_for').default(365),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -427,6 +429,25 @@ export const complaintPutAway = pgTable(
   },
   (table) => [
     primaryKey({ name: 'complaint_put_away_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
+
+export const reminderKeptBack = pgTable(
+  'reminder_kept_back',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    reason: text('reason').notNull(),
+    since: time('since').notNull(),
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'reminder_kept_back_pk',
+      columns: [table.personId, table.requestRef, table.reason],
+    }),
   ],
 );
 

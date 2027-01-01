@@ -129,7 +129,7 @@ export class Sessions {
           id: asAuditEntryId(ids.newId()),
           personId: undefined,
           accountId,
-          action: 'login',
+          action: method === 'service' ? 'login-with-service' : 'login-with-password',
           details: {},
         },
         over: this.over(),

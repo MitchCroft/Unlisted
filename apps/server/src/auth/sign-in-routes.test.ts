@@ -48,6 +48,7 @@ describe('[sessions] signing in', () => {
       email: ANN,
       role: 'user',
       signedInWith: 'local',
+      canChangePassword: true,
     };
     expect([response.statusCode, response.json()]).toEqual([200, who]);
     const asked = await browser.ask('GET', SESSION_ADDRESS);
@@ -252,8 +253,11 @@ describe('[session-cookie] the cookies', () => {
     // The browser has kept them, and they work.
     expect(await visitor.status()).toBe(200);
     const out = await visitor.ask('DELETE', SESSION_ADDRESS);
-    expect(out.headers['set-cookie']).toBe(
-      `${Object.keys(names)[0] ?? ''}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`,
+    const session = Object.keys(names)[0] ?? '';
+    expect(out.headers['set-cookie']).toEqual(
+      [session.replace('session', 'waiting'), session].map(
+        (name) => `${name}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`,
+      ),
     );
     expect(await visitor.status()).toBe(401);
   });
@@ -521,6 +525,27 @@ describe('[first-run] making the first admin in the browser', () => {
       expect(response.statusCode).toBe(400);
     }
     expect(admins()).toEqual([]);
+  });
+
+  it('[first-start] asks before it makes a second account, and only whoever has the code', async () => {
+    const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
+    const { person } = setup.service;
+    await setup.serviceAccountsWith().accountFor({ ...person, email: 'Dia@Example.org' });
+    for (const evenIfSecond of [undefined, true]) {
+      const guessed = await send('made-up', { evenIfSecond });
+      expect([guessed.statusCode, guessed.json()]).toMatchObject([403, { reason: 'wrong-code' }]);
+    }
+    for (const evenIfSecond of [undefined, false]) {
+      const asks = await send(code, { evenIfSecond });
+      expect(asks.statusCode).toBe(409);
+      expect(asks.json()).toMatchObject({ reason: 'will-be-second-account', details: {} });
+      expect(asks.body).not.toMatch(/dia@/i);
+    }
+    expect(admins()).toEqual([]);
+    expect(await door()).toMatchObject({ takesCode: true });
+    expect((await send(code, { evenIfSecond: true })).statusCode).toBe(204);
+    const signedIn = await browser.signIn(typed.email, typed.password);
+    expect(signedIn.json()).toMatchObject({ role: 'admin', displayName: 'Dia Example' });
   });
 
   it('asks to wait after 5 wrong codes', async () => {

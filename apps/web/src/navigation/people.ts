@@ -46,6 +46,8 @@ export const pageOf = {
   companies: (id: string) => `/people/${id}/companies`,
   group: (id: string, group: Group) => `/people/${id}/companies/${GROUP_ADDRESSES[group]}`,
   history: (id: string) => `/people/${id}/history`,
+  /** Only for the owner. */
+  whoDidWhat: (id: string) => `/people/${id}/who-did-what`,
   letters: (id: string) => `/people/${id}/letters`,
   /** One of the letters to check, or `WHAT_HAPPENED`, beside them. */
   letter: (id: string, letter: string) => `/people/${id}/letters/${letter}`,

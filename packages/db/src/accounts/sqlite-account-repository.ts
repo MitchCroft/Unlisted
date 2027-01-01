@@ -11,15 +11,18 @@ import type {
   LocalLogin,
   NewAuditEntry,
   NewLocalAccount,
+  PasswordChange,
   WaysToSignIn,
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import { account, localLogin } from '../schema/sqlite.js';
+import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
   addedAccount,
   addedLogin,
   isActiveWithoutWay,
   isOnlyOfOtherServices,
+  isTaken,
   toAccount,
   toLogin,
 } from './account-row.js';
@@ -28,6 +31,7 @@ import {
   alone,
   answered,
   endSessions,
+  findProven,
   hasAdmin,
   isLastAdmin,
   record,
@@ -52,6 +56,10 @@ export class SqliteAccountRepository implements AccountRepository {
       .from(localLogin)
       .where(eq(localLogin.loginName, loginName));
     return row && toLogin(row);
+  }
+
+  async hasPassword(accountId: AccountId): Promise<boolean> {
+    return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
   }
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
@@ -86,6 +94,7 @@ export class SqliteAccountRepository implements AccountRepository {
     added: NewLocalAccount,
     entry: NewAuditEntry,
     before?: AdminsBefore,
+    evenIfSecond = false,
   ): Promise<AccountAdded> {
     return alone(this.db, (tx) => {
       if (hasLocalAdmin(tx)) return 'has-admin';
@@ -93,7 +102,7 @@ export class SqliteAccountRepository implements AccountRepository {
         const now = adminsWhoCanSignIn(tx, { password: false, service: before.service });
         if (hasNewAdmin(before, now)) return 'has-admin';
       }
-      return this.insert(tx, added, entry);
+      return this.insert(tx, added, entry, evenIfSecond);
     });
   }
 
@@ -149,13 +158,35 @@ export class SqliteAccountRepository implements AccountRepository {
     });
   }
 
-  private insert(tx: Transaction, added: NewLocalAccount, entry: NewAuditEntry): AccountAdded {
+  changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
+    return alone(this.db, (tx) => {
+      if (findProven(tx, proven) === undefined) return false;
+      const { accountId } = proven;
+      const now = this.clock.now();
+      tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId)).run();
+      endSessions(tx, accountId);
+      record(tx, entry, now);
+      addSession(tx, session, now);
+      return true;
+    });
+  }
+
+  private insert(
+    tx: Transaction,
+    added: NewLocalAccount,
+    entry: NewAuditEntry,
+    evenIfSecond = false,
+  ): AccountAdded {
     const taken = tx
       .select({ accountId: localLogin.accountId })
       .from(localLogin)
       .where(eq(localLogin.loginName, added.loginName))
       .all();
     if (taken.length > 0) return 'login-name-taken';
+    if (!evenIfSecond) {
+      const all = tx.select({ id: account.id, email: account.email }).from(account).all();
+      if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
+    }
     tx.insert(account).values(addedAccount(added, this.clock.now())).run();
     tx.insert(localLogin).values(addedLogin(added)).run();
     record(tx, entry, this.clock.now());

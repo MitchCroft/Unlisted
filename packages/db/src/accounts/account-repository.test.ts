@@ -1,4 +1,11 @@
-import type { AccountId, AuditEntryId, WaysToSignIn } from '@unlisted/core';
+import type {
+  AccountId,
+  AuditEntryId,
+  PasswordChange,
+  ProvenAccount,
+  WaysToSignIn,
+} from '@unlisted/core';
+import { FakeServiceAuthProvider, SERVICE } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PASSWORD_ONLY,
@@ -85,6 +92,66 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       await expect(accounts.addLocal(local(ann), refusedEntry())).rejects.toThrow();
       expect(await accounts.find(ann)).toBeUndefined();
       expect(await accounts.findLogin('ann@example.org')).toBeUndefined();
+    });
+  });
+
+  describe('[local-accounts] the address of an account from the service', () => {
+    const before = { service: SERVICE, admins: [] };
+    /** Makes an account for somebody who comes through the service with this address. */
+    const comes = async (email: string): Promise<AccountId> => {
+      const { person } = new FakeServiceAuthProvider();
+      const ways = { password: true, service: SERVICE };
+      const made = await harness.withRules({}, ways).accountFor({ ...person, email });
+      if (!made.ok) throw new Error(made.reason);
+      return made.accountId;
+    };
+
+    it.each([
+      ['ann@example.org', 'ann@example.org'],
+      ['Ann@Example.ORG', 'ann@example.org'],
+      // A database by itself knows neither these capitals nor the two ways to write such a letter.
+      ['\u00c4nn@example.org', '\u00e4nn@example.org'],
+      ['a\u0308nn@example.org', '\u00e4nn@example.org'],
+    ])('gets no second account, however it is written: %s', async (stored, loginName) => {
+      const { accounts } = harness;
+      const id = await comes(stored);
+      const same = local(ben, { loginName });
+      const asked = [
+        await accounts.addLocal(same, entry('refused')),
+        await accounts.addFirstAdmin({ ...same, role: 'admin' }, entry('refused'), before),
+      ];
+      expect(asked).toEqual(['address-has-account', 'address-has-account']);
+      expect(await accounts.find(ben)).toBeUndefined();
+      expect(await accounts.findLogin(loginName)).toBeUndefined();
+      expect(await accounts.find(id)).toMatchObject({ role: 'user', status: 'active' });
+      expect(await written()).not.toContain(idOf('refused'));
+      expect(await accounts.addLocal(local(cas), entry())).toBe('added');
+    });
+
+    it('counts also while that account is disabled', async () => {
+      const { accounts } = harness;
+      await accounts.disable(await comes('ann@example.org'), PASSWORD_ONLY, entry());
+      expect(await accounts.addLocal(local(ann), entry())).toBe('address-has-account');
+    });
+
+    it('[first-start] gets a second one for the first admin who asks for it', async () => {
+      const { accounts } = harness;
+      const id = await comes('ann@example.org');
+      const first = local(ann, { role: 'admin' });
+      expect(await accounts.addFirstAdmin(first, entry('one'), before, true)).toBe('added');
+      expect(await accounts.findLogin('ann@example.org')).toMatchObject({ accountId: ann });
+      expect(await accounts.find(id)).toMatchObject({ role: 'user', status: 'active' });
+      expect(await written()).toContain(idOf('one'));
+      // That one is over, whatever somebody asks for.
+      const next = local(ben, { role: 'admin' });
+      expect(await accounts.addFirstAdmin(next, entry(), before, true)).toBe('has-admin');
+    });
+
+    it('[first-start] gets no second one that signs in with the same address', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry());
+      const same = local(ben, { role: 'admin', loginName: 'ann@example.org' });
+      expect(await accounts.addFirstAdmin(same, entry(), before, true)).toBe('login-name-taken');
     });
   });
 
@@ -284,6 +351,86 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       expect(await isSignedIn('a')).toBe(true);
       expect(await accounts.setPassword(nobody, 'new-hash', entry('three'))).toBe(false);
       expect(await written()).not.toContain(idOf('three'));
+    });
+  });
+
+  describe('[own-password] a new password from somebody who gave the old one', () => {
+    const change = (proven: ProvenAccount, more: Partial<PasswordChange> = {}) =>
+      harness.accounts.changePassword({
+        proven,
+        passwordHash: 'new-hash',
+        entry: entry('password-changed'),
+        session: {
+          session: session('new', proven.accountId),
+          entry: entry('login'),
+          over: undefined,
+        },
+        ...more,
+      });
+    const annWith = (passwordHash: string): ProvenAccount => ({ accountId: ann, passwordHash });
+    beforeEach(async () => {
+      for (const id of [ann, ben]) await harness.accounts.addLocal(local(id), entry());
+      await harness.sessions.add(session('a', ann), entry());
+      await harness.sessions.add({ ...session('s', ann), method: 'service' }, entry());
+      await harness.sessions.add(session('b', ben), entry());
+      harness.clock.advanceMs(1);
+    });
+    const open = async (): Promise<readonly string[]> => {
+      const all = ['a', 's', 'b', 'new'];
+      const isOpen = await Promise.all(all.map(isSignedIn));
+      return all.filter((_, at) => isOpen[at]);
+    };
+    const hashOf = async (name: string): Promise<string | undefined> =>
+      (await harness.accounts.findLogin(`${name}@example.org`))?.passwordHash;
+
+    it('replaces it, ends every other session, and begins a new one', async () => {
+      expect(await change(annWith('hash-of-ann'))).toBe(true);
+      expect([await hashOf('ann'), await hashOf('ben')]).toEqual(['new-hash', 'hash-of-ben']);
+      expect(await open()).toEqual(['b', 'new']);
+      expect((await written()).slice(-2).sort()).toEqual(
+        [idOf('password-changed'), idOf('login')].sort(),
+      );
+    });
+
+    it('is not taken when the old one is not its password any more', async () => {
+      const before = await written();
+      expect(await change(annWith('hash-of-ben'))).toBe(false);
+      expect(await change({ accountId: nobody, passwordHash: 'hash-of-ann' })).toBe(false);
+      await harness.accounts.disable(ann, PASSWORD_ONLY, entry('disabled'));
+      expect(await change(annWith('hash-of-ann'))).toBe(false);
+      expect(await hashOf('ann')).toBe('hash-of-ann');
+      expect(await open()).toEqual(['b']);
+      expect(await written()).toEqual([...before, idOf('disabled')]);
+    });
+
+    it('counts once when two come at the same moment', async () => {
+      const both = await Promise.all([
+        change(annWith('hash-of-ann')),
+        change(annWith('hash-of-ann'), {
+          passwordHash: 'other-hash',
+          entry: entry(),
+          session: { session: session('other', ann), entry: entry(), over: undefined },
+        }),
+      ]);
+      expect([...both].sort()).toEqual([false, true]);
+      expect(await hashOf('ann')).toBe(both[0] ? 'new-hash' : 'other-hash');
+      expect([await isSignedIn('new'), await isSignedIn('other')]).toEqual(both);
+    });
+
+    it('changes nothing when one of its entries cannot be written', async () => {
+      const refused = { session: session('new', ann), entry: refusedEntry(), over: undefined };
+      await expect(change(annWith('hash-of-ann'), { entry: refusedEntry() })).rejects.toThrow();
+      await expect(change(annWith('hash-of-ann'), { session: refused })).rejects.toThrow();
+      expect(await hashOf('ann')).toBe('hash-of-ann');
+      expect(await open()).toEqual(['a', 's', 'b']);
+      expect(await written()).not.toContain(idOf('password-changed'));
+    });
+
+    it('is known to be there or not', async () => {
+      const { accounts } = harness;
+      await harness.addServiceAdmin(cas, ISSUER);
+      const all = await Promise.all([ann, cas, nobody].map((id) => accounts.hasPassword(id)));
+      expect(all).toEqual([true, false, false]);
     });
   });
 });

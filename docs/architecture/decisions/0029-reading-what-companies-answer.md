@@ -6,11 +6,11 @@
 
 **Decision.** The owner of a person chooses how the text of what companies write gets into the app (`person.reply_texts`):
 
-| Way                         | Who reads the text in the mailbox | What the app keeps                                     |
-| --------------------------- | --------------------------------- | ------------------------------------------------------ |
-| `read-by-the-app` (default) | The app                           | The text beside its request, for 12 months             |
-| `pasted`                    | The person                        | Only what they paste, and the texts that are there     |
-| `nothing`                   | The person                        | No text. Those that are there are deleted, after a yes |
+| Way                         | Who reads the text in the mailbox | What the app keeps                                                                                                       |
+| --------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `read-by-the-app` (default) | The app                           | The text beside its request, for the time that the person chooses, 12 months by default ([0013](0013-stored-replies.md)) |
+| `pasted`                    | The person                        | Only what they paste, and the texts that are there                                                                       |
+| `nothing`                   | The person                        | No text. Those that are there are deleted, after a yes                                                                   |
 
 - **It is about the texts only.** Upstream looks into the mailbox in all three ways, because it has to know who answered. That a company answered, and what upstream took it to mean, stays as well ([0013](0013-stored-replies.md)).
 - **The server decides, and not the page.** Whatever stores or fetches a text asks for the way as it is at that moment, so a job that was queued before the change keeps to the new one.
@@ -32,7 +32,7 @@
 | An approval               | Refused with `look-failed` if a reminder or a final notice is to go. With those set aside, the others can go                             |
 | The job that sends        | Asks again before each call of the removal tool ([0028](0028-the-job-that-sends.md)), so a look that fails after the approval counts too |
 
-- **Why the other letters wait too,** until the reminder is set aside: upstream sends everything that waits, and cannot hold one letter back. It can only leave it out. A reminder that was set aside is written again by a later `prepare`, so nothing is lost by that.
+- **Why the other letters wait too,** until the reminder is set aside: upstream sends everything that waits, and cannot hold one letter back. It can only leave it out. A reminder that was set aside stays away until the owner undoes that on the page of the company (#289).
 - **The row is saved before the mailbox is opened, as a look that did not get to its end.** So a look that was cut off, also by a power cut, counts as one that failed. Nothing has to run afterwards for that.
 - **"I looked myself" is for one failed look,** and names it (`failedLook` of the page with the letters). If another look has begun since, or this one is still on, it does not count, and the answer is `another-look`: a company may have answered after the owner looked. The next look that fails makes them wait again. Only the owner can say it: a helper does not see that mailbox, and only the owner lets letters go.
 - **Nothing waits for somebody without a mailbox in the app.** They send by hand and look themselves. Nothing waits either as long as nobody has looked yet.
@@ -122,7 +122,7 @@ A helper still sees what the removal tool made of the mail, such as the state of
 
 **Where the text is.** In `pasted_reply` until its job has it, and then beside the reply, as long as texts from the mailbox. With `nothing` it is only in the first place, and only until the job. It is in no log, no error, no audit entry and no argument of a job. Both tables go with the person. Where a deleted text can still be is in [0013](0013-stored-replies.md).
 
-**Words beside a reply** (`pasteReplyText`) are only for the history. Upstream never gets them. They can be written again, and never take the place of a text from the mailbox.
+**Words beside a reply** (`pasteReplyText`) are only for the history. Upstream never gets them. They can be written again, and never take the place of a text from the mailbox. The page has "Change the text" for that, also below an answer that somebody added, and says that the request stays as it is (#529). A change names the words that it replaces by their hash (`textMark`). If others are there by now, it is refused with `text-changed`, and the page shows those before anybody can replace them.
 
 ## Forms
 

@@ -2,9 +2,11 @@ import { CONSENT_WORDINGS } from '@unlisted/core';
 import { HOUSEHOLDS, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
 import {
+  PASSWORD,
   afterTheSetUp,
   formOf,
   withAComplaint,
+  withAReminderLeftOut,
   withAFailedLook,
   withAForm,
   withAnOpenQuestion,
@@ -67,6 +69,7 @@ export const ENTRIES: Entries = {
   },
 
   'GET /api/admin/sign-in': { who: 'admin' },
+  'GET /api/admin/refused-sign-ins': { who: 'admin' },
 
   'GET /api/door': { who: 'anyone' },
   // There is no sign-in service here. The tests of its routes have one.
@@ -77,6 +80,11 @@ export const ENTRIES: Entries = {
     who: 'anyone',
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'GET /api/account/trail': {
+    who: 'each-their-own',
+    showsNothing:
+      'It says "you" and no name. The tests of the route have the entries of others, and go on from theirs',
   },
   'GET /api/account/service': { who: 'signed-in' },
   'POST /api/account/service/login': {
@@ -92,6 +100,20 @@ export const ENTRIES: Entries = {
     who: 'signed-in',
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/first-password/login': {
+    who: 'signed-in',
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/first-password': {
+    who: 'signed-in',
+    body: { password: 'made-up' },
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  // Whoever asks changes their own, and nobody else's. The tests of the route have what it says no to.
+  'POST /api/account/password': {
+    who: 'signed-in',
+    body: { oldPassword: PASSWORD, newPassword: 'another long enough one' },
   },
   'POST /api/first-admin': {
     who: 'anyone',
@@ -121,6 +143,10 @@ export const ENTRIES: Entries = {
   'PUT /api/people/:personId/details': { who: 'manage', body: { basedOn: 1, details: DETAILS } },
   'PUT /api/people/:personId/choices': { who: 'manage', body: { displayName: 'Zoe' } },
   'GET /api/people/:personId/consents': { who: 'view' },
+  'GET /api/people/:personId/trail': {
+    who: 'owner',
+    query: ({ auditId }) => ({ after: auditId }),
+  },
   'POST /api/people/:personId/consent': {
     who: 'owner',
     body: { wordingId: CONSENT_WORDINGS.self.id, givenFor: 'self', basedOn: 1 },
@@ -150,8 +176,16 @@ export const ENTRIES: Entries = {
     before: withAComplaint,
     body: { isPutAway: true },
   },
+  'DELETE /api/people/:personId/requests/:ref/reminder-left-out': {
+    who: 'owner',
+    before: withAReminderLeftOut,
+  },
 
   'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },
+  'PUT /api/people/:personId/reply-texts/kept-for': {
+    who: 'owner',
+    body: { keep: 'until-deleted' },
+  },
   'GET /api/people/:personId/replies': { who: 'view' },
   'GET /api/people/:personId/replies/:replyId': { who: 'view' },
   'POST /api/people/:personId/replies/:replyId/read': { who: 'manage' },

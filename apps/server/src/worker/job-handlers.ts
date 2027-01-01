@@ -1,5 +1,6 @@
 import {
   whatToPrepare,
+  type KeptBackReminders,
   type FolderDetails,
   type Job,
   type JobHandler,
@@ -24,6 +25,7 @@ export interface JobHandlerParts {
   /** Knows the letters of which nobody can say whether they went. */
   readonly questions: Pick<OpenQuestions, 'mayHaveGone'>;
   readonly remindersWait: Pick<RemindersWait, 'of'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   /** For the page that waits for the letters. */
   readonly lettersSoFar: Pick<LettersSoFar, 'countFor'>;
   readonly logger: Logger;
@@ -63,7 +65,8 @@ class WritingJobs {
   }
 
   async prepare(job: Job, hold: JobHold): Promise<JobResult> {
-    const { folderDetails, gateway, logger, questions, remindersWait } = this.parts;
+    const { folderDetails, gateway, keptBackReminders, logger, questions, remindersWait } =
+      this.parts;
     let person = await this.findPerson(job);
     if ('outcome' in person) return person;
     // No other job of this person runs, so it stays as it is until this one is over.
@@ -85,8 +88,10 @@ class WritingJobs {
       if ('outcome' in person) return person;
     }
     const mustWait = await remindersWait.of(person.id);
+    // As late as it can be: who undoes it from now on finds the reminder written the next time.
+    const keptBack = await keptBackReminders.of(person.id);
     if (!(await hold.confirm())) return FAILED;
-    const what = whatToPrepare(person, job.arguments, mayHaveGone, mustWait);
+    const what = whatToPrepare(person, job.arguments, mayHaveGone, mustWait, keptBack);
     const { notTakenOut, ...counts } = await gateway.prepare(
       person.id,
       what,

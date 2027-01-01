@@ -1,6 +1,6 @@
 import { asAuditEntryId } from '../../audit/audit-entry.js';
 import type { AccountId } from '../../ids.js';
-import type { WaysToSignIn } from '../../ports/account-repository.js';
+import type { ProvenAccount, WaysToSignIn } from '../../ports/account-repository.js';
 import type { ExternalIdentity } from '../../ports/auth-provider.js';
 import type { IdGenerator } from '../../ports/id-generator.js';
 import type { Logger } from '../../ports/logger.js';
@@ -8,7 +8,7 @@ import type {
   AnswerForSession,
   Connection,
   Disconnected,
-  ProvenAccount,
+  FirstPasswordAdded,
   ServiceAccountRepository,
 } from '../../ports/service-account-repository.js';
 import type { SessionToAdd } from '../../ports/session-repository.js';
@@ -118,6 +118,11 @@ const IN_THE_LOG: Readonly<
     'Somebody from the sign-in service got no account, because the domain of their address is not allowed',
   ],
 };
+
+const ADDRESS_TAKEN: InTheLog = [
+  'SIGNIN-17',
+  'Somebody could not choose a first password, because another account signs in with their address',
+];
 
 /** The same about somebody who is signed in. */
 const WHILE_SIGNED_IN: Readonly<Record<'groups-missing' | 'no-access', InTheLog>> = {
@@ -239,6 +244,43 @@ export class ServiceAccounts {
       },
       session,
     });
+  }
+
+  /** Which account this person is connected with. */
+  accountOf({ issuer, subject }: ExternalIdentity): Promise<AccountId | undefined> {
+    return this.parts.repository.accountOf({ issuer, subject });
+  }
+
+  /**
+   * Gives an account its first password, for the person with this `subject` who has just signed in at the
+   * service for it. All its sessions end, and `session` begins.
+   */
+  async addFirstPassword({
+    accountId,
+    subject,
+    passwordHash,
+    session,
+  }: {
+    readonly accountId: AccountId;
+    readonly subject: string;
+    readonly passwordHash: string;
+    readonly session: SessionToAdd;
+  }): Promise<FirstPasswordAdded> {
+    const { repository, ids, ways } = this.parts;
+    if (!ways.password) throw new Error('Nobody signs in with a password here');
+    const added = await repository.addFirstPassword({
+      ...{ accountId, passwordHash, session },
+      person: { issuer: ways.service, subject },
+      entry: {
+        id: asAuditEntryId(ids.newId()),
+        personId: undefined,
+        accountId,
+        action: 'first-password-chosen',
+        details: { account: accountId },
+      },
+    });
+    if (added === 'login-name-taken') this.log('address-taken', ADDRESS_TAKEN);
+    return added;
   }
 
   /**

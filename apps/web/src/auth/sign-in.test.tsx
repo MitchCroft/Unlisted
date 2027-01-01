@@ -295,7 +295,9 @@ describe('[first-run] the page to make the first admin', () => {
     expect(screen.getAllByText('Your account')[0]?.closest('[aria-current]')).not.toBeNull();
     expect(field('Email address')).toHaveAttribute('autocomplete', 'username');
     expect(field('Password')).toHaveAttribute('autocomplete', 'new-password');
-    expect(field('Password')).toHaveAccessibleDescription('At least 12 characters.');
+    expect(field('Password')).toHaveAccessibleDescription(
+      'At least 12 characters. A few random words work well.',
+    );
     await makeAccount();
     const login = { email: EMAIL, password: PASSWORD };
     expect(changes().map(({ url, body }) => [url, body])).toEqual([
@@ -414,6 +416,46 @@ describe('[first-run] the page to make the first admin', () => {
     await makeAccount();
     expect(field('Email address')).toHaveFocus();
     expect(field('Email address')).toHaveAccessibleDescription('Taken already.');
+  });
+
+  describe('[first-start] with the address of an account from the sign-in service', () => {
+    const SECOND = 'This will be a second account';
+    const start = async () => {
+      const pretend = fresh();
+      pretend.world.addressFromService = EMAIL;
+      const app = await openApp('/', pretend);
+      await enterCode('the-code');
+      await makeAccount();
+      return app;
+    };
+    const sent = ({ changes }: Awaited<ReturnType<typeof start>>) =>
+      changes()
+        .filter(({ url }) => url === ROUTES.makeFirstAdmin.url)
+        .map(({ body }) => body);
+    const typed = {
+      ...{ code: 'the-code', displayName: 'Dia Example', email: EMAIL, password: PASSWORD },
+    };
+
+    it('says that it will be a second account, and makes it only with one more press', async () => {
+      const app = await start();
+      expect(screen.getByRole('alert')).toHaveTextContent(SECOND);
+      expect(heading('Your account')).toBeInTheDocument();
+      expect(field('Password')).toHaveValue(PASSWORD);
+      expect(screen.queryByRole('button', { name: 'Make my account' })).toBeNull();
+      expect(sent(app)).toEqual([typed]);
+      await press('Make a second account');
+      expect(sent(app)).toEqual([typed, { ...typed, evenIfSecond: true }]);
+      expect(heading('Everything is ready')).toHaveFocus();
+    });
+
+    it('asks no more, and sends no yes, with another address', async () => {
+      const app = await start();
+      type('Email address', 'dia@example.org');
+      expect(document.body).not.toHaveTextContent(SECOND);
+      await press('Make my account');
+      expect(sent(app)).toEqual([typed, { ...typed, email: 'dia@example.org' }]);
+      expect(heading('Everything is ready')).toHaveFocus();
+    });
   });
 
   it('leads to signing in when the code is used up', async () => {

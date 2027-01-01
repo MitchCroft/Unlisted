@@ -456,7 +456,9 @@ describe('[oidc-login] the own account', () => {
   const way = () => screen.getByRole('region', { name: 'How you sign in' });
 
   it('says how somebody signs in, and offers no password to an account without one', async () => {
-    const first = await openApp('/account', signedInWith('service', { name: NAME }));
+    const onlyThere = signedInWith('service', { name: NAME });
+    onlyThere.world.takesPasswords = false;
+    const first = await openApp('/account', onlyThere);
     expect(way()).toHaveTextContent(
       `You sign in with ${NAME}. Your password is changed there, and not here.`,
     );
@@ -464,6 +466,8 @@ describe('[oidc-login] the own account', () => {
     first.unmount();
     const second = await openApp('/account', signedInWith('service', {}));
     expect(way()).toHaveTextContent('You sign in with the sign-in service.');
+    // They can choose one here, so nothing is said about another one.
+    expect(way()).not.toHaveTextContent(/password/);
     second.unmount();
     await openApp('/account', signedInWith('local', { name: NAME }));
     expect(way()).toHaveTextContent('You sign in with your email address and a password.');

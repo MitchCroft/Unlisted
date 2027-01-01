@@ -1,6 +1,6 @@
 # What sign-in services do when they are asked again
 
-What was found out about sign-in services in connection with sessions that follow them ([decision 0033](../architecture/decisions/0033-sessions-follow-the-service.md)). Nothing here was tried with a real service yet ([#388](https://github.com/MitchCroft/Unlisted/issues/388)).
+What was found out about sign-in services in connection with sessions that follow them ([decision 0033](../architecture/decisions/0033-sessions-follow-the-service.md)), and with a sign-in that has to be a new one ([decision 0035](../architecture/decisions/0035-connecting-accounts.md#a-first-password)). Nothing here was tried with a real service yet ([#388](https://github.com/MitchCroft/Unlisted/issues/388)).
 
 ## Authentik
 
@@ -36,9 +36,29 @@ The person is not asked anything more for it.
 - A question that got no answer should be repeated within 30 seconds. The app does that after 20.
 - `invalid_grant` has several meanings, and the service does not say which. So the session ends each time, also after an answer that was lost.
 
+**When somebody signed in, and how to ask for a new sign-in.** Read on the same day in the same two versions:
+
+- **It gives `auth_time`** in every ID token, in whole seconds, beside `iat` (`id_token.py`, `IDToken.new`). It is the time when this person signed in to this session of Authentik (`views/authorize.py`, `create_code`), and not that of the button in the app. A refresh keeps the old one.
+- **`max_age`** is a number of seconds. If the last sign-in is longer ago, the person has to sign in again. `0` counts as `prompt=login`. Anything that is no number is refused with `invalid_request`.
+- **`prompt=login`** asks for a new sign-in, as in the standard.
+
+The app asks for both, and goes only by `auth_time`. Nothing has to be set up in Authentik for it.
+
 ## Keycloak
 
 Read on 1 Jan 2027 in the public source (`TokenManager.java`, `createOrUpdateOfflineSession`), and not tried. Whoever does not have the role `offline_access`, a person or an app, cannot get an offline token. Keycloak lets them sign in, and refuses only the code that the app brings: status 400 with `not_allowed`. That is no word of the standard. Without `offline_access` in the login, the same person gets in.
+
+It knows `prompt=login` and `max_age` (`OIDCLoginProtocol.java`, `requireReauthentication`, on `main`). `auth_time` comes from a mapper in the client scope `basic` (`OIDCLoginProtocolFactory.java`), so a client without that scope gives none.
+
+## Is a sign-in a new one?
+
+The standard (OpenID Connect Core 1.0, sections 2 and 3.1.2.1) has three things for it, and the app uses all of them for somebody who chooses a first password:
+
+- **`prompt=login` asks for a new sign-in.** The service should do it, and the answer does not say whether it did.
+- **`max_age` says how old a sign-in may be.** A service that knows it has to put `auth_time` into the proof as well. The app sends 60 seconds, and not 0, which some services read in another way.
+- **`auth_time` is when the person signed in.** Only with this can the app tell. It has to be there if `max_age` was sent, and otherwise each service decides.
+
+`FakeOidcService` can leave `auth_time` out, and give an old one. What counts as signing in (a password, a passkey, a second factor) is up to each service, and no app can see that. Services other than the two above were not looked at.
 
 ## Any other service
 

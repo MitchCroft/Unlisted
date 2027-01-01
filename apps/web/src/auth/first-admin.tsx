@@ -10,7 +10,16 @@ import {
 } from '@unlisted/core';
 import { START_CHECK } from '../navigation/places.js';
 import { useSaving, useServer } from '../server/use-server.js';
-import { Button, Buttons, Checkbox, Command, Details, DoorSteps, TextField } from '../ui/index.js';
+import {
+  Button,
+  Buttons,
+  Checkbox,
+  Command,
+  Details,
+  DoorSteps,
+  Note,
+  TextField,
+} from '../ui/index.js';
 import { DoorPage } from './door-page.js';
 import { useFocusOnWrong } from './focus-wrong.js';
 import { Refusal, type No } from './refusal.js';
@@ -44,6 +53,9 @@ export function FirstAdmin(props: {
   const [codeError, setCodeError] = useState<{ readonly text: string }>();
   const [errors, setErrors] = useState<Errors>();
   const [no, setNo] = useState<No>();
+  /** The address of which the server has said that there is an account. A yes is for this one only. */
+  const [known, setKnown] = useState<string>();
+  const isSecond = known === email;
   const form = useFocusOnWrong(step === 0 ? codeError : errors);
   const aside = <DoorSteps name={texts.firstStart} steps={texts.steps} current={step} />;
 
@@ -73,7 +85,10 @@ export function FirstAdmin(props: {
     save(async () => {
       const login = { email, password };
       const sent = await server.send(ROUTES.makeFirstAdmin, {
-        body: { code: code.trim(), displayName: name, ...login },
+        body: {
+          ...{ code: code.trim(), displayName: name, ...login },
+          ...(isSecond ? { evenIfSecond: true } : {}),
+        },
       });
       if (sent.ok) {
         // Whoever makes the first account sees the check next, also when they have to sign in once more.
@@ -85,6 +100,7 @@ export function FirstAdmin(props: {
       const { reason, problems = [] } = sent.error ?? {};
       const wrongFields = errorsFrom(problems);
       if (reason === 'nothing-to-set-up') await props.onTaken();
+      else if (reason === 'will-be-second-account') setKnown(email);
       else if (reason === 'wrong-code' || problems.some(({ field }) => field === 'code')) {
         setCodeError({ text: texts.wrongCode });
         setStep(0);
@@ -176,9 +192,15 @@ export function FirstAdmin(props: {
           error={errors?.password}
         />
         <Checkbox label={texts.show} checked={isShown} onChange={setShown} />
+        {isSecond ? (
+          <Note kind="warning" title={texts.secondAccount}>
+            <p>{texts.secondAccountText}</p>
+            <p>{texts.secondAccountWhen}</p>
+          </Note>
+        ) : null}
         <Buttons>
           <Button type="submit" look="main" size="big">
-            {saving ? texts.making : texts.make}
+            {saving ? texts.making : isSecond ? texts.makeSecond : texts.make}
           </Button>
           <Button look="link" onClick={backToCode}>
             {texts.backToCode}

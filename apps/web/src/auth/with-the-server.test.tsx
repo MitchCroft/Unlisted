@@ -14,6 +14,7 @@ import { NO_OTHER_TABS } from './tabs.js';
 /** All data is synthetic. */
 const EMAIL = 'dia@example.org';
 const PASSWORD = 'marker-a-long-password';
+const NEXT = 'marker-another-long-one';
 
 const heading = (name: string | RegExp) =>
   waitFor(() => screen.getByRole('heading', { name, level: 1 }), { timeout: 10_000 });
@@ -82,6 +83,39 @@ describe('[first-run] the pages with the real server', { timeout: 60_000 }, () =
     cleanup();
     open(browser);
     await heading('Sign in');
+  });
+
+  it('changes the password, which signs every other browser out and this one not', async () => {
+    const other = server.browserAt(window.location.origin);
+    open(other, '/account');
+    await heading('Sign in');
+    signIn(PASSWORD);
+    await heading('Your account');
+    cleanup();
+    open(browser, '/account');
+    await heading('Sign in');
+    signIn(PASSWORD);
+    await heading('Your account');
+    for (const [from, to] of [
+      [PASSWORD, NEXT],
+      // With what came with the new session, the next change works as well.
+      [NEXT, PASSWORD],
+    ] as const) {
+      press('Change your password');
+      type('The password that you have now', from);
+      type('The new password', to);
+      press('Change the password');
+      await screen.findByText(/You are signed out everywhere else/, {}, { timeout: 10_000 });
+    }
+    cleanup();
+    open(other, '/account');
+    await heading('Sign in');
+    cleanup();
+    open(browser, '/account');
+    await heading('Your account');
+    press('Sign out');
+    await heading('Sign in');
+    cleanup();
   });
 
   it('refuses a wrong password, and leads back to the page after the right one', async () => {

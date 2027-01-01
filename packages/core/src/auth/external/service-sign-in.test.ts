@@ -62,8 +62,8 @@ describe('signing in through the service', () => {
       expect(app.data.accounts.size).toBe(1);
       expect(app.data.entries.map(({ action }) => action)).toEqual([
         'account-added',
-        'login',
-        'login',
+        'login-with-service',
+        'login-with-service',
       ]);
     });
 

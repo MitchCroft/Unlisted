@@ -7,6 +7,7 @@ import {
   LONGEST_SETUP_CODE,
   ProblemError,
   Secret,
+  isKeptFor,
   type DailyLimit,
   type SessionLimits,
   type WaysToSignIn,
@@ -44,6 +45,8 @@ export interface AppConfig {
   readonly service: ServiceSettings | undefined;
   readonly messages: MessageSettings;
   readonly daily: DailyLimit;
+  /** Undefined when entries of the audit trail stay for good. */
+  readonly auditKeptForDays: number | undefined;
   /** The full path of the system's own Python, which runs the jobs and the check of their limits. */
   readonly jobPython: string;
   /** The full path of the folder that upstream is installed in, and nothing else. */
@@ -115,6 +118,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
     }),
     messages: readMessageSettings((name) => optional(env, name)),
     daily: { letters: parseLettersADay(optional(env, 'LETTERS_A_DAY')), timeZone: timeZoneOf(env) },
+    auditKeptForDays: parseAuditDays(optional(env, 'AUDIT_KEPT_FOR_DAYS')),
     jobPython,
     upstreamFolder: fullPath(env, 'UPSTREAM_FOLDER', 'folder', '/opt/unlisted/upstream'),
     mailCertificates: fullPath(
@@ -253,6 +257,19 @@ function parseLettersADay(value: string | undefined): number {
       'START-32',
       `LETTERS_A_DAY must be a whole number from 1 to ${String(MOST_LETTERS_A_DAY)}, without quotes. ` +
         `Leave it out for ${String(LETTERS_A_DAY)}`,
+    );
+  }
+  return Number(value);
+}
+
+/** Nothing is guessed from a value that is not clear, because what has been removed does not come back. */
+function parseAuditDays(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  if (!/^[1-9][0-9]*$/.test(value) || !isKeptFor(Number(value))) {
+    throw new ProblemError(
+      'START-38',
+      'AUDIT_KEPT_FOR_DAYS must be a whole number of days from 7 to 36500, without quotes. Leave it ' +
+        'out to keep all entries of the audit trail',
     );
   }
   return Number(value);

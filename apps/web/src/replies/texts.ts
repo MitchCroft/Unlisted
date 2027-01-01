@@ -1,4 +1,24 @@
-import type { ReplyTexts } from '@unlisted/core';
+import type { KeptFor, ReplyTexts } from '@unlisted/core';
+
+/** The times that can be chosen beside 12 months and "until I delete them", in days. */
+export const OTHER_TIMES: readonly number[] = [30, 91, 182, 730, 1825];
+const TIMES: Readonly<Record<number, string>> = {
+  30: '30 days',
+  91: '3 months',
+  182: '6 months',
+  365: '12 months',
+  730: '2 years',
+  1825: '5 years',
+};
+/** How long texts are kept, as everybody reads it. */
+export const time = (days: number): string => TIMES[days] ?? `${String(days)} days`;
+
+const itOrThem = (count: number): string => (count === 1 ? 'it' : 'them');
+/** Nothing takes a text out of a backup, so no question may say that it is gone for good. */
+const inBackup = (count: number): string =>
+  `A backup from before still has ${itOrThem(count)}, and whoever restores that backup brings ${itOrThem(count)} back.`;
+const WHAT_STAYS_NOW =
+  'The mails in the mailbox stay, and so does what Unlisted knows about each request.';
 
 /** What the pages say about looking for replies and about their texts, in one place for a translation. */
 export const texts = {
@@ -126,6 +146,16 @@ export const texts = {
   textLabel: 'The text of the reply',
   textBelow:
     'It is only for the timeline. It changes nothing about the request. Everybody who may see this person can read it.',
+  changeTheText: 'Change the text',
+  changeTextOf: (day: string) => `Change the text of the reply of ${day}`,
+  changeBelow:
+    'This changes only the text in the timeline. The request stays as it is, also where Unlisted read the old text to decide what comes next.',
+  throwChangeAway: 'Throw your change away?',
+  throwChangeAwayText: 'The text that is saved now stays.',
+  textChanged:
+    'Another text was saved here after you opened this one. If you save again, yours takes its place. This is there now:',
+  textChangedUnseen:
+    'Another text was saved here after you opened this one, and Unlisted cannot show it right now. Try again later.',
   saveText: 'Save the text',
   textSaved: 'The text is saved',
   textNotSaved: 'The text is not saved',
@@ -180,8 +210,58 @@ export const texts = {
     count === 1
       ? 'Take out the text of 1 reply?'
       : `Take out the texts of ${String(count)} replies?`,
-  takeOutText:
-    'This cannot be undone. The mails in the mailbox stay, and so does what Unlisted knows about each request.',
+  takeOutText: (count: number) =>
+    `You cannot undo this in Unlisted. ${inBackup(count)} ${WHAT_STAYS_NOW}`,
   moreNow: 'There are more now than a moment ago.',
   yesTakeOut: (count: number) => (count === 1 ? 'Take it out' : 'Take them out'),
+
+  // How long they are kept
+  timeQuestion: 'How long the texts are kept',
+  timeText:
+    'Replies can hold personal details. The longer they are kept, the more there is if somebody gets into Unlisted or a backup of it.',
+  time,
+  forTime: (days: number) => `For ${time(days)}`,
+  forOtherTime: 'For another time',
+  howLong: 'How long',
+  chooseTime: 'Choose a time',
+  asBefore: (keptFor: KeptFor) =>
+    typeof keptFor !== 'number'
+      ? 'Until you choose one, they are kept until you delete them, as before.'
+      : `Until you choose one, they are kept for ${time(keptFor)}, as before.`,
+  untilIDelete: 'Until I delete them',
+  untilIDeleteSmall: 'They go when you choose that no text is kept.',
+  whatStays:
+    'Your letters to the companies stay, and so does the fact that they answered. Attachments are never kept.',
+  timeForHelper: (keptFor: KeptFor) =>
+    typeof keptFor !== 'number'
+      ? 'The texts are kept until the owner of these requests deletes them.'
+      : `The texts are kept for ${time(keptFor)}.`,
+  timeDamagedText: 'No text goes until the owner of these requests chooses again.',
+  /** `savesAll` only when it is longer than before, and the server has said that no text is older than it. */
+  savedTime: (keptFor: KeptFor, savesAll: boolean) =>
+    typeof keptFor !== 'number'
+      ? 'Saved. All texts that are still there stay until you delete them.'
+      : savesAll
+        ? `Saved. All texts that are still there are kept for ${time(keptFor)}.`
+        : `Saved. Texts are kept for ${time(keptFor)}.`,
+  /** With texts that are older than that. `until` is a day, and undefined when nobody knows it. */
+  savedWithOlder: (keptFor: number, older: number, until: string | undefined) => {
+    const isOne = older === 1;
+    const there = isOne ? 'The older one is' : `The ${String(older)} older ones are`;
+    const goes = isOne ? 'goes' : 'go';
+    return `Saved. Texts are kept for ${time(keptFor)}. ${there} still there${
+      until === undefined
+        ? `, and ${goes} when Unlisted next looks for old texts.`
+        : ` until ${until} at least.`
+    }`;
+  },
+  tooOld: (count: number, days: number) =>
+    count === 1
+      ? `It is older than ${time(days)}. It goes in 3 days at the earliest, when Unlisted next looks for old texts. Until then you can choose a time that is long enough, and it stays.`
+      : `They are older than ${time(days)}. They go in 3 days at the earliest, when Unlisted next looks for old texts. Until then you can choose a time that is long enough, and they stay.`,
+  /** When the time is shorter now: some of the texts can go because of that, whatever the answer is. */
+  ifYouGoBack: (keptFor: number) =>
+    `If you go back, texts are kept for ${time(keptFor)}, as before.`,
+  goneText: (count: number) =>
+    `Once ${count === 1 ? 'it is' : 'they are'} gone, you cannot bring ${itOrThem(count)} back in Unlisted. ${inBackup(count)} ${WHAT_STAYS_NOW}`,
 } as const;

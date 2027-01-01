@@ -11,6 +11,8 @@ import {
   keptOf,
   letterName,
   isYesFor,
+  remindersLeftOut,
+  remindersLeftOutBy,
   undoneDecisions,
 } from '@unlisted/core';
 import type {
@@ -63,6 +65,7 @@ import {
   answered,
   giveOtherVersions,
   keep,
+  keepRemindersBack,
   modelOf,
   type Database,
   type Transaction,
@@ -148,6 +151,7 @@ export class SqliteSendingRepository implements SendingRepository {
       tx.insert(job)
         .values(queued({ ...added, personId, kind: 'send_approved', arguments: about }))
         .run();
+      keepRemindersBack(tx, personId, remindersLeftOut(approval.letters), approval.approvedAt);
       tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
       return { result };
     });
@@ -179,6 +183,7 @@ export class SqliteSendingRepository implements SendingRepository {
         tx.insert(job)
           .values(queued({ ...added, personId, kind: 'act', arguments: about }))
           .run();
+        keepRemindersBack(tx, personId, remindersLeftOutBy(about), added.createdAt);
       }
       return result;
     });

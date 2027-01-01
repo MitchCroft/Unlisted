@@ -206,6 +206,8 @@ export const person = sqliteTable(
     workContacts: flag('work_contacts').notNull().default(false),
     /** How the text of replies gets into the app. Only `ReplyRepository` reads and changes it. */
     replyTexts: text('reply_texts').$type<ReplyTexts>().notNull().default('read-by-the-app'),
+    /** For how many days they are kept (`KeptFor`). Empty: until somebody deletes them. As `replyTexts`. */
+    replyTextsKeptFor: integer('reply_texts_kept_for').default(365),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -529,6 +531,32 @@ export const complaintPutAway = sqliteTable(
   },
   (table) => [
     primaryKey({ name: 'complaint_put_away_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
+
+/**
+ * Why the app keeps reminders to a company back, one row for each reason (#289, and later #523). Any row
+ * keeps them back, also one whose reason this version does not know. There is no foreign key to
+ * `request_view`, whose rows come and go.
+ */
+export const reminderKeptBack = sqliteTable(
+  'reminder_kept_back',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    /** `KeptBackReason`. */
+    reason: text('reason').notNull(),
+    since: time('since').notNull(),
+    /** Shows when the reference is not the one that was saved: another reminder would go then. */
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'reminder_kept_back_pk',
+      columns: [table.personId, table.requestRef, table.reason],
+    }),
   ],
 );
 

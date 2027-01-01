@@ -1,6 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { Happened } from '../events/raise-events.js';
 import type { JobId, PersonId, RequestRef } from '../ids.js';
+import type { KeptBack } from '../requests/kept-back.js';
 import type { KeptLetter, KnownRequest, RequestSummary } from '../requests/request.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 import type { WaitingLetter } from './upstream.js';
@@ -240,4 +241,25 @@ export interface RequestRepository {
   putAway(personId: PersonId, ref: RequestRef, about: string): Promise<boolean>;
   /** What is not put away does no harm. */
   bringBack(personId: PersonId, ref: RequestRef): Promise<void>;
+  /**
+   * The reminders that must not go, whatever upstream writes. `SendingRepository.approve` and `act` save those
+   * that somebody sets aside, in the same step as that decision. Ask `KeptBackReminders`, which also logs
+   * what is damaged.
+   */
+  listKeptBack(personId: PersonId): Promise<KeptBack>;
+  /**
+   * The person undoes that they set it aside (`left-out`, or `unclear` in its place). Any other reason for this
+   * request stays, and so does everything about the other requests. `audited` is saved with it. False, with
+   * nothing saved, when it was not set aside or there is no such person.
+   *
+   * When something was damaged, nobody can tell which other ones were set aside. So those of `others`, which
+   * are all other requests of the person, are kept back as `unclear` in its place, and can be undone one by
+   * one.
+   */
+  letReminderGo(
+    personId: PersonId,
+    ref: RequestRef,
+    others: readonly RequestRef[],
+    audited: { readonly entry: NewAuditEntry; readonly at: Date },
+  ): Promise<boolean>;
 }

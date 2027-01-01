@@ -43,7 +43,7 @@ const mail = (mailId: string | undefined, more?: Partial<ReadReply>): ReadMail =
   reply: read(more),
 });
 
-function world(keptForDays?: number) {
+function world() {
   const repository = new FakeReplyRepository();
   const [clock, logger] = [new FakeClock(START), new RecordingLogger()];
   const keeper = new ReplyKeeper({
@@ -51,7 +51,6 @@ function world(keptForDays?: number) {
     clock,
     ids: new SequentialIdGenerator(),
     logger,
-    ...(keptForDays === undefined ? {} : { keptForDays }),
   });
   return {
     repository,
@@ -249,7 +248,8 @@ describe('[retention] replies that are too old', () => {
   });
 
   it('lose it at the start too, when nobody looks for replies any more', async () => {
-    const { keeper, clock, first } = world(30);
+    const { keeper, clock, first, repository } = world();
+    await repository.chooseKeptFor(ann, 30, START, 0);
     await keeper.save(ann, [mail('<1@example.org>')]);
     clock.advanceMs(31 * DAY_MS);
     await keeper.removeOld();
@@ -292,7 +292,9 @@ describe('[retention] replies that are too old', () => {
     expect(await keeper.save(ann, [mail('<1@example.org>')])).toEqual(['id-1']);
     await keeper.removeOld();
     expect((await first())?.content).toEqual(content());
-    expect(logger.entries).toMatchObject([{ level: 'error', fields: { error: 'Error' } }]);
+    expect(logger.entries).toMatchObject([
+      { level: 'error', fields: { problemCode: 'APP-01', error: 'Error' } },
+    ]);
     expect(logger.contains(MARKER)).toBe(false);
 
     repository.removeOld = remove;
@@ -302,7 +304,56 @@ describe('[retention] replies that are too old', () => {
     expect(logger.entries).toHaveLength(2);
   });
 
-  it.each([0, 6, 1.5, NaN, 100_000])('cannot be kept for %d days', (days) => {
-    expect(() => world(days)).toThrow(RangeError);
+  it('keep it for as long as each person wants', async () => {
+    const { keeper, clock, repository, logger } = world();
+    const [ben, cleo] = [asPersonId('ben'), asPersonId('cleo')];
+    for (const person of [ann, ben, cleo]) {
+      await keeper.save(person, [mail(`<${person}@example.org>`)]);
+    }
+    await repository.chooseKeptFor(ben, 30, START, 0);
+    await repository.chooseKeptFor(cleo, 'until-deleted', START, 0);
+    const went: [number, string][] = [];
+    for (let day = 1; day <= 3_660; day += 1) {
+      clock.advanceMs(DAY_MS);
+      await keeper.removeOld();
+      for (const person of [ann, ben, cleo]) {
+        const [its] = (await repository.list(person)).replies;
+        if (its?.content === 'too-old' && !went.some(([, who]) => who === person)) {
+          went.push([day, person]);
+        }
+      }
+    }
+    expect(went).toEqual([
+      [31, ben],
+      [366, ann],
+    ]);
+    expect(logger.entries.every(({ level }) => level === 'info')).toBe(true);
+  });
+
+  it('[failure-contract] keep it when nobody can tell for how long, and the log says so once', async () => {
+    const { keeper, clock, repository, logger, first } = world();
+    await keeper.save(ann, [mail('<1@example.org>', { content: content({ text: MARKER }) })]);
+    repository.damageKeptFor(ann);
+    for (const days of [360, 10, 4_000]) {
+      clock.advanceMs(days * DAY_MS);
+      await keeper.removeOld();
+    }
+    expect((await first())?.content).toMatchObject({ text: MARKER });
+    const entry = {
+      level: 'error',
+      message: expect.stringContaining('None of them is deleted') as string,
+      fields: {
+        ...{ personId: ann, problemCode: 'JOB-11', error: 'UnreadableReplyError' },
+        ...{ code: 'UNREADABLE_VALUE', column: 'person.reply_texts_kept_for' },
+      },
+    };
+    expect(logger.entries).toEqual([entry]);
+
+    // It says so again when it is damaged once more.
+    await repository.chooseKeptFor(ann, 'until-deleted', clock.now(), 0);
+    await keeper.removeOld();
+    repository.damageKeptFor(ann);
+    await keeper.removeOld();
+    expect(logger.entries).toEqual([entry, entry]);
   });
 });

@@ -115,13 +115,25 @@ Somebody who has an account with a password can use the service for it too. Noth
 - **At the next sign-in.** They press the button of the service. If their address there is that of their account, Unlisted asks for the password of the account once. From then on the service is enough.
 - **Under "Your account",** also with another address. They sign in with their password, choose "Connect with Our home", sign in there, see who they are, and enter their password once more.
 
-**If the address in the service is another one than in Unlisted, only the second way works, and it has to come first.** Unlisted cannot know who it is. So whoever presses the button of the service before that gets a second, empty account at once, if `OIDC_AUTO_ACCOUNTS` is on or passwords are off. Then the first account cannot be connected any more, because the person has the second one. That one has no password, so nobody can disconnect it yet ([#540](https://github.com/MitchCroft/Unlisted/issues/540), [#542](https://github.com/MitchCroft/Unlisted/issues/542)). Nothing in the first account is lost, and its password goes on working while passwords are on.
+**If the address in the service is another one than in Unlisted, only the second way works, and it has to come first.** Unlisted cannot know who it is. So whoever presses the button of the service before that gets a second, empty account at once, if `OIDC_AUTO_ACCOUNTS` is on or passwords are off. Then the first account cannot be connected any more, because the person has the second one. To get out of that, they [choose a password](#choose-a-password-for-an-account-from-the-service) for the second one and disconnect it, and then connect the first one. Nothing in the first account is lost, and its password goes on working while passwords are on.
 
 Each account goes with one person of the service. An admin who is not in `OIDC_ADMIN_GROUP` would be no admin any more after that, and the page says so first. Only the last admin keeps the right.
 
 Under "Your account" somebody can also disconnect it again, with the password, as long as there is another way to sign in.
 
+**Changing the password** of an account that has one is under "Your account" as well, while passwords are on. It signs the person out everywhere else, also where they came in with the service. An account without a password changes nothing here: its password is that of the service, until somebody chooses one here.
+
 **Nobody gets into an account because of the same email address alone.** An account without a password, such as one from another service that you used before, cannot be connected yet.
+
+### Choose a password for an account from the service
+
+An account that somebody got by signing in with the service has no password here. While passwords are on, its owner can choose one under "Your account". Then they can also get in when the service does not work, and they can disconnect the account.
+
+They press "Choose a password", sign in at the service once more, and choose one within 5 minutes. They are signed out everywhere else by that. Unlisted takes the password only if the service says that the same person has just signed in. So it is not enough to find an open browser.
+
+**Somebody who is taken out of a group at the service can go on with such a password.** Disable their account in Unlisted as well. If the service alone is to decide, set `PASSWORD_SIGN_IN` to `false`. Then nobody can choose one.
+
+If it does not work, the page shows the code `SIGNIN-17`, and [the page about problems](troubleshooting.md#signin-17-somebody-could-not-choose-a-first-password) says what to do. Some services do not say when somebody signed in, and then it cannot work.
 
 ## When groups change, and signing out
 
@@ -158,7 +170,7 @@ If the service is gone for longer, or a group is wrong and nobody is an admin:
 1. Take `PASSWORD_SIGN_IN` out of your file, if it is there. Leave the `OIDC_` settings as they are: without them, everybody who came through the service is signed out.
 2. Run `docker compose up -d`. If you have changed nothing, run `docker compose restart`.
 3. If you have a password, sign in with it.
-4. If no admin has a password, the log has a new code: `docker compose logs | grep setupCode`. Open Unlisted. If there is no admin at all, it asks for the code at once. Otherwise choose **I have the code from the log**. Make an admin with it. Take an email address that has no account yet.
+4. If no admin has a password, the log has a new code: `docker compose logs | grep setupCode`. Open Unlisted. If there is no admin at all, it asks for the code at once. Otherwise choose **I have the code from the log**. Make an admin with it. If your email address belongs to an account from the service, the page says that this will be a second account and asks once more. The second one begins empty, and the first one stays as it is.
 
 An admin with a password is worth having for such a day, if passwords are on.
 

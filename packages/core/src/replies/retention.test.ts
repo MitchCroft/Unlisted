@@ -1,14 +1,22 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_KEPT_FOR_DAYS, isKeptFor, lookAt, retentionStep } from './retention.js';
+import {
+  DEFAULT_KEPT_FOR_DAYS,
+  isKeptFor,
+  lookAt,
+  olderThan,
+  retentionStep,
+  stayUntil,
+  type KeptFor,
+} from './retention.js';
 
 const STORED = new Date('2026-12-29T00:00:00Z');
 const after = (days: number): Date => new Date(STORED.getTime() + days * 24 * 60 * 60 * 1000);
 
 /** What a look on this day does with something that was stored on day 0, and noted on `noted`. */
-const step = (day: number, noted?: number, keptForDays?: number): string =>
+const step = (day: number, noted?: number, keptFor?: KeptFor): string =>
   retentionStep(
     { storedAt: STORED, notedAt: noted === undefined ? undefined : after(noted) },
-    lookAt(after(day), keptForDays ?? DEFAULT_KEPT_FOR_DAYS),
+    lookAt(after(day), keptFor ?? DEFAULT_KEPT_FOR_DAYS),
   );
 
 /** Looks on these days, as the app does, and says on which one the content went. */
@@ -28,7 +36,7 @@ function* every(days: number, from = 0): Generator<number> {
 }
 
 describe('[retention] how long content is kept', () => {
-  it('is 12 months unless the operator says something else', () => {
+  it('is 12 months unless somebody chooses another time', () => {
     expect(DEFAULT_KEPT_FOR_DAYS).toBe(365);
   });
 
@@ -114,11 +122,35 @@ describe('[retention] how long content is kept', () => {
     expect(goesOn([...every(1)].slice(0, 359).concat(4_000))).toBe(4_000);
   });
 
-  it.each([7, 365, 36_500])('can be set to %d days', (days) => {
-    expect(isKeptFor(days)).toBe(true);
+  it.each([7, 365, 36_500, 'until-deleted'])('can be %s', (keptFor) => {
+    expect(isKeptFor(keptFor)).toBe(true);
   });
 
-  it.each([-365, 0, 6, 7.5, 36_501, Infinity, NaN])('cannot be set to %d days', (days) => {
-    expect(isKeptFor(days)).toBe(false);
+  it.each([-365, 0, 6, 7.5, 36_501, Infinity, NaN, '30', '', null, undefined, true])(
+    'cannot be %s',
+    (value) => {
+      expect(isKeptFor(value)).toBe(false);
+    },
+  );
+
+  it('never ends for what is kept until somebody deletes it, whatever the clock says', () => {
+    for (const day of [-20_000, 0, 400, 4_000, 1_000_000]) {
+      expect(step(day, undefined, 'until-deleted')).toBe('leave');
+    }
+    expect(step(4_000, 358, 'until-deleted')).toBe('forget-note');
+  });
+
+  it('is over for the same texts that a question names', () => {
+    const { from, before } = olderThan(30, after(30));
+    expect([from, before]).toEqual([new Date('2026-01-01T00:00:00Z'), STORED]);
+    expect(step(30, 20, 30)).toBe('leave');
+    expect(step(30.001, 20, 30)).toBe('delete');
+  });
+
+  it('lets a text stay after a yes for as long as the answer to it says', () => {
+    const until = (stayUntil(after(200)).getTime() - STORED.getTime()) / (24 * 60 * 60 * 1000);
+    expect(until).toBe(203);
+    expect(step(until - 0.001, 200, 30)).toBe('leave');
+    expect(step(until, 200, 30)).toBe('delete');
   });
 });

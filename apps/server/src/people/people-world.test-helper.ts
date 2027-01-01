@@ -90,6 +90,8 @@ export interface World {
   readonly events: FakeEventRepository;
   readonly requestAnswers: RequestAnswers;
   readonly lettersSoFar: LettersSoFar;
+  /** The operator starts the app again with another `LETTERS_A_DAY`. */
+  readonly changeLettersADay: (letters: number) => void;
   readonly clock: FakeClock;
   readonly timers: FakeTimers;
   readonly logger: RecordingLogger;
@@ -102,6 +104,8 @@ export interface World {
   ) => Promise<LightMyRequestResponse>;
   /** Somebody of the owner whose folder is there, with a manager and a viewer. */
   readonly addPerson: (id?: PersonId, given?: Partial<NewPerson>) => Promise<void>;
+  readonly audit: SignInSetup['audit'];
+  readonly accounts: SignInSetup['accountRepository'];
   /** What was written into the audit trail since. */
   readonly written: () => readonly Written[];
 }
@@ -159,14 +163,18 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     DATA_ROOT: '/made-up-folder',
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
-  const container = compose(config, {
-    ...fakeAdapters(setup),
-    ...parts,
-    openJobs: parts.jobRepository,
-    knownPeople: people,
-    accessRepository: people,
-    actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
-  });
+  const daily = { ...config.daily };
+  const container = compose(
+    { ...config, daily },
+    {
+      ...fakeAdapters(setup),
+      ...parts,
+      openJobs: parts.jobRepository,
+      knownPeople: people,
+      accessRepository: people,
+      actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
+    },
+  );
   const app = buildApp(container, jobParts);
   await app.ready();
 
@@ -200,5 +208,9 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   return {
     ...{ ...parts, clock, timers, logger, ask, addPerson, written },
     ...{ lettersSoFar, requestAnswers },
+    changeLettersADay: (letters) => {
+      daily.letters = letters;
+    },
+    ...{ audit: setup.audit, accounts: setup.accountRepository },
   };
 }

@@ -398,6 +398,8 @@ export class FakeOidcService {
       aud: this.clientId,
       iat: now,
       exp: now + 300,
+      // They have signed in right before.
+      auth_time: now,
       nonce,
       ...this.person,
       ...this.idToken,

@@ -2,6 +2,7 @@ import { testHash, sendingWorld } from '@unlisted/testing';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { FolderDetails } from '../ports/folder-details.js';
 import type { SendingBegin } from '../ports/sending-repository.js';
+import type { KeptBack } from '../requests/kept-back.js';
 import { connectionFingerprint, fingerprintOf, mailboxFingerprint } from './fingerprints.js';
 import { mayBeSent, type SendingNow, type SendingYes } from './may-be-sent.js';
 import type { StoredSending } from './sending.js';
@@ -222,6 +223,65 @@ describe('[review-approve] whether an approval may be sent now', () => {
     expect(await at({ waiting: [{ ...REMINDER, text: 'other' }] })).toEqual(no('letters-differ'));
     await it.people.takeBackConsent(zoe, { by: owner.accountId, at: NOW });
     expect(await at({ waiting: [REMINDER] })).toEqual(no('no-consent'));
+  });
+});
+
+describe('[review-approve] a reminder that is kept back', () => {
+  const AGAIN = letter(5, { followUp: 'reminder', kind: 'reminder' });
+  const keptBack: KeptBack = {
+    requests: new Map([[AGAIN.ref, { reason: 'left-out', since: NOW }]]),
+    damaged: [],
+  };
+  const ALL = [FIRST, SECOND, REMINDER, BY_HAND];
+  const may = async (more: Partial<SendingNow>): Promise<unknown> => {
+    const it = await approvedWorld();
+    const sending = more.stage === 'between' ? begun(it.sending) : it.sending;
+    return mayBeSent(sending, await nowIn(it, { keptBack, ...more }), testHash);
+  };
+
+  it('can wait before anything was done, although nobody was shown it, and is not in the yes', async () => {
+    const answer = await may({ waiting: [...ALL, AGAIN] });
+    expect(answer).toEqual(OK);
+    expect((answer as { yes: SendingYes }).yes.letters.map(({ ref }) => ref)).toEqual(
+      [FIRST, REMINDER].map(({ ref }) => ref),
+    );
+    // Any other letter that nobody was shown still stops it.
+    for (const other of [letter(5), letter(6, { followUp: 'reminder', kind: 'reminder' })]) {
+      expect(await may({ waiting: [...ALL, AGAIN, other] })).toEqual(no('letters-differ'));
+    }
+  });
+
+  it('has to be gone before the first letter, and between two batches', async () => {
+    for (const stage of ['set-aside', 'between'] as const) {
+      const waiting = [FIRST, REMINDER, BY_HAND];
+      expect(await may({ stage, waiting })).toEqual(OK);
+      expect(await may({ stage, waiting: [...waiting, AGAIN] })).toEqual(no('letters-differ'));
+    }
+  });
+
+  it('does not go when it was approved and is kept back by now', async () => {
+    const damaged = { requests: new Map(), damaged: ['reminder_kept_back.request_ref'] };
+    for (const stage of ['start', 'set-aside', 'between'] as const) {
+      const waiting = stage === 'start' ? ALL : [FIRST, REMINDER, BY_HAND];
+      expect(await may({ stage, waiting, keptBack: damaged })).toEqual(no('letters-differ'));
+    }
+  });
+
+  it('is expected to wait when it is set aside with this very approval', async () => {
+    const it = await world();
+    const sendId = await it.approved({
+      letters: [FIRST, SECOND].map(shown),
+      setAside: [shown(REMINDER)],
+    });
+    const sending = await it.sendings.find(zoe, sendId);
+    if (sending === undefined) throw new Error('Expected a send');
+    const now = await nowIn(it);
+    expect([...now.keptBack.requests.keys()]).toEqual([REMINDER.ref]);
+    expect(mayBeSent(sending, now, testHash)).toEqual(OK);
+    const waiting = ALL.filter((each) => each !== REMINDER);
+    expect(mayBeSent(sending, await nowIn(it, { waiting }), testHash)).toEqual(
+      no('letters-differ'),
+    );
   });
 });
 

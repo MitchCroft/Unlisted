@@ -53,6 +53,14 @@ describe('[oidc-login] a login', () => {
     expect(await promptOf({ fresh: true })).toBe('login');
   });
 
+  it('[own-password] also says how old the last sign-in may be, so that the service says when it was', async () => {
+    const { provider } = await start();
+    const ageOf = async (...how: Parameters<OidcSignIn['startLogin']>) =>
+      new URL((await provider.startLogin(...how)).redirectUrl).searchParams.get('max_age');
+    expect(await ageOf()).toBeNull();
+    expect(await ageOf({ fresh: true })).toBe('60');
+  });
+
   it('[account-link] asks for no refresh token when it is told so, also when the scope is set', async () => {
     const scopes = ['openid', 'offline_access', 'email'];
     const { provider } = await start({ settings: { scopes } });
@@ -183,6 +191,41 @@ describe('[oidc-login] an answer that belongs to another login', () => {
       const problem = withoutRefresh ? 'code-refused' : 'refresh-not-given';
       expect(refused).toMatchObject({ problem, code: 'INVALID_GRANT' });
     }
+  });
+});
+
+describe('[own-password] how long ago they signed in at the service', () => {
+  const NOW = Math.floor(Date.now() / 1000);
+  const agoWith = async (
+    idToken: Readonly<Record<string, unknown>>,
+    userInfo: Readonly<Record<string, unknown>> = {},
+  ): Promise<number | undefined> => {
+    const { service, provider } = await start();
+    Object.assign(service, { idToken, userInfo });
+    return (await provider.completeLogin(await its.begin({ fresh: true }))).signedInAgoMs;
+  };
+
+  it('is what the signed proof says, by the clock of the service alone', async () => {
+    expect(await agoWith({ iat: NOW, auth_time: NOW - 90 })).toBe(90_000);
+    // Its clock is an hour behind, and nobody can tell from here. The two times still fit together.
+    expect(await agoWith({ iat: NOW - 3600, auth_time: NOW - 3602 })).toBe(2_000);
+    expect(await agoWith({})).toBe(0);
+  });
+
+  it('is not known without it, and nothing else counts', async () => {
+    expect(await agoWith({ auth_time: undefined })).toBeUndefined();
+    expect(await agoWith({ auth_time: undefined }, { auth_time: NOW, iat: NOW })).toBeUndefined();
+    // A time that has not come yet, as with milliseconds in place of seconds.
+    expect(await agoWith({ iat: NOW, auth_time: NOW * 1000 })).toBeUndefined();
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 31 })).toBeUndefined();
+    // A service can have several clocks.
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 30 })).toBe(0);
+  });
+
+  it.each([null, 'a minute ago', -1])('is no number: %s', async (signedIn) => {
+    await expect(agoWith({ auth_time: signedIn })).rejects.toMatchObject({
+      problem: 'answer-unusable',
+    });
   });
 });
 

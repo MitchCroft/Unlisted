@@ -20,6 +20,7 @@ import {
   type RunAnswer,
   type ShownReply,
   type ShownSummary,
+  type TextHash,
   type UnclearMail,
   type Unreadable,
   waitsToBeRead,
@@ -38,6 +39,7 @@ export interface ReplyAnswersParts {
   readonly unclearMail: Pick<UnclearMail, 'of'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly jobStarts: Pick<JobStarts, 'add'>;
+  readonly hash: TextHash;
 }
 
 type Answer<Value, No = never> = { readonly ok: true; readonly answer: Value } | Refused | No;
@@ -107,17 +109,30 @@ export class ReplyAnswers {
     return found.ok ? this.answerOf(personId, found.reply) : found;
   }
 
-  /** What was pasted comes back as it is stored. */
+  /**
+   * What was pasted comes back as it is stored. `insteadOf` is the mark of the words that the page showed. If
+   * others are there, no text goes along, and the repository sees in one step whether that is still right.
+   */
   async pasteText(
     actor: Actor,
     personId: PersonId,
     id: ReplyId,
     text: string,
+    insteadOf?: string,
   ): Promise<
     Answer<AnswerOf<typeof ROUTES.reply>> | Exclude<PasteTextResult, { readonly ok: true }>
   > {
-    const pasted = await this.parts.replies.pasteText(actor, personId, id, text);
+    const { replies } = this.parts;
+    const found = insteadOf === undefined ? undefined : await replies.find(actor, personId, id);
+    const now = found?.ok === true ? found.reply.content : undefined;
+    const before =
+      typeof now === 'object' && this.markOf(now.text) === insteadOf ? now.text : undefined;
+    const pasted = await replies.pasteText(actor, personId, id, text, before);
     return pasted.ok ? this.answerOf(personId, pasted.reply) : pasted;
+  }
+
+  private markOf(text: string): string {
+    return this.parts.hash.sha256(text);
   }
 
   private async answerOf(
@@ -134,6 +149,7 @@ export class ReplyAnswers {
         ...(isThere && about.forOwnerOnly && about.origin === 'mailbox'
           ? { namedOnlyInText: true }
           : {}),
+        ...(isThere && about.origin === 'pasted' ? { textMark: this.markOf(content.text) } : {}),
         // Only the job that read the reply knew it (#386).
         answerToSendByHand: undefined,
       },

@@ -5,6 +5,7 @@ import {
   type ConsentWording,
   type PersonAnswer,
   type PlacesAnswer,
+  type KeptFor,
   type ReplyTexts,
 } from '@unlisted/core';
 import { ACCOUNT } from '../auth/address.js';
@@ -132,10 +133,16 @@ function SetUp(props: {
 
   /** Chosen on this page. An answer to another part can be older than that, so this one counts. */
   const [replyTexts, setReplyTexts] = useState<ReplyTexts>();
+  const [textsKeptFor, setTextsKeptFor] = useState<KeptFor>();
   const stored = saved ?? (loaded.state === 'there' ? loaded.answer : undefined);
   const person = useMemo(
-    () => (stored === undefined || replyTexts === undefined ? stored : { ...stored, replyTexts }),
-    [stored, replyTexts],
+    () =>
+      stored && {
+        ...stored,
+        ...(replyTexts === undefined ? {} : { replyTexts }),
+        ...(textsKeptFor === undefined ? {} : { textsKeptFor }),
+      },
+    [stored, replyTexts, textsKeptFor],
   );
   const known = places.state === 'there' ? places.answer : NO_PLACES;
   const store = (now: PersonAnswer) => {
@@ -275,6 +282,7 @@ function SetUp(props: {
             isFinished={person?.setUp === 'none'}
             person={person}
             onTextsSaved={setReplyTexts}
+            onKeptForSaved={setTextsKeptFor}
           />
           <WhichCompanies
             id={COMPANIES}

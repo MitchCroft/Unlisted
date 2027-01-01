@@ -93,6 +93,9 @@ export interface SendingRepository {
    * with `close-anyway` (`wentBefore`), or no job got it marked (`listUndone`). One that was to be set aside
    * goes only when the page showed that this did not work (`undoneShown`). All of that is looked at here, in
    * the step that saves it.
+   *
+   * A reminder that is set aside with it stays so from now on (`RequestRepository.listKeptBack`). That is saved
+   * in the same step too, so nothing that happens to the job can lose it.
    */
   approve(
     approval: Approval,
@@ -104,7 +107,8 @@ export interface SendingRepository {
   /**
    * Queues an `act` job about letters that somebody set aside or sent by hand (`whatToAct`). It saves nothing
    * while a send is on or a letter is in doubt, and that is looked at in the same step. So of an approval and
-   * of this, whichever comes second is refused.
+   * of this, whichever comes second is refused. A reminder that is set aside is kept back from now on, as with
+   * `approve`.
    *
    * An `answer` that somebody pasted is stored in the same step for this job, so there is never one without the
    * other. `same-text`, and then nothing is saved, when the removal tool has recorded these words for this

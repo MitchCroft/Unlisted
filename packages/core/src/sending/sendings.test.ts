@@ -60,6 +60,20 @@ describe('[review-approve] approving what is on the page', () => {
     expect(JSON.stringify(entries)).not.toMatch(/Broker|example|req-/);
   });
 
+  it('is not about a reminder that is kept back, which nobody gets to see', async () => {
+    const { requests, sendings, service, page } = await world();
+    const before = await page();
+    requests.keepBack(zoe, [REMINDER.ref], NOW);
+    const seen = await page();
+    expect(seen.letters).toEqual([FIRST, SECOND].map(shown));
+    expect(seen.listVersion).toBe(before.listVersion);
+    // A page from before, or one that is made up.
+    expect(await service.approve(owner, zoe, before)).toMatchObject({ reason: 'look-again' });
+    expect(await service.approve(owner, zoe, seen)).toMatchObject({ ok: true });
+    const names = (await sendings.findLast(zoe))?.letters.map(({ ref }) => ref);
+    expect(names).toEqual([FIRST, SECOND, BY_HAND].map(({ ref }) => ref));
+  });
+
   it('starts one send when somebody presses twice, and says which one it is', async () => {
     const { service, page } = await world();
     const seen = await page();

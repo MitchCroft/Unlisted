@@ -1,7 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountId } from '../ids.js';
 import type { AccountRole } from './access-repository.js';
-import type { Account, WaysToSignIn } from './account-repository.js';
+import type { Account, ProvenAccount, WaysToSignIn } from './account-repository.js';
 import type { SessionQuestion, SessionToAdd } from './session-repository.js';
 
 /** An address as the sign-in service gives it. */
@@ -94,13 +94,6 @@ export interface ServiceAnswerStep<Answer> extends Pick<
   readonly vouches: boolean;
 }
 
-/** An account whose password somebody has given a moment ago. */
-export interface ProvenAccount {
-  readonly accountId: AccountId;
-  /** With which it was compared. When it is not that of the account any more, nothing is proven. */
-  readonly passwordHash: string;
-}
-
 /** What there is when an account with a password is to be connected with a person of the service. */
 export interface FoundForConnection {
   readonly account: Account;
@@ -139,6 +132,28 @@ export type Disconnected =
   | 'not-connected'
   /** The account is not active, or this is not its password any more. */
   | 'not-proven';
+
+/** What somebody does whose account has no password, right after they have signed in at the service. */
+export interface FirstPasswordToAdd {
+  readonly accountId: AccountId;
+  /** Who has signed in there. */
+  readonly person: Pick<ServicePerson, 'issuer' | 'subject'>;
+  /** From `PasswordHasher`, never the password. */
+  readonly passwordHash: string;
+  /** For the audit trail. */
+  readonly entry: NewAuditEntry;
+  /** Begins after all others have ended. */
+  readonly session: SessionToAdd;
+}
+
+export type FirstPasswordAdded =
+  | 'added'
+  /** The account is not active, or this person is not the one who is connected with it. */
+  | 'not-theirs'
+  /** It got one in the meantime. This never replaces a password. */
+  | 'has-password'
+  /** Another account signs in with the address of this one. */
+  | 'login-name-taken';
 
 /** How an account can sign in. */
 export interface Connection {
@@ -194,4 +209,12 @@ export interface ServiceAccountRepository {
    * account when they come the next time.
    */
   disconnect(disconnect: Disconnect): Promise<Disconnected>;
+  /** Which account this person has. */
+  accountOf(person: Pick<ServicePerson, 'issuer' | 'subject'>): Promise<AccountId | undefined>;
+  /**
+   * Gives an account its first password, with which it signs in with its own address. All its sessions end,
+   * and one begins. It is one step that takes turns with all the others, and looks at everything again in it:
+   * with any other answer than `added`, nothing was changed.
+   */
+  addFirstPassword(first: FirstPasswordToAdd): Promise<FirstPasswordAdded>;
 }

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ROUTES,
+  isNotClear,
   type PersonLine,
+  type ReplyAnswer,
   type ReplyLine,
   type RequestAnswer,
   type WhatToDo,
@@ -9,10 +11,10 @@ import {
 import { useAccount } from '../navigation/account.js';
 import { AddAnswer } from '../replies/add-answer.js';
 import { KeepKeys } from '../replies/keep-keys.js';
-import { PasteText, canPasteText } from '../replies/paste-text.js';
+import { PasteText, canChangeText, canPasteText } from '../replies/paste-text.js';
 import { texts as replyTexts } from '../replies/texts.js';
 import { useCatchUp } from '../server/use-catch-up.js';
-import { useAnswer, type Again } from '../server/use-server.js';
+import { useAnswer, type Again, type Loaded } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { fullDay, longDay } from '../time/dates.js';
 import {
@@ -30,6 +32,7 @@ import {
   useSaid,
 } from '../ui/index.js';
 import { hasText, meaningOf, notesIn } from './events.js';
+import { ReminderLeftOut } from './reminder-left-out.js';
 import { ShownWords, readInOf, useWords } from './reply.js';
 import { Timeline } from './timeline.js';
 import { ToDoCard } from './to-do-card.js';
@@ -123,7 +126,13 @@ function Whole(props: {
   // They are here and not beside what opens them, so that no newer answer takes the words away.
   const [isAdding, setIsAdding] = useState(false);
   const [noted, setNoted] = useState<{ readonly kind: string | undefined }>();
-  const [pasting, setPasting] = useState<ReplyLine>();
+  const [pasting, setPasting] = useState<{
+    readonly reply: ReplyLine;
+    /** With the text that is there, if one is changed. */
+    readonly before: ReplyAnswer | undefined;
+  }>();
+  /** How often a text may be another one since. The line of the reply does not say so. */
+  const [timesChanged, setTimesChanged] = useState(0);
   const mayAdd = person.mayDo !== 'view';
   // Whoever has to act on their words needs them first.
   const replies = request.timeline.flatMap((entry) =>
@@ -133,7 +142,9 @@ function Whole(props: {
     ? ((request.toDo === 'read-reply'
         ? replies.findLast(({ waitsToBeRead }) => waitsToBeRead)
         : undefined) ?? replies.at(-1))
-    : undefined;
+    : request.toDo === 'send-by-hand'
+      ? unclearAnswerTo(request, replies)
+      : undefined;
   const words = useWords(person.id, above);
   const isMissing = replies.some((reply) => !hasText(reply));
   const whole = useAnswer(
@@ -146,17 +157,35 @@ function Whole(props: {
       <Buttons>
         <Button
           onClick={() => {
-            setPasting(reply);
+            setPasting({ reply, before: undefined });
           }}
         >
           {replyTexts.addTheText}
         </Button>
       </Buttons>
     );
+  const changeText = (reply: ReplyLine, from: Loaded<ReplyAnswer>): ReactElement | null =>
+    pasting !== undefined ||
+    from.state !== 'there' ||
+    !canChangeText(person, from.answer) ? null : (
+      <Button
+        look="link"
+        onClick={() => {
+          setPasting({ reply, before: from.answer });
+        }}
+      >
+        {replyTexts.changeTheText}
+      </Button>
+    );
   /** What was said about an answer is not about what is done after it. */
   const changed = (says?: string) => {
     setNoted(undefined);
     onChanged(says);
+  };
+  const textChanged = (says?: string) => {
+    if (words.state !== 'loading') void words.again();
+    setTimesChanged((times) => times + 1);
+    changed(says);
   };
   const openAnswer = () => {
     setNoted(undefined);
@@ -168,6 +197,7 @@ function Whole(props: {
       {above === undefined ? null : (
         <Section title={texts.wroteOn(longDay(above.receivedAt))}>
           <ShownWords reply={above} from={words} />
+          {changeText(above, words)}
           {above.mayBeTwice === true ? <SmallText>{texts.mayBeTwice}</SmallText> : null}
           {addText(above)}
         </Section>
@@ -181,15 +211,17 @@ function Whole(props: {
         again={again}
         onChanged={changed}
       />
+      <ReminderLeftOut person={person} request={request} onChanged={changed} />
       {pasting === undefined ? null : (
         <PasteText
           person={person}
-          reply={pasting}
+          reply={pasting.reply}
+          before={pasting.before}
           onSaved={() => {
             setPasting(undefined);
-            changed(replyTexts.textSaved);
+            textChanged(replyTexts.textSaved);
           }}
-          onChanged={changed}
+          onChanged={textChanged}
           onCancel={() => {
             setPasting(undefined);
           }}
@@ -230,12 +262,20 @@ function Whole(props: {
         above={above?.id}
         now={now}
         addText={addText}
+        changeText={changeText}
+        timesChanged={timesChanged}
         onRead={changed}
       />
       <ForExperts request={request} />
     </KeepKeys>
   );
 }
+
+/** The reply that a reminder does not speak of, although it came. The server says which day it was. */
+const unclearAnswerTo = ({ waiting }: RequestAnswer, replies: readonly ReplyLine[]) => {
+  const day = waiting.find((letter) => letter.answeredUnclearly)?.answeredUnclearly?.at;
+  return replies.findLast((reply) => reply.receivedAt === day && isNotClear(reply));
+};
 
 /** The words of the removal tool, as it wrote them. They are nowhere else. */
 function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElement {

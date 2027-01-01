@@ -1,6 +1,6 @@
 import type { AddsCompanies } from '../people/index.js';
 import { PROBLEM_CODES, type ProblemCode } from '../problems/problems.js';
-import type { ConnectingRefusal } from './connecting.js';
+import type { ConnectingRefusal, FirstPasswordRefusal } from './connecting.js';
 import type { NamedLetter } from './letters.js';
 import type { FieldProblem } from './shape.js';
 import type { PageRefusal, SignInRefusal } from './signing-in.js';
@@ -9,7 +9,9 @@ import type { PageRefusal, SignInRefusal } from './signing-in.js';
 type NoDetails = Readonly<Record<string, never>>;
 
 type SignInRefusals = {
-  readonly [R in SignInRefusal | ConnectingRefusal | PageRefusal as R['reason']]: R['details'];
+  readonly [
+    R in SignInRefusal | ConnectingRefusal | FirstPasswordRefusal | PageRefusal as R['reason']
+  ]: R['details'];
 };
 
 /**
@@ -89,6 +91,8 @@ export interface Refusals extends SignInRefusals {
   'same-answer': NoDetails;
   /** This reply has its text from the mailbox, and nobody writes over that. */
   'has-text': NoDetails;
+  /** Somebody pasted other words beside this reply since. Show those first. See `pasteReplyText`. */
+  'text-changed': NoDetails;
   /** The person wants no text of replies to be kept, so there is nothing to paste beside one. */
   'texts-off': NoDetails;
   /** A job of this person is still running, or was cut off some minutes ago. Try again soon. */
@@ -105,7 +109,9 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'wrong-login': true,
   wait: true,
   'passwords-off': true,
+  'no-password': true,
   'wrong-code': true,
+  'will-be-second-account': true,
   'nothing-to-set-up': true,
   'no-service': true,
   'service-not-ready': true,
@@ -116,6 +122,10 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'not-let-in': true,
   'loses-admin-right': true,
   'no-other-way': true,
+  'has-password': true,
+  'not-connected': true,
+  'sign-in-again': true,
+  'address-taken': true,
   'page-out-of-date': true,
   'no-channel-server': true,
   'changed-since': true,
@@ -143,6 +153,7 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'still-waits': true,
   'same-answer': true,
   'has-text': true,
+  'text-changed': true,
   'texts-off': true,
   'work-not-over': true,
   'confirm-take-back': true,

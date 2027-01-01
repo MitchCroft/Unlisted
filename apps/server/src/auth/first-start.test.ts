@@ -129,8 +129,9 @@ class Visitor {
     return (await this.ask('GET', ROUTES.whoIsSignedIn.url)).json();
   }
 
-  useCode(code: string): Promise<Response> {
+  useCode(code: string, more: object = {}): Promise<Response> {
     return this.ask('POST', ROUTES.makeFirstAdmin.url, {
+      ...more,
       ...{ code, displayName: 'Dia Example', email: 'dia@example.org' },
       password: 'a long password',
     });
@@ -170,6 +171,7 @@ describe('[first-start] with a sign-in service', { timeout: 30_000 }, () => {
       ...{ email: 'ada@example.org', role: 'admin' },
       // For the page about the own account: there is no password to change.
       signedInWith: 'service',
+      canChangePassword: false,
     });
     expect(await door()).toEqual(closed);
   });
@@ -219,6 +221,36 @@ describe('[first-start] with a sign-in service', { timeout: 30_000 }, () => {
       expect(await door()).toEqual(settled);
     },
   );
+
+  it('and every admin comes through it: the code leads back in, also with the address of one of them', async () => {
+    await start({ ...ADMINS, ...WITH_ACCOUNTS });
+    comes('dia', IN_GROUP);
+    const fromService = new Visitor();
+    expect(await fromService.comeFromService()).toBe(START_CHECK);
+    const before = await fromService.who();
+
+    // The service does not answer any more, and only its admins are there.
+    await start({ ...ADMINS, ...WITH_ACCOUNTS });
+    service.answersWith('/token', (_request, response) => {
+      response.writeHead(503).end();
+    });
+    expect(await new Visitor().comeFromService()).toBe('/?service=not-possible');
+    const dia = new Visitor();
+    const asks = await dia.useCode(codes[1] ?? '');
+    expect(asks.status).toBe(409);
+    expect(await asks.json()).toMatchObject({ reason: 'will-be-second-account' });
+    expect(await door()).toMatchObject({ takesCode: true });
+    expect((await dia.useCode(codes[1] ?? '', { evenIfSecond: true })).status).toBe(204);
+    expect((await dia.signIn()).status).toBe(200);
+    expect(await dia.who()).toMatchObject({ email: 'dia@example.org', role: 'admin' });
+    expect(await dia.who()).not.toMatchObject({ id: (before as { id: string }).id });
+    expect(await door()).toMatchObject({ takesCode: false });
+    // The other one is as it was.
+    service.answersWith('/token', undefined);
+    const back = new Visitor();
+    expect(await back.comeFromService()).toBe('/');
+    expect(await back.who()).toEqual(before);
+  });
 
   it('and the code was used first: then nobody of the group gets an account by it', async () => {
     await start(ADMINS);

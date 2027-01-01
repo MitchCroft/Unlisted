@@ -7,7 +7,9 @@ import { migrationsFolderFor } from '../migrations.js';
 import { connectPostgres, preparePostgres } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import { APP, keepFirstMigrations, readJournal, withTempFolder } from '../test-support.js';
-import { START, ann, entry } from './audit-repository-contract.js';
+import { readAll } from './audit-pages-contract.js';
+import { START, ann, entry, idOf } from './audit-repository-contract.js';
+import { createAuditRepository } from './index.js';
 import { PostgresAuditRepository } from './postgres-audit-repository.js';
 import { acceptedChanges, insertEntry, run, type TestDatabase } from './test-support.js';
 
@@ -73,6 +75,42 @@ describe.skipIf(serverUrl === undefined)(
         });
       },
     );
+
+    it('gives each of 1,000 entries once in pages while another process writes', async () => {
+      await withServerDatabase(async (open) => {
+        const [clock, later] = [new FakeClock(START), new FakeClock(START)];
+        later.advanceMs(DAY_MS);
+        const reader = createAuditRepository(await open(), clock);
+        const writer = createAuditRepository(await open(), later);
+        for (let each = 0; each < 1_000; each += 1) {
+          if (each % 100 === 0) clock.advanceMs(1);
+          await reader.add(entry(`one-${String(each)}`));
+        }
+        const reading = new AbortController();
+        const first = await reader.page({ person: ann }, 50);
+        const writing = (async () => {
+          let count = 0;
+          for (; !reading.signal.aborted; count += 1)
+            await writer.add(entry(`new-${String(count)}`));
+          return count;
+        })();
+        const lines = [...(first?.lines ?? [])];
+        for (let after = first?.next; after !== undefined;) {
+          const page = await reader.page({ person: ann }, 50, after);
+          lines.push(...(page?.lines ?? []));
+          after = page?.next;
+        }
+        reading.abort();
+        const written = await writing;
+
+        expect(written).toBeGreaterThan(0);
+        const ids = lines.map((line) => (line.kind === 'entry' ? line.entry.id : undefined));
+        const all = [...Array(1_000).keys()].map((each) => idOf(`one-${String(each)}`));
+        expect(ids.toSorted()).toEqual(all.toSorted());
+        const again = await readAll(reader, { person: ann }, 50);
+        expect(again.flatMap((page) => page.lines)).toHaveLength(1_000 + written);
+      });
+    });
 
     // Each connection of the app asks for the usual level, but a pooler can refuse that
     // (`postgres-isolation.ts`). Then a stricter one of the server stays, with which two that remove the

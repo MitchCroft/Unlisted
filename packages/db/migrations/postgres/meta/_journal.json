@@ -148,6 +148,20 @@
       "when": 1798803257599,
       "tag": "0020_connected_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "7",
+      "when": 1798816005512,
+      "tag": "0021_reminders_kept_back",
+      "breakpoints": true
+    },
+    {
+      "idx": 22,
+      "version": "7",
+      "when": 1798828917002,
+      "tag": "0022_reply_texts_kept_for",
+      "breakpoints": true
     }
   ]
 }

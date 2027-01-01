@@ -9,6 +9,7 @@ import {
   type Clock,
   type ConsentAnswer,
   type ConsentFor,
+  type KeptBackReminders,
   type Mailboxes,
   type MayDo,
   type People,
@@ -17,6 +18,7 @@ import {
   type PersonId,
   type PersonLine,
   type RecordedConsent,
+  type KeptFor,
   type Replies,
   type ReplyTexts,
   type RequestRef,
@@ -31,8 +33,9 @@ export interface PersonAnswersParts {
   readonly accounts: Pick<Accounts, 'find'>;
   readonly people: Pick<People, 'listConsents'>;
   readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
-  readonly replies: Pick<Replies, 'list' | 'replyTexts'>;
+  readonly replies: Pick<Replies, 'keptFor' | 'list' | 'replyTexts'>;
   readonly requests: Pick<RequestRepository, 'list'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly places: KnownPlaces;
   readonly clock: Clock;
 }
@@ -68,6 +71,7 @@ export class PersonAnswers {
       workContacts,
       hasLetters: this.parts.places.of(profile)?.hasLetters ?? false,
       replyTexts: await this.replyTexts(actor, person.id),
+      textsKeptFor: await this.textsKeptFor(actor, person.id),
     };
   }
 
@@ -119,9 +123,16 @@ export class PersonAnswers {
    * a reply, so one that nobody has read counts where its request asks for nothing else, as in `lineOf`.
    */
   private async needsYou(actor: Actor, personId: PersonId): Promise<number> {
-    const { clock, places, replies, requests } = this.parts;
-    // Nothing sends by itself yet, so what waits always waits for somebody.
-    const context = { now: clock.now(), regulatorOf: places.regulatorOf, autopilotSendsIt: false };
+    const { clock, keptBackReminders, places, replies, requests } = this.parts;
+    const context = {
+      now: clock.now(),
+      regulatorOf: places.regulatorOf,
+      // Nothing sends by itself yet, so what waits always waits for somebody.
+      autopilotSendsIt: false,
+      keptBack: await keptBackReminders.of(personId),
+      // Only the group of a request counts here, and that is the same for everybody.
+      isOwner: false,
+    };
     const waiting = new Set<RequestRef>();
     const quiet = new Set<RequestRef>();
     for (const request of (await requests.list(personId)).requests) {
@@ -143,5 +154,11 @@ export class PersonAnswers {
   private async replyTexts(actor: Actor, personId: PersonId): Promise<ReplyTexts> {
     const chosen = await this.parts.replies.replyTexts(actor, personId);
     return chosen.ok ? chosen.replyTexts : 'nothing';
+  }
+
+  /** When nobody can tell, no text goes. The log has it. */
+  private async textsKeptFor(actor: Actor, personId: PersonId): Promise<KeptFor | undefined> {
+    const chosen = await this.parts.replies.keptFor(actor, personId);
+    return chosen.ok ? chosen.keptFor : undefined;
   }
 }

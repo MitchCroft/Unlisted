@@ -72,6 +72,24 @@ describe('two processes on one SQLite file', { timeout: 60_000 }, () => {
     );
   });
 
+  it('[local-accounts] make one account for an address that an admin adds while its owner comes', async () => {
+    await withBoth(
+      (database, name) =>
+        createAccountRepository(database, APP.clock).addLocal(
+          local(asAccountId(randomUUID()), { loginName: `${name}@example.org` }),
+          entry(),
+        ),
+      async ({ db, schema }, { here, there }, round) => {
+        expect([here, there]).toEqual(
+          there.ok
+            ? ['address-has-account', there]
+            : ['added', { ok: false, reason: 'address-has-account' }],
+        );
+        expect(await db.$count(schema.account)).toBe(round + 1);
+      },
+    );
+  });
+
   it('[account-link] give somebody one account, a new one or the one that they connect at the same moment', async () => {
     let mine: AccountId | undefined;
     await withBoth(
@@ -79,7 +97,7 @@ describe('two processes on one SQLite file', { timeout: 60_000 }, () => {
         const accountId = asAccountId(randomUUID());
         mine = accountId;
         const added = local(accountId, {
-          email: 'a@example.org',
+          email: `a-${name}@example.org`,
           loginName: `a-${name}@example.org`,
         });
         await createAccountRepository(database, APP.clock).addLocal(added, entry());
