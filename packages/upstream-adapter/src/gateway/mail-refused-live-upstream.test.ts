@@ -207,6 +207,39 @@ describe
         },
       );
 
+      it('[failure-contract] the result names the companies that the mail server refused before it took one, and one more send is enough once their letters are set aside', async (test) => {
+        const brokers = Array.from({ length: 8 }, (_, at) => broker(`Broker-${String(at + 10)}`));
+        const { zoe, gateway, letters, logger, send } = await personWith(test, brokers);
+        const ids = letters.map(({ ref }) => ({ ref: asRequestRef(ref) }));
+        const dead = letters.slice(0, 4).map(({ to }) => to);
+        await zoe.replaceSmtp({
+          recipientAnswer: (address) =>
+            dead.includes(address) ? '550 5.1.1 marker: no such user' : undefined,
+        });
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          bounced: ids.slice(0, 1),
+          doubtfulBounces: ids.slice(0, 1),
+          refusedWhenAsked: ids.slice(1, 4),
+          stopped: 'addresses-refused',
+          mayHaveGone: 'none',
+        });
+        expect(zoe.delivered).toEqual([]);
+        expect(logger.contains('marker')).toBe(false);
+        expect(logger.contains(dead[1] ?? '@')).toBe(false);
+
+        const { waiting } = await gateway.readRecord(person);
+        for (const letter of waiting.slice(0, 3)) {
+          await gateway.setAside(person, letter, NEVER_STOPS);
+        }
+        expect(await send()).toEqual({
+          ...NOTHING_WENT,
+          sent: ids.slice(4),
+          mayHaveGone: 'none',
+        });
+        expect(zoe.delivered).toHaveLength(4);
+      });
+
       /** Reminders to that many brokers wait, and nothing else. */
       async function withReminders(
         test: TestContext,

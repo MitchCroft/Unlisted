@@ -118,7 +118,7 @@ describe('[failure-contract] a mail server that is asked before the first letter
       });
 
       // It is well again, and nothing was lost.
-      scripted.mailCheck.answer = { outcome: 'taken', leftOut: 0 };
+      scripted.mailCheck.answer = { outcome: 'taken', refused: [], leftOut: 0 };
       const well = withFirstLetters(3);
       expect((await send(well)).sent).toHaveLength(6);
     },
@@ -154,6 +154,61 @@ describe('[failure-contract] a mail server that is asked before the first letter
     }
     // Neither the log nor an error names a company.
     expect(scripted.logger.contains('example.org')).toBe(false);
+  });
+
+  describe('names an address that it refused before it took another one', () => {
+    const LETTERS = 6;
+    async function asked(server?: Parameters<typeof sending>[0]) {
+      const scripted = withFirstLetters(LETTERS, server);
+      const { waiting } = await recordOf(scripted);
+      // Only first letters, each to a company of its own.
+      const first = waiting.filter(({ followUp }) => followUp === undefined);
+      scripted.edit((state) => {
+        state.mail = [];
+      });
+      const dead = first.slice(0, 4).map(({ to }) => to);
+      scripted.mailCheck.answer = { outcome: 'taken', refused: dead, leftOut: 0 };
+      return { scripted, dead, ids: first.map(({ ref }) => ({ ref })) };
+    }
+
+    it('as long as its letter waits, and not one that the send came to', async () => {
+      const { scripted, ids } = await asked(() => 'no such address');
+      expect(await send(scripted)).toEqual({
+        ...NOTHING_WENT,
+        bounced: ids.slice(0, 1),
+        doubtfulBounces: ids.slice(0, 1),
+        refusedWhenAsked: ids.slice(1, 4),
+        stopped: 'addresses-refused',
+      });
+      // A number, and no address.
+      expect(scripted.logger.entries).toContainEqual({
+        level: 'info',
+        message: 'The mail server refused addresses when it was asked before sending',
+        fields: { refused: 4 },
+      });
+      expect(scripted.logger.contains('example.org')).toBe(false);
+    });
+
+    it('but none that it takes, or keeps waiting, by the time its letter goes', async () => {
+      const { scripted, dead, ids } = await asked(({ to }) =>
+        to === dead[1] ? 'not now' : 'taken',
+      );
+      const result = await send(scripted);
+      expect(result).toMatchObject({ refused: [ids[1]] });
+      expect(result.sent).toHaveLength(LETTERS - 1);
+      expect(result).not.toHaveProperty('refusedWhenAsked');
+    });
+
+    it('but not the one that it was at when the send was cut off', async () => {
+      const { scripted, ids } = await asked(() => {
+        throw new UpstreamError('not-finished', 'made-up reason');
+      });
+      expect(await send(scripted)).toMatchObject({
+        mayHaveGone: 'one',
+        stoppedAt: ids[0],
+        refusedWhenAsked: ids.slice(1, 4),
+      });
+    });
   });
 
   it('is not asked when the person sends all the same, and the rules after the first letter still hold', async () => {
@@ -247,7 +302,7 @@ describe('[failure-contract] whom the mail server cannot be asked about', () => 
 
   it('is said in the log, with a number and no address, and stops nothing', async () => {
     const scripted = withFirstLetters(3);
-    scripted.mailCheck.answer = { outcome: 'taken', leftOut: 2 };
+    scripted.mailCheck.answer = { outcome: 'taken', refused: [], leftOut: 2 };
     expect((await send(scripted)).sent).toHaveLength(6);
     expect(infos(scripted)).toEqual([
       {
