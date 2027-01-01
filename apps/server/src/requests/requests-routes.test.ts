@@ -641,6 +641,36 @@ describe('[timeline] one request', () => {
     ]);
   });
 
+  it('[isolation-rule-6] keeps the number of the company from helpers when it can be from a mail only for the owner', async () => {
+    const it = await ready();
+    const number = 'TICKET-7';
+    const log = ['2026-12-20  Reply: received.', `2026-12-20  Their reference: ${number}.`];
+    const notes = (answer: RequestAnswer) =>
+      answer.timeline.flatMap((entry) => (entry.kind === 'note' ? [entry.text] : []));
+    await store(it, {
+      changed: ['a', 'b', 'c'].map((digit) => request(digit, { theirRef: number, log })),
+    });
+    for (const digit of ['a', 'b', 'c']) await addReply(it, digit, 'received');
+    it.replies.makeForOwnerOnly(asReplyId('reply-a'));
+    // Nobody can tell any more whether this one is only for the owner.
+    it.replies.damage(asReplyId('reply-c'));
+    for (const digit of ['a', 'b', 'c']) {
+      const answer = await one(it, digit);
+      expect(answer.expert.theirRef).toBe(number);
+      expect(notes(answer)).toContain(`Their reference: ${number}.`);
+    }
+    for (const who of [viewer, manager]) {
+      for (const digit of ['a', 'c']) {
+        const answer = await it.ask(who, 'GET', page(`requests/req-0000000${digit}`));
+        expect(answer.statusCode).toBe(200);
+        expect(answer.body).not.toContain(number);
+      }
+      const other = await it.ask(who, 'GET', page('requests/req-0000000b'));
+      expect(other.json<RequestAnswer>().expert.theirRef).toBe(number);
+      expect(notes(other.json<RequestAnswer>())).toContain(`Their reference: ${number}.`);
+    }
+  });
+
   it('says that a letter went already, also when it went to another address', async () => {
     const it = await ready();
     const { to: _, byHandOnly: __, ...went } = waits('a');

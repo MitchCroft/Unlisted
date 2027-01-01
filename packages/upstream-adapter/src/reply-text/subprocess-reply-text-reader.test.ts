@@ -148,6 +148,7 @@ describe.skipIf(!machine?.landlock)(
       const parts = (...each: readonly string[]): string =>
         [...each.map((part) => `--b\n${part}`), '--b--'].join('\n');
       const mixed = 'Content-Type: multipart/mixed; boundary=b';
+      const other = 'Content-Type: multipart/alternative; boundary=b';
       const plain = 'Content-Type: text/plain\n\n';
       const odd = { subject: 'Your request' };
       const cases: readonly (readonly [string, Parameters<typeof mail>[2]])[] = [
@@ -162,6 +163,12 @@ describe.skipIf(!machine?.landlock)(
         [text, { subject: '=?utf-8?q?About_req-0000=300000?=' }],
         [`<p>${text}</p><p hidden>${OTHER_REF}</p>`, { headers: [html] }],
         [parts(`${plain}${text}`, `${plain}${OTHER_REF}`), { headers: [mixed] }],
+        // The same, where only the page shows it in one piece.
+        [`<p>${text}</p><p>${OTHER_REF.replace('-', '&#45;')}</p>`, { headers: [html] }],
+        [`<p>${text}</p><p>req-<b>0000</b>0000</p>`, { headers: [html] }],
+        [`<p>${text}</p><p>req-\u200b00000000</p>`, { headers: [html] }],
+        [`<p>${text}</p><p hidden>req-<b>0000</b>&#48;000</p>`, { headers: [html] }],
+        [parts(`${plain}${text}`, `${html}\n\n<p>req&#45;00000000</p>`), { headers: [other] }],
         // Nobody sees it.
         [`<p>marker</p><p style="display:none">${REF}</p>`, { headers: [html] }],
         [parts(`${plain}marker`, `${plain}${REF}`), { headers: [mixed] }],
@@ -206,16 +213,22 @@ describe.skipIf(!machine?.landlock)(
       if (first === undefined || second === undefined) throw new Error('Two letters went');
       const letters = [first, { ...second, mailIds: ['<letter-9@example.org>'] }];
       const body = (letter: string): string => `You wrote: [${REF}]\nMessage-ID: ${letter}`;
-      const mails = ['<letter-9@example.org>', LETTER].map((letter, at) =>
-        mail(`<${String(at)}@alpha.example.net>`, body(letter), { subject: 'Hello' }),
-      );
+      const headers = ['Content-Type: text/html'];
+      const mails = [
+        mail('<0@alpha.example.net>', body('<letter-9@example.org>'), { subject: 'Hello' }),
+        mail('<1@alpha.example.net>', body(LETTER), { subject: 'Hello' }),
+        mail('<2@alpha.example.net>', body('&lt;letter-9@example.org&gt;'), {
+          ...{ subject: 'Hello', headers },
+        }),
+      ];
       const { port } = await bench.server({ inbox: mails });
-      const mailIds = ['<0@alpha.example.net>', '<1@alpha.example.net>'];
+      const mailIds = [0, 1, 2].map((at) => `<${String(at)}@alpha.example.net>`);
       const question = { mailIds, letters };
       const found = await bench.reader().read(mailboxAt(port), question, NEVER_STOPS);
       expect(found.mails).toMatchObject([
         { because: 'only-in-text', ref: REF },
         { outcome: 'named-in-text', ref: REF },
+        { because: 'only-in-text', ref: REF },
       ]);
     });
 
