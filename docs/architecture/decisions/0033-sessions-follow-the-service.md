@@ -41,6 +41,8 @@ Sessions with a password are not touched, also when the account is connected wit
 
 **It works always, and asks nobody.** The app looks at the session as it is (`Sessions.look`), and ends it with its refresh token, also when nobody gets in with it at that moment because the service is away. Otherwise the session would be back with the service, for whoever sits at that computer then. In the access check this is a case of its own, `own-session`: it still needs the token of the page, and the route does not get to know whose session it is. Only a browser without any session gets a 401, so the page says that it worked only when it did.
 
+When the session here is over, the app asks the service where a browser signs out there, and waits 3 seconds at most ([decision 0034](0034-signing-out-at-the-service.md)).
+
 ## The clock
 
 The age of an answer is measured by the time since the app started, and not only by the clock. That begins when the app stores the answer, and for the sign-in itself with the first page after it. So nobody stays in longer because somebody set the clock back. After a start there is only the clock. If the last answer is then from a time that has not come yet, the app needs a new one before anybody gets in with the session. A clock that is set forward makes the app ask early, and nobody is signed out for it.

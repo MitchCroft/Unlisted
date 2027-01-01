@@ -21,8 +21,8 @@ Every service asks for about the same:
 | Kind of app                                              | A web app with a secret, often called "confidential"                               |
 | Return address, or "redirect URI"                        | `https://unlisted.example.org/api/oidc/callback`, letter by letter                 |
 | Address after signing out, or "post logout redirect URI" | `https://unlisted.example.org/signed-out`, letter by letter                        |
-| What it may ask for, or "scopes"                         | `openid`, `profile` and `email`                                                    |
-| Way to sign in, or "flow"                                | Authorization code                                                                 |
+| What it may ask for, or "scopes"                         | `openid`, `profile`, `email` and `offline_access`                                  |
+| Way to sign in, or "flow"                                | Authorization code. If there is a list of "grant types", "refresh token" too       |
 | Key that the answers are signed with                     | One of the kind RS256 or ES256. Signing with the client secret does not work       |
 | Groups                                                   | One for admins and one for everybody who may use Unlisted. The names are up to you |
 
@@ -40,7 +40,9 @@ Both addresses are the one in `UNLISTED_URL`, with `/api/oidc/callback` or `/sig
 6. Add the redirect URI `https://unlisted.example.org/api/oidc/callback`, of the kind **Strict** and **Authorization**. If you leave it empty, Authentik takes the first address that comes along. Add a second one, `https://unlisted.example.org/signed-out`, of the kind **Strict** and **Post Logout**.
 7. **See that a signing key is chosen,** such as the one that Authentik has made for itself. Without one, it signs with the client secret, and Unlisted refuses the answers (`SIGNIN-11`). Leave the **encryption key** empty, under **Advanced protocol settings**. Unlisted cannot read answers that are encrypted.
 8. **Add the scope `offline_access` there,** to the **Selected Scopes**. Leave `openid`, `profile` and `email` among them: the names of the groups come with `profile`. If there is a list of **Grant Types**, see that **Refresh token** is on. Without the scope, people have to sign in again after 8 hours (`SIGNIN-14`). Without the grant type, they have to after about 15 minutes (`SIGNIN-15`). Leave the **issuer mode** as it is too: each provider has an issuer of its own.
-9. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
+9. **Switch off Include claims in id_token,** under **Advanced protocol settings**, if people should come back to Unlisted after signing out. Leave the **subject mode** as it is, "Based on the User's hashed ID". [Below](#signing-out) is why.
+10. **Choose what signing out of Unlisted ends at Authentik.** By default that is only the session for Unlisted: the next person at the same computer can press the button and come in without a password. To end the whole session at Authentik, open the provider and choose `default-invalidation-flow` as the **Invalidation Flow**, under **Advanced flow settings**. Any flow with the stage "User Logout" does it. People then have to sign in again for their other apps too.
+11. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
 
 The address for `OIDC_ISSUER` is then `https://auth.example.org/application/o/unlisted/`. **The slash at the end is a part of it.**
 
@@ -136,7 +138,7 @@ They press "Choose a password", sign in at the service once more, and choose one
 
 If it does not work, the page shows the code `SIGNIN-17`, and [the page about problems](troubleshooting.md#signin-17-somebody-could-not-choose-a-first-password) says what to do. Some services do not say when somebody signed in, and then it cannot work.
 
-## When groups change, and signing out
+## When groups change
 
 **A change of the groups reaches people who are signed in with the service, too.** While somebody uses Unlisted, it asks the service again every 15 minutes:
 
@@ -150,7 +152,30 @@ If it does not work, the page shows the code `SIGNIN-17`, and [the page about pr
 
 To keep somebody out at once, disable their account in Unlisted. And write the groups into the settings of Unlisted, not only into the service: a rule there that counts only when somebody signs in does not reach those who are signed in.
 
-**Signing out of Unlisted always works,** also while the service is away. But it does not sign out of the service. On a computer that several people use, the next one could press the button and come in as the person before. Sign out of the service there too.
+## Signing out
+
+Whoever came in through the service and presses "Sign out" is then sent to the service, to sign out there too. **Unlisted itself is over first, whatever the service does.** After that, one of these happens:
+
+- **The service sends the browser back,** and Unlisted says that the service signed them out too. How much that is depends on its settings: with Authentik, it is only the session for Unlisted, unless you have changed the flow in step 10 above.
+- **The browser stays on a page of the service.** They are signed out there, and the page does not lead back. Unlisted asks for the way back only if what the service signed at the sign-in, the "ID token", has no personal details in it.
+- **The service is away, or has no address for signing out.** Then the browser stays at Unlisted, and the page says that they may still be signed in at the service.
+
+**To have people sent back from Authentik,** three things are needed:
+
+1. The address after signing out is registered, as in step 6.
+2. **Include claims in id_token** is off, as in step 9. Authentik takes the ID token only as a part of an address, and addresses stay in the history of the browser. With the switch on, the name, the email address and the groups would be in it. With the switch off, Unlisted asks Authentik for them directly, and signing in works as before.
+3. The **subject mode** is the hashed ID or the UUID. The id of the user as a number, the username, the email address and the UPN count as personal details. **Do not change it when people have signed in already:** they would all be somebody new to Unlisted.
+
+This was read in the source code of Authentik 2026.11, and not tried. With other services it is the same: as soon as the ID token has a field that Unlisted does not know as a technical one, people stay at the service.
+
+**Does the service show an error after signing out?** People are signed out of Unlisted then, but not of the service.
+
+- It may not know the address after signing out. Register it, as in step 1.
+- With Authentik, "access denied" means that this person may not use the application any more, such as after they were taken out of a group that is bound to it.
+
+**Do people stay at the service although all of this is right?** That happens once to everybody who signed in before Unlisted was last started.
+
+**Only the button does this.** When a session ends in another way, nobody is sent to the service: after a week without use, after another password was chosen, or when an admin disables the account. It is the same for a session that began with a password, also in an account that is connected. On a computer that several people use, sign out of the service there too.
 
 ## Only the service, without passwords
 

@@ -1,6 +1,6 @@
 # What sign-in services do
 
-What was found out about sign-in services in connection with sessions that follow them ([decision 0033](../architecture/decisions/0033-sessions-follow-the-service.md)), and with a sign-in that has to be a new one ([decision 0035](../architecture/decisions/0035-connecting-accounts.md#a-first-password)). Nothing here was tried with a real service yet ([#388](https://github.com/MitchCroft/Unlisted/issues/388)).
+What was found out about sign-in services in connection with sessions that follow them ([decision 0033](../architecture/decisions/0033-sessions-follow-the-service.md)), with a sign-in that has to be a new one ([decision 0035](../architecture/decisions/0035-connecting-accounts.md#a-first-password)), and with signing out there too ([decision 0034](../architecture/decisions/0034-signing-out-at-the-service.md)). Nothing here was tried with a real service yet ([#388](https://github.com/MitchCroft/Unlisted/issues/388)).
 
 ## Authentik
 
@@ -10,7 +10,7 @@ Read on 1 Jan 2027 in the public source, `goauthentik/authentik`: version 2026.1
 
 **It says so, in both of its answers.**
 
-- **The new proof** (`id_token`) is made anew for each refresh (`views/token.py`, `_issue_refresh_response`, which calls `IDToken.new`). That runs the scope mappings of the provider again, so the groups are those of that moment. This needs "Include claims in id_token", which is on unless somebody switches it off.
+- **The new proof** (`id_token`) is made anew for each refresh (`views/token.py`, `_issue_refresh_response`, which calls `IDToken.new`). That runs the scope mappings of the provider again, so the groups are those of that moment. This needs "Include claims in id_token", which is on unless somebody switches it off. [Signing out](#what-the-proof-of-authentik-has-in-it) is a reason to do that.
 - **The answer at `userinfo`** runs the same mappings at each question (`views/userinfo.py`, `get_claims`). `OidcSignIn` asks there when the proof does not have the groups, so it works without that switch too.
 
 The groups are in the mapping for `profile`: `[group.name for group in request.user.groups.all()]` (`blueprints/system/providers-oauth2.yaml`).
@@ -86,9 +86,11 @@ Read on 1 Jan 2027 in the public source, `goauthentik/authentik`: version 2026.1
 | One that is not registered, and the provider has others      | `400`, and **nobody is signed out**                                                                |
 | Any, and the provider has none registered                    | Signs out, and keeps the browser                                                                   |
 | A proof with a wrong signature, or for another app or issuer | `400`, and **nobody is signed out**. That also happens when the signing key was changed since then |
+| Anything, for somebody who may not use the application now   | "Access denied", and **nobody is signed out** (`PolicyAccessView.dispatch`)                        |
 
 - **A proof that is too old is accepted.** Only its signature, its app and its issuer count. So the one from the sign-in works for as long as a session in Unlisted lasts.
-- **The proof has to be in the address.** A form from another website is refused, because that view has no exception from the check for forged requests. Authentik answers with a redirect to its own page at once, so nobody sees the address with the proof in the history of the browser. Chromium keeps the address that a redirect began at all the same, for its own use (seen on 1 Jan 2027 with `FakeOidcService`). It is in the history that people see when the answer is `400`, and it is in the log of Authentik or a proxy before it, if that writes down whole addresses.
+- **The proof has to be in the address.** A form from another website is refused, because that view has no exception from the check for forged requests.
+- **The address with the proof stays in the history that people see,** also when everything goes well. Authentik sends the browser to a page of its own first and keeps the whole query (`to_redirect` in `authentik/flows/planner.py`, `redirect_with_qs`). That page goes on with a script (`RedirectStage.ts`, `location.assign`). In Chromium, with a made-up service that does the same, the address was in the "back" list of the tab and in the history. It can also be in the log of Authentik or of a proxy before it.
 - **Coming back shows only that Authentik has answered.** A browser that was not signed in there any more is sent back just the same.
 
 **What ends there depends on the provider.** Under **Advanced flow settings** it has an **Invalidation Flow**:
@@ -100,10 +102,33 @@ Read on 1 Jan 2027 in the public source, `goauthentik/authentik`: version 2026.1
 
 A way back is registered in the same list as the return address, with the kind **Post Logout** and the matching mode **Strict**.
 
+### What the proof of Authentik has in it
+
+Read in the same source, version 2026.11.1 (`id_token.py`, `IDToken.new` and `to_dict`), and not tried.
+
+**With "Include claims in id_token", which is on by default,** it has all that the scope mappings say: the name, the email address, the username and the groups.
+
+**Without it, only this:**
+
+| Field                        | What it is                                                                                      |
+| ---------------------------- | ----------------------------------------------------------------------------------------------- |
+| `iss`, `aud`                 | The provider and the client id                                                                  |
+| `sub`                        | The id of the account, see below                                                                |
+| `exp`, `iat`, `auth_time`    | Times. `auth_time` is there too, so choosing a first password works as before                   |
+| `acr`, `amr`                 | How somebody signed in, in fixed words such as `pwd` and `mfa`                                  |
+| `nonce`, `at_hash`, `c_hash` | For the checks of this one login                                                                |
+| `sid`                        | A hash of the session                                                                           |
+| `jti`                        | A random text                                                                                   |
+| `act`, `cnf`, in rare cases  | On whose behalf, and with which key. Unlisted uses neither, and counts both as personal details |
+
+**What `sub` is, the provider says with its subject mode.** The hashed ID, which is the default, and the UUID say nothing about anybody. The others are a small number, the username, the email address and the UPN.
+
+Unlisted then gets the name, the address and the groups from `userinfo`, which it asks as soon as one of them is missing in the proof.
+
 ## Signing out at any other service
 
-The standard is OpenID Connect RP-Initiated Logout 1.0. `FakeOidcService` is as strict as Authentik. What else the standard says:
+The standard is OpenID Connect RP-Initiated Logout 1.0. `FakeOidcService` is as strict as Authentik, and a browser goes through a page of its own too. What else the standard says:
 
-- The proof is recommended, and not required. Without it, a service should ask the person whether to sign out.
+- The proof is recommended, and not required. Without it, a service should ask the person whether to sign out. So at some of them there is one more press.
 - The way back has to be registered, and the service has to return `state` with it.
 - A service does not have to have any of this. Then its description has no `end_session_endpoint`.

@@ -714,6 +714,21 @@ describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_0
     },
   );
 
+  it('[oidc-sign-out] says which of many sessions go on, whichever process has ended them', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      await one.accounts.addLocal(local(ann), entry());
+      for (const name of ['a', 'b']) await one.sessions.add(session(name, ann), entry());
+      const many = Array.from({ length: 2_000 }, (_, number) => `made-up-${String(number)}`);
+      const over = { startedBefore: new Date(0), seenBefore: new Date(0), ways: BOTH_WAYS };
+      const goOn = () => one.sessions.whichGoOn(['a', ...many, 'b'], over);
+      expect(await goOn()).toEqual(new Set(['a', 'b']));
+      await two.sessions.remove('a');
+      expect(await goOn()).toEqual(new Set(['b']));
+      await two.accounts.disable(ann, BOTH_WAYS, entry());
+      expect(await goOn()).toEqual(new Set());
+    });
+  });
+
   it('[sessions] deletes what is over without waiting for a sign-in', async () => {
     await withProcesses('read committed', async (one, two) => {
       await one.accounts.addLocal(local(ann), entry());
