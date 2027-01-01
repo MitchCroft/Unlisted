@@ -158,6 +158,10 @@ export const ENTRIES: Entries = {
   },
 
   'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },
+  'PUT /api/people/:personId/reply-texts/kept-for': {
+    who: 'owner',
+    body: { keep: 'until-deleted' },
+  },
   'GET /api/people/:personId/replies': { who: 'view' },
   'GET /api/people/:personId/replies/:replyId': { who: 'view' },
   'POST /api/people/:personId/replies/:replyId/read': { who: 'manage' },

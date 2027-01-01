@@ -1,10 +1,4 @@
-import {
-  asReplyId,
-  lookAt,
-  type PersonId,
-  type ReplyRepository,
-  type SeenMail,
-} from '@unlisted/core';
+import { asReplyId, type PersonId, type ReplyRepository, type SeenMail } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import pg from 'pg';
@@ -13,7 +7,15 @@ import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../p
 import { seedPeople } from '../requests/test-support.js';
 import { APP } from '../test-support.js';
 import { createReplyRepository } from './index.js';
-import { CONTRACT_PEOPLE, ann, ben, daysLater, mail, reply } from './reply-repository-contract.js';
+import {
+  CONTRACT_PEOPLE,
+  ann,
+  ben,
+  daysLater,
+  keepFor,
+  mail,
+  reply,
+} from './reply-repository-contract.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -150,7 +152,8 @@ describe.skipIf(serverUrl === undefined)(
 
     it('[retention] deletes what is too old while everything else goes on', async () => {
       await withProcesses(async (one, two) => {
-        const [first, later] = [lookAt(daysLater(95), 100), lookAt(daysLater(101), 100)];
+        const [first, later] = [daysLater(95), daysLater(101)];
+        await keepFor(one.replies, 100);
         for (const round of rounds) {
           const [ofAnn, ofBen] = [
             mailsOf(`ann-${round}`, 'a', 40),
@@ -166,7 +169,7 @@ describe.skipIf(serverUrl === undefined)(
             one.replies.markRead(ben, asReplyId(`b-ben-${round}-0`), daysLater(1)),
             two.replies.markRead(ben, asReplyId(`b-ben-${round}-39`), daysLater(1)),
           ]);
-          expect(byOne + byTwo).toBeLessThanOrEqual(80);
+          expect(byOne.replies + byTwo.replies).toBeLessThanOrEqual(80);
           // What another one held at that moment goes at the next look.
           await two.replies.removeOld(later);
           expect(await contentsOf(two, ben)).not.toContain('kept');
@@ -197,19 +200,97 @@ describe.skipIf(serverUrl === undefined)(
 
     it('[retention] deletes what is too old without waiting for what somebody else holds', async () => {
       await withProcesses(async (one, two) => {
-        const [first, later] = [lookAt(daysLater(95), 100), lookAt(daysLater(101), 100)];
+        const [first, later] = [daysLater(95), daysLater(101)];
+        await keepFor(one.replies, 100);
         await one.replies.add(ann, mailsOf('old', 'a', 3));
         await one.replies.removeOld(first);
         const holder = await holdRow(one, sql`select from reply where id = 'a-old-1'`);
         try {
           const removed = two.replies.removeOld(later);
           const waited = untilWaiting(one, 1).then(() => 'waits');
-          expect(await Promise.race([removed, waited])).toBe(2);
+          expect(await Promise.race([removed, waited])).toMatchObject({ replies: 2 });
         } finally {
           holder.letGo();
         }
         await holder.gone;
-        expect(await two.replies.removeOld(later)).toBe(1);
+        expect(await two.replies.removeOld(later)).toMatchObject({ replies: 1 });
+      });
+    });
+
+    it('[retention] deletes nothing once somebody has chosen a longer time at that moment', async () => {
+      await withProcesses(async (one, two) => {
+        const [first, later] = [daysLater(95), daysLater(101)];
+        for (const round of rounds) {
+          await one.replies.chooseKeptFor(ann, 100, first, Infinity);
+          await one.replies.add(ann, mailsOf(round, 'a', 3));
+          await one.replies.removeOld(first);
+          const isThere = async (): Promise<number> =>
+            (await contentsOf(one, ann)).filter((each) => each === 'kept').length;
+          const before = await isThere();
+          // Each of the two can be first. A text that is there when the longer time is saved stays.
+          const [chosen, removed] = await Promise.all([
+            two.replies.chooseKeptFor(ann, 'until-deleted', later, 0).then(isThere),
+            one.replies.removeOld(later),
+          ]);
+          expect(await isThere()).toBe(before - removed.replies);
+          expect(await isThere()).toBe(chosen);
+          for (const day of [102, 110, 4_000]) await one.replies.removeOld(daysLater(day));
+          expect(await isThere()).toBe(chosen);
+        }
+      });
+    });
+
+    it('[retention] leaves out somebody who is choosing, and uses what they chose', async () => {
+      await withProcesses(async (one, two) => {
+        await keepFor(one.replies, 100);
+        await one.replies.add(ann, mailsOf('ann', 'a', 3));
+        await one.replies.add(ben, mailsOf('ben', 'b', 3));
+        await one.replies.removeOld(daysLater(95));
+        const holder = await holdRow(one, sql`select from person where id = ${ann}`);
+        try {
+          expect(await two.replies.removeOld(daysLater(101))).toMatchObject({ replies: 3 });
+          expect(await contentsOf(one, ann)).toEqual(['kept', 'kept', 'kept']);
+        } finally {
+          holder.letGo();
+        }
+        await holder.gone;
+      });
+    });
+
+    it('[retention] asks again when one more text has become old while the time gets shorter', async () => {
+      await withProcesses(async (one, two) => {
+        const old = (name: string): readonly SeenMail[] => mailsOf(name, 'a', 1);
+        await one.replies.add(ann, old('first'));
+        const holder = await holdRow(one, sql`select from person where id = ${ann}`);
+        const added = two.replies.add(ann, old('second'));
+        await untilWaiting(one, 1);
+        const shorter = one.replies.chooseKeptFor(ann, 30, daysLater(40), 1);
+        await untilWaiting(one, 2);
+        holder.letGo();
+        expect(await added).toHaveLength(1);
+        expect(await shorter).toEqual({ chosen: false, replies: 2 });
+        expect(await one.replies.keptFor(ann)).toBe(365);
+      });
+    });
+
+    it('[retention] has one answer when two people choose at once, and no yes counts for the other', async () => {
+      await withProcesses(async (one, two) => {
+        for (const round of rounds) {
+          await one.replies.chooseKeptFor(ann, 365, daysLater(40), 0);
+          await one.replies.add(ann, mailsOf(round, 'a', 1));
+          const texts = Number(round) + 1;
+          const [shorter, longer] = await Promise.all([
+            one.replies.chooseKeptFor(ann, 30, daysLater(40), texts),
+            two.replies.chooseKeptFor(ann, 730, daysLater(40), 0),
+          ]);
+          expect(shorter).toMatchObject({ chosen: true, old: texts });
+          expect(longer).toMatchObject({ chosen: true, old: 0 });
+          const isShort = (await one.replies.keptFor(ann)) === 30;
+          expect(await one.replies.removeOld(daysLater(42))).toMatchObject({ replies: 0 });
+          const { db, schema } = one.database;
+          const noted = await db.$count(schema.reply, sql`old_noted_at is not null`);
+          expect(noted).toBe(isShort ? texts : 0);
+        }
       });
     });
 
@@ -221,7 +302,7 @@ describe.skipIf(serverUrl === undefined)(
         for (const round of rounds) {
           await Promise.all([
             one.replies.add(ann, mailsOf(round, 'a')),
-            two.replies.removeOld(lookAt(daysLater(95), 100)),
+            two.replies.removeOld(daysLater(95)),
             two.database.db.delete(person).where(eq(person.id, ann)),
           ]);
           expect(await db.select().from(replies)).toEqual([]);

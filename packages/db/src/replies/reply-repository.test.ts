@@ -25,6 +25,9 @@ async function harness(open: typeof openTestSqlite): Promise<ReplyRepositoryHarn
         .set({ noContentBecause: sql`'marker'` })
         .where(eq(reply.id, id));
     },
+    damageKeptFor: async (id) => {
+      await db.update(person).set({ replyTextsKeptFor: 3 }).where(eq(person.id, id));
+    },
     close,
   };
 }
@@ -39,6 +42,10 @@ function fakeHarness(): ReplyRepositoryHarness {
     },
     damage: (id) => {
       repository.damage(id);
+      return Promise.resolve();
+    },
+    damageKeptFor: (id) => {
+      repository.damageKeptFor(id);
       return Promise.resolve();
     },
     close: () => Promise.resolve(),
