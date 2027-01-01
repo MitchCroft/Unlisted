@@ -69,6 +69,10 @@ export interface PersonWorld {
   sendEnds?: (letters: readonly RefusedLetter[]) => Partial<SendingEnded>;
   /** Setting letters aside, "I sent this myself" and handing over the details do not get done. */
   cannotAct?: boolean;
+  /** What a run of such work says then. */
+  actEnds?: Partial<Pick<RunAnswer, 'outcome' | 'needs'>>;
+  /** A letter waits and cannot be shown, so nobody can say that they sent exactly that one. */
+  cannotShowWaiting?: boolean;
   /** Such work goes on until `finishWork`. */
   takesLong?: boolean;
   finishWork?: (() => void) | undefined;
@@ -256,8 +260,11 @@ function requestAt(at: number): RequestAnswer {
         ? {
             fingerprint: 'form-1',
             page: 'https://example.org/made-up-form',
-            enter: [{ label: 'Name', value: 'Zoe Example' }],
-            asksFor: 'your name',
+            enter: [
+              { label: 'Name', value: 'Zoe Example' },
+              { label: 'Email address', value: 'zoe@example.org' },
+            ],
+            asksFor: 'It asks for a name and an email address.',
             text: 'Please delete what you hold about me.',
             canDemandId: true,
           }

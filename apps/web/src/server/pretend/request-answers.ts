@@ -12,6 +12,7 @@ import type {
   WhyNotSend,
 } from '@unlisted/core';
 import type { Answers } from './answers.js';
+import { checkAnswer, checkForm, noteAnswer, noteForm, pasteBeside } from './by-hand-answers.js';
 import { Refused, refuse } from './refused.js';
 import {
   NOW,
@@ -107,7 +108,10 @@ function work(
   const finish = (): RunAnswer => {
     const isDone = of.cannotAct !== true;
     (isDone ? done : failed)();
-    const over: RunAnswer = { ...begun, state: isDone ? 'done' : 'failed' };
+    const over: RunAnswer = {
+      ...begun,
+      ...(isDone ? { state: 'done' } : { state: 'failed', ...of.actEnds }),
+    };
     of.runs = of.runs.map((one) => (one.id === begun.id ? over : one));
     return over;
   };
@@ -128,11 +132,6 @@ function shownLetters(of: PersonWorld, shown: readonly Shown[]): PersonWorld['le
   );
   if (letters.length !== shown.length) throw refuse('letters-changed');
   return letters;
-}
-
-function form(of: PersonWorld, ref: string, fingerprint: string): void {
-  const shown = found(of.requests.find((request) => request.ref === ref)?.form);
-  if (shown.fingerprint !== fingerprint) throw refuse('letters-changed');
 }
 
 function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
@@ -528,27 +527,37 @@ export const requestAnswers: Answers<
     return start(world, of, 'act');
   },
 
-  pasteReplyText: ({ of, asks: { params, body } }) => {
-    const reply = found(of.replies.find(({ id }) => id === params.replyId));
-    const pasted = {
-      ...reply,
-      text: 'pasted',
-      content: { sender: '', subject: '', text: body.text, isCut: false, hasAttachments: false },
-    } as const;
-    of.replies = of.replies.map((one) => (one === reply ? pasted : one));
-    return pasted;
+  pasteReplyText: ({ of, asks: { params, body } }) => pasteBeside(of, params.replyId, body.text),
+
+  addReply: ({ world, of, asks: { params, body } }) => {
+    const given = { ref: params.ref, text: body.text, sentMyself: body.sentMyself };
+    checkAnswer(of, given);
+    return work(world, of, 'act', {
+      done: () => {
+        noteAnswer(world, of, given);
+      },
+      failed: () => undefined,
+    });
   },
 
-  addReply: ({ world, of }) => start(world, of, 'act'),
-
   sayFormSubmitted: ({ world, of, asks: { params, body } }) => {
-    form(of, params.ref, body.fingerprint);
-    return start(world, of, 'act');
+    checkForm(of, params.ref, 'submitted', body.fingerprint);
+    return work(world, of, 'act', {
+      done: () => {
+        noteForm(of, params.ref, 'submitted');
+      },
+      failed: () => undefined,
+    });
   },
 
   reportForm: ({ world, of, asks: { params, body } }) => {
-    form(of, params.ref, body.fingerprint);
-    return start(world, of, 'act');
+    checkForm(of, params.ref, body.problem, body.fingerprint);
+    return work(world, of, 'act', {
+      done: () => {
+        noteForm(of, params.ref, body.problem);
+      },
+      failed: () => undefined,
+    });
   },
 };
 
