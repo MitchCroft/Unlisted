@@ -625,6 +625,48 @@ export function describeRequestRepositoryContract(
       });
     });
 
+    describe('[dashboard] complaints that somebody put away', () => {
+      it('are kept with what each was about, until they are brought back', async () => {
+        expect(await repository.listPutAway(ann)).toEqual(new Map());
+        expect(await repository.putAway(ann, ref('alpha'), 'the first')).toBe(true);
+        expect(await repository.putAway(ann, ref('bravo'), 'another')).toBe(true);
+        expect(await repository.putAway(ann, ref('alpha'), 'the second')).toBe(true);
+        expect(await repository.listPutAway(ann)).toEqual(
+          new Map([
+            [ref('alpha'), 'the second'],
+            [ref('bravo'), 'another'],
+          ]),
+        );
+        await repository.bringBack(ann, ref('alpha'));
+        await repository.bringBack(ann, ref('alpha'));
+        expect(await repository.listPutAway(ann)).toEqual(new Map([[ref('bravo'), 'another']]));
+      });
+
+      it('stay when the list of requests is written anew, and change nothing in it', async () => {
+        await save(ann, { changed: [request('alpha')] });
+        const before = await storedOf(repository, ann);
+        await repository.putAway(ann, ref('alpha'), 'the first');
+        expect(await storedOf(repository, ann)).toStrictEqual(before);
+        await save(ann, { removed: 'all', changed: [request('alpha')] });
+        expect(await repository.listPutAway(ann)).toEqual(new Map([[ref('alpha'), 'the first']]));
+      });
+
+      it('[isolation-rule-1] belong to one person, and go with them', async () => {
+        expect(await repository.putAway(nobody, ref('alpha'), 'the first')).toBe(false);
+        expect(await repository.listPutAway(nobody)).toEqual(new Map());
+        await repository.putAway(ann, ref('alpha'), 'of Ann');
+        await repository.putAway(ben, ref('alpha'), 'of Ben');
+        await repository.bringBack(ben, ref('bravo'));
+        await repository.bringBack(ann, ref('alpha'));
+        expect(await repository.listPutAway(ben)).toEqual(new Map([[ref('alpha'), 'of Ben']]));
+        await repository.putAway(ann, ref('alpha'), 'of Ann');
+        await harness.removePerson(ann);
+        expect(await repository.listPutAway(ann)).toEqual(new Map());
+        expect(await repository.putAway(ann, ref('alpha'), 'of Ann')).toBe(false);
+        expect(await repository.listPutAway(ben)).toEqual(new Map([[ref('alpha'), 'of Ben']]));
+      });
+    });
+
     describe('[isolation-rule-1] stored requests of several people', () => {
       it('never touch each other, also with the same references', async () => {
         const ofBen = {
