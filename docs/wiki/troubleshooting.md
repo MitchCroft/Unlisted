@@ -657,7 +657,7 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 ### MAILBOX-10: The mail server was not found, or an admin has to allow it first
 
-**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, so that nobody can find out in this way which machines there are in your network. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
+**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, and to check its name and port, so that nobody can find out in this way which machines there are in your network. An admin also gets a link to the page **Servers**. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
 
 - `nobody knows its name`, `its name cannot be looked up` or `looking up its name takes too long`: there is a typing mistake, or the computer with Unlisted has no working name server at that moment.
 - `an address of it is not on the internet`: it is in a private network or on the same computer. One such address is enough, also beside others.

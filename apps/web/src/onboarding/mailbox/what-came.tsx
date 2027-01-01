@@ -1,6 +1,7 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import type { MailboxAnswer, MailboxTest } from '@unlisted/core';
 import { Button, Buttons, Note, Outcome, WithCode } from '../../ui/index.js';
+import { NotUsable } from './not-usable.js';
 import { isSameAddress, typedFrom } from './servers.js';
 import { texts } from './texts.js';
 import type { MailboxPart } from './use-mailbox.js';
@@ -96,7 +97,7 @@ function TestFailed(props: {
 const isRefused = (test: MailboxTest): test is Failed =>
   test.state === 'failed' && test.problem === 'wrong-password';
 
-function wordsFor({ problem }: Failed, isGmail: boolean): string {
+function wordsFor({ problem }: Failed, isGmail: boolean): ReactNode {
   switch (problem) {
     case 'wrong-password':
       return isGmail ? texts.wrongAppPassword : texts.wrongPassword;
@@ -105,7 +106,7 @@ function wordsFor({ problem }: Failed, isGmail: boolean): string {
     case 'bad-certificate':
       return texts.badCertificate;
     case 'server-not-usable':
-      return texts.notUsable;
+      return <NotUsable />;
     case 'sender-refused':
       return texts.senderRefused;
     case 'sender-not-checked':

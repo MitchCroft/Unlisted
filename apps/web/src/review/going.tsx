@@ -30,13 +30,17 @@ export function GoingList(props: {
 }): ReactElement {
   const { now, approved, isOther, hasNoConnection } = props;
   const gone = new Set(now.went.map(partOf));
-  const others = (approved ?? []).filter((letter) => !gone.has(partOf(letter)));
+  const { forAnotherDay = 0 } = now;
+  // When some wait for another day, the page does not know which ones go today.
+  const others =
+    forAnotherDay > 0 ? [] : (approved ?? []).filter((letter) => !gone.has(partOf(letter)));
   return (
     <>
       <PageTitle>{texts.sending(now.of)}</PageTitle>
       {isOther ? <Note>{texts.wasOnItsWay}</Note> : null}
       <Progress label={texts.progress} done={now.went.length} of={now.of} />
       <p role="status">{texts.haveGone(now.went.length, now.of)}</p>
+      {forAnotherDay === 0 ? null : <SmallText>{texts.forAnotherDay(forAnotherDay)}</SmallText>}
       {hasNoConnection ? <SmallText>{texts.noConnection}</SmallText> : null}
       <Rows name={texts.each}>
         {now.went.map((letter) => (
@@ -68,14 +72,15 @@ const SECONDS = 2;
 export function GoingPane(props: {
   readonly personId: string;
   readonly now: OnItsWay;
+  readonly hasNoConnection: boolean;
 }): ReactElement {
-  const { personId, now } = props;
+  const { personId, now, hasNoConnection } = props;
   const left = Math.max(1, now.of - now.went.length) * SECONDS;
   return (
     <>
-      <PageTitle lead={texts.takes(left)}>{texts.leave}</PageTitle>
+      <PageTitle lead={hasNoConnection ? undefined : texts.takes(left)}>{texts.leave}</PageTitle>
       <Words>
-        <p>{texts.goOn}</p>
+        <p>{hasNoConnection ? texts.leaveNoConnection : texts.goOn}</p>
         <p>{texts.ifWrong}</p>
       </Words>
       <Buttons>

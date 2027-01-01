@@ -127,7 +127,10 @@ export type Sending =
        * that is not may have.
        */
       readonly went: readonly NamedLetter[];
+      /** How many may go today. */
       readonly of: number;
+      /** So many more were approved, and wait for another day and another approval. Left out for none. */
+      readonly forAnotherDay?: number;
     }
   | SendingEnded;
 
@@ -137,6 +140,10 @@ export interface SendingEnded {
   readonly id: string;
   /** Undefined when that cannot be read. */
   readonly at: IsoTime | undefined;
+  /**
+   * After a send that was cut off, also those that the removal tool has noted as gone, before an admin has
+   * looked at the folder.
+   */
   readonly went: readonly NamedLetter[];
   /**
    * Those of `went` of which only somebody said so. The mail server took all others of `went`. After
@@ -158,6 +165,11 @@ export interface SendingEnded {
   readonly setAside: readonly NamedLetter[];
   /** Nothing happened to these, and they still wait. They need another press on "Send". */
   readonly stillWait: readonly NamedLetter[];
+  /**
+   * So many of `stillWait` wait only because no more could go on that day. Say that they wait for another day,
+   * and not that they did not go. Left out for none, and when something stopped the send.
+   */
+  readonly forAnotherDay?: number;
   /**
    * Why not everything had its turn. Most of these are no failure, and then there is no code: say what has
    * changed. With `no-consent` and `consent-changed`, the letters wait for somebody's OK.

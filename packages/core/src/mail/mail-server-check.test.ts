@@ -13,7 +13,7 @@ const NAME = 'marker-name.example.org';
 const REFUSED = {
   usable: false,
   message:
-    'Unlisted cannot use this server. Check the name. If it is in your own network, your admin has to allow it.',
+    'Unlisted cannot use this server. Check the name and the port. If it is in your own network, or its port is unusual for mail, your admin has to allow it.',
 };
 
 const sendingAt = (host: string, port = 587): MailServerInUse => ({ host, port, use: 'sending' });

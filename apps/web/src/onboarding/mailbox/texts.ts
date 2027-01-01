@@ -123,8 +123,13 @@ export const texts = {
     'Gmail ended the connection. The most likely reason is a wrong app password: create a new one and enter it. If it is right, try again later.',
   badCertificate:
     'The mail server could not prove that it is the right one: its certificate is not valid for this name. Nothing was sent to it. Check the name of the server, or ask your admin.',
-  notUsable:
-    'Unlisted cannot use this server. Check the name. If it is in your own network, your admin has to allow it.',
+  notUsable: {
+    askAdmin:
+      'Unlisted cannot use this server. Check the name and the port. If it is in your own network, or its port is unusual for mail, your admin has to allow it.',
+    /** For an admin. The name of the page for it follows, as a link. */
+    allow:
+      'Unlisted cannot use this server. Check the name and the port. If it is in your own network, or its port is unusual for mail, allow it under',
+  },
   senderRefused:
     'The mail server does not let this mailbox send from the address in the details. Use that address here, or allow it at the mail provider.',
   senderNotChecked:

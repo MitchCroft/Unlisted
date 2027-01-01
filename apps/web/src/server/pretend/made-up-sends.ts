@@ -38,6 +38,21 @@ export const ENDS = {
     },
     mayHaveGone: 'one',
   }),
+  /** Unlisted was stopped, and only of the first two it is known that they went. */
+  'cut-off': (letters) => ({
+    ...stoppedBy('cut-off', 'APP-01')(letters),
+    went: names(letters.slice(0, 2)),
+    open: names(letters.slice(2)).map((letter) => ({ ...letter, said: 'nothing' })),
+    stillWait: [],
+    mayHaveGone: 'any',
+  }),
+  /** The same, and it is known of none. */
+  'cut-off-at-once': (letters) => ({
+    ...stoppedBy('cut-off', 'APP-01')(letters),
+    open: names(letters).map((letter) => ({ ...letter, said: 'nothing' })),
+    stillWait: [],
+    mayHaveGone: 'any',
+  }),
   password: stoppedBy('wrong-password', 'MAILBOX-02'),
   sender: stoppedBy('sender-refused', 'MAILBOX-06'),
   /** The mail server refused the first companies that it was asked about. */
