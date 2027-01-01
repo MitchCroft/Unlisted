@@ -105,12 +105,13 @@ async function world(settings: Environment = {}) {
   const setOwner = (status: Account['status']): void => {
     const { accountId: id, role } = owner;
     signIn.data.accounts.set(id, { id, role, status, displayName: 'Ann', email: 'a@example.org' });
+    repositories.people.setActive(id, status === 'active');
   };
-  setOwner('active');
   const repositories = fakeRepositories(() => {
     steps.push('the database is closed');
     return Promise.resolve();
   }, signIn);
+  setOwner('active');
   const accounts = [owner, admin];
   const events = new FakeEventRepository(repositories.accessRepository, accounts).addPerson(ann);
   const { pastedAnswers } = repositories;
@@ -616,16 +617,25 @@ describe('[review-approve] a server with letters that somebody approved', () => 
   });
 
   it('sends nothing for somebody whose account an admin has disabled since', async () => {
-    const { approve, database, setOwner, timers, upstream } = await withLetters();
+    const { approve, database, setOwner, timers, upstream, waiting } = await withLetters();
+    const letters = await waiting();
     expect(await approve()).toBe('approved');
     setOwner('disabled');
     await timers.advance(3 * POLL_MS);
     expect(upstream.delivered).toEqual([]);
-    expect((await database.sendings.findLast(ann))?.ended?.stopped).toBe('not-allowed');
+    const { jobId } = (await database.sendings.findLast(ann)) ?? {};
+    if (jobId === undefined) throw new Error('Nothing was approved');
+    const job = await database.jobRepository.find(ann, jobId);
+    expect(job).toMatchObject({ state: 'failed', failure: 'not-allowed' });
     // It was used up, so nothing goes either once the account is enabled again.
     setOwner('active');
     await timers.advance(3 * POLL_MS);
     expect(upstream.delivered).toEqual([]);
+    expect(await waiting()).toEqual(letters);
+    // Only when somebody sends them as always.
+    expect(await approve()).toBe('approved');
+    await timers.advance(3 * POLL_MS);
+    expect(upstream.delivered.map(({ letter }) => letter)).toEqual(letters);
   });
 
   it('counts the letters of a day by LETTERS_A_DAY, and tells the job which are left out', async () => {

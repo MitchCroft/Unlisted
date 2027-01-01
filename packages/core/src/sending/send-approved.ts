@@ -7,7 +7,6 @@ import type { JobHandler, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job } from '../jobs/job.js';
 import { areFewerCompanies, chosenCompanies } from '../people/chosen-companies.js';
 import type { Person } from '../people/person.js';
-import type { AccountRepository } from '../ports/account-repository.js';
 import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
 import type { FolderDetails } from '../ports/folder-details.js';
@@ -55,7 +54,6 @@ export interface SendApprovedParts {
   >;
   readonly people: Pick<PersonRepository, 'find'>;
   readonly access: Pick<AccessService, 'authorise'>;
-  readonly accounts: Pick<AccountRepository, 'find'>;
   readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly mailboxes: MailboxesToSendFrom;
@@ -241,16 +239,10 @@ class OneSend {
     return { yes: answer.yes, person, login: mailbox.login, waiting, keptBack };
   }
 
-  /**
-   * What whoever approved may do now. Somebody whose account an admin disabled may do nothing: until the
-   * owner of the app decides otherwise, what they approved does not go either.
-   */
-  private async accessOf(accountId: AccountId): Promise<AccessDecision> {
-    const { access, accounts } = this.parts;
+  /** What whoever approved may do now. Nothing, when an admin has disabled their account. */
+  private accessOf(accountId: AccountId): Promise<AccessDecision> {
     // As a user: being an admin gives no right to send for anybody.
-    const decision = await access.authorise({ accountId, role: 'user' }, this.personId, 'manage');
-    if (!decision.allowed || (await accounts.find(accountId))?.status === 'active') return decision;
-    return { allowed: false, reason: 'no_access' };
+    return this.parts.access.authorise({ accountId, role: 'user' }, this.personId, 'manage');
   }
 
   /**
