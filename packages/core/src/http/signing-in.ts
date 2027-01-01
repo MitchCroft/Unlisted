@@ -84,6 +84,8 @@ export const SERVICE_OUTCOMES = [
    * it may be the account of somebody else.
    */
   'address-taken',
+  /** They have disconnected their account from the service. With its password it can be connected again. */
+  'disconnected',
   /** Something is wrong that they cannot change. The log says what. */
   'not-possible',
 ] as const;

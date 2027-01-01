@@ -1,9 +1,16 @@
+import { asAuditEntryId } from '../../audit/audit-entry.js';
 import type { AccountId } from '../../ids.js';
 import type { WaysToSignIn } from '../../ports/account-repository.js';
 import type { ExternalIdentity } from '../../ports/auth-provider.js';
 import type { IdGenerator } from '../../ports/id-generator.js';
 import type { Logger } from '../../ports/logger.js';
-import type { ServiceAccountRepository } from '../../ports/service-account-repository.js';
+import type {
+  Connection,
+  Disconnected,
+  ProvenAccount,
+  ServiceAccountRepository,
+} from '../../ports/service-account-repository.js';
+import type { SessionToAdd } from '../../ports/session-repository.js';
 import type { Timers } from '../../ports/timers.js';
 import type { ProblemCode } from '../../problems/problems.js';
 import type { FailedSignIns } from '../failed-sign-ins.js';
@@ -15,12 +22,23 @@ import {
   type ServiceRefusal,
   type SessionOf,
 } from './decide-account.js';
+import { decideConnection, type ConnectRefusal } from './decide-connection.js';
 import { checkPerson } from './service-answer.js';
 import { accessOf, checkServiceRules, type ServiceRules } from './service-rules.js';
 
 export type ServiceAccountResult =
   | { readonly ok: true; readonly accountId: AccountId }
-  | { readonly ok: false; readonly reason: ServiceRefusal };
+  | {
+      readonly ok: false;
+      readonly reason: ServiceRefusal;
+      /** With `was-disconnected`. */
+      readonly disconnectedFrom?: AccountId;
+    };
+
+export type ConnectResult =
+  | { readonly ok: true }
+  /** With `not-proven`, the account is not active, or has another password by now. */
+  | { readonly ok: false; readonly reason: ConnectRefusal | 'not-proven' };
 
 export interface ServiceAccountsParts {
   readonly repository: ServiceAccountRepository;
@@ -34,7 +52,12 @@ export interface ServiceAccountsParts {
 
 /** With what the log says about each. None of it names anybody, and the audit trail has the accounts. */
 const IN_THE_LOG: Readonly<
-  Record<Exclude<ServiceRefusal, 'account-not-active'> | NotDone, readonly [ProblemCode, string]>
+  Record<
+    | Exclude<ServiceRefusal, 'account-not-active' | 'was-disconnected'>
+    | Exclude<ConnectRefusal, 'loses-admin-right'>
+    | NotDone,
+    readonly [ProblemCode, string]
+  >
 > = {
   'groups-missing': [
     'SIGNIN-01',
@@ -68,6 +91,15 @@ const IN_THE_LOG: Readonly<
     'SIGNIN-05',
     'An address that changed at the sign-in service was not taken over, because the service does not ' +
       'say that it is verified',
+  ],
+  'person-has-account': [
+    'SIGNIN-16',
+    'An account was not connected with somebody from the sign-in service, because they have another one',
+  ],
+  'account-has-service': [
+    'SIGNIN-16',
+    'An account was not connected with somebody from the sign-in service, because it is connected with ' +
+      'somebody else there',
   ],
   'no-account': [
     'SIGNIN-06',
@@ -123,14 +155,88 @@ export class ServiceAccounts {
     return this.tell(decided);
   }
 
+  /** Whether the app can use what the service says about them. If not, it is in the log. */
+  isUsable(who: ExternalIdentity): boolean {
+    const person = checkPerson(who);
+    if (typeof person === 'string') this.log(person);
+    return typeof person !== 'string';
+  }
+
+  /** How an account can sign in. */
+  connectionOf(accountId: AccountId): Promise<Connection> {
+    const { repository, ways } = this.parts;
+    return repository.connectionOf(accountId, ways.service);
+  }
+
+  /**
+   * Connects an account with somebody from the service, who signs in to it from then on. Nothing else about
+   * the account changes but the admin right, which the groups decide about as for everybody from there.
+   */
+  async connect(
+    who: ExternalIdentity,
+    account: ProvenAccount,
+    more: { readonly withoutAdminRight: boolean; readonly sessionOf?: SessionOf | undefined },
+  ): Promise<ConnectResult> {
+    const { repository, ids, ways } = this.parts;
+    const person = checkPerson(who);
+    if (who.issuer !== ways.service || typeof person === 'string') {
+      throw new Error('This person cannot be connected');
+    }
+    const { subject } = person;
+    const asked = {
+      ...more,
+      person,
+      access: accessOf(who.groups, this.rules),
+      newId: () => ids.newId(),
+    };
+    const decided = await repository.connect(
+      { issuer: who.issuer, subject },
+      account,
+      ways,
+      (found) => decideConnection(found, asked),
+    );
+    if (decided === undefined) return { ok: false, reason: 'not-proven' };
+    const { why, notDone } = decided;
+    for (const each of notDone) this.log(each);
+    if (why === undefined) return { ok: true };
+    // They are asked about it next, so nothing is wrong.
+    if (why !== 'loses-admin-right') this.log(why);
+    return { ok: false, reason: why };
+  }
+
+  /**
+   * Only the password is left afterwards, so call it only while people can sign in with one. Neither the
+   * address nor the groups connect the two again: only `connect` does.
+   */
+  disconnect(proven: ProvenAccount, session?: SessionToAdd): Promise<Disconnected> {
+    const { repository, ids, ways } = this.parts;
+    if (!ways.password) throw new Error('Nobody could sign in to this account any more');
+    return repository.disconnect({
+      issuer: ways.service,
+      proven,
+      entry: {
+        id: asAuditEntryId(ids.newId()),
+        personId: undefined,
+        accountId: proven.accountId,
+        action: 'service-disconnected',
+        details: { account: proven.accountId },
+      },
+      session,
+    });
+  }
+
   /** Only after everything is stored, so that nothing is told that did not happen. */
   private tell({ result, notDone }: Decided): ServiceAccountResult {
     for (const each of notDone) this.log(each);
     if (typeof result === 'string') return { ok: true, accountId: result };
     this.parts.failed.add(result);
+    const { why } = result;
+    if (why === 'was-disconnected') {
+      return { ok: false, reason: why, disconnectedFrom: result.account };
+    }
     // Somebody here has disabled it on purpose, so that is no problem that anybody has to look at.
-    if (result.why !== 'account-not-active') this.log(result.why);
-    return { ok: false, reason: result.why };
+    if (why !== 'account-not-active') this.log(why);
+    return { ok: false, reason: why };
   }
 
   private log(why: keyof typeof IN_THE_LOG): void {

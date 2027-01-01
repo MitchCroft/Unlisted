@@ -3,9 +3,12 @@ import {
   DEFAULT_SESSION_LIMITS,
   FailedSignIns,
   FirstAdmin,
+  ForAWhile,
   PasswordSignIn,
   Secret,
   ServiceAccounts,
+  ServiceConnections,
+  ServiceSignIn,
   Sessions,
   SignInLimits,
   asAccountId,
@@ -15,9 +18,11 @@ import type {
   AccountRole,
   NewAuditEntry,
   NewLogin,
+  ServiceAuthProvider,
   ServiceRules,
   SessionLimits,
   SignInResult,
+  WaitingPerson,
   WaysToSignIn,
 } from '@unlisted/core';
 import { FakeAuditRepository } from '../fake-audit-repository.js';
@@ -106,6 +111,27 @@ export class SignInSetup {
       ways: { ...ways, service: SERVICE },
       rules: { automaticAccounts: true, ...rules },
     });
+  }
+
+  /** Signing in through this service, and connecting accounts with it. */
+  serviceWith(
+    provider: ServiceAuthProvider,
+    rules: Partial<ServiceRules> = {},
+    ways: WaysToSignIn = { password: true, service: SERVICE },
+  ): { readonly signIn: ServiceSignIn; readonly connections: ServiceConnections } {
+    const { sessions, tokens, hasher, browsers, limits, failed, logger, timers } = this;
+    const { accountRepository } = this;
+    const service = this.serviceAccountsWith(rules, ways);
+    const waiting = new ForAWhile<WaitingPerson>(timers);
+    return {
+      signIn: new ServiceSignIn({
+        ...{ provider, accounts: service, sessions, tokens, waiting, logger, timers },
+      }),
+      connections: new ServiceConnections({
+        ...{ accounts: accountRepository, service, sessions, waiting, ways },
+        ...{ hasher, browsers, limits, failed, logger, timers },
+      }),
+    };
   }
 
   /** What somebody types to get an account with this address. */

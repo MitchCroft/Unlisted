@@ -1,6 +1,15 @@
+import { asAccountId } from '@unlisted/core';
 import type {
+  Account,
+  AccountId,
   Clock,
+  Connection,
+  ConnectStep,
+  Disconnect,
+  Disconnected,
+  FoundForConnection,
   FoundForService,
+  ProvenAccount,
   ServiceAccountRepository,
   ServicePerson,
   ServiceSignInStep,
@@ -8,7 +17,13 @@ import type {
 } from '@unlisted/core';
 import { and, eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, identity, localLogin } from '../schema/postgres.js';
+import {
+  account,
+  disconnectedIdentity,
+  identity,
+  localLogin,
+  session,
+} from '../schema/postgres.js';
 import { addSession } from '../sessions/postgres-session-steps.js';
 import {
   addedAccount,
@@ -23,6 +38,7 @@ import {
   hold,
   inTurn,
   hasAdmin,
+  adminsWhoCanSignIn,
   isLastAdmin,
   record,
   type Transaction,
@@ -70,10 +86,115 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
       return step.answer;
     });
   }
+
+  async connectionOf(accountId: AccountId, issuer: string): Promise<Connection> {
+    const [row] = await this.db
+      .select({ identity, login: localLogin.accountId })
+      .from(account)
+      .leftJoin(identity, isOfAccount(accountId, issuer))
+      .leftJoin(localLogin, eq(localLogin.accountId, account.id))
+      .where(eq(account.id, accountId));
+    return {
+      connectedWith: row?.identity ? toAddress(row.identity) : undefined,
+      hasPassword: typeof row?.login === 'string',
+    };
+  }
+
+  connect<Answer>(
+    person: Who,
+    proven: ProvenAccount,
+    ways: WaysToSignIn,
+    decide: (found: FoundForConnection) => ConnectStep<Answer>,
+  ): Promise<Answer | undefined> {
+    return inTurn(this.db, async (tx) => {
+      const found = await findProven(tx, proven);
+      if (found === undefined) return undefined;
+      const { accountId } = proven;
+      const own = await ofAccount(tx, accountId, person.issuer);
+      const [holder] = await tx
+        .select({ accountId: identity.accountId })
+        .from(identity)
+        .where(isWho(person));
+      const admins = await adminsWhoCanSignIn(tx, ways);
+      const step = decide({
+        account: found,
+        connectedWith: own?.subject,
+        isPersonTaken: holder !== undefined && holder.accountId !== accountId,
+        isOnlyAdmin: admins.every((id) => id === accountId),
+      });
+      const now = this.clock.now();
+      if (step.connect !== undefined) {
+        await tx.insert(identity).values(addedIdentity({ id: accountId, ...step.connect }, person));
+        await tx.delete(disconnectedIdentity).where(wasWho(person));
+      }
+      if (step.role !== undefined) {
+        await tx
+          .update(account)
+          .set({ role: step.role, updatedAt: now })
+          .where(eq(account.id, accountId));
+      }
+      for (const entry of step.entries ?? []) await record(tx, entry, now);
+      if (step.session !== undefined) {
+        await hold(tx, accountId);
+        await addSession(tx, step.session, now);
+      }
+      return step.answer;
+    });
+  }
+
+  disconnect({ issuer, proven, entry, session: begins }: Disconnect): Promise<Disconnected> {
+    return inTurn(this.db, async (tx) => {
+      if ((await findProven(tx, proven)) === undefined) return 'not-proven';
+      const { accountId } = proven;
+      const own = await ofAccount(tx, accountId, issuer);
+      if (own === undefined) return 'not-connected';
+      const now = this.clock.now();
+      await tx.delete(identity).where(isOfAccount(accountId, issuer));
+      await tx.insert(disconnectedIdentity).values({ issuer, subject: own.subject, accountId });
+      await hold(tx, accountId);
+      await tx
+        .delete(session)
+        .where(and(eq(session.accountId, accountId), eq(session.method, 'service')));
+      await record(tx, entry, now);
+      if (begins !== undefined) await addSession(tx, begins, now);
+      return 'disconnected';
+    });
+  }
 }
 
-const isWho = ({ issuer, subject }: ServicePerson) =>
+type Who = Omit<ServicePerson, 'loginName'>;
+
+const isWho = ({ issuer, subject }: Who) =>
   and(eq(identity.issuer, issuer), eq(identity.subject, subject));
+
+const wasWho = ({ issuer, subject }: Who) =>
+  and(eq(disconnectedIdentity.issuer, issuer), eq(disconnectedIdentity.subject, subject));
+
+const isOfAccount = (accountId: AccountId, issuer: string) =>
+  and(eq(identity.accountId, accountId), eq(identity.issuer, issuer));
+
+/** With whom of this service the account is connected. */
+async function ofAccount(tx: Transaction, accountId: AccountId, issuer: string) {
+  const [row] = await tx
+    .select({ subject: identity.subject })
+    .from(identity)
+    .where(isOfAccount(accountId, issuer));
+  return row;
+}
+
+/** The account, if it is active and this is still its password. */
+async function findProven(
+  tx: Transaction,
+  { accountId, passwordHash }: ProvenAccount,
+): Promise<Account | undefined> {
+  const [row] = await tx
+    .select({ account })
+    .from(account)
+    .innerJoin(localLogin, eq(localLogin.accountId, account.id))
+    .where(and(eq(account.id, accountId), eq(localLogin.passwordHash, passwordHash)));
+  const found = row && toAccount(row.account);
+  return found?.status === 'active' ? found : undefined;
+}
 
 async function lookFor(
   tx: Transaction,
@@ -94,5 +215,10 @@ async function lookFor(
   };
   const all = await tx.select({ id: account.id, email: account.email }).from(account);
   const isAddressTaken = isTaken(person.loginName, all, known?.account.id);
-  return { known, isAddressTaken, hasAdmin: await hasAdmin(tx) };
+  const [was] = await tx
+    .select({ accountId: disconnectedIdentity.accountId })
+    .from(disconnectedIdentity)
+    .where(wasWho(person));
+  const disconnectedFrom = was && asAccountId(was.accountId);
+  return { known, isAddressTaken, hasAdmin: await hasAdmin(tx), disconnectedFrom };
 }

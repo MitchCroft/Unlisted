@@ -51,12 +51,18 @@ export const AUDIT_ACTIONS = {
   /** Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. */
   'login-refused-to-account': {
     account: 'app-id',
-    why: ['wrong-password', 'account-not-active', 'no-access', 'groups-missing'],
+    why: [
+      'wrong-password',
+      'account-not-active',
+      'no-access',
+      'groups-missing',
+      'was-disconnected',
+    ],
     times: 'count',
     minutes: 'count',
   },
   /**
-   * In these seven, `account` is the one that was changed. The entry itself has no account when the
+   * In these nine, `account` is the one that was changed. The entry itself has no account when the
    * sign-in service decided it.
    */
   'account-added': { account: 'app-id', role: ['admin', 'user'] },
@@ -66,6 +72,9 @@ export const AUDIT_ACTIONS = {
   'address-changed': { account: 'app-id' },
   'admin-right-given': { account: 'app-id' },
   'admin-right-taken': { account: 'app-id' },
+  /** An account with a password can be signed in to through the service as well from now on, or not any more. */
+  'service-connected': { account: 'app-id' },
+  'service-disconnected': { account: 'app-id' },
   'mailbox-connected': {},
   'mailbox-changed': {},
   'mailbox-removed': {},

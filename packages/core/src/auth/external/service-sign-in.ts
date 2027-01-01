@@ -1,8 +1,10 @@
 import type { Secret } from '../../credentials/secret.js';
 import type { ServiceOutcome } from '../../http/signing-in.js';
+import type { AccountId } from '../../ids.js';
 import { Allowance } from '../../limits/allowance.js';
 import {
   ServiceSignInError,
+  type ExternalIdentity,
   type ServiceAnswer,
   type ServiceAuthProvider,
   type ServiceSignInProblem,
@@ -10,11 +12,13 @@ import {
 } from '../../ports/auth-provider.js';
 import type { Logger } from '../../ports/logger.js';
 import type { Timers } from '../../ports/timers.js';
+import type { TokenGenerator } from '../../ports/token-generator.js';
 import type { ProblemCode } from '../../problems/problems.js';
 import { OnceAnHour } from '../once-an-hour.js';
 import type { Sessions } from '../sessions.js';
 import { visitorOf } from '../visitor.js';
 import type { ServiceRefusal } from './decide-account.js';
+import { ForAWhile } from './for-a-while.js';
 import type { ServiceAccounts } from './service-accounts.js';
 
 /** So many logins at once can one visitor begin, and then one more each time a part of the time has passed. */
@@ -39,6 +43,20 @@ export interface Returned extends ServiceAnswer {
   readonly session: Secret | undefined;
 }
 
+/**
+ * Somebody whom the service has just proven, and who is to be connected with an account once its password is
+ * there. Until then, nothing is stored.
+ */
+export type WaitingPerson = { readonly who: ExternalIdentity } & (
+  | {
+      readonly of: 'sign-in';
+      /** The account that they were disconnected from. Without it, the one that has their address. */
+      readonly disconnectedFrom: AccountId | undefined;
+    }
+  /** Somebody who is signed in wanted to connect this account of theirs. */
+  | { readonly of: 'account'; readonly accountId: AccountId }
+);
+
 export type ServiceSignInResult =
   | {
       readonly ok: true;
@@ -47,12 +65,21 @@ export type ServiceSignInResult =
       /** Whether they became an admin just now. */
       readonly isNewAdmin: boolean;
     }
-  | { readonly ok: false; readonly outcome: ServiceOutcome };
+  | {
+      readonly ok: false;
+      /** With `connect`, the login was for connecting an account. It worked, and nothing was done yet. */
+      readonly outcome: ServiceOutcome | 'connect';
+      /** For a cookie of this browser, and nothing else: the key of the person who waits, if one does. */
+      readonly waiting?: Secret;
+    };
 
 export interface ServiceSignInParts {
   readonly provider: ServiceAuthProvider;
-  readonly accounts: Pick<ServiceAccounts, 'accountFor'>;
+  readonly accounts: Pick<ServiceAccounts, 'accountFor' | 'isUsable'>;
   readonly sessions: Pick<Sessions, 'prepare'>;
+  readonly tokens: Pick<TokenGenerator, 'newToken'>;
+  /** The same one as that of `ServiceConnections`. */
+  readonly waiting: ForAWhile<WaitingPerson>;
   readonly logger: Logger;
   readonly timers: Pick<Timers, 'now'>;
 }
@@ -66,6 +93,7 @@ const REFUSED: Readonly<Record<ServiceRefusal, ServiceOutcome>> = {
   'domain-not-allowed': 'no-account',
   'address-not-confirmed': 'no-account',
   'address-has-account': 'address-taken',
+  'was-disconnected': 'disconnected',
   'address-unusable': 'not-possible',
   'subject-unusable': 'not-possible',
 };
@@ -130,11 +158,18 @@ export class ServiceSignIn {
     TRIES_WITHOUT_ACCOUNT.inMs,
   );
   private readonly told = new Map<ServiceSignInProblem, OnceAnHour>();
+  /** The logins that are for connecting an account, by what the browser has of them. */
+  private readonly connecting: ForAWhile<AccountId>;
 
-  constructor(private readonly parts: ServiceSignInParts) {}
+  constructor(private readonly parts: ServiceSignInParts) {
+    this.connecting = new ForAWhile(parts.timers);
+  }
 
-  /** `from` is as in `TypedLogin`. */
-  async begin(from: string | undefined): Promise<Begun> {
+  /**
+   * `from` is as in `TypedLogin`. With `connects`, it is for the account of somebody who is signed in. What
+   * it is for stays here, so that nobody can finish it as something else.
+   */
+  async begin(from: string | undefined, connects?: AccountId): Promise<Begun> {
     const now = this.parts.timers.now();
     const visitor = visitorOf(from) ?? 'unknown';
     const waitMs = this.perVisitor.waitFor(visitor, now);
@@ -142,7 +177,12 @@ export class ServiceSignIn {
     // Also counts when it fails: each can make the app ask the service.
     this.perVisitor.take(visitor, now);
     try {
-      return { ok: true, ...(await this.parts.provider.startLogin()) };
+      const { provider } = this.parts;
+      if (connects === undefined) return { ok: true, ...(await provider.startLogin()) };
+      // So that it is not whoever was at the service last in this browser.
+      const begun = await provider.startLogin({ fresh: true });
+      this.connecting.keep(begun.login, connects);
+      return { ok: true, ...begun };
     } catch (error) {
       this.log(error);
       return { ok: false, reason: 'not-possible' };
@@ -151,11 +191,22 @@ export class ServiceSignIn {
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
     const { provider, accounts, sessions, timers } = this.parts;
+    const connects = this.connecting.find(login);
+    if (login !== undefined) this.connecting.forget(login);
     let who;
     try {
       who = await provider.completeLogin({ login, returned });
     } catch (error) {
       return { ok: false, outcome: outcomeOf(this.log(error)) };
+    }
+    if (connects !== undefined) {
+      if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
+      this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
+      return {
+        ok: false,
+        outcome: 'connect',
+        waiting: this.letWait({ who, of: 'account', accountId: connects }),
+      };
     }
     const now = timers.now();
     if (this.withoutAccount.waitFor(who.subject, now) > 0) return { ok: false, outcome: 'wait' };
@@ -165,20 +216,32 @@ export class ServiceSignIn {
     const { token, of } = sessions.prepare('service', session);
     let isNewAdmin = false;
     let outcome: ServiceOutcome | undefined = 'not-possible';
+    let disconnectedFrom: AccountId | undefined;
     try {
       const result = await accounts.accountFor(who, (accountId, becomesAdmin) => {
         isNewAdmin = becomesAdmin;
         return of(accountId);
       });
       outcome = result.ok ? undefined : REFUSED[result.reason];
+      if (!result.ok) ({ disconnectedFrom } = result);
     } finally {
       if (outcome === undefined || !SAYS_WHO_HAS_ACCOUNT.has(outcome)) {
         this.withoutAccount.giveBack(who.subject);
       }
     }
+    if (outcome === 'address-taken' || outcome === 'disconnected') {
+      const waiting = this.letWait({ who, of: 'sign-in', disconnectedFrom });
+      return { ok: false, outcome, waiting };
+    }
     if (outcome !== undefined) return { ok: false, outcome };
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
     return { ok: true, token, isNewAdmin };
+  }
+
+  private letWait(person: WaitingPerson): Secret {
+    const key = this.parts.tokens.newToken();
+    this.parts.waiting.keep(key, person);
+    return key;
   }
 
   /** Throws what is not about the service. */

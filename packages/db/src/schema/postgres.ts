@@ -132,7 +132,28 @@ export const identity = pgTable(
   },
   (table) => [
     uniqueIndex('identity_issuer_subject_idx').on(table.issuer, table.subject),
-    index('identity_account_idx').on(table.accountId),
+    /** One person of a service for each account. */
+    uniqueIndex('identity_account_issuer_idx').on(table.accountId, table.issuer),
+  ],
+);
+
+/**
+ * Whom somebody has disconnected from their account, so that the next sign-in there makes no other account.
+ * It is a table of its own, and no mark on the identity: whatever looks for a way to sign in does not find it
+ * there, whether or not it knows of this.
+ */
+export const disconnectedIdentity = pgTable(
+  'disconnected_identity',
+  {
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issuer, table.subject] }),
+    index('disconnected_identity_account_idx').on(table.accountId),
   ],
 );
 

@@ -134,6 +134,13 @@
       "when": 1798785552546,
       "tag": "0018_complaints_put_away",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "7",
+      "when": 1798797145438,
+      "tag": "0020_connected_accounts",
+      "breakpoints": true
     }
   ]
 }

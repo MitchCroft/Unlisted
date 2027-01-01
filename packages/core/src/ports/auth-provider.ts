@@ -183,8 +183,11 @@ function fitToShow(text: string): string {
  */
 export interface ServiceAuthProvider {
   readonly kind: 'service';
-  /** Begins a login. */
-  startLogin(): Promise<StartedLogin>;
+  /**
+   * Begins a login. With `fresh`, the service is asked to have them sign in again, even when it knows who
+   * they are. Not every service does so, and the app cannot tell.
+   */
+  startLogin(how?: { readonly fresh?: boolean }): Promise<StartedLogin>;
   /**
    * Says who it is. Each login can be finished once, whether it works or not. It knows nothing of the
    * accounts here, so whoever calls it decides whether this person gets in.

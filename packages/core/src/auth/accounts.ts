@@ -77,6 +77,12 @@ export class Accounts {
     return this.parts.repository.countWithoutWay(this.parts.ways);
   }
 
+  /** How many active accounts belong to another sign-in service than the one that is set up now. */
+  async countOfOtherServices(): Promise<number> {
+    const { repository, ways } = this.parts;
+    return ways.service === undefined ? 0 : repository.countOfOtherServices(ways.service);
+  }
+
   /** An account with a password. */
   async add(by: Actor, typed: NewLogin, role: AccountRole): Promise<AddAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;

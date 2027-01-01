@@ -10,10 +10,10 @@ import {
 import type { ServiceRules } from './service-rules.js';
 import {
   LOGINS,
-  ServiceSignIn,
   TRIES_WITHOUT_ACCOUNT,
   problemCodeOfService,
   type Begun,
+  type ServiceSignIn,
   type ServiceSignInResult,
 } from './service-sign-in.js';
 
@@ -26,13 +26,8 @@ describe('signing in through the service', () => {
   let provider: FakeServiceAuthProvider;
   let signIn: ServiceSignIn;
 
-  const withRules = (rules: Partial<ServiceRules>): ServiceSignIn => {
-    const { sessions, logger, timers } = app;
-    return new ServiceSignIn({
-      ...{ provider, sessions, logger, timers },
-      accounts: app.serviceAccountsWith(rules),
-    });
-  };
+  const withRules = (rules: Partial<ServiceRules>): ServiceSignIn =>
+    app.serviceWith(provider, rules).signIn;
   beforeEach(() => {
     app = new SignInSetup();
     provider = new FakeServiceAuthProvider();
