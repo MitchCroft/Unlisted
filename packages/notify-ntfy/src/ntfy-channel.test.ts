@@ -94,7 +94,8 @@ describe('[notify-ntfy] what somebody types for a channel', () => {
     expect(prepared).toMatchObject({ ok: true, settings: { server: server.address }, made: {} });
     expect(prepared.ok && Object.keys(prepared.settings)).toEqual(['server']);
     expect(inspect(prepared, { depth: Infinity, showHidden: true })).not.toContain(MARKER);
-    expect(JSON.parse((prepared.ok && prepared.secret?.reveal()) || '')).toEqual({
+    const secret = prepared.ok ? prepared.secret?.reveal() : undefined;
+    expect(JSON.parse(secret ?? '')).toEqual({
       server: server.address,
       ...more,
     });
@@ -135,7 +136,7 @@ describe('[notify-ntfy] what somebody types for a channel', () => {
   });
 
   it.each([
-    ['server', 'ntfy.example.org'],
+    ['server', 'my.ntfy.example.org'],
     ['server', 'https://ntfy.example.org/my-topic'],
     ['server', `https://${MARKER}@ntfy.example.org`],
     ['server', 'ftp://ntfy.example.org'],

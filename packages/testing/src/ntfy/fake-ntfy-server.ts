@@ -60,7 +60,10 @@ export class FakeNtfyServer {
     this.certificatePem = certificatePem;
   }
 
-  static async start({ https = false, host = 'localhost' }: FakeNtfyServerOptions = {}) {
+  static async start({
+    https = false,
+    host = 'localhost',
+  }: FakeNtfyServerOptions = {}): Promise<FakeNtfyServer> {
     const certificate = https ? createSelfSignedCertificate() : undefined;
     const answer: Answer = (request, response) => {
       void readBody(request).then((body) => {

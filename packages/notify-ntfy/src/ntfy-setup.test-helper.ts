@@ -9,8 +9,17 @@ import { NtfyChannel, type NtfyChannelParts } from './ntfy-channel.js';
 
 const LOOPBACK = '127.0.0.1';
 
+export interface ChannelHere {
+  readonly channel: NtfyChannel;
+  readonly names: FakeNameLookup;
+  readonly timers: FakeTimers;
+}
+
 /** A channel that may connect to this server on this machine, and to no other one here. */
-export function channelFor(server: FakeNtfyServer, parts: Partial<NtfyChannelParts> = {}) {
+export function channelFor(
+  server: FakeNtfyServer,
+  parts: Partial<NtfyChannelParts> = {},
+): ChannelHere {
   const names = new FakeNameLookup().set('localhost', [LOOPBACK]).set('ntfy.localhost', [LOOPBACK]);
   const timers = new FakeTimers();
   const channel = new NtfyChannel({
@@ -29,7 +38,10 @@ export const message: NotifyMessage = {
 };
 
 /** What is stored of what somebody typed. */
-export function targetOf(channel: NtfyChannel, typed: Readonly<Record<string, string>>) {
+export function targetOf(
+  channel: NtfyChannel,
+  typed: Readonly<Record<string, string>>,
+): NotifyTarget {
   const prepared = channel.prepare(typed, 'new');
   if (!prepared.ok) throw new Error(`Refused: ${JSON.stringify(prepared.problems)}`);
   return { settings: prepared.settings, secret: prepared.secret };
