@@ -159,7 +159,7 @@ describe.skipIf(!machine?.landlock)(
         const question = { from: FROM, to: TO };
         expect(
           await mailCheck().ask(mailboxAt(server.port, security), question, NEVER_STOPS),
-        ).toEqual({ outcome: 'taken', leftOut: 0 });
+        ).toEqual({ outcome: 'taken', refused: [], leftOut: 0 });
         expect(talkOf(server)).toEqual([
           '(connected)',
           ...(security === 'ssl' ? [] : ['EHLO localhost', 'STARTTLS']),
@@ -196,7 +196,7 @@ describe.skipIf(!machine?.landlock)(
         const answer = await ask(server);
         expect(answer).toMatchObject(
           taken === 5
-            ? { outcome: 'taken' }
+            ? { outcome: 'taken', refused: TO.slice(0, 4) }
             : { problem: 'addresses-refused', refused: TO.slice(0, 5), code: 550 },
         );
         expect(JSON.stringify(answer)).not.toContain('marker');
@@ -234,7 +234,7 @@ describe.skipIf(!machine?.landlock)(
     });
 
     it.each([
-      ['552 5.2.2 marker: mailbox full', { outcome: 'taken' }],
+      ['552 5.2.2 marker: mailbox full', { outcome: 'taken', refused: [] }],
       ['552 5.2.2 marker: submission quota', { problem: 'sending-limit' }],
       ['521 marker: Versand auf 50 begrenzt', { problem: 'sending-limit' }],
       ['450 4.1.2 marker: Domain not found', { problem: 'refused-for-now' }],
@@ -255,12 +255,16 @@ describe.skipIf(!machine?.landlock)(
     it('leaves out addresses with special characters, says how many, and asks about the next', async () => {
       const server = await serverWith();
       const odd = ['datenschütz@example.org', 'a@example.org>\r\nDATA'];
-      expect(await ask(server, [...odd, address(1)])).toEqual({ outcome: 'taken', leftOut: 2 });
+      expect(await ask(server, [...odd, address(1)])).toEqual({
+        outcome: 'taken',
+        refused: [],
+        leftOut: 2,
+      });
       expect(talkOf(server).filter((line) => line.startsWith('RCPT'))).toEqual([
         `RCPT TO:<${address(1)}>`,
       ]);
       // With no other one, it says at least whether the sender is refused.
-      expect(await ask(server, odd)).toEqual({ outcome: 'taken', leftOut: 2 });
+      expect(await ask(server, odd)).toEqual({ outcome: 'taken', refused: [], leftOut: 2 });
       const strict = await serverWith({ senderAnswer: '550 5.7.1 marker' });
       expect(await ask(strict, odd)).toMatchObject({ problem: 'sender-refused', leftOut: 2 });
     });
@@ -600,7 +604,7 @@ describe.skipIf(!machine?.landlock)(
         });
       });
       const began = performance.now();
-      expect(await ask(port)).toEqual({ outcome: 'taken', leftOut: 0 });
+      expect(await ask(port)).toEqual({ outcome: 'taken', refused: [], leftOut: 0 });
       expect(performance.now() - began).toBeLessThan(20_000);
     });
 

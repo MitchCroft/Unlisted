@@ -91,7 +91,7 @@ describe('[mail-connection] saving a mailbox', () => {
     const seen: string[] = [];
     world.mailCheck.ask = (mailbox) => {
       seen.push(mailbox.password.reveal());
-      return Promise.resolve({ outcome: 'taken', leftOut: 0 });
+      return Promise.resolve({ outcome: 'taken', refused: [], leftOut: 0 });
     };
     await world.runNext();
     expect(seen).toEqual([' two spaces ']);
@@ -204,7 +204,7 @@ describe('[mail-connection] saving a mailbox', () => {
     const seen: string[] = [];
     world.mailCheck.ask = ({ settings, password }) => {
       seen.push(`${settings.username} ${password.reveal()}`);
-      return Promise.resolve({ outcome: 'taken', leftOut: 0 });
+      return Promise.resolve({ outcome: 'taken', refused: [], leftOut: 0 });
     };
     while (world.queued.length > 0) await world.runNext();
     expect(new Set(seen)).toEqual(new Set([`${user}@example.org marker-${user}`]));
@@ -350,7 +350,7 @@ describe('[mail-connection] testing a mailbox again', () => {
     expect(world.queued).toEqual([]);
     expect(world.mailCheck.asked).toHaveLength(2);
 
-    world.mailCheck.answer = { outcome: 'taken', leftOut: 0 };
+    world.mailCheck.answer = { outcome: 'taken', refused: [], leftOut: 0 };
     mailboxOf(await save({ password: 'marker-new' }));
     await world.runNext();
     expect(mailboxOf(await service.find(owner, zoe)).test.state).toBe('passed');

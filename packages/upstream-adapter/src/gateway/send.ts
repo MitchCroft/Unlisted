@@ -178,9 +178,16 @@ class Sending {
         reason: 'not every mail server takes their characters',
       });
     }
-    if (answer.outcome === 'taken') return;
     const refused = new Set(answer.refused.map((to) => to.toLowerCase()));
     this.refusedWhenAsked = waiting.filter(({ to }) => refused.has(to.toLowerCase())).map(idOf);
+    if (answer.outcome === 'taken') {
+      if (refused.size > 0) {
+        logger.info('The mail server refused addresses when it was asked before sending', {
+          refused: refused.size,
+        });
+      }
+      return;
+    }
     const { problem: stopped, reason, code } = answer;
     throw new MailStop({ stopped, reason, ...(code === undefined ? {} : { code }) });
   }
@@ -336,15 +343,24 @@ class Sending {
         refused: refused.length,
       });
     }
+    const refusedWhenAsked = this.refusedWhenAsked.filter((letter) => this.stillWaits(letter));
     return {
       sent,
       bounced,
       doubtfulBounces: doubtful,
       refused,
       heldForConsent: this.heldForConsent,
-      ...(this.refusedWhenAsked.length === 0 ? {} : { refusedWhenAsked: this.refusedWhenAsked }),
+      ...(refusedWhenAsked.length === 0 ? {} : { refusedWhenAsked }),
       ...this.end,
     };
+  }
+
+  /** Nothing came of it in this send, and nobody has to ask whether it went. */
+  private stillWaits(letter: LetterId): boolean {
+    const { mayHaveGone, stoppedAt } = this.end;
+    const name = nameOf(letter);
+    if (this.fates.has(name) || this.gone.has(name)) return false;
+    return mayHaveGone === 'none' || (stoppedAt !== undefined && nameOf(stoppedAt) !== name);
   }
 
   /** A later call can have come to it. */

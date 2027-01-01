@@ -390,7 +390,7 @@ export const texts = {
       ? 'The mail server refuses 1 company'
       : `The mail server refuses ${String(count)} companies`,
   askedManyText:
-    'It was asked about them before anything went. Their letters still wait. If these companies are really gone, set their letters aside, and the others can go.',
+    'It was asked about them before anything went. Their letters still wait. If these companies are really gone, set their letters aside, and the others can go. Unlisted leaves these companies out then.',
   seeLetter: 'See the letter',
   asideAll: (count: number) => (count === 1 ? 'Set it aside…' : `Set all ${String(count)} aside…`),
   asideAllTitle: (count: number) => `Set aside ${letters(count)}?`,
@@ -605,6 +605,12 @@ export const texts = {
       text: 'For example, it was restarted or the power was cut.',
     },
   } satisfies Record<SendStop, StopText>,
+  /** In place of `addresses-refused`. */
+  tookAnother: {
+    title: 'The mail server refused one company after the other',
+    text: 'It took another company when it was asked, so your own address is most likely right. These companies may really be gone. You can also send all the same.',
+    way: 'all-the-same',
+  } satisfies StopText as StopText,
   stopUnknown: {
     title: 'Sending stopped',
     text: 'This page does not know the reason. Load it again, or ask your admin.',

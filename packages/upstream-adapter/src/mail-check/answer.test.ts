@@ -39,11 +39,35 @@ describe('[failure-contract] what the answer of a mail server means', () => {
   it.each([
     ['takes the first address', [YES]],
     ['takes one that it passes on, with 251', [reply(251)]],
-    ['takes only the fifth address', [...Array<Reply>(4).fill(reply(550)), YES]],
     ['says that every mailbox is full, which uses up no letter', [FULL, FULL, FULL]],
     ['was asked about nobody', []],
   ])('is no reason to stop when it %s', (_, addresses) => {
-    expect(meaningOf(told(YES, addresses), askedAbout(addresses))).toEqual({ outcome: 'taken' });
+    expect(meaningOf(told(YES, addresses), askedAbout(addresses))).toEqual({
+      outcome: 'taken',
+      refused: [],
+    });
+  });
+
+  it('names the addresses that it refused before it took one', () => {
+    const addresses = [...Array<Reply>(4).fill(reply(550)), YES];
+    expect(meaningOf(told(YES, addresses), askedAbout(addresses))).toEqual({
+      outcome: 'taken',
+      refused: ADDRESSES.slice(0, 4),
+    });
+  });
+
+  it.each([
+    ['refused one because of the sender or its rules', reply(553, BY_RULES)],
+    ['put one off', reply(450, { limit: true })],
+    ['spoke of a limit', reply(550, LIMIT)],
+    ['said that a mailbox is full', FULL],
+    ['did not refuse one clearly', reply(252)],
+  ])('names only those that it refused as an address when it %s, and then took one', (_, other) => {
+    const addresses = [reply(550), other, YES];
+    expect(meaningOf(told(YES, addresses), askedAbout(addresses))).toEqual({
+      outcome: 'taken',
+      refused: ADDRESSES.slice(0, 1),
+    });
   });
 
   const byRules = reply(553, BY_RULES);
