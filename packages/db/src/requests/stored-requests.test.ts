@@ -272,6 +272,26 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
     });
   });
 
+  it('[dashboard] leave a complaint that was put away out when it cannot be read, and no other one', async () => {
+    await withPeople(open, async (database) => {
+      const { db, schema } = database;
+      const repository = createRequestRepository(database);
+      await repository.putAway(ann, asRequestRef('alpha'), 'the first');
+      await repository.putAway(ann, asRequestRef('bravo'), 'another');
+      // Postgres takes nothing but a text here. What the text says is for whoever asks.
+      const damage = name === 'SQLite' ? sql`x'00'` : sql`''`;
+      await db
+        .update(schema.complaintPutAway)
+        .set({ about: damage })
+        .where(eq(schema.complaintPutAway.requestRef, 'alpha'));
+      const left = await repository.listPutAway(ann);
+      expect(left.get(asRequestRef('bravo'))).toBe('another');
+      expect(left.get(asRequestRef('alpha'))).toBe(name === 'SQLite' ? undefined : '');
+      await repository.putAway(ann, asRequestRef('alpha'), 'the second');
+      expect((await repository.listPutAway(ann)).get(asRequestRef('alpha'))).toBe('the second');
+    });
+  });
+
   it('refuse every late save, whatever stands for the number of changes', async () => {
     await withPeople(open, async (database) => {
       const repository = createRequestRepository(database);
