@@ -72,10 +72,14 @@ export interface AccountRepository {
   findLogin(loginName: string): Promise<LocalLogin | undefined>;
 
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
+  /** Whether there is an active admin, also one who has no way to sign in at the moment. */
+  hasAdmin(): Promise<boolean>;
   /** Whether there is an active admin with a password. */
   hasLocalAdmin(): Promise<boolean>;
   /** The active admins who can sign in through the service with this issuer. */
   adminsFrom(service: string): Promise<readonly AccountId[]>;
+  /** How many active accounts have none of these ways to sign in. */
+  countWithoutWay(ways: WaysToSignIn): Promise<number>;
   /**
    * The same as `addLocal`, only while `hasLocalAdmin` says no, and while `adminsFrom` gives nobody who was
    * not there `before`. Without that one, admins from a service do not matter. Of several at once, one gets

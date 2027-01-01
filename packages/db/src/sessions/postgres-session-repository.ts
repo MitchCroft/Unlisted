@@ -1,4 +1,3 @@
-import { MOST_SESSIONS } from '@unlisted/core';
 import type {
   AccountId,
   Clock,
@@ -7,12 +6,13 @@ import type {
   SessionRepository,
   SessionsOver,
   StoredSession,
+  WaysToSignIn,
 } from '@unlisted/core';
-import { and, desc, eq, gt, inArray, lt, lte, ne, or } from 'drizzle-orm';
-import { toRow } from '../audit/audit-row.js';
+import { and, eq, inArray, lt, lte, not, or } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, auditEvent, localLogin, session } from '../schema/postgres.js';
-import { toSession } from './session-row.js';
+import { account, localLogin, session } from '../schema/postgres.js';
+import { addSession } from './postgres-session-steps.js';
+import { beganInAnotherWay, toSession } from './session-row.js';
 
 export class PostgresSessionRepository implements SessionRepository {
   constructor(
@@ -26,7 +26,7 @@ export class PostgresSessionRepository implements SessionRepository {
     passwordHash?: string,
     over?: SessionsOver,
   ): Promise<boolean> {
-    const { tokenHash, accountId, method, replaces } = added;
+    const { accountId } = added;
     return this.db.transaction(
       async (tx) => {
         // Whoever disables the account or replaces its password waits until this is over, and then ends
@@ -48,34 +48,7 @@ export class PostgresSessionRepository implements SessionRepository {
           if (same.length === 0) return false;
         }
         const now = this.clock.now();
-        await tx
-          .insert(session)
-          .values({ tokenHash, accountId, method, startedAt: now, lastSeenAt: now });
-        if (replaces !== undefined) {
-          await tx
-            .delete(session)
-            .where(and(eq(session.tokenHash, replaces), eq(session.accountId, accountId)));
-        }
-        // Never the new one, whatever the times of the others are.
-        const surplus = await tx
-          .select({ tokenHash: session.tokenHash })
-          .from(session)
-          .where(
-            and(
-              eq(session.accountId, accountId),
-              ne(session.tokenHash, tokenHash),
-              over && gt(session.startedAt, over.startedBefore),
-              over && gt(session.lastSeenAt, over.seenBefore),
-            ),
-          )
-          // The hash only so that both databases choose the same one.
-          .orderBy(desc(session.lastSeenAt), desc(session.startedAt), desc(session.tokenHash))
-          .offset(MOST_SESSIONS - 1);
-        if (surplus.length > 0) {
-          const hashes = surplus.map((each) => each.tokenHash);
-          await tx.delete(session).where(inArray(session.tokenHash, hashes));
-        }
-        await tx.insert(auditEvent).values(toRow(entry, now));
+        await addSession(tx, { session: added, entry, over }, now);
         return true;
       },
       // Each statement has to see what was committed while an earlier one waited.
@@ -83,12 +56,18 @@ export class PostgresSessionRepository implements SessionRepository {
     );
   }
 
-  async find(tokenHash: string): Promise<StoredSession | undefined> {
+  async find(tokenHash: string, ways?: WaysToSignIn): Promise<StoredSession | undefined> {
     const [row] = await this.db
       .select({ session, role: account.role })
       .from(session)
       .innerJoin(account, eq(account.id, session.accountId))
-      .where(and(eq(session.tokenHash, tokenHash), eq(account.status, 'active')));
+      .where(
+        and(
+          eq(session.tokenHash, tokenHash),
+          eq(account.status, 'active'),
+          ways && not(beganInAnotherWay(ways)),
+        ),
+      );
     return row && toSession(row);
   }
 
@@ -125,7 +104,11 @@ export class PostgresSessionRepository implements SessionRepository {
       .select({ tokenHash: session.tokenHash })
       .from(session)
       .where(
-        or(lte(session.startedAt, over.startedBefore), lte(session.lastSeenAt, over.seenBefore)),
+        or(
+          lte(session.startedAt, over.startedBefore),
+          lte(session.lastSeenAt, over.seenBefore),
+          over.ways && beganInAnotherWay(over.ways),
+        ),
       )
       // Those of many accounts, so it cannot hold each account first. It never waits for anybody instead:
       // what something else changes or ends at this moment is left for the next time.

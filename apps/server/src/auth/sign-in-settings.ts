@@ -1,0 +1,31 @@
+import { checkSettings, fieldsFor } from '@unlisted/auth-oidc';
+import type { SignInSettingsAnswer } from '@unlisted/core';
+import type { AppConfig } from '../config.js';
+
+/** What the operator has set, for an admin to compare with the service. It never has the client secret. */
+export function describeSignIn({
+  service,
+  waysToSignIn,
+}: Pick<AppConfig, 'service' | 'waysToSignIn'>): SignInSettingsAnswer {
+  const takesPasswords = waysToSignIn.password;
+  if (service === undefined) return { takesPasswords };
+  const { name, connection, rules, allowsPrivateAddress } = service;
+  const { issuer, clientId, claims, redirectUri, scope } = checkSettings(connection);
+  return {
+    takesPasswords,
+    service: {
+      name,
+      address: issuer,
+      clientId,
+      returnAddress: redirectUri.href,
+      scopes: scope.split(' '),
+      fields: fieldsFor(claims),
+      adminGroup: rules.adminGroup,
+      userGroup: rules.userGroup,
+      makesAccounts: rules.automaticAccounts || !takesPasswords,
+      allowedDomains: rules.allowedDomains,
+      allowsHttp: connection.allowHttp === true,
+      allowsPrivateAddress,
+    },
+  };
+}

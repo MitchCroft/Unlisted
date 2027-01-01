@@ -2,6 +2,7 @@ import type { StartCheckPoint } from '@unlisted/core';
 
 const nameOf = {
   address: 'The address',
+  service: 'The sign-in service',
   data: 'The place for the data',
   key: 'The key for passwords',
   limits: 'The limits for the work in the background',
@@ -33,6 +34,8 @@ export const texts = {
 
   nameOf,
   address: (address: string) => `${address}. Links and sign-in use it.`,
+  service:
+    'It answers, and is the one in the settings. Whether it accepts Unlisted shows when somebody signs in.',
   data: 'Unlisted may write there, and nobody else may.',
   keyOpens: 'It opens every saved mailbox password. Keep a copy of it apart from your backups.',
   keyIsSet: 'It is set. Keep a copy of it apart from your backups.',

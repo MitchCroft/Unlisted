@@ -13,6 +13,7 @@ import {
   type WhoIsSignedIn,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { AppConfig } from '../config.js';
 import { optionsOf, refuse } from '../http/shared-route.js';
 import { askToWait } from '../http/ask-to-wait.js';
 import type { SessionActorSource } from './session-actor-source.js';
@@ -25,7 +26,7 @@ export interface SignInRoutesDependencies {
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   readonly signInCookies: SignInCookies;
-  readonly config: { readonly baseUrl: string };
+  readonly config: Pick<AppConfig, 'baseUrl' | 'service'>;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
 }
 
@@ -56,8 +57,8 @@ const NOTHING_TO_SET_UP = {
 } as const;
 
 /**
- * Signing in and out, and making the first admin. This is the only place that gives a session to a browser,
- * and it always gives a new one. Whatever the browser had before is never taken over, so nobody can prepare
+ * Signing in and out, and making the first admin. Only this and `installServiceSignInRoutes` give a session
+ * to a browser, and always a new one. Whatever the browser had before is never taken over, so nobody can prepare
  * a session for somebody else.
  */
 export function installSignInRoutes(
@@ -70,8 +71,10 @@ export function installSignInRoutes(
   app.route({
     ...optionsOf(ROUTES.door),
     handler: async (): Promise<Door> => ({
-      needsFirstAdmin: await firstAdmin.isOpen(),
+      needsFirstAdmin: await firstAdmin.isNeeded(),
+      takesCode: await firstAdmin.isOpen(),
       takesPasswords: passwordSignIn !== undefined,
+      service: config.service && { name: config.service.name },
       needsHttps: config.baseUrl.startsWith('https:'),
     }),
   });

@@ -48,6 +48,7 @@ The count of the last hour is written when the app stops. After a crash it is mi
 - A session ends after 7 days without use and after 30 days in any case, when somebody signs out, when the account is disabled and when its password changes. The last two happen in the same step as the change.
 - One account has at most 20 open sessions. With one more, the one that was not used for the longest time ends, in the same step as the sign-in (#476, decided by the owner). A browser that signs in again gives up its old session in that step too, so no other one ends for it.
 - Whether the account is active and whether it is an admin is read with each request, so a change counts at once in all sessions.
+- A session counts only while the way in which it began is on ([decision 0032](0032-the-way-through-the-service.md#the-session)).
 - The last use is written down every 10 minutes at most, not with each request.
 - A session that began more than 5 minutes in the future does not count, because the clock was wrong then or is now. It is not removed.
 

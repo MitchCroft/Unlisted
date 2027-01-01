@@ -22,6 +22,8 @@ type NotSaid = Known<
   | 'passwords-off'
   | 'wrong-code'
   | 'nothing-to-set-up'
+  | 'no-service'
+  | 'service-not-ready'
   | 'page-out-of-date'
   // People, their details and settings
   | 'changed-since'

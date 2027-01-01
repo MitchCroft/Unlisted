@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import { SignInSetup } from '@unlisted/testing';
+import { SERVICE, SignInSetup } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../credentials/secret.js';
 import type { AccountId } from '../ids.js';
@@ -90,6 +90,29 @@ describe('[sessions] a session', () => {
     await app.sessions.end(token);
     expect(await isOpen()).toBe(false);
     expect(await isOpen(other)).toBe(true);
+  });
+
+  it('counts only while the way in which it began is on', async () => {
+    app.data.connect(accountId, { issuer: SERVICE });
+    const fromService = await app.sessions.start(accountId, 'service');
+    if (fromService === undefined) throw new Error('No session was started');
+    const openWith = async (password: boolean, service?: string): Promise<readonly boolean[]> => {
+      const sessions = app.sessionsWith(DEFAULT_SESSION_LIMITS, { password, service });
+      const found = [await sessions.find(token), await sessions.find(fromService)];
+      return found.map((each) => each !== undefined);
+    };
+    expect(await openWith(true, SERVICE)).toEqual([true, true]);
+    expect(await openWith(false, SERVICE)).toEqual([false, true]);
+    expect(await openWith(true)).toEqual([true, false]);
+    // Another service can have another person under the same name.
+    expect(await openWith(true, 'https://other.example.org/')).toEqual([true, false]);
+  });
+
+  it('is gone for good after a start without the way in which it began', async () => {
+    const serviceOnly = { password: false, service: SERVICE };
+    expect(await app.sessionsWith(DEFAULT_SESSION_LIMITS, serviceOnly).removeEnded()).toBe(1);
+    expect(await isOpen()).toBe(false);
+    expect(app.data.accounts.size).toBe(1);
   });
 
   it('ends with all others of the account, and with none of another one', async () => {

@@ -10,7 +10,10 @@ export interface ServiceRules {
    * may.
    */
   readonly userGroup?: string | undefined;
-  /** Whether somebody gets an account by signing in. While nobody signs in with a password, they always do. */
+  /**
+   * Whether somebody gets an account by signing in. While nobody signs in with a password, they always do.
+   * While there is no admin, somebody of `adminGroup` does too.
+   */
   readonly automaticAccounts: boolean;
   /**
    * New accounts are made only for addresses at these domains that the service vouches for. Exactly these:

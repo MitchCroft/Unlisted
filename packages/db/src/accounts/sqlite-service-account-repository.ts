@@ -8,6 +8,7 @@ import type {
 } from '@unlisted/core';
 import { and, eq } from 'drizzle-orm';
 import { account, identity, localLogin } from '../schema/sqlite.js';
+import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
   addedAccount,
   addedIdentity,
@@ -19,6 +20,7 @@ import {
 import {
   alone,
   endSessions,
+  hasAdmin,
   isLastAdmin,
   record,
   type Database,
@@ -62,6 +64,7 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
         if (step.endsSessions === true) endSessions(tx, id);
       }
       for (const entry of step.entries ?? []) record(tx, entry, now);
+      if (step.session !== undefined) addSession(tx, step.session, now);
       return step.answer;
     });
   }
@@ -85,5 +88,6 @@ function lookFor(tx: Transaction, person: ServicePerson, ways: WaysToSignIn): Fo
     isLastAdmin: isLastAdmin(tx, toAccount(row.account).id, ways),
   };
   const all = tx.select({ id: account.id, email: account.email }).from(account).all();
-  return { known, isAddressTaken: isTaken(person.loginName, all, known?.account.id) };
+  const isAddressTaken = isTaken(person.loginName, all, known?.account.id);
+  return { known, isAddressTaken, hasAdmin: hasAdmin(tx) };
 }

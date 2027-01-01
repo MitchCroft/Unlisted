@@ -488,6 +488,47 @@ describe('accounts for people from the sign-in service', () => {
       expect((await setUp(next, 'ben@example.org')).ok).toBe(true);
     });
 
+    it('gets an account although none are made by themselves, and after that nobody does', async () => {
+      const invitedOnly = withRules({ ...GROUPS, automaticAccounts: false });
+      const code = await shown();
+      const user = person({ subject: 'u', email: 'u@example.org', groups: USERS });
+      expect(await invitedOnly.accountFor(user)).toEqual(refused('no-account'));
+      const unknown = person({ groups: undefined });
+      expect(await invitedOnly.accountFor(unknown)).toEqual(refused('groups-missing'));
+      const id = await enter(person({ groups: ADMINS }), invitedOnly);
+      expect(app.data.accounts.get(id)).toMatchObject({ role: 'admin' });
+      expect(await setUp(code, 'ben@example.org')).toEqual(refused('closed'));
+
+      // The day after.
+      const second = person({ subject: 'v', email: 'v@example.org', groups: ADMINS });
+      expect(await invitedOnly.accountFor(second)).toEqual(refused('no-account'));
+      expect(await invitedOnly.accountFor(user)).toEqual(refused('no-account'));
+      expect(await enter(person({ groups: ADMINS }), invitedOnly)).toBe(id);
+      expect(stored()).toHaveLength(1);
+    });
+
+    it('gets none in this way when there is an admin with a password', async () => {
+      await app.addAccount('ben@example.org', 'admin');
+      const invitedOnly = withRules({ ...GROUPS, automaticAccounts: false });
+      expect(await invitedOnly.accountFor(person({ groups: ADMINS }))).toEqual(
+        refused('no-account'),
+      );
+    });
+
+    it('gets none past any other check', async () => {
+      const first = person({ groups: ADMINS });
+      const rules = { ...GROUPS, automaticAccounts: false };
+      const elsewhere = withRules({ ...rules, allowedDomains: ['example.net'] });
+      expect(await elsewhere.accountFor(first)).toEqual(refused('domain-not-allowed'));
+      const listed = withRules({ ...rules, allowedDomains: ['example.org'] });
+      expect(await listed.accountFor({ ...first, emailVerified: false })).toEqual(
+        refused('address-not-confirmed'),
+      );
+      await app.addAccount('ada@example.org');
+      expect(await listed.accountFor(first)).toEqual(refused('address-has-account'));
+      expect(stored()).toHaveLength(1);
+    });
+
     it('is nobody from the service without that group', async () => {
       accounts = withRules({ userGroup: 'unlisted-users' });
       const code = await shown();

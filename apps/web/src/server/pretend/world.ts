@@ -545,11 +545,11 @@ type Checked = Partial<
   Record<StartCheckPoint['what'], readonly ['weaker' | 'wrong' | 'not-known', ProblemCode]>
 >;
 
-/** Everything is right but these. */
+/** Everything is right but these. The sign-in service is there only when it is not right. */
 export const pointsWith = (wrong: Checked): readonly StartCheckPoint[] =>
-  (['address', 'data', 'key', 'limits', 'tool'] as const).map((what) => {
+  (['address', 'service', 'data', 'key', 'limits', 'tool'] as const).flatMap((what) => {
     const found = wrong[what];
-    if (found === undefined) return { what, state: 'right' };
+    if (found === undefined) return what === 'service' ? [] : { what, state: 'right' };
     const [state, code] = found;
     if (state === 'not-known') return { what, state, code };
     const detail = 'Made-up words about what to do, for whoever runs Unlisted.';

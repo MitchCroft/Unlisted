@@ -113,10 +113,13 @@ export class SignInSetup {
     return { displayName: 'Ann Example', email, password: new Secret(this.password) };
   }
 
-  /** The same sessions with other limits. */
-  sessionsWith(limits: SessionLimits): Sessions {
+  /** The same sessions with other limits, or when these are the ways to sign in. */
+  sessionsWith(
+    limits: SessionLimits,
+    ways: WaysToSignIn = { password: true, service: SERVICE },
+  ): Sessions {
     const { sessionRepository: repository, tokens, ids, clock, logger } = this;
-    return new Sessions({ repository, tokens, ids, clock, logger, limits });
+    return new Sessions({ repository, tokens, ids, clock, logger, limits, ways });
   }
 
   /** An account that signs in with this address. */

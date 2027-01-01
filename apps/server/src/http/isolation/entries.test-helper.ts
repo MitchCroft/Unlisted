@@ -66,7 +66,12 @@ export const ENTRIES: Entries = {
     query: { openedAt: 'https://unlisted.example.org' },
   },
 
+  'GET /api/admin/sign-in': { who: 'admin' },
+
   'GET /api/door': { who: 'anyone' },
+  // There is no sign-in service here. The tests of its routes have one.
+  'POST /api/oidc/login': { who: 'anyone', answer: { statusCode: 409, reason: 'no-service' } },
+  'GET /api/oidc/callback': { who: 'anyone', answer: { statusCode: 409, reason: 'no-service' } },
   'POST /api/first-admin': {
     who: 'anyone',
     body: {

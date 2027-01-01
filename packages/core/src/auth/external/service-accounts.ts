@@ -13,6 +13,7 @@ import {
   type Decided,
   type NotDone,
   type ServiceRefusal,
+  type SessionOf,
 } from './decide-account.js';
 import { checkPerson } from './service-answer.js';
 import { accessOf, checkServiceRules, type ServiceRules } from './service-rules.js';
@@ -87,8 +88,7 @@ const IN_THE_LOG: Readonly<
  * Which account somebody gets who signs in through the sign-in service. The service only says who it is.
  * Who gets in is decided here, with each sign-in.
  *
- * It starts no session: `Sessions.start(accountId, 'service')` does, and asks once more whether the account
- * is active.
+ * The session begins in the same step, so nobody gets one whose account was disabled a moment before.
  */
 export class ServiceAccounts {
   private readonly rules: ServiceRules;
@@ -99,7 +99,8 @@ export class ServiceAccounts {
     this.rules = checkServiceRules(parts.rules);
   }
 
-  async accountFor(who: ExternalIdentity): Promise<ServiceAccountResult> {
+  /** With `sessionOf`, whoever gets in has this session, stored in the same step. */
+  async accountFor(who: ExternalIdentity, sessionOf?: SessionOf): Promise<ServiceAccountResult> {
     const { repository, ids, ways } = this.parts;
     const { service: issuer } = ways;
     // The last admin is counted with the one from the settings, so the two must never differ.
@@ -114,6 +115,7 @@ export class ServiceAccounts {
       // Nobody can be invited then, so nobody new could get in otherwise (#15).
       makesAccounts: this.rules.automaticAccounts || !ways.password,
       newId: () => ids.newId(),
+      sessionOf,
     };
     const decided = await repository.signIn({ issuer, subject, loginName }, ways, (found) =>
       decideAccount(found, asked),

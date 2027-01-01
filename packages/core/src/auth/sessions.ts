@@ -3,12 +3,13 @@ import type { Actor } from '../access/authorise.js';
 import type { Secret } from '../credentials/secret.js';
 import { describeError } from '../errors/describe-error.js';
 import type { AccountId } from '../ids.js';
+import type { WaysToSignIn } from '../ports/account-repository.js';
 import type { SignInMethod } from '../ports/auth-provider.js';
 import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
-import type { SessionRepository, SessionsOver } from '../ports/session-repository.js';
+import type { SessionRepository, SessionsOver, SessionToAdd } from '../ports/session-repository.js';
 import type { TokenGenerator } from '../ports/token-generator.js';
 import { problemCodeOf } from '../problems/problems.js';
 
@@ -31,6 +32,14 @@ export interface SignedIn extends Actor {
   readonly method: SignInMethod;
 }
 
+/** A session that has not begun. */
+export interface PreparedSession {
+  /** Belongs to nobody until the session is stored. */
+  readonly token: Secret;
+  /** What to store, for the account that it turns out to be. */
+  readonly of: (accountId: AccountId) => SessionToAdd;
+}
+
 export interface SessionsParts {
   readonly repository: SessionRepository;
   readonly tokens: TokenGenerator;
@@ -38,6 +47,8 @@ export interface SessionsParts {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly limits: SessionLimits;
+  /** A session counts only while the way in which it began is one of these. */
+  readonly ways: WaysToSignIn;
 }
 
 /**
@@ -70,26 +81,38 @@ export class Sessions {
     passwordHash?: string,
     before?: Secret,
   ): Promise<Secret | undefined> {
-    const { repository, tokens, ids } = this.parts;
-    const token = tokens.newToken();
-    const isStarted = await repository.add(
-      {
-        tokenHash: tokens.hashOf(token),
-        accountId,
-        method,
-        replaces: before && tokens.hashOf(before),
-      },
-      {
-        id: asAuditEntryId(ids.newId()),
-        personId: undefined,
-        accountId,
-        action: 'login',
-        details: {},
-      },
-      passwordHash,
-      this.over(),
-    );
+    const { token, of } = this.prepare(method, before);
+    const { session, entry, over } = of(accountId);
+    const isStarted = await this.parts.repository.add(session, entry, passwordHash, over);
     return isStarted ? token : undefined;
+  }
+
+  /**
+   * For whoever stores the session together with something else, in one step. They have to look at whether
+   * the account is active, in that step. `before` is as for `start`.
+   */
+  prepare(method: SignInMethod, before?: Secret): PreparedSession {
+    const { tokens, ids } = this.parts;
+    const token = tokens.newToken();
+    return {
+      token,
+      of: (accountId) => ({
+        session: {
+          tokenHash: tokens.hashOf(token),
+          accountId,
+          method,
+          replaces: before && tokens.hashOf(before),
+        },
+        entry: {
+          id: asAuditEntryId(ids.newId()),
+          personId: undefined,
+          accountId,
+          action: 'login',
+          details: {},
+        },
+        over: this.over(),
+      }),
+    };
   }
 
   /** Who has this token. Undefined for nobody. Counts as a use of the session. */
@@ -124,15 +147,19 @@ export class Sessions {
     return this.parts.repository.removeAll(accountId);
   }
 
-  /** Deletes what has ended without being used again. For each start of the app, and once a day. */
+  /**
+   * Deletes what has ended without being used again, and what began in a way that is switched off now, so
+   * that it is not back when that is on again. For each start of the app, and once a day.
+   */
   removeEnded(): Promise<number> {
     return this.parts.repository.removeOlder(this.over());
   }
 
   private over(): SessionsOver {
-    const { clock, limits } = this.parts;
+    const { clock, limits, ways } = this.parts;
     const now = clock.now().getTime();
     return {
+      ways,
       startedBefore: new Date(now - limits.absoluteMs),
       seenBefore: new Date(now - limits.idleMs),
     };
@@ -140,7 +167,7 @@ export class Sessions {
 
   private async read(tokenHash: string): ReturnType<SessionRepository['find']> {
     try {
-      return await this.parts.repository.find(tokenHash);
+      return await this.parts.repository.find(tokenHash, this.parts.ways);
     } catch (error) {
       if (!isDamage(error)) throw error;
       this.parts.logger.error('A session cannot be read, so whoever has it is signed out', {

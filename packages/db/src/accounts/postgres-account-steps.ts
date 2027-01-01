@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, auditEvent, session } from '../schema/postgres.js';
-import { isAdminWhoCanSignIn } from './account-row.js';
+import { isActiveAdmin, isAdminWhoCanSignIn } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
@@ -35,6 +35,11 @@ export async function adminsWhoCanSignIn(
 ): Promise<readonly AccountId[]> {
   const rows = await db.select({ id: account.id }).from(account).where(isAdminWhoCanSignIn(ways));
   return rows.map(({ id }) => asAccountId(id));
+}
+
+export async function hasAdmin(db: Pick<PostgresDatabase, 'select'>): Promise<boolean> {
+  const rows = await db.select({ id: account.id }).from(account).where(isActiveAdmin).limit(1);
+  return rows.length > 0;
 }
 
 /** Whether nobody could manage the app without this account. */
