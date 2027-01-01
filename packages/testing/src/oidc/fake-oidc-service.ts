@@ -62,6 +62,9 @@ export class FakeOidcService {
   /** What it says when it is asked for more about the same person. Its `sub` is that of the proof. */
   userInfo: Fields = {};
 
+  /** Sends that as a token too, signed like the proof. */
+  signsUserInfo = false;
+
   /** What is different in its description of itself. A field that is undefined is left out. */
   metadata: Fields = {};
   /** What is different in the proof, which is an ID token. */
@@ -258,7 +261,7 @@ export class FakeOidcService {
         });
         return;
       default:
-        sendJson(response, 404, { error: 'not_found' });
+        response.writeHead(404, { 'content-type': 'text/html' }).end('<p>Not found</p>');
     }
   }
 
@@ -366,7 +369,12 @@ export class FakeOidcService {
       sendJson(response, 401, { error: 'invalid_token' });
       return;
     }
-    sendJson(response, 200, { sub: this.accessTokens.get(token), ...this.userInfo });
+    const more = { sub: this.accessTokens.get(token), ...this.userInfo };
+    if (!this.signsUserInfo) sendJson(response, 200, more);
+    else {
+      const claims = { iss: this.issuer, aud: this.clientId, ...more };
+      response.writeHead(200, { 'content-type': 'application/jwt' }).end(this.signed(claims));
+    }
   }
 
   private newSecret(kind: string): string {

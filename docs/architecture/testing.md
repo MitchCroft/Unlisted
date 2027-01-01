@@ -18,7 +18,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Component (UI)         | Vitest, jsdom, Testing Library                                                                      | `apps/web/src/*.test.tsx`                                                  |
 | Page with the server   | The page in jsdom asks the real server, with a database of its own                                  | `apps/web/src/auth/with-the-server.test.tsx`                               |
 | Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `*live-upstream.test.ts` in `packages/upstream-adapter` (split by subject) |
-| Provider contract      | One shared suite per port, run against each implementation                                          | Beside the port in `packages/testing` (planned)                            |
+| Provider contract      | One shared suite per port, run against each implementation                                          | In `packages/testing`, such as `service-sign-in-contract`                  |
 | Server as a process    | Vitest starts the entry points of the server in a process of their own, and stops or breaks them    | `packages/testing/src/server-process`                                      |
 | Killed while sending   | What the mail server got against what the database says, after an end at each step of a send        | `killed-while-sending.test.ts` and `sending-live-upstream.test.ts` there   |
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |

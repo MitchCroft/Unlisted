@@ -42,7 +42,7 @@ describe('[oidc-login] the settings of the service', () => {
     ['an empty query', { issuer: 'https://sign-in.example.org/?' }, 'issuer'],
     ['a part of a page', { issuer: 'https://sign-in.example.org/#marker' }, 'issuer'],
     [
-      // The library would then not compare the address of the service with this one.
+      // That is the address of its description, and not its own.
       'the address of the description',
       { issuer: `${RIGHT.issuer}.well-known/openid-configuration` },
       'issuer',

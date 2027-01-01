@@ -1,8 +1,12 @@
 import type { ServerResponse } from 'node:http';
 import { FakeNameLookup, FakeOidcService, sendJson, type ServicePath } from '@unlisted/testing';
 import { allOf, refusalOf } from '@unlisted/testing/service-sign-in-contract';
-import { afterEach, describe, expect, it } from 'vitest';
-import { ANSWER_LIMIT_MS, LARGEST_ANSWER_BYTES } from './service-connection.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  ANSWER_LIMIT_MS,
+  LARGEST_ANSWER_BYTES,
+  type ConnectionTarget,
+} from './service-connection.js';
 import { setUp, type Setup } from './sign-in-setup.test-helper.js';
 
 let its: Setup;
@@ -17,6 +21,7 @@ const startAnother = async (host: string): Promise<FakeOidcService> => {
   return other;
 };
 afterEach(async () => {
+  vi.unstubAllEnvs();
   for (const service of [its.service, ...others.splice(0)]) await service.stop();
 });
 
@@ -118,40 +123,58 @@ describe.each(ASKED)('[oidc-login] an answer at %s', (path) => {
     expect(await problemOf(work)).toBe('address-not-allowed');
     expect(service.asked).toHaveLength(seen);
   });
-
-  it('is never asked for at an address that nobody allowed', async () => {
-    const other = await startAnother('elsewhere.localhost');
-    askEverywhere(await start());
-    its.names.set('elsewhere.localhost', ['127.0.0.9']);
-    const fields: Partial<Record<ServicePath, string>> = {
-      '/token': 'token_endpoint',
-      '/keys': 'jwks_uri',
-      '/userinfo': 'userinfo_endpoint',
-    };
-    const field = fields[path];
-    if (field === undefined) return;
-    its.service.metadata = { [field]: other.addressOf(path) };
-    expect(await problemOf(its.signIn())).toBe('address-not-allowed');
-    expect(other.asked).toEqual([]);
-  });
 });
 
 describe('[outbound-urls] where the app connects to for a sign-in', () => {
-  const decides = (
-    mayConnect: Setup['provider']['parts']['mayConnect'],
-  ): ReturnType<typeof setUp> => start({ parts: mayConnect === undefined ? {} : { mayConnect } });
-
   it('is asked with the name, the port and each address', async () => {
     const asked: unknown[] = [];
-    await decides((target) => {
+    const mayConnect = (target: ConnectionTarget): boolean => {
       asked.push(target);
       return target.address === '127.0.0.1';
-    });
+    };
+    await start({ parts: { mayConnect } });
     await its.signIn();
     const { port } = its.service;
     expect(asked).toEqual(
       Array.from({ length: 3 }, () => ({ host: 'localhost', port, address: '127.0.0.1' })),
     );
+  });
+
+  it.each<[string, ServicePath]>([
+    ['token_endpoint', '/token'],
+    ['jwks_uri', '/keys'],
+    ['userinfo_endpoint', '/userinfo'],
+  ])('is not the %s that the service names, if nobody allowed its address', async (field, path) => {
+    const other = await startAnother('id.localhost');
+    askEverywhere(await start());
+    its.names.set('id.localhost', ['127.0.0.9']);
+    its.service.metadata = { [field]: other.addressOf(path) };
+    expect(await problemOf(its.signIn())).toBe('address-not-allowed');
+    expect(other.asked).toEqual([]);
+  });
+
+  it('is the next address if nobody answers at the first', async () => {
+    await start({ parts: { mayConnect: ({ address }) => address.startsWith('127.') } });
+    its.names.set('localhost', ['127.0.0.2', '127.0.0.1']);
+    expect(await its.signIn()).toMatchObject({ subject: 'person-7' });
+  });
+
+  it('is the address that was looked at, also if the name leads elsewhere a moment later', async () => {
+    const answers = [['127.0.0.1'], ['127.0.0.2']];
+    const addressesOf = (): Promise<readonly string[]> => Promise.resolve(answers.shift() ?? []);
+    await start({ parts: { names: { addressesOf } } });
+    await its.provider.startLogin();
+    expect(its.service.asked).toEqual([DESCRIPTION]);
+    expect(answers).toEqual([['127.0.0.2']]);
+  });
+
+  it('is not what the system thinks of the name', async () => {
+    // Nobody is there, and the system would lead to the service.
+    await start({ parts: { mayConnect: () => true } });
+    its.names.set('localhost', ['127.0.0.2']);
+    const refused = await refusalOf(its.provider.startLogin());
+    expect(refused).toMatchObject({ problem: 'not-reached', code: 'ECONNREFUSED' });
+    expect(its.service.asked).toEqual([]);
   });
 
   it('needs every address of the name to be allowed', async () => {
@@ -167,7 +190,7 @@ describe('[outbound-urls] where the app connects to for a sign-in', () => {
     ['the metadata of a cloud machine', '169.254.169.254'],
     ['this machine, in the new form', '::1'],
   ])('is not %s if nobody decided it', async (_what, address) => {
-    await start({ parts: { mayConnect: undefined as never } });
+    await start({ parts: { mayConnect: undefined } });
     its.names.set('localhost', [address]);
     expect(await problemOf(its.provider.startLogin())).toBe('address-not-allowed');
     expect(its.service.asked).toEqual([]);
@@ -179,7 +202,7 @@ describe('[outbound-urls] where the app connects to for a sign-in', () => {
       const service = await startAnother(host);
       await start({
         settings: { issuer: service.issuer },
-        parts: { mayConnect: undefined as never },
+        parts: { mayConnect: undefined },
       });
       expect(await problemOf(its.provider.startLogin())).toBe('address-not-allowed');
       expect(service.asked).toEqual([]);
@@ -226,6 +249,15 @@ describe('[oidc-login] a service that cannot be reached', () => {
     expect(refused).toMatchObject({ problem: 'not-reached', code: 'ECONNREFUSED' });
   });
 
+  it('sends more headers than the app reads', async () => {
+    await start();
+    its.service.answersWith(DESCRIPTION, (_request, response) => {
+      response.writeHead(200, { ...json, 'x-long': 'x'.repeat(64 * 1024) }).end('{}');
+    });
+    const refused = await refusalOf(its.provider.startLogin());
+    expect(refused).toMatchObject({ problem: 'answer-too-large', code: 'HPE_HEADER_OVERFLOW' });
+  });
+
   it('speaks no HTTP', async () => {
     await start();
     its.service.answersWith(DESCRIPTION, (_request, response) =>
@@ -255,7 +287,8 @@ describe('[oidc-login] the connection to the service', () => {
     expect(await provider.completeLogin(answer)).toMatchObject({ issuer: service.issuer });
   });
 
-  it('does not work with one that nobody trusts', async () => {
+  it.each([undefined, '0'])('does not work with one that nobody trusts (%s)', async (setting) => {
+    vi.stubEnv('NODE_TLS_REJECT_UNAUTHORIZED', setting);
     const { provider, service } = await overHttps('localhost', false);
     const refused = await refusalOf(provider.startLogin());
     expect(refused).toMatchObject({ problem: 'not-reached', code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });

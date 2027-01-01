@@ -51,3 +51,74 @@ export class OidcSettingsError extends Error {
     super(`${setting}: ${reason}`);
   }
 }
+
+export interface CheckedSettings extends Pick<
+  OidcSettings,
+  'issuer' | 'clientId' | 'clientSecret' | 'secretIn'
+> {
+  readonly address: URL;
+  readonly redirectUri: URL;
+  readonly scope: string;
+  readonly claims: ClaimNames;
+  /**
+   * Whether the app may ask without encryption. Never if the address of the service itself is encrypted,
+   * because then nobody expects that something of it is not.
+   */
+  readonly mayBePlain: boolean;
+}
+
+const USUAL_SCOPES = ['profile', 'email'];
+/** RFC 6749, section 3.3. */
+const SCOPE = /^[\x21\x23-\x5B\x5D-\x7E]+$/;
+
+export function checkSettings(settings: OidcSettings): CheckedSettings {
+  const { issuer, clientId, clientSecret, secretIn, claims = {}, scopes = USUAL_SCOPES } = settings;
+  const address = addressOfService(issuer, settings.allowHttp === true);
+  if (clientId === '') throw new OidcSettingsError('clientId', 'is empty');
+
+  const redirectUri = URL.parse(settings.redirectUri);
+  if (redirectUri === null || !/^https?:$/.test(redirectUri.protocol)) {
+    throw new OidcSettingsError('redirectUri', 'is no address of a page');
+  }
+  if (/[?#]/.test(settings.redirectUri)) {
+    throw new OidcSettingsError('redirectUri', 'has something after a ? or a #');
+  }
+  if (!scopes.every((scope) => SCOPE.test(scope))) {
+    throw new OidcSettingsError('scopes', 'has one that is empty or has a space in it');
+  }
+  if (Object.values(claims).includes('')) {
+    throw new OidcSettingsError('claims', 'has an empty name');
+  }
+  return {
+    issuer,
+    address,
+    clientId,
+    clientSecret,
+    redirectUri,
+    scope: [...new Set(['openid', ...scopes])].join(' '),
+    claims,
+    mayBePlain: address.protocol === 'http:',
+    ...(secretIn === undefined ? {} : { secretIn }),
+  };
+}
+
+function addressOfService(issuer: string, allowHttp: boolean): URL {
+  const problem = (reason: string): OidcSettingsError => new OidcSettingsError('issuer', reason);
+  const address = URL.parse(issuer);
+  if (address === null || !/^https?:$/.test(address.protocol)) {
+    throw problem('is no address that begins with https');
+  }
+  if (address.protocol === 'http:' && !allowHttp) {
+    throw problem('begins with http, and that is not allowed');
+  }
+  if (address.username !== '' || address.password !== '') {
+    throw problem('has a name or a password in it');
+  }
+  // The standard allows neither (Discovery 1.0, section 3).
+  if (/[?#]/.test(issuer)) throw problem('has something after a ? or a #');
+  // It has to be the address of the service itself, which is compared with the one that the service gives.
+  if (address.pathname.includes('/.well-known/')) {
+    throw problem('has /.well-known/ in it. Leave that and everything after it away');
+  }
+  return address;
+}

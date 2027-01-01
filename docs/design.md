@@ -180,7 +180,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `local_login` | account id, address to sign in with (unique), hash of the password | For accounts that sign in with a password |
 | `session` | hash of the token, account id, how somebody signed in, start, last use | Who is signed in. The token itself is only in the browser. |
 | `identity` | account id, provider id, issuer, subject, email at login, email verified | One way an account signs in. Unique on (issuer, subject). One account may have several. |
-| `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Admin-managed login methods |
+| `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Login methods. The sign-in service is set in the environment and not here ([Generic OIDC](#generic-oidc)) |
 | `person` | id (random uuid), owner account id, display name, the details that letters state (full name, email, other emails, whether the first one is only for replies, city, region, country, jurisdiction) and their version, starting set of brokers, whether sellers of work contact details are written to, review mode, autopilot flag, status (`active`, and `set-up` once the set-up is finished), when their folder was made, the version of the details that upstream has in it (empty when nobody knows) | Someone whose data is being removed. Names their upstream folder. |
 | `consent` | person id, number, version of the details, given by (account id), given at, given for (`self`, `guardian`), the whole wording | Every consent that was given. Never changed, and deleted only with the person. |
 | `consent_taken_back` | person id, number of the consent, taken back by (account id), taken back at | Which consents were taken back. Never changed, and deleted only with the person. |
@@ -223,11 +223,11 @@ See [decision 0015](architecture/decisions/0015-audit-entries-never-change.md).
 
 ## Authentication
 
-Login methods are plug-ins behind one interface. Local accounts are built in and always available. Any number of OIDC providers can be added by the admin. No specific identity provider is required.
+Login methods are plug-ins behind one interface. Local accounts are built in. One sign-in service that speaks OpenID Connect (OIDC) can be added, and no specific one is required.
 
 ### Provider interface
 
-Each provider declares a configuration schema, so the admin UI renders its settings form automatically, and implements two steps: start a login, and turn the callback into an **external identity** (issuer, subject, email, whether the email is verified, display name, groups). Everything after that, matching, provisioning and sessions, is shared code.
+A sign-in service implements two steps: start a login, and turn the callback into an **external identity** (issuer, subject, email, whether the email is verified, display name, groups). Everything after that, matching, provisioning and sessions, is shared code.
 
 ### Local accounts
 
@@ -242,11 +242,18 @@ Each provider declares a configuration schema, so the admin UI renders its setti
 
 ### Generic OIDC
 
+Decided by the owner on 30 and 31 December 2026 ([#15](https://github.com/MitchCroft/Unlisted/issues/15)):
+
+- **There is one service, and its whole connection is set in the environment,** so that nobody can change by accident who gets in: the name on the button, the address (issuer), the client id, the secret (also as a file), the scopes, and the names of the claims for email, name and groups. The admin page shows what is set, without the secret, and changes nothing. It shows the exact return address to register too.
+- **Two groups can be set:** one for admins, and one for everybody who may use the app. Being in the first is enough. Both are looked at with every sign-in. Whoever is in neither sees "You do not have access", and their open sessions end. Losing the admin right counts at once in all sessions. Without a group for users, everybody whom the service signs in passes. Without one for admins, admins are made in the app.
+- **An answer that does not say which groups somebody is in, although a group is set, is not "in no group".** The person sees the same page, and the log has a code of its own for it.
+- **Signing in with a password can be switched off.** Then there are no invitations, and accounts are made automatically. The app refuses to start if that leaves nobody who could become an admin, or get in at all.
+
+How a login works ([decision 0030](architecture/decisions/0030-signing-in-with-a-service.md)):
+
 - Authorization code flow with PKCE, using the provider's discovery document.
-- Admin settings: display name and button label, issuer URL, client id and secret, scopes, claim names for email, name and groups. The app shows the exact redirect URI to register: `{BASE_URL}/auth/oidc/<provider id>/callback`.
 - The return address discards query fields it does not know, because providers add their own (RFC 6749, section 4.1.2). It must declare `iss` and check it against the provider's issuer, not discard it: that is how an answer from the wrong provider is noticed (RFC 9207).
-- Several providers can be enabled at once.
-- A per-provider switch, **allow private or local issuer addresses**, is needed because self-hosted identity providers often resolve to LAN addresses, and many OIDC libraries refuse those by default.
+- A switch, **allow private or local addresses**, is needed because self-hosted identity providers often resolve to LAN addresses, which the app refuses by default.
 - This works with Authentik, Keycloak, Authelia, Google, Entra and similar. The docs should include a short worked example for Authentik: create an OAuth2/OpenID provider and application, set the redirect URI, scopes `openid profile email`, and bind a group policy.
 
 ### Matching and auto-provisioning
@@ -254,15 +261,17 @@ Each provider declares a configuration schema, so the admin UI renders its setti
 On every OIDC login the app looks up the identity by (issuer, subject), in this order:
 
 1. **Found:** sign in.
-2. **Not found, auto-provisioning on and allow rules pass:** create an account and identity with the provider's default role, then start onboarding.
+2. **Not found, auto-provisioning on and allow rules pass:** create an account and identity, then start onboarding.
 3. **Not found, but an admin-invited account exists with the same email,** and the provider reports the email as verified, and the admin enabled "link on verified email": link the identity to that account.
-4. **Otherwise:** deny, with a message telling the user to ask the admin.
+4. **Otherwise:** deny. Somebody who may use the app, but has no account while none is made automatically, reads "There is no account for you yet".
+
+How accounts that exist already are connected is still to be decided ([#449](https://github.com/MitchCroft/Unlisted/issues/449)), and can change this order.
 
 Rules that must hold:
 
 - Never link or match by an unverified email. That is an account takeover route.
-- Allow rules per provider: allowed email domains and an optional required group claim.
-- Admin rights are never granted from claims unless the admin explicitly maps a group to the admin role. Role sync on later logins is a separate opt-in.
+- Allow rules: allowed email domains, and the two groups above.
+- An account that signs in through the service becomes or stops being an admin only through the group that is set in the environment, and never through another claim. Accounts with a password keep the rights that they have in the app.
 - Subject is the stable key. A changed email at the identity provider updates the stored email but does not change who the account is.
 
 ### Sessions
@@ -277,7 +286,7 @@ Trusted-header login behind a forward-auth proxy, only from allow-listed proxy a
 
 ### Testing
 
-CI runs the full login, provisioning and linking matrix against a mock OIDC provider container.
+CI runs the full login, provisioning and linking matrix against a fake service on the same machine (`FakeOidcService`), with no container and no network.
 
 ## Mail providers
 
@@ -416,7 +425,7 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
 
 1. Open the app, enter the setup token from the container log, create the local admin.
 2. See whether the settings are right: the public base URL, the data folder, the encryption key and, where something is wrong with them, the limits of the jobs and the installed program that writes the letters. What could not be looked at is named, and then the page does not say that everything is ready. Each problem has its code. The app says only what it has looked at in that moment, and “Look again” looks at all of it anew. Somebody can go on at any time, also while the app looks and when that fails, and while something is wrong, because everything but the letters still works. HTTPS belongs to the reverse proxy, so the app only says whether the address fits. Only an admin can see this page.
-3. Optionally add OIDC providers, a system mail sender and a default ntfy server.
+3. Optionally add a system mail sender and a default ntfy server. A sign-in service is set in the environment.
 4. Invite users or enable auto-provisioning.
 
 ### 2. Onboarding (per person)
@@ -630,7 +639,7 @@ The app holds mailbox credentials and personal details for several people, which
 | Authorisation | One central check for (account, person, right), used by every handler and worker. Cross-user tests on every endpoint in CI. |
 | Secrets | Mail and notification secrets encrypted at rest with a key from an environment variable or secret file. Replacing the key means users reconnect their mailboxes. Secrets never appear in logs, job records, error pages or person folders. |
 | Transport | Run behind TLS. Secure, HttpOnly, SameSite cookies. A strict content security policy with every answer, errors included, and no guessing of types, no address of the app for other websites, and no frames (`apps/server/src/http/security-headers.ts`). The app sends no HSTS (`Strict-Transport-Security`), whatever `BASE_URL` is: that is left to the reverse proxy, see [Network and reverse proxy](#network-and-reverse-proxy). With an `http` address that is not `localhost`, the app starts only if the operator sets `ALLOW_HTTP_SIGN_IN` to `true`. Then the cookies are not Secure, and each start warns about it (`START-26`). |
-| Outbound URLs | Destinations that a user can set (mail servers, ntfy, webhook, Apprise) may only have addresses on the internet (`isPublicAddress`). Everything else, such as private, loopback, link-local and cloud-metadata ranges, is refused by default. The admin can allow-list LAN targets such as a home mail or ntfy server. OIDC issuers on private addresses need the explicit per-provider switch. For mail servers, see [Rules](#rules) under the mailbox and [decision 0020](architecture/decisions/0020-checked-mail-servers.md). |
+| Outbound URLs | Destinations that a user can set (mail servers, ntfy, webhook, Apprise) may only have addresses on the internet (`isPublicAddress`). Everything else, such as private, loopback, link-local and cloud-metadata ranges, is refused by default. The admin can allow-list LAN targets such as a home mail or ntfy server. A sign-in service on a private address needs its own explicit switch. For mail servers, see [Rules](#rules) under the mailbox and [decision 0020](architecture/decisions/0020-checked-mail-servers.md). |
 | Untrusted content | Broker replies are untrusted input. Render as escaped plain text, cap sizes, never execute or auto-follow links, and show link domains in plain view. |
 | Abuse limits | Rate-limit logins, invite redemption, test-connection and run-now actions. A mailbox can be saved or tested 10 times at once for a person and then once more every 6 minutes. For an account it is 20 and one every 3 minutes, for everybody together 60 and one every minute. Cap sends per person per day. |
 | Process isolation | Containers run as non-root with a read-only root filesystem where practical. Only the data volume is writable. No container-runtime socket is mounted. Jobs run as separate processes with a scrubbed environment, each in a sandbox of its own ([decision 0009](architecture/decisions/0009-job-sandbox.md)). |
@@ -959,7 +968,7 @@ Acceptance:
 
 ### Phase 3: extensions
 
-Scope, in any order: webhook and Apprise channels; role sync and group rules for OIDC; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
+Scope, in any order: webhook and Apprise channels; more than one sign-in service; trusted-header login; delivery by the app with Gmail API or Microsoft Graph; autopilot level 2 with safeguards; an optional locked encryption mode with user-held keys and unlock windows; translations; optional Prometheus metrics.
 
 Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria or require changes to upstream's files.
 

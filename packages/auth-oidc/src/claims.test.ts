@@ -59,6 +59,12 @@ describe('[oidc-login] whether the email address is verified', () => {
     },
   );
 
+  it('is known if the usual name of the field is set', async () => {
+    const { service } = await start({ email: 'email' });
+    service.person = ADA;
+    expect((await its.signIn()).emailVerified).toBe(true);
+  });
+
   it('is not known for an address from another field', async () => {
     const { service } = await start({ email: 'mail' });
     service.person = { ...ADA, mail: 'somebody-else@example.org' };
@@ -117,6 +123,22 @@ describe('[oidc-login] what is not in the proof', () => {
     service.userInfo = { ...ADA, sub };
     const { problem } = await refusalOf(its.signIn());
     expect(problem).toBe(sub === 'person-8' ? 'another-person' : 'answer-unusable');
+  });
+
+  it('has to be signed by the service if it is sent as a token', async () => {
+    const { service } = await start();
+    service.metadata = { userinfo_signing_alg_values_supported: ['ES256'] };
+    service.person = { sub: 'person-7' };
+    service.userInfo = ADA;
+    service.signsUserInfo = true;
+    expect(await its.signIn()).toMatchObject({ email: 'ada@example.org', emailVerified: true });
+    const answer = await its.begin();
+    // The proof is signed with the right key, and only then the service takes another one.
+    service.changesProof = (proof) => {
+      service.signsWithWrongKey = true;
+      return proof;
+    };
+    expect((await refusalOf(its.provider.completeLogin(answer))).problem).toBe('proof-not-signed');
   });
 
   it('is refused if the service does not want to say it', async () => {

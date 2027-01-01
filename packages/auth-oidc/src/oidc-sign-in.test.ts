@@ -3,7 +3,8 @@ import { Secret } from '@unlisted/core';
 import { sendJson } from '@unlisted/testing';
 import { allOf, refusalOf } from '@unlisted/testing/service-sign-in-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { LOGIN_LIMIT_MS, DESCRIPTION_LIMIT_MS, MOST_OPEN_LOGINS } from './oidc-sign-in.js';
+import { DESCRIPTION_LIMIT_MS } from './oidc-sign-in.js';
+import { LOGIN_LIMIT_MS, MOST_OPEN_LOGINS } from './open-logins.js';
 import { setUp, type Setup } from './sign-in-setup.test-helper.js';
 
 let its: Setup;

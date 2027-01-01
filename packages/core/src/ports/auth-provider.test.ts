@@ -6,7 +6,10 @@ describe('[oidc-login] why nobody could be signed in with the service', () => {
   it('has a word of its own for each cause', () => {
     expect(new Set(SERVICE_SIGN_IN_PROBLEMS).size).toBe(SERVICE_SIGN_IN_PROBLEMS.length);
     for (const problem of SERVICE_SIGN_IN_PROBLEMS) {
-      expect(new ServiceSignInError(problem)).toMatchObject({ problem, cause: undefined });
+      const error = new ServiceSignInError(problem);
+      expect(error.problem).toBe(problem);
+      expect(error.message).toContain(problem);
+      expect(error.cause).toBeUndefined();
     }
   });
 
