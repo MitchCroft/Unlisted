@@ -8,7 +8,6 @@ import { DEFAULT_SESSION_LIMITS, type Sessions, type SignedIn } from '../session
 import { RefreshTokens } from './refresh-tokens.js';
 import {
   LOST_AFTER_MS,
-  WITHOUT_ANSWER_MS,
   WITHOUT_REFRESH_TOKEN_MS,
   type ServiceSessionsParts,
 } from './service-sessions.js';

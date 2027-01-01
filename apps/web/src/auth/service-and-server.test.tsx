@@ -176,12 +176,12 @@ describe('[first-start] the pages with the real server and a service', { timeout
   });
 
   it('signs out while the service is away for hours, and says so only because it is true', async () => {
-    const { pass } = await start({ OIDC_AUTO_ACCOUNTS: 'true' });
-    service.person = person('ada');
+    const { pass } = await start(ADMINS);
+    service.person = person('ada', 'unlisted-admins');
     open('/');
     await heading('Welcome to Unlisted');
     await goThere();
-    await heading('Set up your requests');
+    await heading('Everything is ready');
     open('/account');
     await heading('Your account');
     service.answersWith('/token', (_request, response) => {
@@ -195,7 +195,7 @@ describe('[first-start] the pages with the real server and a service', { timeout
     service.answersWith('/token', undefined);
     pass(60_000);
     open('/');
-    await heading('Welcome to Unlisted');
+    await heading('Sign in');
   });
 
   it('says that the service is not there, and leaves the reason to the log', async () => {

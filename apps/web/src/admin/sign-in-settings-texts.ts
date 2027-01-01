@@ -19,7 +19,7 @@ export const texts = {
   nobody: (service: string) =>
     `Nobody gets an account by themselves. With ${service}, only people who have an account from it already can sign in.`,
   groupsWhen: (minutes: number) =>
-    `Unlisted looks at the groups when somebody signs in, and again every ${minutes === 1 ? 'minute' : `${String(minutes)} minutes`} while they use it. Whoever is in none of them any more is signed out. If the service does not let Unlisted ask again, people have to sign in again after 8 hours.`,
+    `Unlisted looks at the groups when somebody signs in, and again every ${minutes === 1 ? 'minute' : `${String(minutes)} minutes`} while they use it. Whoever is in none of them any more is signed out. If the service does not let Unlisted ask again, people have to sign in again, after 8 hours at most.`,
   passwords: 'Passwords',
   on: 'On',
   off: 'Off',

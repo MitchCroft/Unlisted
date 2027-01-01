@@ -156,12 +156,15 @@ describe('[oidc-login] an answer that belongs to another login', () => {
 
   it('is refused when the code is that of another login', async () => {
     const { provider } = await start();
-    const mine = await its.begin();
-    const other = await its.begin();
-    const returned = { ...mine.returned, code: other.returned['code'] ?? '' };
-    // The service sees it, because the verifier does not fit the code.
-    const refused = await refusalOf(provider.completeLogin({ login: mine.login, returned }));
-    expect(refused).toMatchObject({ problem: 'code-refused', code: 'INVALID_GRANT' });
+    for (const withoutRefresh of [true, false]) {
+      const mine = await its.begin({ withoutRefresh });
+      const other = await its.begin({ withoutRefresh });
+      const returned = { ...mine.returned, code: other.returned['code'] ?? '' };
+      // The service sees it, because the verifier does not fit the code.
+      const refused = await refusalOf(provider.completeLogin({ login: mine.login, returned }));
+      const problem = withoutRefresh ? 'code-refused' : 'refresh-not-given';
+      expect(refused).toMatchObject({ problem, code: 'INVALID_GRANT' });
+    }
   });
 });
 
@@ -324,17 +327,21 @@ describe('[oidc-login] a proof', () => {
 describe('[oidc-login] when the service says no', () => {
   it.each([
     ['access_denied', 'denied', undefined],
-    // `invalid_scope` is in ask-again.test.ts.
     ['invalid_request', 'service-refused', 'INVALID_REQUEST'],
     ['temporarily_unavailable', 'service-refused', 'TEMPORARILY_UNAVAILABLE'],
     ['Ada_was_here', 'service-refused', undefined],
   ])('with %s', async (word, problem, code) => {
     const { service } = await start();
     service.refusesWith = word;
-    const refused = await refusalOf(its.signIn());
-    expect(refused.problem).toBe(problem);
-    expect(refused.code).toBe(code);
-    expect(allOf(refused)).not.toMatch(/ada/i);
+    // The first one can have been refused because it asked for a refresh token (ask-again.test.ts).
+    for (const [withoutRefresh, expected] of [
+      [true, problem],
+      [false, problem === 'denied' ? problem : 'refresh-not-given'],
+    ] as const) {
+      const refused = await refusalOf(its.signIn({ withoutRefresh }));
+      expect([refused.problem, refused.code]).toEqual([expected, code]);
+      expect(allOf(refused)).not.toMatch(/ada/i);
+    }
     expect(service.asked).not.toContain('/token');
   });
 

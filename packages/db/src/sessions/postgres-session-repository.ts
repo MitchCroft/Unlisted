@@ -87,15 +87,12 @@ export class PostgresSessionRepository implements SessionRepository {
     return begun.length === 0 ? undefined : { tokenHash: read.tokenHash, askedAt };
   }
 
-  async keepRefreshToken(
-    question: SessionQuestion,
-    refreshToken: string | undefined,
-  ): Promise<void> {
+  async keepRefreshToken(question: SessionQuestion, refreshToken: string): Promise<void> {
     await this.db.transaction(
       (tx) =>
         tx
           .update(session)
-          .set({ encryptedRefreshToken: refreshToken ?? null })
+          .set({ encryptedRefreshToken: refreshToken })
           .where(isAskedWith(question)),
       { isolationLevel: 'read committed' },
     );
@@ -108,7 +105,7 @@ export class PostgresSessionRepository implements SessionRepository {
       .where(eq(session.method, 'service'))
       .orderBy(desc(session.startedAt), desc(session.tokenHash))
       .limit(1);
-    return last?.token === null && last.answeredAt === null;
+    return last?.token === null && last.answeredAt !== null;
   }
 
   async touch(tokenHash: string): Promise<void> {

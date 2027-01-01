@@ -38,14 +38,14 @@ The return address is the one in `UNLISTED_URL`, with `/api/oidc/callback` after
 5. As the client type, take **Confidential**. Copy the client ID and the client secret.
 6. Add the redirect URI `https://unlisted.example.org/api/oidc/callback`, of the kind **Strict** and **Authorization**. If you leave it empty, Authentik takes the first address that comes along.
 7. **See that a signing key is chosen,** such as the one that Authentik has made for itself. Without one, it signs with the client secret, and Unlisted refuses the answers (`SIGNIN-11`). Leave the **encryption key** empty, under **Advanced protocol settings**. Unlisted cannot read answers that are encrypted.
-8. **Add the scope `offline_access` there,** to the **Selected Scopes**. Leave `openid`, `profile` and `email` among them: the names of the groups come with `profile`. If there is a list of **Grant Types**, see that **Refresh token** is on. Without these two, people have to sign in again after 8 hours (`SIGNIN-14`), or after about 15 minutes (`SIGNIN-15`). Leave the **issuer mode** as it is too: each provider has an issuer of its own.
+8. **Add the scope `offline_access` there,** to the **Selected Scopes**. Leave `openid`, `profile` and `email` among them: the names of the groups come with `profile`. If there is a list of **Grant Types**, see that **Refresh token** is on. Without the scope, people have to sign in again after 8 hours (`SIGNIN-14`). Without the grant type, they have to after about 15 minutes (`SIGNIN-15`). Leave the **issuer mode** as it is too: each provider has an issuer of its own.
 9. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
 
 The address for `OIDC_ISSUER` is then `https://auth.example.org/application/o/unlisted/`. **The slash at the end is a part of it.**
 
 **From version 2025.10 on, Authentik says of each email address that it is not verified,** unless you change that there. [Its documentation](https://github.com/goauthentik/authentik/blob/version-2026.11/website/docs/add-secure-apps/providers/oauth2/verify-email-address.mdx) says how. For Unlisted this matters in two cases: with `OIDC_ALLOWED_DOMAINS` nobody new gets an account, and when somebody's address changes in Authentik, Unlisted keeps the old one.
 
-**Other services** such as Keycloak, Authelia, Google or Microsoft Entra take the same steps under other names. Look which field has the groups. If the service does not know `offline_access`, leave it out: people then have to sign in again after 8 hours. With Microsoft, take the address for your own organisation.
+**Other services** such as Keycloak, Authelia, Google or Microsoft Entra take the same steps under other names. Look which field has the groups. If the service does not know `offline_access`, leave it out: people then have to sign in again after 8 hours. If there is a list of grant types, allow "refresh token" too: without it, people have to sign in again after 15 minutes or after an hour, depending on the service (`SIGNIN-15`). With Microsoft, take the address for your own organisation.
 
 ## 2. Tell Unlisted about the service
 
@@ -112,12 +112,13 @@ After that you see a page that checks the settings. It also says whether the ser
 
 - **In none of the groups any more:** they are signed out.
 - **No admin any more:** they lose that right, and stay signed in.
+- **The service says no,** because it was told not to let them in, or does not know them any more: they are signed out. That can also happen once to somebody when an answer got lost on its way. Then they sign in again.
 - **The service does not answer:** they go on for an hour at most after its last answer. After that they can go on as soon as it answers again.
 - **The service gives no refresh token:** then Unlisted cannot ask, and people have to sign in again after 8 hours. The log says so (`SIGNIN-14`).
 
 To keep somebody out at once, disable their account in Unlisted. And write the groups into the settings of Unlisted, not only into the service: a rule there that counts only when somebody signs in does not reach those who are signed in.
 
-**Signing out of Unlisted does not sign out of the service.** On a computer that several people use, the next one could press the button and come in as the person before. Sign out of the service there too.
+**Signing out of Unlisted always works,** also while the service is away. But it does not sign out of the service. On a computer that several people use, the next one could press the button and come in as the person before. Sign out of the service there too.
 
 ## Only the service, without passwords
 

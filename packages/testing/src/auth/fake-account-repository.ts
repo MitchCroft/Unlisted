@@ -126,7 +126,8 @@ export class FakeAccountData {
     const now = clock.now();
     sessions.set(tokenHash, {
       ...{ tokenHash, accountId, method, startedAt: now, lastSeenAt: now },
-      ...(refreshToken === undefined ? {} : { refreshToken, answeredAt: now }),
+      ...(refreshToken === undefined ? {} : { refreshToken }),
+      ...(method === 'service' ? { answeredAt: now } : {}),
     });
   }
 
@@ -420,7 +421,7 @@ export class FakeSessionRepository implements SessionRepository {
     });
   }
 
-  keepRefreshToken(question: SessionQuestion, refreshToken: string | undefined): Promise<void> {
+  keepRefreshToken(question: SessionQuestion, refreshToken: string): Promise<void> {
     return later(() => {
       const session = this.data.askedWith(question);
       if (session === undefined) return;
@@ -433,7 +434,7 @@ export class FakeSessionRepository implements SessionRepository {
       const [last] = [...this.data.sessions.values()]
         .filter(({ method }) => method === 'service')
         .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
-      return last !== undefined && last.refreshToken === undefined && last.answeredAt === undefined;
+      return last !== undefined && last.refreshToken === undefined && last.answeredAt !== undefined;
     });
   }
 

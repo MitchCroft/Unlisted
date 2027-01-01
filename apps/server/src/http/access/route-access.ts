@@ -4,11 +4,14 @@ import type { PersonRight } from '@unlisted/core';
  * Who may use a route. Every route states one as `config: { access: ... }`:
  *
  * - `public`: anyone, signed in or not.
+ * - `own-session`: whoever has a session, also one that lets nobody in at this moment. Only to end that one:
+ *   the handler does not get to know whose it is.
  * - `signed-in`: any account.
  * - `admin`: an account with the admin role.
  * - `{ person: 'view' | 'manage' }`: an account with that right on the person in `:personId`.
  */
-export type RouteAccess = 'public' | 'signed-in' | 'admin' | { readonly person: PersonRight };
+export type RouteAccess =
+  'public' | 'own-session' | 'signed-in' | 'admin' | { readonly person: PersonRight };
 
 /** One method of one route, as the running server holds it. */
 export interface DeclaredRoute {
@@ -28,7 +31,8 @@ export interface RouteFacts {
 
 /** Reads a declaration without trusting its type, because plug-ins may be plain JavaScript. */
 export function parseAccess(value: unknown): RouteAccess | undefined {
-  if (value === 'public' || value === 'signed-in' || value === 'admin') return value;
+  if (value === 'public' || value === 'own-session') return value;
+  if (value === 'signed-in' || value === 'admin') return value;
   if (typeof value !== 'object' || value === null || !('person' in value)) return undefined;
   const { person } = value;
   return person === 'view' || person === 'manage' ? { person } : undefined;
@@ -42,7 +46,7 @@ export function routeProblems(route: RouteFacts): string[] {
 
   if (access === undefined) {
     problems.push(
-      "does not declare who may use it: set config.access to 'public', 'signed-in', 'admin' or { person: 'view' | 'manage' }",
+      "does not declare who may use it: set config.access to 'public', 'own-session', 'signed-in', 'admin' or { person: 'view' | 'manage' }",
     );
   } else if (typeof access === 'object' && !parameters.includes('personId')) {
     problems.push('is a person route, so its address needs a :personId parameter');

@@ -34,7 +34,11 @@ The person is not asked anything more for it.
 **What this means for the app:**
 
 - A question that got no answer should be repeated within 30 seconds. The app does that after 20.
-- `invalid_grant` has several meanings, and the service does not say which. After an answer that was lost, it says nothing about the person.
+- `invalid_grant` has several meanings, and the service does not say which. So the session ends each time, also after an answer that was lost.
+
+## Keycloak
+
+Read on 1 Jan 2027 in the public source (`TokenManager.java`, `createOrUpdateOfflineSession`), and not tried. Whoever does not have the role `offline_access`, a person or an app, cannot get an offline token. Keycloak lets them sign in, and refuses only the code that the app brings: status 400 with `not_allowed`. That is no word of the standard. Without `offline_access` in the login, the same person gets in.
 
 ## Any other service
 
@@ -42,5 +46,6 @@ The standard leaves much open (OpenID Connect Core 1.0, sections 11 and 12), and
 
 - A service can answer a refresh without a proof. Then `userinfo` has to say who it is.
 - It can give no other refresh token. Then the old one goes on.
-- It can ignore `offline_access`, or refuse the whole login for it (`invalid_scope`, RFC 6749).
+- It can ignore `offline_access`, or refuse the whole login for it (`invalid_scope`, RFC 6749), also with another word, and also only when the app brings the code.
+- It can give refresh tokens to an app that may not use them. The standard has `unauthorized_client` and `unsupported_grant_type` for that, and some answer `invalid_grant`. With status 401, `unauthorized_client` is about the secret at some services.
 - Whether the groups in such an answer are new is up to the service. One that repeats the old ones cannot be noticed from outside.

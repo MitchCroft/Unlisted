@@ -1692,6 +1692,8 @@ It is also what happens when somebody sends another person a link with which the
 
 **What it means.** Unlisted asks for a refresh token when somebody signs in. With it, it asks the service again every 15 minutes whether the person is still in the same groups. The service gave none. People can sign in, but a change of their groups counts only when they sign in again. So that this does not take too long, they have to sign in again after 8 hours.
 
+With `problem` as `refresh-not-given`, the service refused a sign-in that asked for a refresh token. The browser then went there once more without that, so nobody was kept out by it. `code` has what the service said, if it is one of the usual words, such as `INVALID_SCOPE` or `NOT_ALLOWED`.
+
 **How to check.** Open `/admin/start-check` as an admin. It says so too if the service does not name `offline_access` among the scopes that it knows. After a change in the service, sign in once. The entry comes once an hour at most, and at a start if the last one who signed in came without a refresh token.
 
 **How to fix it.** Let Unlisted have refresh tokens in the service:
@@ -1699,17 +1701,20 @@ It is also what happens when somebody sends another person a link with which the
 - **In Authentik,** open the provider of Unlisted. Under **Advanced protocol settings**, move the scope `offline_access` to **Selected Scopes**. If there is a list of **Grant Types**, **Refresh token** has to be on in it.
 - **In other services,** allow the scope `offline_access`, and the grant type "refresh token" if there is a list of them.
 
+If `problem` is `refresh-not-given` and `code` says something else than that, look into the log of the service at that time. In Keycloak, `NOT_ALLOWED` means that the person, or Unlisted, does not have the role `offline_access`.
+
 Then everybody signs in again once. If the service gives a refresh token only for another scope, name that in `OIDC_SCOPES`. If your service cannot do it at all, everything else works, and people sign in again after 8 hours.
 
 ### SIGNIN-15: The sign-in service does not vouch for somebody any more
 
 **What it means.** Somebody was signed in, and Unlisted asked the service about them again. The service said no, so they have to sign in again. `problem` says more:
 
-- `refresh-refused`: the service does not take the refresh token any more. Most often somebody was disabled there, or had not used Unlisted for so long that the token was over. It is also what happens when Unlisted was stopped in the middle of a question.
+- `refresh-refused`: the service does not take the refresh token any more. Most often somebody was disabled there, or had not used Unlisted for so long that the token was over. It also happens once to somebody when an answer of the service got lost, or when Unlisted was stopped in the middle of a question.
 - `denied`: the service wants the person to come by themselves, or does not let them in any more.
+- `refresh-not-allowed`: the service gives Unlisted refresh tokens, and does not let it use them. This is about Unlisted and not about the person, so they go on for an hour after they have signed in.
 - `another-person`: the answer was about somebody else. If that comes more than once, look into the service.
 
-**How to check.** If it is one person now and then, there is nothing to do: they sign in again. If it happens to everybody about 15 minutes after they have signed in, the service gives refresh tokens and does not take them.
+**How to check.** If it is one person now and then, there is nothing to do: they sign in again. If it happens to everybody about 15 minutes after they have signed in, or after an hour with `refresh-not-allowed`, the service gives refresh tokens and does not take them.
 
 **How to fix it.** If it happens to everybody, allow the grant type "refresh token" for Unlisted in the service. In Authentik, that is **Refresh token** in the list of **Grant Types** of the provider.
 

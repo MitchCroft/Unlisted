@@ -30,7 +30,8 @@ export const sessionRoutes = {
     access: 'public',
     body: object({ email, password }),
   }),
-  signOut: route<undefined>()({ method: 'DELETE', url: SESSION_ADDRESS, access: 'signed-in' }),
+  /** Works also while nobody gets in with the session, because the sign-in service does not answer. */
+  signOut: route<undefined>()({ method: 'DELETE', url: SESSION_ADDRESS, access: 'own-session' }),
   /** Signs nobody in: the page does that next, with the same words. */
   makeFirstAdmin: route<undefined>()({
     method: 'POST',

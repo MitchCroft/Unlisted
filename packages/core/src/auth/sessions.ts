@@ -141,7 +141,8 @@ export class Sessions {
   async find(token: Secret): Promise<SignedIn | undefined> {
     const { repository, tokens, clock, limits } = this.parts;
     const tokenHash = tokens.hashOf(token);
-    const session = await this.read(tokenHash);
+    const read = () => this.read(tokenHash, this.parts.ways);
+    const session = await read();
     if (session === undefined) return undefined;
     const now = clock.now().getTime();
     const age = now - session.startedAt.getTime();
@@ -155,7 +156,7 @@ export class Sessions {
     if (Math.min(age, idle) < -CLOCKS_DIFFER_BY) return undefined;
     const vouchedFor =
       session.method === 'service'
-        ? await this.parts.service?.stillVouchedFor(session, () => this.read(tokenHash))
+        ? await this.parts.service?.stillVouchedFor(session, read)
         : session;
     if (vouchedFor === undefined) return undefined;
     // Not with each request, because each would then write to the disk.
@@ -164,7 +165,18 @@ export class Sessions {
     return { accountId, role, method };
   }
 
-  /** Signs out. */
+  /**
+   * The session as it is: also one that lets nobody in at this moment, such as one from a sign-in service that
+   * does not answer. Asks no service, and is no use of the session. Undefined when there is none.
+   *
+   * Only for whoever signs out of it. Never let somebody in by this.
+   */
+  async look(token: Secret): Promise<SignedIn | undefined> {
+    const session = await this.read(this.parts.tokens.hashOf(token), undefined);
+    return session && { accountId: session.accountId, role: session.role, method: session.method };
+  }
+
+  /** Signs out. Works for every session that `look` finds, and asks nobody. */
   end(token: Secret): Promise<void> {
     return this.parts.repository.remove(this.parts.tokens.hashOf(token));
   }
@@ -192,9 +204,13 @@ export class Sessions {
     };
   }
 
-  private async read(tokenHash: string): ReturnType<SessionRepository['find']> {
+  /** Without `ways`, also one that began in a way that is off. */
+  private async read(
+    tokenHash: string,
+    ways: WaysToSignIn | undefined,
+  ): ReturnType<SessionRepository['find']> {
     try {
-      return await this.parts.repository.find(tokenHash, this.parts.ways);
+      return await this.parts.repository.find(tokenHash, ways);
     } catch (error) {
       if (!isDamage(error)) throw error;
       this.parts.logger.error('A session cannot be read, so whoever has it is signed out', {

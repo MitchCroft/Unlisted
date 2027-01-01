@@ -98,9 +98,13 @@ describe('[service-sessions] asking for a refresh token', () => {
     its.service.refusesWith = 'access_denied';
     expect((await refusalOf(its.signIn())).problem).toBe('denied');
     its.service.refusesWith = undefined;
-    for (const status of [400, 401]) {
+    for (const [status, error] of [
+      [400, 'invalid_client'],
+      [401, 'invalid_client'],
+      [401, 'unauthorized_client'],
+    ] as const) {
       its.service.answersWith('/token', (_request, response) => {
-        sendJson(response, status, { error: 'invalid_client' });
+        sendJson(response, status, { error });
       });
       expect((await refusalOf(its.signIn())).problem).toBe('client-refused');
     }

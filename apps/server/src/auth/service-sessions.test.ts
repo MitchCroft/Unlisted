@@ -133,6 +133,7 @@ describe('[service-sessions] signing out while the service cannot be asked', () 
     async (after) => {
       const { browser, pass, service, setup } = await world();
       await signInAtService(service, browser);
+      await whoIs(browser);
       const copied = browser.copy();
       // Every question would wait for it, and no time goes by here.
       service.hangsAt('/token');
@@ -205,27 +206,30 @@ describe('[service-sessions] a service that refuses to give a refresh token', ()
   it.each([
     ['return', 'invalid_scope'],
     ['token', 'not_allowed'],
-  ] as const)('lets people in all the same, in a second go by itself: at the %s, %s', async (at, error) => {
-    const { browser, isIn, pass, service, setup } = await world();
-    isIn('users');
-    service.refusesOfflineAccess = true;
-    service.offlineAccessRefusal = { at, error };
-    const back = await signInAtService(service, browser);
-    const [status, address] = sentTo(back) as [number, string];
-    expect(status).toBe(303);
-    expect(address.startsWith(service.addressOf('/authorize'))).toBe(true);
-    expect([...browser.cookies.keys()]).toEqual([LOGIN_COOKIE]);
-    expect(sentTo(await comeBack(browser, service.visit(address)))).toEqual([303, '/']);
-    expect([...browser.cookies.keys()]).toEqual([SESSION_COOKIE]);
-    expect(setup.logger.entries.map(({ fields }) => fields)).toEqual([
-      { problemCode: 'SIGNIN-14', problem: 'refresh-not-given', code: error.toUpperCase() },
-      { problemCode: 'SIGNIN-14' },
-    ]);
-    await pass(8 * HOUR - 1);
-    expect(await browser.status()).toBe(200);
-    await pass(1);
-    expect(await browser.status()).toBe(401);
-  });
+  ] as const)(
+    'lets people in all the same, in a second go by itself: at the %s, %s',
+    async (at, error) => {
+      const { browser, isIn, pass, service, setup } = await world();
+      isIn('users');
+      service.refusesOfflineAccess = true;
+      service.offlineAccessRefusal = { at, error };
+      const back = await signInAtService(service, browser);
+      const [status, address] = sentTo(back) as [number, string];
+      expect(status).toBe(303);
+      expect(address.startsWith(service.addressOf('/authorize'))).toBe(true);
+      expect([...browser.cookies.keys()]).toEqual([LOGIN_COOKIE]);
+      expect(sentTo(await comeBack(browser, service.visit(address)))).toEqual([303, '/']);
+      expect([...browser.cookies.keys()]).toEqual([SESSION_COOKIE]);
+      expect(setup.logger.entries.map(({ fields }) => fields)).toEqual([
+        { problemCode: 'SIGNIN-14', problem: 'refresh-not-given', code: error.toUpperCase() },
+        { problemCode: 'SIGNIN-14' },
+      ]);
+      await pass(8 * HOUR - 1);
+      expect(await browser.status()).toBe(200);
+      await pass(1);
+      expect(await browser.status()).toBe(401);
+    },
+  );
 
   it('is not asked a third time when it refuses that too', async () => {
     const { browser, service } = await world();

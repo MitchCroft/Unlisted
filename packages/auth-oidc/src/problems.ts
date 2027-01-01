@@ -17,6 +17,8 @@ const WORDS_OF_A_SERVICE: ReadonlySet<string> = new Set([
   'invalid_request_uri',
   'invalid_scope',
   'login_required',
+  // A word of Keycloak, for a person or an app that may not have `offline_access`.
+  'not_allowed',
   'registration_not_supported',
   'request_not_supported',
   'request_uri_not_supported',
@@ -39,6 +41,8 @@ const SAID_BY_THE_SERVICE: Readonly<Record<string, ServiceSignInProblem>> = {
 const SAID_ABOUT_A_SESSION: Readonly<Record<string, ServiceSignInProblem>> = {
   ...SAID_BY_THE_SERVICE,
   invalid_grant: 'refresh-refused',
+  unauthorized_client: 'refresh-not-allowed',
+  unsupported_grant_type: 'refresh-not-allowed',
   account_selection_required: 'denied',
   consent_required: 'denied',
   interaction_required: 'denied',
@@ -85,7 +89,7 @@ function problemIn(error: unknown, asking: Asking): ServiceSignInError {
   const { own, detail } = partsOf(error);
   if (own !== undefined) return own;
   if (error instanceof AuthorizationResponseError || error instanceof ResponseBodyError) {
-    return saidByTheService(error.error, asking);
+    return saidByTheService(error, asking);
   }
   const code = codeOf(error);
   if (error instanceof WWWAuthenticateChallengeError) {
@@ -103,16 +107,27 @@ function issuerIn({ attribute, body }: Readonly<Record<string, unknown>>): strin
 }
 
 function saidByTheService(
-  word: string,
+  error: AuthorizationResponseError | ResponseBodyError,
   { canDoWithout, isAboutSession = false }: Asking,
 ): ServiceSignInError {
-  const words = isAboutSession ? SAID_ABOUT_A_SESSION : SAID_BY_THE_SERVICE;
-  const known = Object.hasOwn(words, word) ? words[word] : undefined;
-  const isAboutRefresh = word === 'invalid_scope' && canDoWithout === 'refresh';
-  const problem = isAboutRefresh ? 'refresh-not-given' : known;
+  const word = error.error;
   const code = WORDS_OF_A_SERVICE.has(word) ? word.toUpperCase() : undefined;
+  // Some say that the app may not do this when its secret is wrong. Then the status is this one.
+  if (word === 'unauthorized_client' && statusOf(error) === 401) {
+    return new ServiceSignInError('client-refused', code);
+  }
+  // Services have several words for it. Whoever has said no there, in the browser, is not sent back to it.
+  const hasPersonSaidNo = word === 'access_denied' && error instanceof AuthorizationResponseError;
+  if (canDoWithout === 'refresh' && word !== 'invalid_client' && !hasPersonSaidNo) {
+    return new ServiceSignInError('refresh-not-given', code);
+  }
+  const words = isAboutSession ? SAID_ABOUT_A_SESSION : SAID_BY_THE_SERVICE;
+  const problem = Object.hasOwn(words, word) ? words[word] : undefined;
   return new ServiceSignInError(problem ?? 'service-refused', code);
 }
+
+const statusOf = (error: AuthorizationResponseError | ResponseBodyError): number | undefined =>
+  error instanceof ResponseBodyError ? error.status : undefined;
 
 /** By the codes of the library, and by which things it says it was comparing. */
 function problemFor(

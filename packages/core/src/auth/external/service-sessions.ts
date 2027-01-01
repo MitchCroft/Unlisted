@@ -110,7 +110,7 @@ export class ServiceSessions implements VouchesForSessions {
   ): Promise<StoredSession | undefined> {
     const age = this.ageOf(session);
     if (session.refreshToken === undefined) {
-      if (age < longestWithoutToken(session)) return session;
+      if (age < WITHOUT_REFRESH_TOKEN_MS) return session;
       await this.parts.repository.remove(session.tokenHash);
       return undefined;
     }
@@ -136,9 +136,7 @@ export class ServiceSessions implements VouchesForSessions {
   }
 
   private mayGoOn(session: StoredSession): boolean {
-    const limit =
-      session.refreshToken === undefined ? longestWithoutToken(session) : WITHOUT_ANSWER_MS;
-    return this.ageOf(session) < limit;
+    return this.ageOf(session) < WITHOUT_ANSWER_MS;
   }
 
   /**
@@ -258,7 +256,13 @@ export class ServiceSessions implements VouchesForSessions {
     const refreshToken = next && refreshTokens.seal({ token: next, subject }, session);
     if (!(who instanceof ServiceSignInError)) {
       const answer = { ...question, accountId, refreshToken };
-      if (!(await accounts.follow(who, answer))) await repository.remove(tokenHash);
+      if (!(await accounts.follow(who, answer))) {
+        await repository.remove(tokenHash);
+        return;
+      }
+      // From now on the app measures how old this answer is, also when nobody uses the session for a while.
+      const answered = await repository.find(tokenHash);
+      if (answered !== undefined) this.ageOf(answered);
       return;
     }
     const { problem, code } = who;
@@ -273,11 +277,9 @@ export class ServiceSessions implements VouchesForSessions {
       );
       return;
     }
-    // The answer before this one was lost, and a new token with it. So it says nothing about the person that
-    // the service takes the old one no more.
-    const isOwnFault = problem === 'refresh-refused' && session.askedAt !== undefined;
-    if (isOwnFault) await repository.keepRefreshToken(question, undefined);
-    else await repository.remove(tokenHash);
+    // Also when an answer before this one was lost, and a new token with it. Then it can be the app that is at
+    // fault, but nobody can tell, and signing in again is a small price.
+    await repository.remove(tokenHash);
     this.log(
       'SIGNIN-15',
       'The sign-in service does not vouch for somebody any more who is signed in, so they have to sign in ' +
@@ -323,7 +325,3 @@ export class ServiceSessions implements VouchesForSessions {
     });
   }
 }
-
-/** One that had a refresh token once goes on for as long as if the service did not answer. */
-const longestWithoutToken = ({ answeredAt }: StoredSession): number =>
-  answeredAt === undefined ? WITHOUT_REFRESH_TOKEN_MS : WITHOUT_ANSWER_MS;
