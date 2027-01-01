@@ -99,6 +99,7 @@ describe('[isolation-rule-2] replies', () => {
       ['list', ({ replies }, who, person) => replies.list(who, person)],
       ['find', ({ replies }, who, person) => replies.find(who, person, r1)],
       ['replyTexts', ({ replies }, who, person) => replies.replyTexts(who, person)],
+      ['keptFor', ({ replies }, who, person) => replies.keptFor(who, person)],
     ];
   const changes: typeof reads = [
     ['markRead', ({ replies }, who, person) => replies.markRead(who, person, r1)],
@@ -119,18 +120,23 @@ describe('[isolation-rule-2] replies', () => {
     expect(await call(it, viewer, ann)).toEqual({ ok: false, reason: 'insufficient_right' });
   });
 
-  const ownersOnly: typeof reads = (['read-by-the-app', 'pasted', 'nothing'] as const).map(
-    (texts) => [
+  const ownersOnly: typeof reads = [
+    ...(['read-by-the-app', 'pasted', 'nothing'] as const).map((texts): (typeof reads)[number] => [
       `chooseReplyTexts with ${texts}`,
       ({ replies }, who, person) => replies.chooseReplyTexts(who, person, texts, { replies: 9 }),
-    ],
-  );
+    ]),
+    ...([30, 730, 'until-deleted'] as const).map((keptFor): (typeof reads)[number] => [
+      `chooseKeptFor with ${String(keptFor)}`,
+      ({ replies }, who, person) => replies.chooseKeptFor(who, person, keptFor, { replies: 9 }),
+    ]),
+  ];
   it.each(ownersOnly)('%s is only for the owner', async (_name, call) => {
     expect(await call(await world(), olive, ann)).toMatchObject({ ok: true });
     const it = await world();
     expect(await call(it, manager, ann)).toEqual({ ok: false, reason: 'only-the-owner' });
     expect(await call(it, viewer, ann)).toEqual({ ok: false, reason: 'insufficient_right' });
     expect(await it.repository.find(ann, r1)).toMatchObject({ content });
+    expect(await it.repository.keptFor(ann)).toBe(365);
     expect((await it.audit.list(ann)).entries).toEqual([]);
   });
 
@@ -471,5 +477,130 @@ describe('[reply-text] the choice how the texts get into the app', () => {
     repository.chooseReplyTexts = () => Promise.reject(error);
     await expect(replies.replyTexts(olive, ann)).rejects.toBe(error);
     await expect(replies.chooseReplyTexts(olive, ann, 'pasted')).rejects.toBe(error);
+  });
+});
+
+describe('[retention] the choice how long the texts are kept', () => {
+  const DAY_MS = 24 * 60 * 60 * 1000;
+
+  it('asks before a shorter time lets texts go, and says how many', async () => {
+    const { replies, repository, audit, add, clock } = await world();
+    await add(ann, 'r3');
+    clock.advanceMs(31 * DAY_MS);
+    const ask = { ok: false, reason: 'confirm-delete-replies', replies: 2 };
+    expect(await replies.chooseKeptFor(olive, ann, 30)).toEqual(ask);
+    for (const wrong of [0, 1, -1, 1.5, NaN, Infinity]) {
+      expect(await replies.chooseKeptFor(olive, ann, 30, { replies: wrong })).toEqual(ask);
+    }
+    expect(await replies.keptFor(olive, ann)).toEqual({ ok: true, keptFor: 365 });
+    expect((await audit.list(ann)).entries).toEqual([]);
+
+    const yes = { replies: 2 };
+    expect(await replies.chooseKeptFor(olive, ann, 30, yes)).toEqual({
+      ...{ ok: true, keptFor: 30, older: 2, stayUntil: new Date(START.getTime() + 34 * DAY_MS) },
+    });
+    expect(await replies.keptFor(viewer, ann)).toEqual({ ok: true, keptFor: 30 });
+    expect(await repository.keptFor(ben)).toBe(365);
+    // They are still there, so that a longer time can save them.
+    expect(await repository.find(ann, r1)).toMatchObject({ content });
+    expect(await repository.removeOld(new Date(START.getTime() + 34 * DAY_MS))).toMatchObject({
+      replies: 2,
+    });
+  });
+
+  it('asks again when one more has become too old since', async () => {
+    const { replies, repository, clock } = await world();
+    const later = { ...reply('r3'), storedAt: new Date(START.getTime() + DAY_MS) };
+    await repository.add(ann, [{ mailId: '<r3@example.org>', reply: later }]);
+    clock.advanceMs(30.5 * DAY_MS);
+    expect(await replies.chooseKeptFor(olive, ann, 30)).toMatchObject({ replies: 1 });
+    clock.advanceMs(DAY_MS);
+    expect(await replies.chooseKeptFor(olive, ann, 30, { replies: 1 })).toEqual({
+      ...{ ok: false, reason: 'confirm-delete-replies', replies: 2 },
+    });
+    expect(await repository.keptFor(ann)).toBe(365);
+  });
+
+  it('asks nothing when no text is older than that', async () => {
+    const { replies, clock } = await world();
+    clock.advanceMs(400 * DAY_MS);
+    for (const keptFor of [730, 'until-deleted'] as const) {
+      expect(await replies.chooseKeptFor(olive, ann, keptFor)).toEqual({
+        ...{ ok: true, keptFor, older: 0, stayUntil: undefined },
+      });
+    }
+  });
+
+  it('asks again when it is longer, and not long enough for a text that is there', async () => {
+    const { replies, repository, clock } = await world();
+    clock.advanceMs(200 * DAY_MS);
+    await replies.chooseKeptFor(olive, ann, 30, { replies: 1 });
+    clock.advanceMs(DAY_MS);
+    expect(await replies.chooseKeptFor(olive, ann, 91)).toEqual({
+      ...{ ok: false, reason: 'confirm-delete-replies', replies: 1 },
+    });
+    expect(await repository.keptFor(ann)).toBe(30);
+    const yes = await replies.chooseKeptFor(olive, ann, 91, { replies: 1 });
+    const stayUntil = new Date(START.getTime() + 204 * DAY_MS);
+    expect(yes).toEqual({ ok: true, keptFor: 91, older: 1, stayUntil });
+  });
+
+  it('says that texts are older when nothing changes, and not for how long they stay', async () => {
+    const { replies, clock } = await world();
+    clock.advanceMs(200 * DAY_MS);
+    await replies.chooseKeptFor(olive, ann, 30, { replies: 1 });
+    clock.advanceMs(2 * DAY_MS);
+    // They can go a day from now, because the time began with the yes.
+    expect(await replies.chooseKeptFor(olive, ann, 30)).toEqual({
+      ...{ ok: true, keptFor: 30, older: 1, stayUntil: undefined },
+    });
+  });
+
+  it.each([0, 6, 1.5, NaN, 100_000])('cannot be %d days', async (days) => {
+    const { replies, repository } = await world();
+    await expect(replies.chooseKeptFor(olive, ann, days)).rejects.toThrow(RangeError);
+    expect(await repository.keptFor(ann)).toBe(365);
+  });
+
+  it('[audit] is in the audit trail once each time that it changed', async () => {
+    const { replies, audit, clock, logger } = await world();
+    clock.advanceMs(31 * DAY_MS);
+    await replies.chooseKeptFor(olive, ann, 365);
+    expect((await audit.list(ann)).entries).toEqual([]);
+    await replies.chooseKeptFor(olive, ann, 30, { replies: 1 });
+    await replies.chooseKeptFor(olive, ann, 30);
+    await replies.chooseKeptFor(olive, ann, 'until-deleted');
+    expect(logger.entries).toEqual([]);
+    const by = { personId: ann, accountId: olive.accountId, action: 'reply-texts-time-chosen' };
+    expect((await audit.list(ann)).entries.toReversed()).toMatchObject([
+      { ...by, details: { keep: 'for-days', days: 30, texts: 1 } },
+      { ...by, details: { keep: 'until-deleted', days: 0, texts: 0 } },
+    ]);
+  });
+
+  it('[audit] is saved all the same when the audit trail fails, and the log says so', async () => {
+    const { replies, repository, audit, logger } = await world();
+    audit.add = () => Promise.reject(new Error('The database does not answer'));
+    expect(await replies.chooseKeptFor(olive, ann, 30)).toMatchObject({ ok: true });
+    expect(await repository.keptFor(ann)).toBe(30);
+    expect(logger.entries).toMatchObject([
+      { level: 'error', fields: { action: 'reply-texts-time-chosen', personId: ann, days: 30 } },
+    ]);
+  });
+
+  it('[failure-contract] has a problem code in the log when it is damaged, and can be made again', async () => {
+    const { replies, repository, logger } = await world();
+    repository.damageKeptFor(ann);
+    for (let time = 0; time < 2; time += 1) {
+      expect(await replies.keptFor(olive, ann)).toEqual({ ok: false, reason: 'unreadable' });
+    }
+    expect(logger.entries).toMatchObject([
+      {
+        level: 'error',
+        fields: { personId: ann, problemCode: 'JOB-11', column: 'person.reply_texts_kept_for' },
+      },
+    ]);
+    await replies.chooseKeptFor(olive, ann, 30);
+    expect(await replies.keptFor(olive, ann)).toEqual({ ok: true, keptFor: 30 });
   });
 });

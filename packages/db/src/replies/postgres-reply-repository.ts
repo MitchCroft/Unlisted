@@ -1,10 +1,22 @@
-import { FIRST_LETTERS, MOST_TRIES, asReplyId, asRequestRef, retentionStep } from '@unlisted/core';
+import {
+  FEWEST_KEPT_FOR_DAYS,
+  FIRST_LETTERS,
+  MOST_KEPT_FOR_DAYS,
+  MOST_TRIES,
+  NOTED_BEFORE_DAYS,
+  asReplyId,
+  asRequestRef,
+  olderThan,
+} from '@unlisted/core';
 import type {
+  ChosenKeptFor,
   ChosenReplyTexts,
   FetchedTexts,
+  KeptFor,
   PasteResult,
   PersonId,
   ReadInLook,
+  RemovedOld,
   Reply,
   ReplyContent,
   ReplyId,
@@ -13,25 +25,40 @@ import type {
   ReplyTexts,
   ReplyWithoutText,
   RequestRef,
-  RetentionLook,
   SeenMail,
 } from '@unlisted/core';
-import { and, eq, inArray, isNotNull, like, lt, or, sql, type Column, type SQL } from 'drizzle-orm';
+import {
+  and,
+  eq,
+  gte,
+  inArray,
+  isNotNull,
+  like,
+  lt,
+  or,
+  sql,
+  type Column,
+  type SQL,
+} from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { inPortions } from '../requests/request-row.js';
 import * as schema from '../schema/postgres.js';
 import {
   ANY_DOUBT,
   HIGHEST_NUMBER,
+  damagedIn,
   chosenIn,
   contentColumns,
   firstTry,
+  keptForColumn,
+  keptForIn,
   marksOf,
   marksToKeep,
   notDone,
   replyRows,
-  toAge,
+  stepFor,
   toAskFor,
+  toKeptFor,
   toList,
   toReply,
   toReplyTexts,
@@ -262,17 +289,57 @@ export class PostgresReplyRepository implements ReplyRepository {
     }, COMMITTED);
   }
 
-  async removeOld(look: RetentionLook): Promise<number> {
+  async keptFor(personId: PersonId): Promise<KeptFor | undefined> {
+    const [row] = await this.db
+      .select({ keptFor: person.replyTextsKeptFor })
+      .from(person)
+      .where(eq(person.id, personId));
+    return row === undefined ? undefined : toKeptFor(personId, row.keptFor);
+  }
+
+  async chooseKeptFor(
+    personId: PersonId,
+    keptFor: KeptFor,
+    now: Date,
+    atMost: number,
+  ): Promise<ChosenKeptFor | undefined> {
+    return this.db.transaction(async (tx): Promise<ChosenKeptFor | undefined> => {
+      const row = await lock(tx, personId);
+      if (row === undefined) return undefined;
+      const before = keptForIn(row.keptFor);
+      const theirs = eq(reply.personId, personId);
+      const old = and(theirs, CONTENT, isOlderThan(keptFor, now));
+      const found = await tx.$count(reply, old);
+      if (before === keptFor) return { chosen: true, before, old: found };
+      if (found > atMost) return { chosen: false, replies: found };
+      await tx
+        .update(person)
+        .set({ replyTextsKeptFor: keptForColumn(keptFor) })
+        .where(eq(person.id, personId));
+      // What was noted for another time says nothing about this one, and one look alone would be enough.
+      await tx
+        .update(reply)
+        .set({ oldNotedAt: null })
+        .where(and(theirs, isNotNull(reply.oldNotedAt)));
+      if (found > 0) await tx.update(reply).set({ oldNotedAt: now }).where(old);
+      return { chosen: true, before, old: found };
+    }, COMMITTED);
+  }
+
+  async removeOld(now: Date): Promise<RemovedOld> {
     return this.db.transaction(async (tx) => {
       const { storedAt, oldNotedAt } = reply;
+      const keptFor = person.replyTextsKeptFor;
+      const damaged = damagedIn(await tx.select({ id: person.id, keptFor }).from(person));
       const found = await tx
-        .select({ id: reply.id, storedAt, oldNotedAt })
+        .select({ id: reply.id, storedAt, oldNotedAt, keptFor })
         .from(reply)
+        .innerJoin(person, eq(reply.personId, person.id))
         .where(
           and(
             CONTENT,
             or(
-              lt(storedAt, look.oldSoonBefore),
+              isNearlyOver(now),
               lt(storedAt, FIRST_LETTERS),
               isNotNull(oldNotedAt),
               sql`not isfinite(${storedAt})`,
@@ -280,23 +347,21 @@ export class PostgresReplyRepository implements ReplyRepository {
           ),
         )
         // What something else changes at this moment waits for the next look. So this never waits for
-        // anybody while others wait for it.
-        .for('update', { skipLocked: true });
-      const rows = found.map((row) => ({ id: row.id, step: retentionStep(toAge(row), look) }));
-      const set = async (
-        step: ReturnType<typeof retentionStep>,
-        values: Changes,
-      ): Promise<number> => {
+        // anybody while others wait for it. The people are held too: somebody who chooses a longer time at
+        // this moment has either done it, and that counts, or comes after this.
+        .for('no key update', { of: [reply, person], skipLocked: true });
+      const rows = found.map((row) => ({ id: row.id, step: stepFor(row, now) }));
+      const set = async (step: ReturnType<typeof stepFor>, values: Changes): Promise<number> => {
         const its = rows.filter((each) => each.step === step).map(({ id }) => id);
         for (const portion of inPortions(its)) {
           await tx.update(reply).set(values).where(inArray(reply.id, portion));
         }
         return its.length;
       };
-      await set('note', { oldNotedAt: look.now });
+      await set('note', { oldNotedAt: now });
       await set('forget-note', { oldNotedAt: null });
-      await set('start-again', { storedAt: look.now, oldNotedAt: null });
-      return set('delete', contentColumns('too-old'));
+      await set('start-again', { storedAt: now, oldNotedAt: null });
+      return { replies: await set('delete', contentColumns('too-old')), damaged };
     }, COMMITTED);
   }
 }
@@ -307,6 +372,21 @@ type Changes = Partial<typeof reply.$inferInsert>;
 /** Postgres refuses a question with the character 0 in it. Nothing that is stored has it. */
 const is = (column: Column, value: string): SQL =>
   value.includes('\0') ? sql`false` : eq(column, value);
+
+/**
+ * Compared row by row, because each person can have a time of their own. What is damaged is no number from 7 to
+ * 36,500, so nothing is calculated with it. In hours, because a day of Postgres can have 23 or 25.
+ */
+const isNearlyOver = (now: Date): SQL => sql`${reply.storedAt} < case
+  when ${person.replyTextsKeptFor} between ${FEWEST_KEPT_FOR_DAYS} and ${MOST_KEPT_FOR_DAYS}
+  then ${now.toISOString()}::timestamptz
+    - make_interval(hours => (${person.replyTextsKeptFor} - ${NOTED_BEFORE_DAYS}) * 24) end`;
+
+const isOlderThan = (keptFor: KeptFor, now: Date): SQL | undefined => {
+  if (keptFor === 'until-deleted') return sql`false`;
+  const { from, before } = olderThan(keptFor, now);
+  return and(gte(reply.storedAt, from), lt(reply.storedAt, before));
+};
 
 const waitForText = (personId: PersonId): SQL | undefined =>
   and(eq(reply.personId, personId), eq(reply.noContentBecause, 'not-yet'));
@@ -322,9 +402,9 @@ const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
 async function lock(
   tx: Transaction,
   personId: PersonId,
-): Promise<{ readonly texts: unknown } | undefined> {
+): Promise<{ readonly texts: unknown; readonly keptFor: unknown } | undefined> {
   const [its] = await tx
-    .select({ texts: person.replyTexts })
+    .select({ texts: person.replyTexts, keptFor: person.replyTextsKeptFor })
     .from(person)
     .where(eq(person.id, personId))
     .for('no key update');

@@ -133,6 +133,7 @@ describe('[http-messages] the list of routes', () => {
     expect(forOwner.map(([name]) => name).sort()).toEqual([
       'agree',
       'chooseReplyTexts',
+      'chooseTextsKeptFor',
       'lookedMyself',
       'personTrail',
       'removeMailbox',

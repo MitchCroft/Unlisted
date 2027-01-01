@@ -1,8 +1,19 @@
 import { createHash } from 'node:crypto';
-import { REPLY_TEXTS, UnreadableReplyError, asReplyId, asRequestRef } from '@unlisted/core';
+import {
+  KEPT_FOR_PLACE,
+  REPLY_TEXTS,
+  UnreadableReplyError,
+  asPersonId,
+  asReplyId,
+  asRequestRef,
+  isKeptFor,
+  lookAt,
+  retentionStep,
+} from '@unlisted/core';
 import type {
   ContentAge,
   FetchedTexts,
+  KeptFor,
   NewReply,
   NoContentBecause,
   PasteResult,
@@ -139,6 +150,36 @@ export function toReplyTexts(personId: PersonId, value: unknown): ReplyTexts {
   if (chosen === undefined) throw new UnreadableReplyError(personId, 'person.reply_texts');
   return chosen;
 }
+
+/** How long the person wants their texts to be kept. Undefined when what is stored is damaged. */
+export const keptForIn = (value: unknown): KeptFor | undefined =>
+  value === null
+    ? 'until-deleted'
+    : typeof value === 'number' && isKeptFor(value)
+      ? value
+      : undefined;
+
+export function toKeptFor(personId: PersonId, value: unknown): KeptFor {
+  const keptFor = keptForIn(value);
+  if (keptFor === undefined) throw new UnreadableReplyError(personId, KEPT_FOR_PLACE);
+  return keptFor;
+}
+
+export const keptForColumn = (keptFor: KeptFor): number | null =>
+  keptFor === 'until-deleted' ? null : keptFor;
+
+/** The people of whom nobody can tell what they chose. */
+export const damagedIn = (
+  people: readonly { readonly id: string; readonly keptFor: unknown }[],
+): readonly PersonId[] =>
+  people.flatMap(({ id, keptFor }) => (keptForIn(keptFor) === undefined ? [asPersonId(id)] : []));
+
+/** What a look does with a text. If nobody can tell how long it is to be kept, it stays. */
+export const stepFor = (
+  row: Parameters<typeof toAge>[0] & { readonly keptFor: unknown },
+  now: Date,
+): ReturnType<typeof retentionStep> =>
+  retentionStep(toAge(row), lookAt(now, keptForIn(row.keptFor) ?? 'until-deleted'));
 
 export const toAge = (row: Readonly<Record<'storedAt' | 'oldNotedAt', unknown>>): ContentAge => ({
   storedAt: isTime(row.storedAt) ? row.storedAt : undefined,

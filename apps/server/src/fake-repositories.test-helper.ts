@@ -19,7 +19,10 @@ import type { OpenRepositories } from './compose.js';
 export function fakeRepositories(
   close: OpenRepositories['close'] = () => Promise.resolve(),
   { accountRepository, serviceAccountRepository, sessionRepository, audit } = new SignInSetup(),
-): OpenRepositories & { readonly pastedAnswers: FakePastedAnswerRepository } {
+): OpenRepositories & {
+  readonly people: FakePersonRepository;
+  readonly pastedAnswers: FakePastedAnswerRepository;
+} {
   const people = new FakePersonRepository();
   const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   const pastedAnswers = new FakePastedAnswerRepository(jobs);

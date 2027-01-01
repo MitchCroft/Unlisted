@@ -1,7 +1,15 @@
+import { readdirSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { ReplyKeeper, asPersonId, asReplyId, lookAt, type ReplyRepository } from '@unlisted/core';
+import {
+  ReplyKeeper,
+  asAccountId,
+  asPersonId,
+  asReplyId,
+  type PersonId,
+  type ReplyRepository,
+} from '@unlisted/core';
 import { FakeClock, RecordingLogger, SequentialIdGenerator } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq, sql, type SQL } from 'drizzle-orm';
@@ -9,6 +17,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { migrationsFolderFor, type Dialect } from '../migrations.js';
 import type { SqliteAppDatabase } from '../open-database.js';
 import { preparePostgres, type PostgresDatabase } from '../postgres.js';
+import { createRequestRepository } from '../requests/index.js';
+import { keptBackRow } from '../requests/kept-back-row.js';
 import { seedPeople, testDatabases } from '../requests/test-support.js';
 import { openSqlite } from '../sqlite.js';
 import {
@@ -16,6 +26,7 @@ import {
   connectPglite,
   keepFirstMigrations,
   openTestSqlite,
+  seedPerson,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
@@ -27,6 +38,7 @@ import {
   ben,
   content,
   daysLater,
+  keepFor,
   mail,
   reply,
 } from './reply-repository-contract.js';
@@ -49,6 +61,17 @@ const failureOf = (work: Promise<unknown>): Promise<unknown> =>
     () => undefined,
     (thrown: unknown) => thrown,
   );
+
+/** A row with a text that came on the first day, as every version since the first reply has it. */
+const oldText = (its: string, personId: PersonId) => ({
+  ...{ id: its, personId, requestRef: 'alpha', class: 'unclear', receivedAt: START },
+  ...{
+    storedAt: START,
+    sender: 'privacy@broker.example.org',
+    subject: 'Re: Request',
+    text: 'Text',
+  },
+});
 
 /** Calls this with each query just before it runs. */
 function beforeEachQuery({ db }: SqliteAppDatabase, call: () => void): void {
@@ -95,8 +118,9 @@ describe.each(databases)('[reply-text] replies stored in %s', (_name, open) => {
       expect(await everythingStored(database)).toContain(MARKER);
       await repository.chooseReplyTexts(ann, 'nothing', 1);
       await repository.add(ann, [mail(reply('r3', 'alpha', { content: all }))]);
-      await repository.removeOld(lookAt(daysLater(95), 100));
-      await repository.removeOld(lookAt(daysLater(101), 100));
+      await keepFor(repository, 100);
+      await repository.removeOld(daysLater(95));
+      await repository.removeOld(daysLater(101));
       expect(await everythingStored(database)).not.toContain(MARKER);
       const { sender, subject, text, isCut, hasAttachments, oldNotedAt } = database.schema.reply;
       const rows = await database.db
@@ -278,9 +302,11 @@ describe.each(databases)('[reply-text] a damaged row in %s', (name, open) => {
         await run(database, sql`update reply set stored_at = ${value}`);
         await run(database, sql`update reply set old_noted_at = ${value} where id = 'r2'`);
         expect((await repository.find(ann, id('r1')))?.content).toEqual(content());
+        // Whoever chooses a time is not asked about a text of which nobody knows how old it is.
+        await keepFor(repository, 100, daysLater(1));
         const removed: [day: number, replies: number][] = [];
         for (let day = 1; day <= 200; day += 1) {
-          const replies = await repository.removeOld(lookAt(daysLater(day), 100));
+          const { replies } = await repository.removeOld(daysLater(day));
           if (replies > 0) removed.push([day, replies]);
         }
         expect(removed).toEqual([[102, 2]]);
@@ -351,6 +377,83 @@ describe.each(databases)('[reply-text] a damaged choice about the texts in %s', 
   );
 });
 
+describe.each(databases)('[retention] a damaged time for the texts in %s', (name, open) => {
+  const numbers = ['0', '-1', '6', '36501', '2147483647'].map((value) => sql.raw(value));
+  const others = [words, bytes, sql.raw('30.5'), sql.raw('9e15'), sql.raw(`''`)];
+  it.each(name === 'SQLite' ? [...numbers, ...others] : numbers)(
+    'deletes no text, and changes nothing for anybody else, until somebody chooses again (%#)',
+    async (value) => {
+      await withPeople(open, async (repository, database) => {
+        await repository.add(ann, [mail(reply('r1', 'alpha', { content: marked }))]);
+        await repository.add(ben, [mail(reply('r2'))]);
+        // It was nearly over already, and noted, before the damage.
+        await repository.removeOld(daysLater(360));
+        await run(
+          database,
+          sql`update person set reply_texts_kept_for = ${value} where id = ${ann}`,
+        );
+        const look = await repository.removeOld(daysLater(366));
+        expect(look).toEqual({ replies: 1, damaged: [ann] });
+        for (const day of [370, 4_000, 4_010]) {
+          const again = await repository.removeOld(daysLater(day));
+          expect(again).toEqual({ replies: 0, damaged: [ann] });
+        }
+        expect((await repository.find(ann, id('r1')))?.content).toEqual(marked);
+        const error = await failureOf(repository.keptFor(ann));
+        const place = 'person.reply_texts_kept_for';
+        expect(error).toMatchObject({ code: 'UNREADABLE_VALUE', personId: ann, place });
+        expect(everythingIn([error, look])).not.toContain(MARKER);
+
+        expect(await repository.chooseKeptFor(ann, 30, daysLater(400), 0)).toEqual({
+          ...{ chosen: false, replies: 1 },
+        });
+        expect(await failureOf(repository.keptFor(ann))).toBeInstanceOf(Error);
+        expect(await repository.chooseKeptFor(ann, 30, daysLater(400), 1)).toEqual({
+          ...{ chosen: true, before: undefined, old: 1 },
+        });
+        expect(await repository.keptFor(ann)).toBe(30);
+      });
+    },
+  );
+
+  it('keeps nobody else waiting when many people have a time of their own', async () => {
+    await withPeople(open, async (repository, database) => {
+      // More than SQLite takes as parts of one question.
+      const many = Array.from({ length: 1_500 }, (_, at) => asPersonId(`person-${String(at)}`));
+      const { db, schema } = database;
+      for (let from = 0; from < many.length; from += 500) {
+        const some = many.slice(from, from + 500);
+        await db.insert(schema.person).values(
+          some.map((personId, at) => ({
+            ...seedPerson(personId, asAccountId('account-owner')),
+            replyTextsKeptFor: 100 + from + at,
+          })),
+        );
+        await db
+          .insert(schema.reply)
+          .values(some.map((personId) => oldText(`of-${personId}`, personId)));
+      }
+      await repository.add(ann, [mail(reply('r1'))]);
+      expect(await repository.removeOld(daysLater(360))).toEqual({ replies: 0, damaged: [] });
+      // The times from 100 to 365 are over: 266 of theirs, and the one of 12 months.
+      expect(await repository.removeOld(daysLater(366))).toEqual({ replies: 267, damaged: [] });
+    });
+  });
+
+  it('counts as "until somebody deletes them" when it is missing', async () => {
+    await withPeople(open, async (repository, database) => {
+      await repository.add(ann, [mail(reply('r1'))]);
+      await repository.removeOld(daysLater(360));
+      await run(database, sql`update person set reply_texts_kept_for = null where id = ${ann}`);
+      expect(await repository.keptFor(ann)).toBe('until-deleted');
+      for (const day of [366, 370, 4_000, 4_010]) {
+        expect(await repository.removeOld(daysLater(day))).toEqual({ replies: 0, damaged: [] });
+      }
+      expect((await repository.find(ann, id('r1')))?.content).toEqual(content());
+    });
+  });
+});
+
 describe('[reply-text] SQLite rows with a value of another type', () => {
   it('count as a mail that nobody has looked at when it is the mark of one', async () => {
     await withPeople(openTestSqlite, async (repository, database) => {
@@ -376,6 +479,9 @@ describe('[reply-text] SQLite rows with a value of another type', () => {
         () => repository.add(ann, mails),
         () => repository.notLookedAt(ann, []),
         () => repository.chooseReplyTexts(ann, 'nothing', 9),
+        () => repository.keptFor(ann),
+        () => repository.chooseKeptFor(ann, 30, START, 9),
+        () => repository.removeOld(START),
       ]) {
         await expect(work()).rejects.toMatchObject({ code: 'SQLITE_IOERR' });
       }
@@ -403,7 +509,10 @@ describe('[reply-text] two processes of the app on one SQLite file', () => {
           });
           try {
             expect(await repository.add(ann, [mail(reply('r1'))])).toEqual(['r1']);
-            await repository.removeOld(lookAt(daysLater(95), 100));
+            expect(await repository.chooseKeptFor(ann, 30, daysLater(95), 1)).toMatchObject({
+              old: 1,
+            });
+            await repository.removeOld(daysLater(95));
             expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toMatchObject({
               chosen: true,
             });
@@ -442,7 +551,8 @@ describe('[reply-text] a Postgres connection with a stricter isolation level', (
       }
       await repository.add(ann, [mail(reply('r1'))]);
       await repository.markRead(ann, id('r1'), START);
-      await repository.removeOld(lookAt(daysLater(95), 100));
+      await repository.chooseKeptFor(ann, 100, START, 0);
+      await repository.removeOld(daysLater(95));
       await repository.chooseReplyTexts(ann, 'read-by-the-app', 0);
       await repository.chooseReplyTexts(ann, 'nothing', 1);
       const { db } = database as unknown as { readonly db: PostgresDatabase };
@@ -547,10 +657,76 @@ describe.each([
         const [its] = await database.db.select({ storedAt }).from(database.schema.reply);
         expect(its?.storedAt).toEqual(START);
         expect(await repository.add(ann, [mail(reply('r2'))])).toEqual(['r2']);
-        expect(await repository.removeOld(lookAt(daysLater(95), 100))).toBe(0);
-        expect(await repository.removeOld(lookAt(daysLater(101), 100))).toBe(2);
+        // 12 months, as it was for everybody before somebody could choose.
+        expect(await repository.keptFor(ann)).toBe(365);
+        for (const [day, replies] of [
+          [360, 0],
+          [365, 0],
+          [366, 2],
+        ] as const) {
+          expect(await repository.removeOld(daysLater(day))).toEqual({ replies, damaged: [] });
+        }
         expect(await repository.chooseReplyTexts(ann, 'nothing', 0)).toMatchObject({
           chosen: true,
+        });
+      } finally {
+        await database.close();
+      }
+    });
+  });
+
+  const all = readdirSync(migrationsFolderFor(dialect)).filter((file) => file.endsWith('.sql'));
+  const versions = all
+    .slice(
+      0,
+      all.findIndex((file) => file.includes('reply_texts_kept_for')),
+    )
+    .map((_file, at) => at + 1);
+  it.each(versions)('is kept for 12 months by everybody after version %d', async (version) => {
+    await withTempFolder(async (folder) => {
+      const older = join(folder, 'older-migrations');
+      await cp(migrationsFolderFor(dialect), older, { recursive: true });
+      await keepFirstMigrations(older, version);
+      const open = await databaseIn(folder);
+      const first = await open(older);
+      await seedOldPeople(first, dialect);
+      await first.close();
+
+      const database = await open();
+      try {
+        expect(await createReplyRepository(database).keptFor(ann)).toBe(365);
+      } finally {
+        await database.close();
+      }
+    });
+  });
+
+  it('changes nothing else in a database that has the reminders that somebody set aside', async () => {
+    const before = all.findIndex((file) => file.includes('reminders_kept_back')) + 1;
+    expect(all[before]).toBe('0022_reply_texts_kept_for.sql');
+    await withTempFolder(async (folder) => {
+      const older = join(folder, 'older-migrations');
+      await cp(migrationsFolderFor(dialect), older, { recursive: true });
+      await keepFirstMigrations(older, before);
+      const open = await databaseIn(folder);
+      const first = await open(older);
+      await seedOldPeople(first, dialect);
+      const { reminderKeptBack, reply: replies } = first.schema;
+      await first.db.insert(reminderKeptBack).values(keptBackRow(ann, 'alpha', 'left-out', START));
+      await first.db.insert(replies).values(oldText('r1', ann));
+      await first.close();
+
+      const database = await open();
+      try {
+        const repository = createReplyRepository(database);
+        expect(await createRequestRepository(database).listKeptBack(ann)).toEqual({
+          requests: new Map([['alpha', { reason: 'left-out', since: START }]]),
+          damaged: [],
+        });
+        expect((await repository.find(ann, id('r1')))?.content).toMatchObject({ text: 'Text' });
+        expect(await repository.keptFor(ann)).toBe(365);
+        expect(await repository.chooseKeptFor(ann, 30, daysLater(40), 1)).toMatchObject({
+          ...{ chosen: true, old: 1 },
         });
       } finally {
         await database.close();

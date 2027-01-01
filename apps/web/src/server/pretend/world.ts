@@ -310,6 +310,7 @@ const zoe = (): PersonWorld => ({
     workContacts: false,
     hasLetters: true,
     replyTexts: 'read-by-the-app',
+    textsKeptFor: 365,
   },
   consents: [
     {
@@ -382,6 +383,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
       workContacts: false,
       hasLetters: true,
       replyTexts: 'read-by-the-app',
+      textsKeptFor: 365,
     },
     consents: [],
     mailbox: { state: 'none', settings: undefined, test: { state: 'never' } },
