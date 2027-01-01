@@ -64,12 +64,14 @@ const NAMES = new Map([
 
 export function local(id: AccountId, more: Partial<NewLocalAccount> = {}): NewLocalAccount {
   const name = NAMES.get(id) ?? 'other';
+  const { loginName = `${name}@example.org` } = more;
   return {
     id,
     displayName: `${name} Example`,
-    email: `${name}@example.org`,
+    // As the app stores it: whoever has a password signs in with the address of the account.
+    email: loginName,
     role: 'user',
-    loginName: `${name}@example.org`,
+    loginName,
     passwordHash: `hash-of-${name}`,
     ...more,
   };

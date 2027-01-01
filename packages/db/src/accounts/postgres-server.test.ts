@@ -181,6 +181,42 @@ describe
       });
     });
 
+    it('[local-accounts] makes one account for an address that an admin adds while its owner comes', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          // A little later each time, so that each of the two is the first one now and then.
+          const wait = (Number(round) % 8) / 2;
+          const [answer, added] = await Promise.all([
+            one.service.accountFor(fromService(round, 'users')),
+            after(wait).then(() => two.accounts.addLocal(named(round), entry())),
+          ]);
+          expect([answer, added]).toEqual(
+            answer.ok
+              ? [answer, 'address-has-account']
+              : [{ ok: false, reason: 'address-has-account' }, 'added'],
+          );
+          const { db, schema } = one.database;
+          expect(await db.$count(schema.account)).toBe(Number(round) + 1);
+        }
+      });
+    });
+
+    it('[local-accounts] does not overlook an account from the service that is being made', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        const id = randomUUID();
+        let adding: Promise<unknown> | undefined;
+        await one.database.db.transaction(async (tx) => {
+          await tx.execute('lock table account in share row exclusive mode');
+          await tx.execute(
+            `insert into account values ('${id}', 'Ann Example', 'Ann@Example.org', 'user', 'active', now(), now())`,
+          );
+          adding = two.accounts.addLocal(local(ann), entry());
+          await after(300);
+        });
+        expect(await adding).toBe('address-has-account');
+      });
+    });
+
     it('[first-start] adds one first admin, with the one-time code or from the service', async () => {
       await withProcesses(isolation, async (one, two) => {
         for (const round of rounds) {

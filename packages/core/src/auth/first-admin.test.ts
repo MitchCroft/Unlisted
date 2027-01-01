@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import { SignInSetup } from '@unlisted/testing';
+import { SERVICE, SignInSetup } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../credentials/secret.js';
 import type { SetUp } from './first-admin.js';
@@ -249,5 +249,67 @@ describe('[first-run] the code for the first admin', () => {
     const written = inspect([app.data, app.logger.entries, app.audit.written], { depth: Infinity });
     expect(written).toContain('account-added');
     for (const secret of [code, 'marker', '198.51.100']) expect(written).not.toContain(secret);
+  });
+});
+
+describe('[first-start] the code when every admin comes from the sign-in service', () => {
+  const SECOND = { ok: false, reason: 'will-be-second-account' };
+  let app: SignInSetup;
+  let code: string;
+  let firstAdmin: SignInSetup['firstAdmin'];
+  beforeEach(async () => {
+    app = new SignInSetup();
+    const { person } = app.service;
+    const came = await app
+      .serviceAccountsWith({ adminGroup: 'admins' })
+      .accountFor({ ...person, email: 'Ann@Example.org', groups: ['admins'] });
+    expect(came.ok).toBe(true);
+    firstAdmin = app.firstAdminWith({ password: true, service: SERVICE });
+    code = (await firstAdmin.open(undefined))?.reveal() ?? '';
+  });
+  const setUp = (changes: Partial<SetUp> = {}) =>
+    firstAdmin.setUp({ ...typed, code: new Secret(code), from: HOME, ...changes });
+
+  it('asks before it makes a second account, as often as it takes, and then goes through', async () => {
+    for (let index = 0; index < 20; index += 1) {
+      expect(await setUp()).toEqual(SECOND);
+      expect(await firstAdmin.isOpen()).toBe(true);
+    }
+    expect(app.data.accounts.size).toBe(1);
+    expect((await setUp({ evenIfSecond: true })).ok).toBe(true);
+    expect((await app.signIn('ann@example.org')).ok).toBe(true);
+    const all = [...app.data.accounts.values()].map(({ role, status }) => [role, status]);
+    expect(all).toEqual([
+      ['admin', 'active'],
+      ['admin', 'active'],
+    ]);
+    // Now it is used up.
+    expect(await firstAdmin.isOpen()).toBe(false);
+    expect(await setUp({ evenIfSecond: true })).toEqual(CLOSED);
+  });
+
+  it('goes through with another address at once, also after the question', async () => {
+    expect(await setUp()).toEqual(SECOND);
+    expect((await setUp({ email: 'dia@example.org' })).ok).toBe(true);
+  });
+
+  it('asks nobody who does not have it, and tells them nothing', async () => {
+    for (const evenIfSecond of [false, true]) {
+      for (const email of ['ann@example.org', 'nobody@example.org']) {
+        expect(await setUp({ code: new Secret('made-up'), email, evenIfSecond })).toEqual(WRONG);
+      }
+    }
+    expect(app.data.accounts.size).toBe(1);
+    expect(app.hasher.work).toBe(0);
+  });
+
+  it('makes one second account when it comes twice at the same moment', async () => {
+    const both = await Promise.all([
+      setUp({ evenIfSecond: true }),
+      setUp({ evenIfSecond: true, email: 'dia@example.org' }),
+    ]);
+    expect(both.filter(({ ok }) => ok)).toHaveLength(1);
+    expect(both).toContainEqual(CLOSED);
+    expect(app.data.accounts.size).toBe(2);
   });
 });
