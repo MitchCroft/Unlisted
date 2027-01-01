@@ -199,6 +199,88 @@ describe('[check-now] [dashboard] looking for replies', () => {
     expect(checkNow()).toBeNull();
   });
 
+  it('[failure-contract] keeps no result of the look before when a request gets lost', async () => {
+    const { pretend, of } = zoe((it) => {
+      it.takesLong = true;
+      it.lookEnds = { state: 'failed', outcome: 'It broke off.', problemCode: 'MAILBOX-01' };
+    });
+    await open(pretend);
+    pretend.behave({ kind: 'no-connection' }, 'replies');
+    await press('Check now');
+    of.finishWork?.();
+    await later();
+    await later();
+    expect(main()).not.toHaveTextContent('There is no new reply');
+    expect(main()).toHaveTextContent('Unlisted could not ask just now what the last look');
+    expect(checkNow()).toBeNull();
+    pretend.behave({ kind: 'works' }, 'replies');
+    await later();
+    expect(main()).toHaveTextContent('The last look for replies did not work');
+    expect(main()).not.toHaveTextContent('could not ask');
+  });
+
+  it('[failure-contract] does so too for a look that somebody else asked for', async () => {
+    const { pretend, of } = zoe((it) => {
+      it.work = { running: { ...run('run-8', 'prepare'), state: 'running' } };
+    });
+    await open(pretend);
+    pretend.behave({ kind: 'no-connection' }, 'replies');
+    const theirs = { ...run('run-9', 'read_replies'), state: 'running' } as const;
+    of.runs = [theirs, ...of.runs];
+    of.work = { running: theirs };
+    await later();
+    of.runs = [{ ...theirs, state: 'failed', outcome: 'It broke off.' }, ...of.runs.slice(1)];
+    of.work = {};
+    await later();
+    expect(main()).not.toHaveTextContent('There is no new reply');
+    pretend.behave({ kind: 'works' }, 'replies');
+    await later();
+    expect(main()).toHaveTextContent('It broke off.');
+  });
+
+  it('[failure-contract] says so when the last look could not be loaded, and tries again', async () => {
+    const { pretend } = zoe();
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'replies');
+    await open(pretend);
+    const note = screen.getByRole('alert');
+    expect(note).toHaveTextContent('Unlisted could not load the last look for replies');
+    expect(note).toHaveTextContent('DATABASE-02');
+    pretend.behave({ kind: 'works' }, 'replies');
+    await press('Try again');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(main()).toHaveTextContent('There is no new reply.');
+    expect(checkNow()).toBeEnabled();
+    expect(document.activeElement).not.toBe(document.body);
+  });
+
+  it('[failure-contract] does not say that it did not look when only the answer got lost', async () => {
+    const { pretend, of } = zoe((it) => (it.takesLong = true));
+    await open(pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'lookForReplies');
+    await press('Check now');
+    expect(screen.getByText('Unlisted is looking for replies')).toBeVisible();
+    expect(main()).not.toHaveTextContent('Unlisted did not look');
+    expect(main()).not.toHaveTextContent('does not know whether');
+    of.finishWork?.();
+    await later();
+    await settled();
+    expect(main()).toHaveTextContent('Last look for replies: today, 9:30 am.');
+    expect(main()).not.toHaveTextContent('does not know whether');
+  });
+
+  it('[failure-contract] says that it is not known while nothing shows that it looks', async () => {
+    const { pretend } = zoe();
+    await open(pretend);
+    pretend.behave({ kind: 'no-connection' }, 'lookForReplies');
+    await press('Check now');
+    expect(main()).toHaveTextContent('Unlisted does not know whether it has begun to look');
+    expect(main()).not.toHaveTextContent('Unlisted did not look');
+    pretend.behave({ kind: 'works' }, 'lookForReplies');
+    await press('Check now');
+    expect(main()).not.toHaveTextContent('does not know whether');
+    expect(main()).toHaveTextContent('Last look for replies: today, 9:30 am.');
+  });
+
   it('says so where there was no look lately', async () => {
     await open(zoe((it) => (it.runs = [])).pretend);
     expect(main()).toHaveTextContent('Unlisted has not looked for replies lately.');
@@ -234,6 +316,13 @@ describe('[unclear-mail] mail that belongs to no request', () => {
   it('says so when the subjects are not known any more', async () => {
     await open(zoe((it) => (it.unclearMail = { count: 2, subjects: undefined })).pretend);
     expect(box()).toHaveTextContent('Their subjects are not here any more.');
+  });
+
+  it('gives no time after a look that failed, because an earlier one found it', async () => {
+    const failed = { ...run('run-9', 'read_replies'), state: 'failed' } as const;
+    await open(zoe((it) => (it.runs = [failed, ...it.runs])).pretend);
+    expect(box()).toHaveTextContent('1 mail belongs to no request');
+    expect(box()).not.toHaveTextContent('The look of');
   });
 
   it('is not there without such mail, and not while a look is on', async () => {

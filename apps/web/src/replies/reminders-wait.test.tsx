@@ -15,7 +15,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const MYSELF = 'I looked myself, there is no answer';
+const MYSELF = 'I looked myself, there is no answer (for all reminders)';
 
 /** Zoe with an answer, two reminders and nine first letters, after a look that failed. */
 function waiting(change: (of: PersonWorld) => void = () => undefined) {
@@ -80,6 +80,45 @@ describe('[reminders-wait] [review-approve] reminders after a look that failed',
     await press(MYSELF);
     expect(screen.getByRole('alert')).toHaveTextContent('DATABASE-02');
     expect(button(MYSELF)).toBeEnabled();
+  });
+
+  it('[failure-contract] sees that it is noted when only the answer got lost', async () => {
+    const { pretend } = waiting();
+    await open(pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'lookedMyself');
+    await press(MYSELF);
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(main()).toHaveTextContent('The reminders do not wait any more.');
+  });
+
+  it('[failure-contract] says that it is not known, and asks until it is', async () => {
+    const { pretend } = waiting();
+    await open(pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'lookedMyself');
+    pretend.behave({ kind: 'no-connection' }, 'letters');
+    await press(MYSELF);
+    expect(main()).toHaveTextContent('does not know whether it is noted that you looked');
+    expect(main()).not.toHaveTextContent('It is not noted');
+    expect(main()).toHaveTextContent('could not ask just now whether reminders still wait');
+    pretend.behave({ kind: 'works' }, 'letters');
+    await later();
+    expect(main()).not.toHaveTextContent('does not know whether');
+    expect(main()).toHaveTextContent('The reminders do not wait any more.');
+  });
+
+  it('[failure-contract] does not say that it did not look beside a look that is on', async () => {
+    const { pretend, of } = waiting((it) => (it.takesLong = true));
+    await open(pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'lookForReplies');
+    await press('Check now');
+    expect(main()).toHaveTextContent('Unlisted is looking for replies.');
+    expect(main()).not.toHaveTextContent('Unlisted did not look');
+    expect(main()).not.toHaveTextContent('does not know whether');
+    of.lookEnds = { state: 'failed', outcome: 'It broke off.', problemCode: 'MAILBOX-01' };
+    of.finishWork?.();
+    await later();
+    expect(main()).toHaveTextContent('The last look for replies did not work');
+    expect(main()).not.toHaveTextContent('does not know whether');
   });
 
   it('only says that a look is on, as long as it is, and then that they can go', async () => {

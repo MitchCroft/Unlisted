@@ -316,7 +316,7 @@ describe('[untrusted-content] what a company wrote', () => {
   });
 
   it.each<[NoContentBecause | 'not-for-you', RegExp]>([
-    ['not-fetched', /A reply is there.*could not be read.*mailbox/],
+    ['not-fetched', /A reply is there.*not in Unlisted.*mailbox/],
     ['switched-off', /A reply is there.*texts are not kept/],
     ['too-old', /A reply is there.*taken out/],
     // Such as one that a later version keeps from helpers.
@@ -353,6 +353,14 @@ describe('[untrusted-text] what a company wrote', () => {
     }
   });
 
+  it('says so where nobody can tell where a link leads', async () => {
+    const content = { sender: 'a', subject: 'b', isCut: false, hasAttachments: false };
+    const text = 'Go to https://bank.example.org,evil.example.net/login now.';
+    await openApp(address(5), changed(5, {}, { content: { ...content, text } }));
+    expect(pane()).not.toHaveTextContent('lead to');
+    expect(pane()).toHaveTextContent('Unlisted cannot tell for certain where it leads.');
+  });
+
   it('says nothing of links where there are none', async () => {
     const content = {
       sender: 'a',
@@ -371,6 +379,9 @@ describe('[untrusted-text] what a company wrote', () => {
     pretend.world.of(ZOE).person.mayDo = 'manage';
     const { asked } = await openApp(address(5), pretend);
     expect(pane()).toHaveTextContent('Only whoever added this person can read what it says.');
+    expect(inPane().queryByRole('heading', { name: 'Read what they wrote' })).toBeNull();
+    expect(pane()).toHaveTextContent('Somebody else has to read what they wrote');
+    expect(pane()).toHaveTextContent('Whoever added Zoe Example has to read it');
     expect(inPane().queryByRole('button', { name: /Mark as read|I have looked/ })).toBeNull();
     expect(asked.some(({ url }) => url.includes('/replies/'))).toBe(false);
   });
@@ -396,9 +407,46 @@ describe('[reply-read] saying that somebody has read it', () => {
     expect(pane()).toContainElement(document.activeElement as HTMLElement);
   });
 
+  it('offers it only beside a text that is there', async () => {
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'reply');
+    await openApp(address(5), pretend);
+    expect(inPane().queryByRole('button', { name: 'Mark as read' })).toBeNull();
+    expect(inPane().getByRole('button', { name: /I have looked at it/ })).toBeVisible();
+    // It never comes.
+    Object.assign(pretend, { wait: () => new Promise(() => undefined) });
+    pretend.behave({ kind: 'slow', ms: 1 }, 'reply');
+    fireEvent.click(inPane().getByRole('button', { name: 'Try again' }));
+    await settled();
+    expect(inPane().queryByRole('button', { name: /Mark as read|I have looked/ })).toBeNull();
+  });
+
+  it('[failure-contract] sees that it is marked when only the answer got lost', async () => {
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'loses-answer' }, 'markReplyRead');
+    await openApp(address(5), pretend);
+    fireEvent.click(inPane().getByRole('button', { name: 'Mark as read' }));
+    await settled();
+    expect(inPane().queryByRole('alert')).toBeNull();
+    expect(pane()).toHaveTextContent('Sent and waiting');
+  });
+
+  it('[failure-contract] says that it is not known when nothing shows it', async () => {
+    const pretend = new PretendServer();
+    await openApp(address(5), pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'markReplyRead');
+    pretend.behave({ kind: 'no-connection' }, 'request');
+    fireEvent.click(inPane().getByRole('button', { name: 'Mark as read' }));
+    await settled();
+    expect(pane()).toHaveTextContent('does not know whether it is marked as read');
+    expect(pane()).not.toHaveTextContent('It is not marked as read');
+  });
+
   it('asks to look in the mailbox where the text is missing', async () => {
     await openApp(address(5), changed(5, {}, { text: 'not-fetched', content: undefined }));
-    expect(pane()).toHaveTextContent('Its text could not be read when it came.');
+    expect(pane()).toHaveTextContent('Its text is not in Unlisted.');
+    // Nobody tried, if the person reads the replies themselves.
+    expect(pane()).not.toHaveTextContent('could not be read');
     fireEvent.click(inPane().getByRole('button', { name: 'I have looked at it in my mailbox' }));
     await settled();
     expect(pane()).toHaveTextContent('Sent and waiting');
@@ -483,6 +531,16 @@ describe('[action-cards] what each answer means for the person', () => {
     ).toBeVisible();
     expect(pane()).toHaveTextContent('An answer that says no is written.');
     expect(inPane().getByRole('link', { name: 'Check it and send' })).toBeVisible();
+  });
+
+  it('still says that an answer about that can come twice', async () => {
+    const wentAlready = { at: day(3) };
+    const waiting = [
+      waitingLetter(0, { kind: 'answer', followUp: 'answer-wants_id', wentAlready }),
+    ];
+    await openApp(address(0), changed(0, { waiting }));
+    expect(pane()).toHaveTextContent('An answer that says no is written.');
+    expect(pane()).toHaveTextContent('If it goes again, they can get it twice.');
   });
 
   it('never says by itself that something is gone', async () => {

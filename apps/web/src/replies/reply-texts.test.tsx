@@ -148,4 +148,81 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
     expect(within(mailbox()).queryByRole('alert')).toBeNull();
     expect(radio(PASTE)).toBeChecked();
   });
+
+  it('[failure-contract] does not take a damaged choice for saved when the answer got lost', async () => {
+    const pretend = atTheMailbox({ replyTexts: 'nothing' });
+    const of = pretend.world.of(ZOE);
+    of.choiceIsDamaged = true;
+    of.replies = [];
+    await openSetUp(pretend);
+    pretend.behave({ kind: 'no-connection' }, 'chooseReplyTexts');
+    await press(NONE, 'radio');
+    expect(mailbox()).not.toHaveTextContent('Saved.');
+    expect(within(mailbox()).getByRole('alert')).toHaveTextContent(
+      'This choice could not be saved',
+    );
+    expect(mailbox()).toHaveTextContent('What was chosen here cannot be read any more');
+
+    pretend.behave({ kind: 'loses-answer' }, 'chooseReplyTexts');
+    await press(NONE, 'radio');
+    expect(mailbox()).toHaveTextContent('Saved.');
+    expect(radio(NONE)).toBeChecked();
+  });
+
+  it('promises only what is there for replies that somebody reads in the mailbox', async () => {
+    await openSetUp(atTheMailbox());
+    expect(radio(PASTE).closest('label')).toHaveTextContent(
+      /Unlisted shows only that a reply came\. You read it in your mailbox\.$/,
+    );
+    expect(mailbox()).not.toHaveTextContent('Later you can');
+    await press('I send every letter myself', 'radio');
+    expect(mailbox()).toHaveTextContent('You read the replies in your mailbox.');
+    expect(mailbox()).not.toHaveTextContent('Later you can');
+  });
+
+  /** Lets the answer of one route wait until somebody lets it go on. */
+  function holding(pretend: PretendServer, part: string): () => Promise<void> {
+    let go: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => (go = resolve));
+    const { fetch } = pretend;
+    const held: typeof fetch = async (url, init) => {
+      const answer = await fetch(url, init);
+      if (init.method !== 'GET' && url.endsWith(part)) await gate;
+      return answer;
+    };
+    Object.assign(pretend, { fetch: held });
+    return async () => {
+      go();
+      await settled();
+    };
+  }
+  const NAME = 'Zoe Another-Example';
+  const rename = async () => {
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: NAME } });
+    await press(/^Save/);
+  };
+
+  it('keeps what another part saved while this choice was on its way', async () => {
+    const pretend = new PretendServer();
+    const go = holding(pretend, '/reply-texts');
+    await openSetUp(pretend);
+    await press(PASTE, 'radio');
+    await rename();
+    expect(pretend.world.of(ZOE).person.details?.name).toBe(NAME);
+    await go();
+    expect(radio(PASTE)).toBeChecked();
+    expect(screen.getByLabelText('Full name')).toHaveValue(NAME);
+  });
+
+  it('stays when the answer to another part is older than it', async () => {
+    const pretend = new PretendServer();
+    const go = holding(pretend, `/api/people/${ZOE}`);
+    await openSetUp(pretend);
+    await rename();
+    await press(PASTE, 'radio');
+    expect(radio(PASTE)).toBeChecked();
+    await go();
+    expect(screen.getByLabelText('Full name')).toHaveValue(NAME);
+    expect(radio(PASTE)).toBeChecked();
+  });
 });
