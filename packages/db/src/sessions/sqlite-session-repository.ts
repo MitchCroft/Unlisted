@@ -1,4 +1,3 @@
-import { MOST_SESSIONS } from '@unlisted/core';
 import type {
   AccountId,
   Clock,
@@ -8,13 +7,13 @@ import type {
   SessionsOver,
   StoredSession,
 } from '@unlisted/core';
-import { and, desc, eq, gt, inArray, lt, lte, ne, or } from 'drizzle-orm';
+import { and, eq, lt, lte, or } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
-import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/sqlite.js';
 import { toSession } from './session-row.js';
+import { addSession } from './sqlite-session-steps.js';
 
-const { account, auditEvent, localLogin, session } = schema;
+const { account, localLogin, session } = schema;
 
 export class SqliteSessionRepository implements SessionRepository {
   constructor(
@@ -28,7 +27,7 @@ export class SqliteSessionRepository implements SessionRepository {
     passwordHash?: string,
     over?: SessionsOver,
   ): Promise<boolean> {
-    const { tokenHash, accountId, method, replaces } = added;
+    const { accountId } = added;
     return new Promise((resolve) => {
       // No other process can write in between, so the account is still as it was looked at.
       const isAdded = this.db.transaction(
@@ -50,35 +49,7 @@ export class SqliteSessionRepository implements SessionRepository {
             if (same.length === 0) return false;
           }
           const now = this.clock.now();
-          tx.insert(session)
-            .values({ tokenHash, accountId, method, startedAt: now, lastSeenAt: now })
-            .run();
-          if (replaces !== undefined) {
-            tx.delete(session)
-              .where(and(eq(session.tokenHash, replaces), eq(session.accountId, accountId)))
-              .run();
-          }
-          // Never the new one, whatever the times of the others are.
-          const surplus = tx
-            .select({ tokenHash: session.tokenHash })
-            .from(session)
-            .where(
-              and(
-                eq(session.accountId, accountId),
-                ne(session.tokenHash, tokenHash),
-                over && gt(session.startedAt, over.startedBefore),
-                over && gt(session.lastSeenAt, over.seenBefore),
-              ),
-            )
-            // The hash only so that both databases choose the same one.
-            .orderBy(desc(session.lastSeenAt), desc(session.startedAt), desc(session.tokenHash))
-            .all()
-            .slice(MOST_SESSIONS - 1);
-          if (surplus.length > 0) {
-            const hashes = surplus.map((each) => each.tokenHash);
-            tx.delete(session).where(inArray(session.tokenHash, hashes)).run();
-          }
-          tx.insert(auditEvent).values(toRow(entry, now)).run();
+          addSession(tx, { session: added, entry, over }, now);
           return true;
         },
         { behavior: 'immediate' },

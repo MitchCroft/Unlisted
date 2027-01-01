@@ -240,6 +240,8 @@ describe('[first-start] from the first sign-in to the set-up', { timeout: 30_000
       ...{ name: 'Ada Example', email: 'other@example.org', city: 'Leeds' },
       ...{ country: 'United Kingdom', place: 'uk' },
     };
+    // The page asks that first, and gets what it has to bring along with each change.
+    expect(await ada.who()).toMatchObject({ email: 'ada@example.org' });
     const added = await ada.ask('POST', ROUTES.addPerson.url, { displayName: 'Ada', details });
     expect(added.status).toBe(200);
     expect(await ada.who()).toMatchObject({ email: 'ada@example.org' });

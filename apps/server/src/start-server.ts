@@ -59,6 +59,13 @@ const WITHOUT_ENCRYPTION = [
   { problemCode: 'START-26' satisfies ProblemCode },
 ] as const;
 
+const SERVICE_WITHOUT_ENCRYPTION = [
+  'The sign-in service is asked without encryption, because OIDC_ISSUER is an http:// address and ' +
+    'OIDC_ALLOW_HTTP is true. Whoever can listen in this network can read the secret of Unlisted there, ' +
+    'and sign in as anybody, also as an admin. Use an https:// address as soon as you can',
+  { problemCode: 'START-35' satisfies ProblemCode },
+] as const;
+
 const USE_CHOSEN_CODE =
   'No admin has a password yet. Open the app and enter the code from SETUP_TOKEN to make the first one. ' +
   'It works once. Take the setting out afterwards';
@@ -115,6 +122,9 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     // Without limits the server starts all the same, so that everybody can still read what is there.
     logJobLimits(jobLimits, config.jobIsolation, logger);
     if (config.isSignInWithoutEncryption) alwaysLogger.warn(...WITHOUT_ENCRYPTION);
+    if (/^http:/i.test(config.service?.connection.issuer ?? '')) {
+      alwaysLogger.warn(...SERVICE_WITHOUT_ENCRYPTION);
+    }
     const folders = createFolders(database.knownPeople);
     const container = compose(config, { ...adapters, ...database, folders });
     const { worker, ...fromJobs } = composeWorker({

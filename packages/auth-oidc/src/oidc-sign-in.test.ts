@@ -1,10 +1,10 @@
 import { inspect } from 'node:util';
-import { Secret } from '@unlisted/core';
+import { SERVICE_LOGIN_MS, Secret } from '@unlisted/core';
 import { FakeTokenGenerator, sendJson } from '@unlisted/testing';
 import { allOf, refusalOf } from '@unlisted/testing/service-sign-in-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DESCRIPTION_LIMIT_MS, OidcSignIn } from './oidc-sign-in.js';
-import { LOGIN_LIMIT_MS, MOST_OPEN_LOGINS } from './open-logins.js';
+import { MOST_OPEN_LOGINS } from './open-logins.js';
 import { setUp, settingsFor, type Setup } from './sign-in-setup.test-helper.js';
 
 let its: Setup;
@@ -125,7 +125,7 @@ describe('[oidc-login] an answer that belongs to another login', () => {
     const { provider, timers } = await start();
     const early = await its.begin();
     const late = await its.begin();
-    await timers.advance(LOGIN_LIMIT_MS - 1);
+    await timers.advance(SERVICE_LOGIN_MS - 1);
     expect(await provider.completeLogin(early)).toMatchObject({ subject: 'person-7' });
     await timers.advance(1);
     expect(await problemOf(provider.completeLogin(late))).toBe('login-unknown');

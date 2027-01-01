@@ -190,7 +190,12 @@ describe('[http-messages] the list of routes', () => {
 
   it('is open to strangers only for signing in', () => {
     const open = routes.filter(([, { access }]) => access === 'public');
-    expect(open.map(([name]) => name)).toEqual(['door', 'signIn', 'makeFirstAdmin']);
+    expect(open.map(([name]) => name)).toEqual([
+      'door',
+      'signIn',
+      'makeFirstAdmin',
+      'beginAtService',
+    ]);
   });
 });
 

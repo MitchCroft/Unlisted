@@ -9,6 +9,7 @@ import type {
 import { and, eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, identity, localLogin } from '../schema/postgres.js';
+import { addSession } from '../sessions/postgres-session-steps.js';
 import {
   addedAccount,
   addedIdentity,
@@ -19,6 +20,7 @@ import {
 } from './account-row.js';
 import {
   endSessions,
+  hold,
   inTurn,
   isLastAdmin,
   record,
@@ -60,6 +62,10 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
         if (step.endsSessions === true) await endSessions(tx, id);
       }
       for (const entry of step.entries ?? []) await record(tx, entry, now);
+      if (step.session !== undefined) {
+        await hold(tx, step.session.session.accountId);
+        await addSession(tx, step.session, now);
+      }
       return step.answer;
     });
   }

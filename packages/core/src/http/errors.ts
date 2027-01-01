@@ -91,6 +91,8 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'passwords-off': true,
   'wrong-code': true,
   'nothing-to-set-up': true,
+  'no-service': true,
+  'service-not-ready': true,
   'page-out-of-date': true,
   'no-channel-server': true,
   'changed-since': true,

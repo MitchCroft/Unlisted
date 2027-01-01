@@ -25,6 +25,15 @@ export interface NewSession {
   readonly replaces?: string | undefined;
 }
 
+/** A session together with what belongs into the same step. */
+export interface SessionToAdd {
+  readonly session: NewSession;
+  /** For the audit trail. */
+  readonly entry: NewAuditEntry;
+  /** Those that are over take no place of another one. Without it, all count. */
+  readonly over: SessionsOver | undefined;
+}
+
 /** A session with what its account may do at this moment, not when it began. */
 export interface StoredSession extends NewSession {
   readonly role: AccountRole;

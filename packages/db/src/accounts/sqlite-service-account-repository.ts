@@ -8,6 +8,7 @@ import type {
 } from '@unlisted/core';
 import { and, eq } from 'drizzle-orm';
 import { account, identity, localLogin } from '../schema/sqlite.js';
+import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
   addedAccount,
   addedIdentity,
@@ -62,6 +63,7 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
         if (step.endsSessions === true) endSessions(tx, id);
       }
       for (const entry of step.entries ?? []) record(tx, entry, now);
+      if (step.session !== undefined) addSession(tx, step.session, now);
       return step.answer;
     });
   }

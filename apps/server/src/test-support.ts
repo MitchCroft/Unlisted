@@ -16,7 +16,7 @@ import {
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { buildApp } from './app.js';
 import { compose, type Adapters, type Container } from './compose.js';
-import { loadConfig, type AppConfig } from './config.js';
+import { loadConfig } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import type { WebApp } from './web/read-web-app.js';
 
@@ -30,6 +30,7 @@ export function fakeAdapters(
   setup = new SignInSetup(),
 ): Adapters & { readonly logger: RecordingLogger } {
   const { clock, timers, logger, ids, accountRepository, sessionRepository, hasher } = setup;
+  const { serviceAccountRepository } = setup;
   const people = new FakePersonRepository();
   const [jobRepository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   return {
@@ -56,6 +57,7 @@ export function fakeAdapters(
       audit: setup.audit,
     }),
     accountRepository,
+    serviceAccountRepository,
     sessionRepository,
     auditRepository: setup.audit,
     passwordHasher: hasher,
@@ -92,26 +94,23 @@ export const as = (actor: Pick<Actor, 'accountId'>): Record<string, string> => (
 interface FakeAppParts {
   /** The same one again is the same data, as after a restart. */
   readonly setup?: SignInSetup;
-  /** For what no setting can say yet. */
-  readonly config?: Partial<AppConfig>;
   readonly webApp?: WebApp;
+  /** In the place of the fakes. */
+  readonly adapters?: Partial<Adapters>;
 }
 
 /** The real app with these settings, on fakes. The address is that of `origin` unless a test has another. */
 export function fakeApp(
   settings: Readonly<Record<string, string>> = {},
-  { setup = new SignInSetup(), config: changes = {}, webApp }: FakeAppParts = {},
+  { setup = new SignInSetup(), webApp, adapters }: FakeAppParts = {},
 ): { readonly setup: SignInSetup; readonly container: Container; readonly app: FastifyInstance } {
-  const config = {
-    ...loadConfig({
-      BASE_URL: origin,
-      DATA_ROOT: '/tmp/unlisted-test',
-      SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
-      ...settings,
-    }),
-    ...changes,
-  };
-  const container = compose(config, { ...fakeAdapters(setup), webApp });
+  const config = loadConfig({
+    BASE_URL: origin,
+    DATA_ROOT: '/tmp/unlisted-test',
+    SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
+    ...settings,
+  });
+  const container = compose(config, { ...fakeAdapters(setup), webApp, ...adapters });
   return { setup, container, app: buildApp(container) };
 }
 

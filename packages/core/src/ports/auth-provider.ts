@@ -57,6 +57,9 @@ export interface PasswordAuthProvider {
   signIn(typed: TypedLogin): Promise<SignInResult>;
 }
 
+/** How long somebody has to sign in at the service. */
+export const SERVICE_LOGIN_MS = 15 * 60_000;
+
 /** Where a login begins. */
 export interface StartedLogin {
   /** Send the browser there. */
@@ -187,6 +190,12 @@ export interface ServiceAuthProvider {
    * accounts here, so whoever calls it decides whether this person gets in.
    */
   completeLogin(answer: ServiceAnswer): Promise<ExternalIdentity>;
+  /**
+   * Asks the service what it says about itself, and not only what the app remembers. Throws what
+   * `startLogin` would throw. Nobody signs in for it, so it cannot tell whether the client id and the secret
+   * are right.
+   */
+  check(): Promise<void>;
 }
 
 /**

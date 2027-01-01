@@ -370,10 +370,11 @@ describe('[oidc-login] beginning a login', () => {
     const { app } = fakeApp();
     onTestFinished(() => app.close());
     const browser = new FakeBrowser(app);
-    const pressed = await press(browser);
-    expect(pressed.statusCode).toBe(409);
-    expect(pressed.json()).toMatchObject({ reason: 'no-service', details: {} });
-    expect((await comeBack(browser, { code: 'x' })).statusCode).toBe(404);
+    for (const answer of [await press(browser), await comeBack(browser, { code: 'x' })]) {
+      expect(answer.statusCode).toBe(409);
+      expect(answer.json()).toMatchObject({ reason: 'no-service', details: {} });
+      expect(answer.headers).not.toHaveProperty('set-cookie');
+    }
   });
 });
 

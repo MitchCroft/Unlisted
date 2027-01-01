@@ -1,5 +1,5 @@
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { KNOWN_BROWSER_MS, Secret, type SessionLimits } from '@unlisted/core';
+import { KNOWN_BROWSER_MS, SERVICE_LOGIN_MS, Secret, type SessionLimits } from '@unlisted/core';
 
 /** What a sign-in gives the browser to keep. */
 export interface KeptBySignIn {
@@ -18,7 +18,7 @@ export interface SignInCookiesConfig {
 const VALUE = /^[\w.-]{1,200}$/;
 
 /**
- * The two cookies of the app. No script can read them, and the browser sends them only to the app.
+ * The cookies of the app. No script can read them, and the browser sends them only to the app.
  *
  * With `https` in BASE_URL they are `Secure`, whatever a proxy says about the protocol. Their names then begin
  * with `__Host-`: browsers take such a cookie only from the app itself, over https. Without that, another
@@ -28,6 +28,7 @@ const VALUE = /^[\w.-]{1,200}$/;
 export class SignInCookies {
   private readonly session: string;
   private readonly browser: string;
+  private readonly login: string;
   private readonly attributes: string;
   private readonly sessionSeconds: number;
 
@@ -36,6 +37,7 @@ export class SignInCookies {
     const prefix = isEncrypted ? '__Host-' : '';
     this.session = `${prefix}unlisted-session`;
     this.browser = `${prefix}unlisted-browser`;
+    this.login = `${prefix}unlisted-login`;
     this.attributes = `Path=/; HttpOnly; SameSite=Lax${isEncrypted ? '; Secure' : ''}`;
     this.sessionSeconds = seconds(sessionLimits.absoluteMs);
   }
@@ -54,6 +56,31 @@ export class SignInCookies {
       this.cookie(this.session, token.reveal(), this.sessionSeconds),
       this.cookie(this.browser, browser.reveal(), seconds(KNOWN_BROWSER_MS)),
     ]);
+  }
+
+  /**
+   * After a sign-in through the service. That says nothing about a password, so the browser is not known for
+   * one.
+   */
+  keepSession(reply: FastifyReply, token: Secret): void {
+    reply.header('set-cookie', this.cookie(this.session, token.reveal(), this.sessionSeconds));
+  }
+
+  /** Of a login at the service that has begun in this browser, see `StartedLogin`. */
+  loginOf(request: CookieRequest): Secret | undefined {
+    return readCookie(request, this.login);
+  }
+
+  /**
+   * In the place of one that is there. `Lax` lets the browser bring it along when the service sends it back,
+   * because that is a step to another page.
+   */
+  keepLogin(reply: FastifyReply, login: Secret): void {
+    reply.header('set-cookie', this.cookie(this.login, login.reveal(), seconds(SERVICE_LOGIN_MS)));
+  }
+
+  dropLogin(reply: FastifyReply): void {
+    reply.header('set-cookie', this.cookie(this.login, '', 0));
   }
 
   /** After signing out. The browser stays known. */

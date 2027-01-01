@@ -139,7 +139,10 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
     const { app } = setup();
     await app.ready();
     const found = app.declaredRoutes.filter((route) => route.ignoresUnknownQuery);
-    expect(found.map((route) => `${route.method} ${route.url}`)).toEqual([]);
+    expect(found.map((route) => `${route.method} ${route.url}`)).toEqual([
+      // Services add fields of their own to the address at which a login ends.
+      'GET /api/oidc/callback',
+    ]);
   });
 
   it('and the route list says which routes do', async () => {
@@ -149,6 +152,8 @@ describe('[isolation-rule-1] a route may ignore query fields it does not know', 
     await app.ready();
     const found = app.declaredRoutes.filter((route) => route.ignoresUnknownQuery);
     expect(found.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
+      // The one of the app itself.
+      'GET /api/oidc/callback',
       'GET /ignores',
       'HEAD /ignores',
     ]);

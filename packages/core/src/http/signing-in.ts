@@ -11,6 +11,13 @@ export const DOOR_ADDRESS = '/api/door';
 export const SESSION_ADDRESS = '/api/session';
 /** POST makes the first admin. */
 export const FIRST_ADMIN_ADDRESS = '/api/first-admin';
+/** POST begins to sign in through the sign-in service, and says where the browser has to go for it. */
+export const SERVICE_LOGIN_ADDRESS = '/api/oidc/login';
+/**
+ * The browser comes back from the service here. This address is registered there, so it must never change.
+ * It is no address for the screens: it sends the browser on to a page.
+ */
+export const SERVICE_RETURN_ADDRESS = '/api/oidc/callback';
 
 /**
  * Both answers that say who is signed in have a token in this header. Each request that changes something
@@ -24,9 +31,17 @@ export const LONGEST_SETUP_CODE = 200;
 
 /** What the page to sign in has to know, and nothing else about how the app is run. */
 export interface Door {
-  /** No admin has a password, so the first one is made with the code from the log. */
+  /** There is no admin at all, and the first one can be made with the code from the log. */
   readonly needsFirstAdmin: boolean;
+  /**
+   * The code from the log works. Also without `needsFirstAdmin`, when all admins come from the sign-in
+   * service: it is the way back in for a day on which the service does not work. Then it is nothing to ask
+   * everybody for.
+   */
+  readonly takesCode: boolean;
   readonly takesPasswords: boolean;
+  /** There is a sign-in service. `name` is what the operator calls it, for the button. */
+  readonly service?: { readonly name?: string | undefined } | undefined;
   /**
    * The app is set to an https address. A page that was opened over http must not take a password then: the
    * server would refuse it, but others in the network could have read it on its way.
@@ -39,6 +54,80 @@ export interface WhoIsSignedIn {
   readonly displayName: string;
   readonly email: string;
   readonly role: AccountRole;
+}
+
+/** Where the page has to send the browser. It is at the sign-in service, and for this browser only. */
+export interface GoToService {
+  readonly goTo: string;
+}
+
+/**
+ * How a sign-in through the service ended that did not work. The browser comes back to a page with one of
+ * these words, and the page has the sentence. None says more than the person can know or do something about.
+ */
+export const SERVICE_OUTCOMES = [
+  /** It took too long, was finished before, or began in another browser. Pressing the button again helps. */
+  'again',
+  /** The person, or the service, said no. */
+  'denied',
+  /** Too many tries. */
+  'wait',
+  /** They may not use Unlisted. Whoever runs it or the service can change that. */
+  'no-access',
+  /** They have no account, and get none by themselves. */
+  'no-account',
+  /**
+   * An account has their address, and nobody knows whether it is theirs. Do not say how that one signs in:
+   * it may be the account of somebody else.
+   */
+  'address-taken',
+  /** Something is wrong that they cannot change. The log says what. */
+  'not-possible',
+] as const;
+export type ServiceOutcome = (typeof SERVICE_OUTCOMES)[number];
+
+const OUTCOME_FIELD = 'service';
+
+/** The page that says how it ended. It is the first page of the app, because nobody is signed in. */
+export const pageAfterService = (outcome: ServiceOutcome): string =>
+  `/?${OUTCOME_FIELD}=${outcome}`;
+
+/** What the page reads from `location.search`. Undefined for anything that the server did not write. */
+export function outcomeOfService(search: string): ServiceOutcome | undefined {
+  const word = new URLSearchParams(search).get(OUTCOME_FIELD);
+  return SERVICE_OUTCOMES.find((outcome) => outcome === word);
+}
+
+/** What is set about signing in, for the admin to look up. Nobody can change it in the app. */
+export interface SignInSettingsAnswer {
+  readonly takesPasswords: boolean;
+  /** Without the client secret. The names are those of the service. */
+  readonly service?:
+    | {
+        readonly name?: string | undefined;
+        /** What it calls itself, as in the settings. */
+        readonly address: string;
+        readonly clientId: string;
+        /** To be registered at the service. */
+        readonly returnAddress: string;
+        readonly scopes: readonly string[];
+        /** In which field of the service each thing is. One that is left out is not asked for. */
+        readonly fields: {
+          readonly email: string;
+          /** Without it, no address counts as verified. */
+          readonly emailVerified?: string | undefined;
+          readonly name: string;
+          readonly groups?: string | undefined;
+        };
+        readonly adminGroup?: string | undefined;
+        readonly userGroup?: string | undefined;
+        /** Whether somebody gets an account by signing in. */
+        readonly makesAccounts: boolean;
+        readonly allowedDomains?: readonly string[] | undefined;
+        readonly allowsHttp: boolean;
+        readonly allowsPrivateAddress: boolean;
+      }
+    | undefined;
 }
 
 export interface SignInRequest {
@@ -62,7 +151,11 @@ export type SignInRefusal =
   | { readonly reason: 'passwords-off'; readonly details: Readonly<Record<string, never>> }
   | { readonly reason: 'wrong-code'; readonly details: Readonly<Record<string, never>> }
   /** An admin has a password already, or nobody signs in with one. */
-  | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> };
+  | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> }
+  /** Nobody signs in through a service here. */
+  | { readonly reason: 'no-service'; readonly details: Readonly<Record<string, never>> }
+  /** With status 503. Something is wrong with the service, and only the log says what. */
+  | { readonly reason: 'service-not-ready'; readonly details: Readonly<Record<string, never>> };
 
 /**
  * Any request that changes something can get this, with status 403, when the token in `PAGE_HEADER` is not

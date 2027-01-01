@@ -19,6 +19,7 @@ import type {
   ServiceSignInStep,
   SessionRepository,
   SessionsOver,
+  SessionToAdd,
   StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
@@ -77,6 +78,22 @@ export class FakeAccountData {
   isLastAdmin(accountId: AccountId, ways: WaysToSignIn): boolean {
     const admins = this.adminsWho(ways);
     return admins.length === 1 && admins[0] === accountId;
+  }
+
+  /** The account has to be active. Throws before anything is changed. */
+  addSession({ session, entry, over }: SessionToAdd): void {
+    const { clock, sessions } = this;
+    const { accountId, method, tokenHash, replaces } = session;
+    if (sessions.has(tokenHash)) throw new Error('This hash is taken');
+    this.record(entry);
+    if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
+    const surplus = [...sessions.values()]
+      .filter((each) => each.accountId === accountId && !isOver(each, over))
+      .sort(lastUsedFirst)
+      .slice(MOST_SESSIONS - 1);
+    for (const each of surplus) sessions.delete(each.tokenHash);
+    const now = clock.now();
+    sessions.set(tokenHash, { tokenHash, accountId, method, startedAt: now, lastSeenAt: now });
   }
 
   endSessions(accountId: AccountId): void {
@@ -207,7 +224,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       );
       const identity = identities[index];
       const account = identity && accounts.get(identity.accountId);
-      const { answer, add, role, email, address, endsSessions, entries } = decide({
+      const { answer, add, role, email, address, endsSessions, entries, session } = decide({
         known: account && {
           account,
           address: { email: identity.email, isVerified: identity.isVerified },
@@ -220,7 +237,9 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       });
       // All of them are looked at before the first one is kept.
       for (const entry of entries ?? []) checkAuditEntry(entry);
+      if (session !== undefined) checkAuditEntry(session.entry);
       for (const entry of entries ?? []) this.data.record(entry);
+      if (session !== undefined) this.data.addSession(session);
       if (add !== undefined) {
         const { id, displayName } = add;
         accounts.set(id, {
@@ -263,23 +282,14 @@ export class FakeSessionRepository implements SessionRepository {
     over?: SessionsOver,
   ): Promise<boolean> {
     return later(() => {
-      const { accounts, clock, logins, sessions } = this.data;
-      const { accountId, method, tokenHash, replaces } = session;
+      const { accounts, logins } = this.data;
+      const { accountId } = session;
       if (accounts.get(accountId)?.status !== 'active') return false;
       const isCurrent = [...logins.values()].some(
         (login) => login.accountId === accountId && login.passwordHash === passwordHash,
       );
       if (passwordHash !== undefined && !isCurrent) return false;
-      if (sessions.has(tokenHash)) throw new Error('This hash is taken');
-      this.data.record(entry);
-      if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
-      const surplus = [...sessions.values()]
-        .filter((each) => each.accountId === accountId && !isOver(each, over))
-        .sort(lastUsedFirst)
-        .slice(MOST_SESSIONS - 1);
-      for (const each of surplus) sessions.delete(each.tokenHash);
-      const now = clock.now();
-      sessions.set(tokenHash, { tokenHash, accountId, method, startedAt: now, lastSeenAt: now });
+      this.data.addSession({ session, entry, over });
       return true;
     });
   }

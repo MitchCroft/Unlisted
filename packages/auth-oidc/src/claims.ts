@@ -7,7 +7,7 @@ export type Claims = Readonly<Record<string, unknown>>;
 type Said = Pick<ExternalIdentity, 'email' | 'emailVerified' | 'displayName' | 'groups'>;
 
 /** The fields to look at. Undefined where there is none, so that it is always "not said". */
-interface Fields {
+export interface Fields {
   readonly email: string;
   readonly emailVerified: string | undefined;
   readonly name: string;
