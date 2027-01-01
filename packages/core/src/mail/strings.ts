@@ -46,9 +46,9 @@ export const LIST_PROBLEMS = {
   alreadyThere: 'This server is allowed already, with this port and for this use.',
 } as const;
 
-/** The same for a server that nobody knows and for one that is not allowed. Approved in #346. */
+/** The same for a server that nobody knows and for one that is not allowed. Approved in #346, the port in #549. */
 export const SERVER_NOT_USABLE =
-  'Unlisted cannot use this server. Check the name. If it is in your own network, your admin has to allow it.';
+  'Unlisted cannot use this server. Check the name and the port. If it is in your own network, or its port is unusual for mail, your admin has to allow it.';
 
 export const PASSWORD_PROBLEMS = {
   noPassword:

@@ -421,7 +421,8 @@ describe('[leak-scan] the repository', () => {
   });
 
   // On GitHub the checkout holds only committed files, so nothing there is private to a machine.
-  it('finds nothing in this repository', () => {
+  // It reads every file, so it takes longer as the repository grows: more than 5 seconds on GitHub.
+  it('finds nothing in this repository', { timeout: 60_000 }, () => {
     const result = scanRepository(repoRoot, {
       allowed: allowedValues,
       onlyCommittedFiles: process.env['GITHUB_ACTIONS'] === 'true',

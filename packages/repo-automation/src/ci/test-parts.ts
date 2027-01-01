@@ -19,7 +19,9 @@ export const TEST_PARTS: readonly (readonly string[])[] = [
     'packages/upstream-adapter/src/gateway/contract-decisions-live-upstream.test.ts', // 105
     'packages/upstream-adapter/src/gateway/contract-forms-live-upstream.test.ts', // 90
     'packages/upstream-adapter/src/gateway/contract-record-live-upstream.test.ts', // 84
+    'apps/server/src/journeys/first-answer-live-upstream.test.ts', // 48
     'packages/upstream-adapter/src/gateway/contract-prepare-live-upstream.test.ts', // 44
+    'packages/testing/src/server-process/journey-killed-live-upstream.test.ts', // 23
   ],
   [
     'packages/testing/src/server-process/sending-live-upstream.test.ts', // 130

@@ -129,6 +129,11 @@ export interface Overview {
   readonly damaged: number;
   /** Replies that are stored and cannot be read. Their requests are in the numbers. */
   readonly damagedReplies: number;
+  /**
+   * Something went to a company, by letter or by form, and a mailbox is connected. Before that, no look can
+   * find a reply, so do not say that there was none lately.
+   */
+  readonly canFindReplies: boolean;
 }
 
 export interface RequestsAnswer {
