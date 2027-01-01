@@ -389,6 +389,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     let hasConsent = true;
     for (const letter of going) {
       if (isTwoInARow()) break;
+      // It went off the queue with the one that bounced.
+      if (bounced.some(({ ref }) => ref === letter.ref)) continue;
       // One alone ends nothing until all follow-ups and the first of the first letters had their turn.
       if (letter.followUp === undefined && letter !== first[0] && isInDoubt()) break;
       hasConsent = (await this.consentOf(personId)) === consent;
@@ -560,6 +562,8 @@ interface FakeRequest {
   /** The address that the broker named instead of the one on the list. */
   movedTo?: string;
   bouncedTo?: string;
+  /** The person said so, at any time before. */
+  formSubmitted?: boolean;
   /** What became of the newest answer, unless it waits. */
   answer?: Extract<AnswerProgress, 'sent' | 'set_aside'>;
   readonly log: string[];
@@ -746,6 +750,7 @@ function goBack(request: FakeRequest): void {
 function bounce(person: FakePerson, { ref, to }: WaitingLetter): void {
   const request = requestOf(person, ref);
   for (const mail of person.followUps.filter((each) => each.ref === ref)) setAside(person, mail);
+  request.log.push(`Bounced: ${to} does not exist.`);
   request.bouncedTo = to;
   request.state = request.broker.form === undefined ? 'bounced' : 'form';
   if (request.state === 'form') {
@@ -779,6 +784,7 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
     // Upstream forgets the letter once the form went.
     request.sentLetter = 'unknown';
   }
+  if (request.via === 'form') request.formSubmitted = true;
   const isReminder = request.remindedAt !== undefined;
   if (isReminder) request.remindedAt = now;
   if (isReminder && request.via === 'form') request.reminderSent = true;
@@ -808,11 +814,15 @@ function answer(person: FakePerson, reply: BrokerReply): BrokerReply {
   const { ref, kind } = reply;
   const request = requestOf(person, ref);
   request.log.push(`Reply: ${kind}.`);
+  if (hasResult(request) && TOO_LATE.includes(kind)) return reply;
+  // The person has done that, so this is most likely the same automatic mail again.
+  if (kind === 'use_form' && request.formSubmitted === true && request.state !== 'form') {
+    return reply;
+  }
   if (!CHANGES_NOTHING.includes(kind)) {
     // What waits for the broker is out of date now.
     for (const mail of person.followUps.filter((each) => each.ref === ref)) setAside(person, mail);
   }
-  if (hasResult(request) && TOO_LATE.includes(kind)) return reply;
   if (kind === 'use_form' && request.broker.form !== undefined) {
     request.state = 'form';
     if (request.via === 'email') request.letterText = request.text;

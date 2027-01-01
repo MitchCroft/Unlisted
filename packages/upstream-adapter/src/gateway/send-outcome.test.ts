@@ -65,18 +65,17 @@ describe('[failure-contract] what became of the letters of one request', () => {
     ).toEqual([undefined, 'sent', 'refused']);
   });
 
-  it('is that a first letter went, also when upstream took it for a form after a bounce', () => {
+  // Upstream tries nothing else of a request after one of it bounced.
+  it('is not known for the first letter after an answer bounced, also when a form was sent for it', () => {
     const lines = [
       'Answer wants id set aside, not sent.',
       'Bounced: a@example.org does not exist.',
     ];
-    for (const how of ['Form submitted', 'Reminder form submitted']) {
-      expect(
-        fates(
-          [letter('answer-wants_id'), letter()],
-          [...lines, `${how}. They have until 2027-01-28.`],
-        ),
-      ).toEqual(['bounced', 'sent']);
+    for (const more of [[], ['Form submitted. They have until 2027-01-28.']]) {
+      expect(fates([letter('answer-wants_id'), letter()], [...lines, ...more])).toEqual([
+        'bounced',
+        undefined,
+      ]);
     }
   });
 

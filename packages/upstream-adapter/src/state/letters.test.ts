@@ -29,6 +29,11 @@ const WAITING: Readonly<Record<string, readonly Row[]>> = {
     // The mail server refused it by its rules, and it still waits.
     ['req-4778765d', undefined, 'first-letter', 'me-a72efee5'],
   ],
+  v1231: [
+    // The company pointed to its form once more after that. The answer waits all the same.
+    ['req-a2397f32', 'answer-wants_id', 'answer', 'me-4ab76a7d'],
+    ['req-250c59fc', undefined, 'first-letter', 'me-22076935'],
+  ],
 };
 
 const FORM_REPLIES = ['req-74e56030', 'req-208b8e02'];

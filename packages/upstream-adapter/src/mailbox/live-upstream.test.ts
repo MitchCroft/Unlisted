@@ -327,8 +327,9 @@ describe
             FDB_IMAP_SECURITY: 'starttls',
             FDB_MAIL_CA_FILE: '',
           };
-          // With implicit TLS upstream names the certificate. Here its own clean-up hides the reason.
-          expect(await person.refusal('fdb_check_inbox')).toContain('Bad file descriptor');
+          expect(await person.refusal('fdb_check_inbox')).toContain(
+            'Could not verify the mail server certificate',
+          );
           expect(unencrypted.map((line) => line.split(' ')[1])).toEqual(['CAPABILITY', 'STARTTLS']);
         });
 

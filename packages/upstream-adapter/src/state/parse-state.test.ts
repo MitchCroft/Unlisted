@@ -87,6 +87,17 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     ],
     queued: [['req-bd6ed42a', 'answer-wants_id']],
   },
+  v1231: {
+    requests: [
+      // By letter on the first of January, and then by its form.
+      ['req-a2397f32', 'Alpha Synthetic', 'answered', 'form', 1_798_786_918, 1_801_378_925],
+      ['req-7ef4af36', 'Bravo Synthetic', 'done', 'email', ...sent(1_798_786_920)],
+      ['req-9fb6181f', 'Charlie Synthetic', 'sent', 'email', ...sent(1_798_786_922)],
+      ['req-43e6e6c4', 'Delta Synthetic', 'bounced', 'email'],
+      ['req-250c59fc', 'Echo Synthetic', 'draft', 'email'],
+    ],
+    queued: [['req-a2397f32', 'answer-wants_id']],
+  },
 };
 
 const seconds = (date: Date | undefined): number | undefined =>
@@ -252,7 +263,7 @@ describe('[status-mapping] states read from upstream', () => {
     const waiting = fixtureNames()
       .flatMap((name) => [...statuses(name).values()])
       .filter((status) => status.kind === 'mapped' && status.bucket === 'waiting_on_broker');
-    expect(waiting).toHaveLength(14);
+    expect(waiting).toHaveLength(15);
     for (const status of waiting) {
       expect(status).toHaveProperty('note', 'We wait 30 days before a reminder.');
     }
