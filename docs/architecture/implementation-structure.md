@@ -14,6 +14,7 @@ packages/
   db/                Database: Drizzle schema and migrations for SQLite and Postgres, backup before migrating, repositories
   jobs/              Upstream jobs: the folder of each person, the queue and the runner
   auth-local/        Hashing of passwords, random tokens, and marks for known browsers
+  auth-oidc/         Signing in through a service that speaks OpenID Connect
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
   repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close, and reads the daily dependency audit), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
@@ -22,7 +23,7 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned additions, each its own issue: `packages/auth-oidc`, `packages/notify-ntfy`. A new package follows the same rules as the existing ones.
+Planned addition, its own issue: `packages/notify-ntfy`. A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
@@ -72,6 +73,7 @@ core ──► nothing
 | `PasswordHasher`       | Hash a password, and check one                              | `Argon2PasswordHasher` (auth-local)                               | `FakePasswordHasher`        |
 | `TokenGenerator`       | Random tokens, and the hash that is stored                  | `RandomTokenGenerator` (auth-local)                               | `FakeTokenGenerator`        |
 | `KnownBrowsers`        | Mark a browser in which somebody has signed in              | `SignedKnownBrowsers` (auth-local)                                | `FakeKnownBrowsers`         |
+| `ServiceAuthProvider`  | Begin a login at a sign-in service, and say who came back   | `OidcSignIn` (auth-oidc)                                          | `FakeServiceAuthProvider`   |
 | `NameLookup`           | Every address of the name of a machine                      | `SystemNameLookup` (server)                                       | `FakeNameLookup`            |
 | `AllowedMailServers`   | Mail servers that an admin allowed, by name, port and use   | `NO_MAIL_SERVER_ALLOWED` (core) until #460                        | `FakeAllowedMailServers`    |
 | `EventRepository`      | Events, and who was told of them                            | `SqliteEventRepository`, `PostgresEventRepository` (db)           | `FakeEventRepository`       |
@@ -100,6 +102,7 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/mailbox`: `Mailboxes`, which every request about a mailbox goes through and which asks `AccessService` first, and `MailboxTests`, the handler of `test_mailbox` ([decision 0027](decisions/0027-connecting-a-mailbox.md)). Only the second one can open a password, and `composeWorker` makes it. The routes are in the server, in `src/mailbox`. `MailboxTests.needsNewConnection` is for #175, #178 and #183, when a job finds that the password does not work any more. A job that uses the mailbox takes its settings from `connectedSettings`, with what it read together with the password. `mailboxWorld` in `testing` puts both together with fakes.
 - `core/src/audit`: every action that the audit trail can have, with its details (`AUDIT_ACTIONS`, checked by `checkAuditEntry`), and which entries go when there is a limit (`removableBefore`, [decision 0015](decisions/0015-audit-entries-never-change.md)). `core/src/auth` and `People` write entries, and so will other features (#164, #178, #183). Nothing uses the limit yet: #423 does.
 - `core/src/auth`: `Accounts` (who has one, who is an admin, passwords), `PasswordSignIn` with `SignInLimits`, `FailedSignIns`, which counts failures for the audit trail, and `Sessions` ([decision 0017](decisions/0017-passwords-and-sessions.md)). `FirstAdmin` has the one-time code. `SignInSetup` in `testing` puts them together with fakes.
+- `auth-oidc`: `OidcSignIn`, which begins a login at the service and makes an `ExternalIdentity` of what comes back ([decision 0030](decisions/0030-signing-in-with-a-service.md)). Nothing uses it yet: #159 decides who gets in, and #164 has the settings and the routes. Tests of a login use `FakeOidcService` in `testing`, and tests of what comes after it `FakeServiceAuthProvider`.
 - `core/src/events` and `core/src/notify`: `Events`, with which a job says what happened to a person; `Messages`, which every request about the message centre goes through and which asks `AccessService` first; and `OutsideMessages`, which sends to all channels alike ([decision 0019](decisions/0019-events-and-messages.md)). `messagesSetup` in `testing` puts them together with fakes. The job runner raises `job_failed`. `AfterJobs` and `UpToDate` raise the other events, #76 adds ntfy, and #22 the routes. Until #76 the server uses no `OutsideMessages`, because there is no channel. `OutsideMessages.stop` has to be called before the database is closed.
 - `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and the queue, and lets no job start on another copy of a person's folder. The gateway tells its `RunRecords` what each call of upstream left there ([decision 0012](decisions/0012-no-job-on-another-copy.md)). `composeWorker` in the server puts it around the handlers. `core/src/on-hold` has the two parts for admins: `HoldMessages`, which tells them once for each stop, and `PeopleOnHold`, which the page "On hold" goes through (`apps/server/src/on-hold`, `apps/web/src/admin`). They have to use the `RecordCheck` that guards the jobs, so `composeWorker` makes them.
 - `core/src/http`: what the server and the screens say to each other: `ROUTES`, `checkShape` and `readError`. See [below](#what-the-server-and-the-screens-say-to-each-other). The routes themselves come with their features.
