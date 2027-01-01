@@ -1448,6 +1448,69 @@ If it was a check, let it ask for `/healthz`, or leave it as it is.
 
 **How to fix it.** Let each proxy add the plain address, without a port, a name or quotes. PROXY-02 has the lines for nginx and HAProxy. If a service that you cannot change stands in front of your own proxy and adds a port, look in its guide for a setting that leaves the port out.
 
+## Signing in through your own service
+
+These are about people who sign in through a service such as Authentik. Nobody gets in who should not, and nothing is lost. Each entry comes at most once an hour for the same reason, and does not say who it was. The audit trail has the number of refused sign-ins.
+
+### SIGNIN-01: The sign-in service does not say which groups somebody is in
+
+**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: open sessions go on, and admins stay admins.
+
+**How to check.** If it happens to everybody, the service does not send the groups, or sends them under another name than the one that is set in Unlisted. If it happens to one person, look how many groups they are in: some services leave the list out when it is too long.
+
+**How to fix it.** Let the service add the groups to its answer, as a list of names. Often that is a scope or a mapping that has to be switched on for Unlisted, and the scope has to be among those that Unlisted asks for. For one person in very many groups, let the service send only the groups that matter to Unlisted.
+
+### SIGNIN-02: Somebody is in none of the groups that may use Unlisted
+
+**What it means.** The service named the groups of the person, and neither the one for admins nor the one for users was among them. They read "You do not have access". If they had an account, their open sessions have ended, and its data is still there. This is right for somebody who is not meant to use Unlisted.
+
+**How to check.** Look in the service whether the person should be in one of the two groups. If they are in it, compare its name with the one in the settings of Unlisted, letter by letter: capitals and spaces count. Some services send an id and not the name.
+
+**How to fix it.** Add the person to the group in the service, or correct its name in the settings of Unlisted. Then they sign in again.
+
+### SIGNIN-03: An email address from the sign-in service belongs to an account that is there already
+
+**What it means.** There are two cases, and `why` says which one it is.
+
+- `address-has-account`: somebody came through the service for the first time, and an account has their address. Unlisted does not know whether both are the same person, so it refused them and connected nothing.
+- `new-address-has-account`: the address of somebody has changed in the service, and another account has the new one. They came in, and their account keeps the old address.
+
+**How to check.** Look who in the service has the same address as an account in Unlisted. Two people in the service can also share one.
+
+**How to fix it.** Somebody who has an account with a password signs in with that password. They cannot connect it with the service yet ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). If two people share an address, give each of them one of their own in the service.
+
+### SIGNIN-04: The only admin is not in the group for admins any more
+
+**What it means.** The service says that the person is no admin, but nobody else is one who can sign in. Without an admin nobody could manage Unlisted, so they keep the right for now.
+
+**How to check.** Look in the service who is in the group for admins, and whether its name is the same as in the settings of Unlisted, letter by letter.
+
+**How to fix it.** Add somebody else to the group, and let them sign in once. They become an admin then. The first person loses the right the next time they sign in. If the first person should stay the admin, add them to the group again.
+
+### SIGNIN-05: The sign-in service gives an address or an id that Unlisted cannot use
+
+**What it means.** There are three cases, and `why` says which one it is.
+
+- `address-unusable`: what the service gives as the email address of somebody is none. They were refused.
+- `subject-unusable`: what the service gives as the id of somebody is empty, longer than 255 characters, or has characters that cannot be stored. They were refused.
+- `new-address-not-confirmed`: the address of somebody has changed in the service, and the service does not say that it is verified. They came in, and their account keeps the old address.
+
+**How to check.** Look at the person in the service. If it happens to everybody, look which field Unlisted is told to take the address from.
+
+**How to fix it.** Enter a plain address in the service, such as `name@example.org`, without a name or a second address. For the id, choose another field of the service as the subject, such as its own id for each person. Do that only before people have signed in: with another id, everybody is somebody new to Unlisted. For an address that is not confirmed, confirm it in the service, and let the service send `email_verified`.
+
+### SIGNIN-06: Somebody from the sign-in service gets no account by themselves
+
+**What it means.** The person may use Unlisted, but has no account, and the settings do not allow one to be made for them. `why` says what is in the way.
+
+- `no-account`: accounts are not made automatically.
+- `domain-not-allowed`: the domain of their address is not on the list of allowed domains.
+- `address-not-confirmed`: there is such a list, and the service does not say that their address is verified.
+
+**How to check.** Ask whether the person should use Unlisted. Look at the list of domains: `example.org` does not stand for `mail.example.org`.
+
+**How to fix it.** Let accounts be made automatically, add the domain to the list, or confirm the address in the service and let the service send `email_verified`. Then the person signs in again.
+
 ## The pages in the browser
 
 ### WEB-01: The pages of Unlisted are missing or cannot be read

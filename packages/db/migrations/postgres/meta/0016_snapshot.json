@@ -1,5 +1,5 @@
 {
-  "id": "51c14811-cb67-4091-b28f-73a94cd407e7",
+  "id": "411ba5dc-8ef4-4e63-8534-1d3e96d10499",
   "prevId": "18ce7342-4e22-41d4-8664-e5983ed1a1cf",
   "version": "7",
   "dialect": "postgresql",
@@ -78,82 +78,6 @@
           "value": "\"account\".\"role\" in ('admin', 'user')"
         }
       },
-      "isRLSEnabled": false
-    },
-    "public.allowed_mail_server": {
-      "name": "allowed_mail_server",
-      "schema": "",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "integer",
-          "primaryKey": true,
-          "notNull": true,
-          "identity": {
-            "type": "always",
-            "name": "allowed_mail_server_id_seq",
-            "schema": "public",
-            "increment": "1",
-            "startWith": "1",
-            "minValue": "1",
-            "maxValue": "2147483647",
-            "cache": "1",
-            "cycle": false
-          }
-        },
-        "host": {
-          "name": "host",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "port": {
-          "name": "port",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "use": {
-          "name": "use",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "allowed_mail_server_idx": {
-          "name": "allowed_mail_server_idx",
-          "columns": [
-            {
-              "expression": "host",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "port",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "use",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {},
       "isRLSEnabled": false
     },
     "public.audit_event": {
@@ -608,12 +532,6 @@
           "primaryKey": false,
           "notNull": true
         },
-        "provider_id": {
-          "name": "provider_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
         "issuer": {
           "name": "issuer",
           "type": "text",
@@ -685,15 +603,6 @@
           "columnsFrom": ["account_id"],
           "columnsTo": ["id"],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "identity_provider_id_auth_provider_id_fk": {
-          "name": "identity_provider_id_auth_provider_id_fk",
-          "tableFrom": "identity",
-          "tableTo": "auth_provider",
-          "columnsFrom": ["provider_id"],
-          "columnsTo": ["id"],
-          "onDelete": "restrict",
           "onUpdate": "no action"
         }
       },

@@ -8,6 +8,9 @@ import {
   type StartedLogin,
 } from '@unlisted/core';
 
+/** The address of the made-up service. */
+export const SERVICE = 'https://sign-in.example.org/';
+
 /**
  * A sign-in service and the app's way to ask it, in one. For tests of what comes after a login, such as
  * which account somebody gets. `FakeOidcService` is for tests of the login itself.
@@ -16,7 +19,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   readonly kind = 'service';
   /** Who signs in next. */
   person: ExternalIdentity = {
-    issuer: 'https://sign-in.example.org/',
+    issuer: SERVICE,
     subject: 'person-7',
     email: 'ada@example.org',
     emailVerified: true,
@@ -37,7 +40,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     this.logins += 1;
     const login = new Secret(`login-${String(this.logins)}`);
     this.open.set(login.reveal(), this.logins);
-    const redirectUrl = `https://sign-in.example.org/authorize?number=${String(this.logins)}`;
+    const redirectUrl = `${SERVICE}authorize?number=${String(this.logins)}`;
     return Promise.resolve({ redirectUrl, login });
   }
 

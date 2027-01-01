@@ -29,25 +29,41 @@ export const AUDIT_ACTIONS = {
   login: {},
   /**
    * With a name that no account has, or without a look at the name. This and the next one are one entry
-   * for a stretch of time, written when that is over (#73, #423).
+   * for a stretch of time, written when that is over (#73, #423). The words after the first two are for
+   * somebody from the sign-in service, see `ServiceRefusal`.
    */
   'login-refused': {
-    why: ['unknown-address', 'too-many-tries'],
+    why: [
+      'unknown-address',
+      'too-many-tries',
+      'no-access',
+      'groups-missing',
+      'address-has-account',
+      'no-account',
+      'address-not-confirmed',
+      'domain-not-allowed',
+      'address-unusable',
+      'subject-unusable',
+    ],
     times: 'count',
     minutes: 'count',
   },
   /** Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. */
   'login-refused-to-account': {
     account: 'app-id',
-    why: ['wrong-password', 'account-not-active'],
+    why: ['wrong-password', 'account-not-active', 'no-access', 'groups-missing'],
     times: 'count',
     minutes: 'count',
   },
-  /** In these six, `account` is the one that was changed. */
+  /**
+   * In these seven, `account` is the one that was changed. The entry itself has no account when the
+   * sign-in service decided it.
+   */
   'account-added': { account: 'app-id', role: ['admin', 'user'] },
   'account-disabled': { account: 'app-id' },
   'account-enabled': { account: 'app-id' },
   'password-changed': { account: 'app-id' },
+  'address-changed': { account: 'app-id' },
   'admin-right-given': { account: 'app-id' },
   'admin-right-taken': { account: 'app-id' },
   'mailbox-connected': {},

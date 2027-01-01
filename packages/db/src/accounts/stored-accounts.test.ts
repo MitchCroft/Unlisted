@@ -294,12 +294,9 @@ describe.each(testDatabases())(
         };
         await unchanged();
 
-        const provider = { enabled: true, allowedEmailDomains: [], groupRules: {}, config: {} };
-        await db.insert(schema.authProvider).values({ ...provider, id: 'sso', kind: 'oidc' });
         const identity = (subject: string, accountId: typeof ann, issuer: string) => ({
           id: subject,
           accountId,
-          providerId: 'sso',
           issuer,
           subject,
           // The address of the other one. It never says whose account it is.
@@ -380,12 +377,17 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
         const read = async (database: TestDatabase): Promise<unknown> => [
           await run(database, 'select * from account order by id'),
           await run(database, 'select id, owner_account_id, display_name from person'),
-          await run(database, 'select * from identity'),
+          await run(
+            database,
+            'select id, account_id, issuer, subject, email_at_login, email_verified from identity',
+          ),
         ];
         let before: unknown;
         await withDatabase(open, async (database) => {
           const at = time[dialect];
           const yes = dialect === 'sqlite' ? '1' : 'true';
+          // Until this version, an identity belonged to a stored sign-in service.
+          const [providerId, sso] = version <= 16 ? ['provider_id,', `'sso',`] : ['', ''];
           for (const statement of [
             `insert into account (id, display_name, email, role, status, created_at, updated_at)
               values ('${ann}', 'Ann Example', 'ann@example.org', 'admin', 'active', ${at}, ${at})`,
@@ -394,8 +396,8 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
             `insert into auth_provider (id, kind, config, enabled, allowed_email_domains, group_rules)
               values ('sso', 'oidc', '{}', ${yes}, '[]', '{}')`,
             `insert into identity
-              (id, account_id, provider_id, issuer, subject, email_at_login, email_verified)
-              values ('i', '${ann}', 'sso', 'https://one.example.org', 's', 'a@example.org', ${yes})`,
+              (id, account_id, ${providerId} issuer, subject, email_at_login, email_verified)
+              values ('i', '${ann}', ${sso} 'https://one.example.org', 's', 'a@example.org', ${yes})`,
           ]) {
             await run(database, statement);
           }

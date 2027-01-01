@@ -1,14 +1,19 @@
 import { asAccountId } from '@unlisted/core';
-import type { AccountId, AccountRepository, SessionRepository } from '@unlisted/core';
-import { RecordingLogger } from '@unlisted/testing';
+import type {
+  AccountId,
+  AccountRepository,
+  ServiceAccounts,
+  SessionRepository,
+} from '@unlisted/core';
+import { FakeServiceAuthProvider, RecordingLogger, SERVICE } from '@unlisted/testing';
 import { TransactionRollbackError } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
-import { createAccountRepository } from './index.js';
-import { PASSWORD_ONLY, ann, entry, local, session } from './test-support.js';
+import { createAccountRepository, createServiceAccountRepository } from './index.js';
+import { PASSWORD_ONLY, ann, entry, local, serviceAccountsOn, session } from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -20,6 +25,7 @@ interface App {
   readonly database: PostgresAppDatabase;
   readonly accounts: AccountRepository;
   readonly sessions: SessionRepository;
+  readonly service: ServiceAccounts;
 }
 
 /** A new database with two processes on it, each with connections of its own. It is gone afterwards. */
@@ -45,6 +51,11 @@ async function withProcesses(
       database,
       accounts: createAccountRepository(database, APP.clock),
       sessions: createSessionRepository(database, APP.clock),
+      service: serviceAccountsOn(
+        createServiceAccountRepository(database, APP.clock),
+        { adminGroup: 'admins', userGroup: 'users' },
+        BOTH_WAYS,
+      ),
     };
   };
   try {
@@ -64,6 +75,15 @@ const rounds = Array.from({ length: 40 }, (_, round) => String(round));
 const idOf = (name: string): AccountId => asAccountId(`account-${name}`);
 const named = (name: string, role: 'admin' | 'user' = 'user') =>
   local(idOf(name), { role, loginName: `${name}@example.org` });
+
+const BOTH_WAYS = { password: true, service: SERVICE } as const;
+/** Somebody who comes from the sign-in service, with the address of the account with this name. */
+const fromService = (name: string, group: 'admins' | 'users') => ({
+  ...new FakeServiceAuthProvider().person,
+  subject: name,
+  email: `${name}@example.org`,
+  groups: [group],
+});
 
 const count = async ({ database }: App): Promise<number> =>
   database.db.$count(database.schema.session);
@@ -117,6 +137,78 @@ describe
             two.accounts.addLocal({ ...named(`${round}-d`), loginName }, entry()),
           ]);
           expect(same.toSorted()).toEqual(['added', 'login-name-taken']);
+        }
+      });
+    });
+
+    it('[oidc-matching] makes one account for somebody who comes from the service twice at once', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          const who = fromService(round, 'users');
+          const answers = await Promise.all(
+            [one, two, one].map((app) => app.service.accountFor(who)),
+          );
+          expect(answers[0]).toMatchObject({ ok: true });
+          expect(answers).toEqual([answers[0], answers[0], answers[0]]);
+          const { db, schema } = one.database;
+          expect(await db.$count(schema.account)).toBe(Number(round) + 1);
+          expect(await db.$count(schema.auditEvent)).toBe(Number(round) + 1);
+        }
+      });
+    });
+
+    it('[oidc-matching] makes one account for an address that is new in two ways at once', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          const email = `${round}@example.org`;
+          const [answer, added] = await Promise.all([
+            one.service.accountFor(fromService(round, 'users')),
+            two.service.accountFor({ ...fromService(`${round}-other`, 'users'), email }),
+          ]);
+          expect([answer.ok, added.ok].toSorted()).toEqual([false, true]);
+          expect([answer, added]).toContainEqual({ ok: false, reason: 'address-has-account' });
+        }
+      });
+    });
+
+    it('[first-start] adds one first admin, with the one-time code or from the service', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          const before = { service: SERVICE, admins: [] };
+          const [answer, added] = await Promise.all([
+            one.service.accountFor(fromService(round, 'admins')),
+            // The address counts there as well.
+            two.accounts.addFirstAdmin(
+              { ...named(round, 'admin'), email: `${round}@example.org` },
+              entry(),
+              before,
+            ),
+          ]);
+          expect(added).toBe(answer.ok ? 'has-admin' : 'added');
+          const { db, schema } = one.database;
+          expect(await db.$count(schema.account)).toBe(Number(round) + 1);
+          await db.execute(`update account set role = 'user'`);
+        }
+      });
+    });
+
+    it('[oidc-matching] keeps an admin when the group and another admin take the right at once', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          const other = `${round}-other`;
+          const first = await one.service.accountFor(fromService(round, 'admins'));
+          await one.accounts.addLocal(named(other, 'admin'), entry());
+          const [answer, changed] = await Promise.all([
+            one.service.accountFor(fromService(round, 'users')),
+            two.accounts.disable(idOf(other), BOTH_WAYS, entry()),
+          ]);
+          expect(answer).toEqual(first);
+          const admins = await one.database.db.execute(
+            `select id from account where role = 'admin' and status = 'active'`,
+          );
+          const left = changed === 'changed' && first.ok ? first.accountId : idOf(other);
+          expect((admins as pg.QueryResult).rows).toEqual([{ id: left }]);
+          await one.database.db.execute(`update account set role = 'user'`);
         }
       });
     });
@@ -203,22 +295,35 @@ describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_0
   });
 
   // Both could otherwise wait for a sign-in that waits for them. Postgres would then stop one of the two.
-  it('[sessions] ends all sessions of an account only when it has its turn with a sign-in', async () => {
-    await withProcesses('read committed', async (one, two) => {
-      await one.accounts.addLocal(local(ann), entry());
-      for (const name of ['a', 'b']) await one.sessions.add(session(name, ann), entry());
-      let ending: Promise<void> | undefined;
-      await two.database.db.transaction(async (tx) => {
-        // What a sign-in holds while it goes on.
-        await tx.execute(`select id from account where id = '${ann}' for no key update`);
-        ending = one.sessions.removeAll(ann);
-        await after(300);
-        expect(await count(two)).toBe(2);
+  it.each(['signs out everywhere', 'is in no group any more'])(
+    '[sessions] ends all sessions of somebody who %s only when it has its turn with a sign-in',
+    async (why) => {
+      await withProcesses('read committed', async (one, two) => {
+        const who = fromService('ann', 'users');
+        const first = await one.service.accountFor(who);
+        if (!first.ok) throw new Error('refused');
+        const id = first.accountId;
+        for (const name of ['a', 'b']) await one.sessions.add(session(name, id), entry());
+        let ending: Promise<unknown> | undefined;
+        await two.database.db.transaction(async (tx) => {
+          // What a sign-in holds while it goes on.
+          await tx.execute(`select id from account where id = '${id}' for no key update`);
+          await tx.execute(
+            `insert into session select 'c', account_id, method, started_at, last_seen_at
+              from session where token_hash = 'a'`,
+          );
+          ending =
+            why === 'signs out everywhere'
+              ? one.sessions.removeAll(id)
+              : one.service.accountFor({ ...who, groups: [] });
+          await after(300);
+          expect(await count(two)).toBe(2);
+        });
+        await ending;
+        expect(await count(two)).toBe(0);
       });
-      await ending;
-      expect(await count(two)).toBe(0);
-    });
-  });
+    },
+  );
 
   it('[sessions] deletes what is over without waiting for a sign-in', async () => {
     await withProcesses('read committed', async (one, two) => {

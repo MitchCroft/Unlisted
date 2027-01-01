@@ -135,9 +135,6 @@ export const identity = sqliteTable(
     accountId: text('account_id')
       .notNull()
       .references(() => account.id, { onDelete: 'cascade' }),
-    providerId: text('provider_id')
-      .notNull()
-      .references(() => authProvider.id, { onDelete: 'restrict' }),
     issuer: text('issuer').notNull(),
     subject: text('subject').notNull(),
     emailAtLogin: text('email_at_login').notNull(),

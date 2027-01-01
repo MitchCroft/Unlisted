@@ -54,6 +54,7 @@ export type * from './ports/name-lookup.js';
 export type * from './ports/secret-box.js';
 export type * from './ports/access-repository.js';
 export type * from './ports/account-repository.js';
+export type * from './ports/service-account-repository.js';
 export type * from './ports/audit-repository.js';
 export type * from './ports/credential-repository.js';
 export type * from './ports/channel-repository.js';

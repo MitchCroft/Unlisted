@@ -55,13 +55,13 @@ The count of the last hour is written when the app stops. After a crash it is mi
 
 ## There is always an admin
 
-An admin cannot be disabled or lose the right while no other one is left who can really sign in: an active account that has a password while passwords are switched on, or an identity of the sign-in service that is set up. Admins can give up their own right, by the same rule. The first admin is added only while no active admin has a password.
+An admin cannot be disabled or lose the right while no other one is left who can really sign in: an active account that has a password while passwords are switched on, or an identity of the sign-in service that is set up. Admins can give up their own right, by the same rule. The first admin is added only while no active admin has a password, and while nobody new has become one through the service ([decision 0031](0031-who-gets-in-through-the-service.md)).
 
 All these changes take turns: on SQLite one process writes at a time, and on Postgres they lock the table `account` against each other, though not against reading or signing in. So two admins who take the right from each other at the same moment cannot both succeed.
 
 **What later issues have to keep to.**
 
-- Whatever else takes the right from an admin, such as the group of a sign-in service (#159) or deleting an account (#78), goes through the same lock and says what happens to the last one.
+- Whatever else takes the right from an admin, such as the group of a sign-in service ([decision 0031](0031-who-gets-in-through-the-service.md)) or deleting an account (#78), goes through the same lock and says what happens to the last one.
 - An `identity` of a service that is no longer set up does not count as a way to sign in.
 - `account.status` is a word, not yes or no, so more can be added (an account that is only invited). Only `active` can sign in.
 

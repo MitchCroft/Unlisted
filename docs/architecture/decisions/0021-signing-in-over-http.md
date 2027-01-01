@@ -32,7 +32,7 @@
 
 ## The code for the first admin
 
-- **There is one only while no active admin has a password** and people sign in with passwords. That includes an app whose admins all come from a sign-in service: when that breaks, this is the way back in, and it takes a restart.
+- **There is one only while no active admin has a password** and people sign in with passwords. That includes an app whose admins all come from a sign-in service: when that breaks, this is the way back in, and it takes a restart. A code ends when somebody becomes an admin through the service who was not one when it was made ([decision 0031](0031-who-gets-in-through-the-service.md)).
 - **The app makes 32 random bytes at each start,** or takes `SETUP_TOKEN`, which needs 16 to 200 characters. It keeps only the hash, in memory. So a restart makes another code, and the one from before does not work any more.
 - **It is shown once,** when the server listens, in a line of its own that `LOG_LEVEL` does not switch off. Nothing else writes a secret to the log. The one from `SETUP_TOKEN` is never shown.
 - **It works once.** Of two people who use it at the same moment, the database lets one through. A mistake in the form does not use it up.
