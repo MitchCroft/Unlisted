@@ -35,6 +35,7 @@ const askEverywhere = ({ service }: Setup): void => {
   service.person = { sub: 'person-7' };
   service.userInfo = { email: 'ada@example.org' };
 };
+const UPGRADE = 'Connection: Upgrade\r\nUpgrade: websocket\r\n';
 const json = { 'content-type': 'application/json' };
 
 describe.each(ASKED)('[oidc-login] an answer at %s', (path) => {
@@ -72,6 +73,30 @@ describe.each(ASKED)('[oidc-login] an answer at %s', (path) => {
     await timers.advance(ANSWER_LIMIT_MS);
     expect(await problem).toBe('no-answer');
     expect(timers.count).toBe(0);
+  });
+
+  it.each<[string, string, boolean]>([
+    // Node then ends the connection, and says neither that there is an answer nor that there is none.
+    ['changes to another protocol', `101 Switching Protocols\r\n${UPGRADE}\r\n`, true],
+    ['offers another protocol', `200 OK\r\n${UPGRADE}Content-Length: 9\r\n\r\n{`, false],
+    ['only says that it will come', '103 Early Hints\r\n\r\n', false],
+    ['breaks off in its headers', '200 OK\r\nContent-Type: appl', false],
+  ])('that %s ends by the limit, and the next login works', async (_what, text, endsIt) => {
+    let wasEnded: Promise<unknown> = Promise.resolve();
+    const { service, timers } = await answers(({ socket }) => {
+      if (endsIt) wasEnded = new Promise((resolve) => socket?.once('close', resolve));
+      socket?.write(`HTTP/1.1 ${text}`);
+    });
+    const isAsked = service.isAsked(path);
+    const problem = problemOf(its.signIn());
+    await isAsked;
+    // Otherwise the limit could come before the answer, and the test would not see what it is about.
+    await wasEnded;
+    await timers.advance(ANSWER_LIMIT_MS);
+    expect(await problem).toBe('no-answer');
+    expect(timers.count).toBe(0);
+    service.answersWith(path, undefined);
+    expect(await its.signIn()).toMatchObject({ subject: 'person-7' });
   });
 
   it.each([301, 302, 303, 307, 308])(

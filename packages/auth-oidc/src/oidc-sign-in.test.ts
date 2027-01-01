@@ -1,11 +1,11 @@
 import { inspect } from 'node:util';
 import { Secret } from '@unlisted/core';
-import { sendJson } from '@unlisted/testing';
+import { FakeTokenGenerator, sendJson } from '@unlisted/testing';
 import { allOf, refusalOf } from '@unlisted/testing/service-sign-in-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { DESCRIPTION_LIMIT_MS } from './oidc-sign-in.js';
+import { DESCRIPTION_LIMIT_MS, OidcSignIn } from './oidc-sign-in.js';
 import { LOGIN_LIMIT_MS, MOST_OPEN_LOGINS } from './open-logins.js';
-import { setUp, type Setup } from './sign-in-setup.test-helper.js';
+import { setUp, settingsFor, type Setup } from './sign-in-setup.test-helper.js';
 
 let its: Setup;
 const start = async (...options: Parameters<typeof setUp>): Promise<Setup> => {
@@ -391,6 +391,7 @@ describe('[oidc-login] what an error says', () => {
     expect(service.secrets.length).toBeGreaterThan(20);
     expect(new Set(errors.map(({ problem }) => problem)).size).toBeGreaterThan(6);
     for (const error of errors) {
+      expect(error.namedIssuer).toBeUndefined();
       const all = allOf(error);
       expect(secrets.filter((secret) => all.includes(secret))).toEqual([]);
     }
@@ -445,8 +446,56 @@ describe('[oidc-login] the description of the service', () => {
     ['a template for many', () => 'https://login.example.org/{tenantid}/v2.0'],
   ])('is refused if it is that of %s', async (_what, change) => {
     const { service, provider } = await start();
-    service.metadata = { issuer: change(service.issuer) };
-    expect(await problemOf(provider.startLogin())).toBe('another-issuer');
+    const named = change(service.issuer);
+    service.metadata = { issuer: named };
+    // The operator has to see what to write into the settings.
+    expect(await refusalOf(provider.startLogin())).toMatchObject({
+      problem: 'another-issuer',
+      namedIssuer: named,
+    });
+  });
+
+  describe('at an address without a path', () => {
+    const startAt = async (
+      inSettings: (origin: string) => string,
+      named: (origin: string) => string,
+    ): Promise<OidcSignIn> => {
+      const { service, names, timers } = await start();
+      const { origin } = new URL(service.issuer);
+      service.metadata = { issuer: named(origin) };
+      service.idToken = { iss: named(origin) };
+      return new OidcSignIn(
+        { ...settingsFor(service), issuer: inSettings(origin) },
+        { names, timers, tokens: new FakeTokenGenerator(), mayConnect: () => true },
+      );
+    };
+    const bare = (origin: string): string => origin;
+    const withSlash = (origin: string): string => `${origin}/`;
+    const inCapitals = (origin: string): string => origin.replace('localhost', 'LocalHost');
+
+    it.each([
+      ['a slash too few in the settings', bare, withSlash],
+      ['a slash too many in the settings', withSlash, bare],
+      ['capital letters in the settings', inCapitals, bare],
+      ['capital letters at the service', bare, inCapitals],
+    ])('is refused with %s', async (_what, inSettings, named) => {
+      const provider = await startAt(inSettings, named);
+      const refused = await refusalOf(provider.startLogin());
+      expect(refused.problem).toBe('another-issuer');
+      expect(refused.namedIssuer).toBe(named(new URL(its.service.issuer).origin));
+    });
+
+    it.each([
+      ['a slash', withSlash],
+      ['no slash', bare],
+      ['capital letters', inCapitals],
+    ])('is accepted if both have %s', async (_what, same) => {
+      const provider = await startAt(same, same);
+      const { login, redirectUrl } = await provider.startLogin();
+      const returned = its.service.visit(redirectUrl);
+      const { issuer } = await provider.completeLogin({ login, returned });
+      expect(issuer).toBe(same(new URL(its.service.issuer).origin));
+    });
   });
 
   it.each([
