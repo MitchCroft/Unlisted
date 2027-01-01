@@ -1,4 +1,5 @@
 import {
+  NOTHING_KEPT_BACK,
   asReplyId,
   asRequestRef,
   type ReplyDamage,
@@ -17,6 +18,8 @@ const context: StatusContext = {
   now: NOW,
   regulatorOf: (law) => (law === 'uk' ? 'the ICO' : null),
   autopilotSendsIt: false,
+  keptBack: NOTHING_KEPT_BACK,
+  isOwner: true,
 };
 const ref = asRequestRef('req-0000000a');
 
@@ -204,11 +207,31 @@ describe('[dashboard] what comes next', () => {
     expect(line({ dueAt: undefined } as object).next).toBeUndefined();
   });
 
+  it('is the day to complain once a reminder is overdue, where there is somebody to complain to', () => {
+    const overdue = { dueAt: daysAgo(4) };
+    expect(line(overdue).next).toEqual({ what: 'complain', at: daysAgo(-10).toISOString() });
+    expect(line({ ...overdue, law: 'nowhere' }).next).toEqual({
+      what: 'reminder',
+      at: daysAgo(4).toISOString(),
+    });
+    expect(line({ dueAt: daysAgo(15) })).toMatchObject({ toDo: 'complain', next: undefined });
+  });
+
   it('is the end of the days after the reminder, where there is somebody to complain to', () => {
     const reminded = { reminder: 'sent', remindedAt: daysAgo(4) } as const;
     expect(line(reminded).next).toEqual({ what: 'complain', at: daysAgo(-10).toISOString() });
     expect(line({ ...reminded, law: 'nowhere' }).next).toBeUndefined();
     expect(line({ ...reminded, remindedAt: daysAgo(15) }).next).toBeUndefined();
+  });
+
+  it('is the same after a reminder that never went, which is no reminder on any day', () => {
+    const stuck = { reminder: 'never_went', remindedAt: daysAgo(4) } as const;
+    expect(line(stuck).next).toEqual({ what: 'complain', at: daysAgo(-10).toISOString() });
+    expect(line(stuck).remindedAt).toBeUndefined();
+    expect(line({ ...stuck, law: 'nowhere' }).next).toBeUndefined();
+    const over = line({ ...stuck, remindedAt: daysAgo(15) });
+    expect(over).toMatchObject({ toDo: 'complain', status: { bucket: 'needs_escalation' } });
+    expect(over.next).toBeUndefined();
   });
 
   it('is nothing for what waits for the person, or is over', () => {

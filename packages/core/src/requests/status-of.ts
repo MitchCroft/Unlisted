@@ -1,4 +1,5 @@
-import { mapStatus, type StatusView } from '../status/status-mapping.js';
+import { mapStatus, type ReminderFacts, type StatusView } from '../status/status-mapping.js';
+import { whyKeptBack, type KeptBack, type KeptBackReminder } from './kept-back.js';
 import type { RequestSummary } from './request.js';
 
 /** What a status depends on besides the request. */
@@ -8,27 +9,49 @@ export interface StatusContext {
   readonly regulatorOf: (law: string) => string | null;
   /** Whether a reminder goes without the person. See `ReminderFacts`. */
   readonly autopilotSendsIt: boolean;
+  /** The reminders of this person that do not go. */
+  readonly keptBack: KeptBack;
+  /** Whether the owner of the person asks. Others get told who can undo that a reminder was set aside. */
+  readonly isOwner: boolean;
 }
 
 /**
  * The status of a stored request at this moment. It is never stored: 14 days after a reminder it
  * changes although nothing happened (docs/architecture/decisions, 0011).
  */
-export function statusOf(
-  request: RequestSummary,
-  { now, regulatorOf, autopilotSendsIt }: StatusContext,
-): StatusView {
+export function statusOf(request: RequestSummary, context: StatusContext): StatusView {
+  const { now, regulatorOf, autopilotSendsIt, isOwner } = context;
+  const { answer, dueAt, state } = request;
+  const why = keptBackFor(request, context);
+  const reminder: ReminderFacts =
+    why === undefined
+      ? { reminder: request.reminder, remindedAt: request.remindedAt, dueAt, autopilotSendsIt, now }
+      : { reminder: 'kept_back', keptBackBecause: why.reason, isOwner, dueAt, now };
+  // A reminder that nobody gets to see asks nobody to send it by hand.
+  const isHiddenOnly = why !== undefined && request.reminder === 'queued' && answer !== 'queued';
   return mapStatus({
-    upstreamState: request.state,
+    ...reminder,
+    upstreamState: state,
     hasFormSheet: request.via === 'form',
     ownPhoneCompany: request.ownPhoneCompany,
-    byHandOnly: request.byHandOnly,
-    answer: request.answer,
-    reminder: request.reminder,
+    byHandOnly: request.byHandOnly && !isHiddenOnly,
+    answer,
     reminderAfterDays: request.reminderAfterDays,
-    remindedAt: request.remindedAt,
     regulator: request.law === undefined ? null : regulatorOf(request.law),
-    autopilotSendsIt,
-    now,
   });
 }
+
+/** The states in which upstream writes a reminder that goes by mail, or leaves one waiting. */
+const CAN_BE_REMINDED: readonly string[] = ['sent', 'acknowledged', 'answered', 'suppressed'];
+
+/**
+ * Why the reminder of this request does not go, when that decides anything: undefined also where it went
+ * already, or where upstream writes none.
+ */
+export const keptBackFor = (
+  { ref, reminder, state }: Pick<RequestSummary, 'ref' | 'reminder' | 'state'>,
+  { keptBack }: Pick<StatusContext, 'keptBack'>,
+): KeptBackReminder | undefined =>
+  CAN_BE_REMINDED.includes(state) && (reminder === 'not_written' || reminder === 'queued')
+    ? whyKeptBack(keptBack, ref)
+    : undefined;

@@ -16,6 +16,7 @@ import {
   type LastLook,
   NewPersonFolders,
   RecordCheck,
+  KeptBackReminders,
   RemindersWait,
   RequestReadModel,
   RunRecords,
@@ -155,7 +156,9 @@ export async function across(needs: Needs): Promise<Across> {
   await connect();
   const access = new AccessService(repositories.accessRepository);
   const remindersWait = new RemindersWait({ looks: repositories.looks, mailboxes: store });
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const service = new Sendings({
+    keptBackReminders,
     ...{ access, people, remindersWait, mailboxes: store, requests, sendings, hash, clock, ids },
   });
   const gateway = { readRecord: () => needs.readRecord(home) };

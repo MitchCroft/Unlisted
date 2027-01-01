@@ -1,5 +1,6 @@
 import { useState, type ReactElement } from 'react';
 import type { PersonLine, ReplyLine, RequestAnswer } from '@unlisted/core';
+import { isOwner } from '../navigation/people.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import {
   capital,
@@ -48,7 +49,7 @@ export function Timeline(props: {
   const [shown, setShown] = useState<'short' | 'complete' | 'rest'>('short');
   const isComplete = shown !== 'short';
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const events = happenedIn(request);
+  const events = happenedIn(request, isOwner(person));
 
   const card = (one: Happened, day: string | undefined): KeyedEvent => {
     const { key, title, small, sign, text, reply } = one;

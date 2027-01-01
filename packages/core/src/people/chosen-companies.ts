@@ -1,6 +1,7 @@
 import type { JobArguments } from '../jobs/job-arguments.js';
 import type { RequestRef } from '../ids.js';
 import type { ChosenCompanies, PrepareOptions } from '../ports/upstream.js';
+import type { KeptBack } from '../requests/kept-back.js';
 import type { PersonSettings } from './person.js';
 
 /**
@@ -21,16 +22,19 @@ export const areFewerCompanies = (now: ChosenCompanies, before: ChosenCompanies)
 
 /**
  * What a `prepare` job writes. The job itself only has the limits. `mayHaveGone` comes from the sends
- * before it, and `remindersWait` from the last look for replies: see `PrepareOptions`.
+ * before it, `remindersWait` from the last look for replies, and `keptBack` from what the person set aside:
+ * see `PrepareOptions`.
  */
 export const whatToPrepare = (
   person: Pick<PersonSettings, 'startingSet' | 'workContacts'>,
   { atMostLetters, atMostForms }: JobArguments,
   mayHaveGone: readonly RequestRef[],
   remindersWait: boolean,
+  keptBack: KeptBack,
 ): PrepareOptions => ({
   ...chosenCompanies(person),
   mayHaveGone,
+  keptBack,
   ...(atMostLetters === undefined ? {} : { letters: atMostLetters }),
   ...(atMostForms === undefined ? {} : { forms: atMostForms }),
   ...(remindersWait ? { withoutReminders: true } : {}),

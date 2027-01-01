@@ -249,7 +249,7 @@ describe('[review-approve] leaving one out', () => {
 
   it.each([
     [COMPANY.answer, 'gets no answer. The request stays open'],
-    [COMPANY.reminder, 'gets no reminder this time.'],
+    [COMPANY.reminder, 'gets no reminder until you undo that, on the page of this company.'],
   ])('says what it means for %s', async (company, says) => {
     const { pretend } = withLetters();
     await openApp(page(), pretend);
@@ -472,7 +472,7 @@ describe('[review-approve] sending', () => {
     for (const says of [
       '1 answer, 1 reminder and 8 first letters, to 10 companies, from zoe@example.org.',
       '8 companies get these details for the first time.',
-      `${COMPANY.reminder} gets no reminder this time. Unlisted does not write to ${COMPANY.first} from now on.`,
+      `${COMPANY.reminder} gets no reminder until you undo that. Unlisted does not write to ${COMPANY.first} from now on.`,
       'nobody can stop it, and no letter can be called back.',
     ]) {
       expect(question).toHaveTextContent(says);
@@ -722,7 +722,7 @@ describe('[review-approve] when nothing was sent', () => {
     expect(sends(app)).toBe(1);
     expect(
       screen.getByRole('dialog', { name: `Send the reminder to ${COMPANY.other} again?` }),
-    ).toHaveTextContent('gets no reminder this time');
+    ).toHaveTextContent('gets no reminder until you undo that');
     // This was the last question, so the answer sends the others.
     expect(screen.getByRole('dialog')).toHaveTextContent('the other 11 letters go.');
     await answer('Leave it out, and send the other 11');

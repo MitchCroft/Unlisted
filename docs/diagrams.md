@@ -47,7 +47,7 @@ stateDiagram-v2
   opted_out_form: They say you are opted out. Deletion not confirmed (suppressed, asked by form)
   opt_out_done: They say you are opted out (suppressed, own phone company)
   id_wall: Their only form demands ID (id_wall)
-  no_result: No result after the reminder
+  no_result: No result after the reminder, or No result, and no reminder went
   complaint: Complaint steps (from chase)
   [*] --> draft
   draft --> sent: send
@@ -71,7 +71,7 @@ stateDiagram-v2
   id_wall --> complaint
   sent --> reminder: waiting time is over
   reminder --> sent: reminder goes
-  sent --> no_result: 14 days after the one reminder, where there is a regulator
+  sent --> no_result: 14 days after the one reminder went or could not go, where there is a regulator
   no_result --> complaint
 ```
 

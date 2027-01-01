@@ -1,4 +1,5 @@
 import {
+  NOTHING_KEPT_BACK,
   UnreadableSendingError,
   approvalFingerprint,
   asAccountId,
@@ -167,6 +168,7 @@ export function yesFor(
     person: { profileVersion: VERSION, consent: CONSENT },
     ...{
       remindersWait: false,
+      keptBack: NOTHING_KEPT_BACK,
       folderVersion: VERSION,
       mailbox: approval.mailbox,
       listVersion: approval.listVersion,
@@ -1112,6 +1114,75 @@ export function describeSendingRepositoryContract(
         const all = await Promise.all([give(1), give(2)]);
         expect(all.filter((each) => each === 'queued')).toHaveLength(1);
         expect((await isHere(1)).concat(await isHere(2)).filter(Boolean)).toHaveLength(2);
+      });
+    });
+
+    describe('[review-approve] reminders that somebody leaves out', () => {
+      const keptBack = async (person = ann) => {
+        const { damaged, requests } = await harness.requests.listKeptBack(person);
+        expect(damaged).toEqual([]);
+        return [...requests];
+      };
+      const leaveOut = async (
+        number: number,
+        left: readonly WaitingLetter[],
+        entry?: NewAuditEntry,
+      ) => {
+        const { letters } = approvalOf(number, '');
+        const more = {
+          letters: letters.map((each) =>
+            left.some(({ ref }) => ref === each.ref)
+              ? { ...each, part: 'set-aside' as const }
+              : each,
+          ),
+        };
+        const approval = approvalOf(number, await listVersion(), more);
+        return harness.sendings.approve(approval, jobOf(number), entry ?? approvedEntry());
+      };
+      const aside = (number: number, left: WaitingLetter, person = ann) =>
+        harness.sendings.act(
+          person,
+          whatToAct('set-aside', [{ ...idOf(left), fingerprint: fingerprintOf(left, testHash) }]),
+          jobOf(number),
+        );
+      const stays = (minute: number) => [REMINDER.ref, { reason: 'left-out', since: at(minute) }];
+
+      it('are kept back in the same step as the approval, and no other letter is', async () => {
+        expect(await leaveOut(1, [REMINDER, SECOND])).toEqual({ result: 'approved' });
+        expect(await keptBack()).toEqual([stays(1)]);
+        expect(await keptBack(ben)).toEqual([]);
+      });
+
+      it('are not kept back by an approval that does not count, or that sends them', async () => {
+        expect(await approve(1)).toEqual({ result: 'approved' });
+        expect(await keptBack()).toEqual([]);
+        expect(await leaveOut(2, [REMINDER])).toMatchObject({ result: 'on-their-way' });
+        expect(await keptBack()).toEqual([]);
+      });
+
+      it('are not kept back when the rest of the approval cannot be saved', async () => {
+        const details = { letters: 'Zoe Example' };
+        const broken = { ...approvedEntry(), details } as unknown as NewAuditEntry;
+        await expect(leaveOut(1, [REMINDER], broken)).rejects.toThrow();
+        expect(await keptBack()).toEqual([]);
+      });
+
+      it('are kept back in the same step as a job that sets them aside, once', async () => {
+        expect(await aside(1, REMINDER)).toBe('queued');
+        expect(await aside(2, REMINDER)).toBe('queued');
+        expect(await aside(3, FIRST)).toBe('queued');
+        expect(await keptBack()).toEqual([stays(1)]);
+      });
+
+      it('are not kept back when they were marked as sent, or the job cannot be added', async () => {
+        const shown = [{ ...idOf(REMINDER), fingerprint: fingerprintOf(REMINDER, testHash) }];
+        expect(await harness.sendings.act(ann, whatToAct('mark-sent', shown), jobOf(1))).toBe(
+          'queued',
+        );
+        await expect(
+          harness.sendings.act(ann, whatToAct('set-aside', shown), jobOf(1)),
+        ).rejects.toThrow();
+        expect(await keptBack()).toEqual([]);
       });
     });
 
