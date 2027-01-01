@@ -7,7 +7,7 @@ import {
   type RunNeeds,
 } from '@unlisted/core';
 
-/** What a job did when nothing went wrong. Nothing of the company or of the mail is known here. */
+/** What is certain of a job when nothing went wrong and nobody knows what it brought. */
 const DONE: Readonly<Record<JobKind, string>> = {
   update_profile: 'The new details are in place.',
   prepare: 'Unlisted has looked which letters to write.',
@@ -19,17 +19,31 @@ const DONE: Readonly<Record<JobKind, string>> = {
   test_mailbox: 'The test has ended. The page of the mailbox says what came out.',
 };
 
-/** `needs` comes from `RunsNeed`. A job that was only just queued needs nothing. */
-export function runAnswer(job: Job, needs?: RunNeeds): RunAnswer {
+/**
+ * `needs` comes from `RunsNeed`, and `result` from `RunResults`. A job that was only just queued has none, and
+ * has written nothing.
+ */
+export function runAnswer(
+  job: Job,
+  needs?: RunNeeds,
+  result?: string,
+  lettersWritten?: number,
+): RunAnswer {
   const { id, kind, state, createdAt, startedAt, finishedAt, failure } = job;
   return {
     id,
     kind,
     state,
     at: (finishedAt ?? startedAt ?? createdAt).toISOString(),
-    outcome: state === 'done' ? DONE[kind] : state === 'failed' ? whyJobFailed(failure) : undefined,
+    outcome:
+      state === 'done'
+        ? (result ?? DONE[kind])
+        : state === 'failed'
+          ? whyJobFailed(failure)
+          : undefined,
     problemCode: failure === 'wrong-password' ? mailProblemCode(failure) : undefined,
     needs,
+    lettersWritten,
   };
 }
 

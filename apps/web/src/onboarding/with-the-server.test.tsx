@@ -44,6 +44,7 @@ describe('[onboarding] the set-up with the real server', { timeout: 60_000 }, ()
     type('Email address', 'dia@example.org');
     type('Password', 'marker-a-long-password');
     press('Make my account');
+    fireEvent.click(await screen.findByRole('link', { name: 'Set up my requests' }, SOON));
 
     await screen.findByLabelText(FIELD_NAMES.name, undefined, SOON);
     type(FIELD_NAMES.name, 'Dia Example');

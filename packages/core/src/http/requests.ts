@@ -16,7 +16,12 @@ export type WhatToDo =
   | 'fill-in-form'
   | 'identity'
   | 'details'
+  /** The app cannot tell what they mean. */
   | 'read-reply'
+  /** A reply is there, and what is stored of it is damaged. */
+  | 'reply-damaged'
+  /** The company asked for something, and no answer went, or nobody can tell whether one did. */
+  | 'answer-missing'
   | 'complain'
   | 'look';
 
@@ -68,6 +73,11 @@ export interface RunAnswer {
   readonly problemCode: ProblemCode | undefined;
   /** Why it changed nothing, or not all of it, and what the person has to say first. */
   readonly needs: RunNeeds | undefined;
+  /**
+   * How many letters it has written so far. Only while it writes, and left out until the first ones are
+   * there. The removal tool does not say how many come, so there is no total.
+   */
+  readonly lettersWritten?: number | undefined;
 }
 
 /** Why nothing goes on for a person, the first thing to repair first. */
@@ -110,8 +120,10 @@ export interface Overview {
   readonly stuck: Stuck | undefined;
   /** With `on-hold`. */
   readonly hold: Hold | undefined;
-  /** What is stored and cannot be read. It is in none of the numbers. */
+  /** Requests and letters that are stored and cannot be read. They are in none of the numbers. */
   readonly damaged: number;
+  /** Replies that are stored and cannot be read. Their requests are in the numbers. */
+  readonly damagedReplies: number;
 }
 
 export interface RequestsAnswer {
@@ -119,6 +131,7 @@ export interface RequestsAnswer {
   /** Without the filters. */
   readonly total: number;
   readonly damaged: number;
+  readonly damagedReplies: number;
   readonly readAt: IsoTime | undefined;
 }
 
@@ -136,6 +149,7 @@ export interface RequestAnswer extends RequestLine {
   readonly waiting: readonly WaitingLetterAnswer[];
   /** Letters that are there and cannot be read. */
   readonly damagedLetters: number;
+  readonly damagedReplies: number;
   readonly form: FormAnswer | undefined;
   /** Only for the part that is closed until somebody opens it. */
   readonly expert: {

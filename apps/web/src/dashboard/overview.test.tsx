@@ -1,6 +1,6 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Overview, RecordProblem, Stuck } from '@unlisted/core';
+import type { MayDo, Overview, RecordProblem, SetUpStep, Stuck, WhatToDo } from '@unlisted/core';
 import { giveRequests } from '../server/pretend/many-requests.js';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
@@ -26,7 +26,9 @@ const press = async (name: string | RegExp) => {
   await settled();
 };
 const pane = () => screen.getByRole('region', { name: 'What you chose' });
-const work = (more: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged'>) => {
+const work = (
+  more: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies'>,
+) => {
   const pretend = new PretendServer();
   pretend.world.of(ZOE).work = more;
   return pretend;
@@ -207,10 +209,108 @@ describe('[dashboard] where the rest stands', () => {
   });
 });
 
+describe('[dashboard] replies that need somebody', () => {
+  const only = (toDo: WhatToDo) => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.slice(5, 6).map((request) => ({ ...request, toDo }));
+    return pretend;
+  };
+
+  it('says how many cannot be read, and where they may still be', async () => {
+    const app = await openApp(`/people/${ZOE}`, work({ damagedReplies: 2 }));
+    expect(document.body).toHaveTextContent(/2 replies cannot be read.*still be in the mailbox/);
+    expect(document.body).toHaveTextContent('For 6 of the 13 companies.');
+    app.unmount();
+    await openApp(`/people/${ZOE}/companies`, work({ damagedReplies: 1 }));
+    expect(document.body).toHaveTextContent('1 reply cannot be read');
+  });
+
+  it('names the company whose reply is damaged', async () => {
+    await openApp(`/people/${ZOE}`, only('reply-damaged'));
+    expect(things()).toEqual([
+      expect.stringContaining('A reply from Test Address Book cannot be read'),
+    ]);
+  });
+
+  it('says that no answer went, and not that nobody can tell what they mean', async () => {
+    const app = await openApp(`/people/${ZOE}`, only('answer-missing'));
+    expect(things()).toEqual([
+      expect.stringMatching(/Read a reply from Test Address Book.*No answer is known to have gone/),
+    ]);
+    expect(within(pane()).getByRole('heading', { name: 'They asked for something' })).toBeVisible();
+    // What they want is in their words.
+    expect(pane()).toHaveTextContent('We have looked at your request.');
+    expect(document.body).not.toHaveTextContent('cannot tell');
+    app.unmount();
+    await openApp(`/people/${ZOE}`, only('read-reply'));
+    expect(things()).toEqual([expect.stringContaining('Unlisted cannot tell what they mean.')]);
+  });
+});
+
+describe('[onboarding] a set-up that is not finished', () => {
+  const NOT_FINISHED = 'The set-up is not finished yet';
+  const during = (setUp: SetUpStep, mayDo: MayDo = 'everything', stuck?: Stuck) => {
+    const pretend = work(stuck === undefined ? {} : { stuck });
+    Object.assign(pretend.world.of(ZOE).person, { setUp, mayDo });
+    return openApp(`/people/${ZOE}`, pretend);
+  };
+
+  it.each<[SetUpStep, MayDo]>([
+    ['reply-texts', 'everything'],
+    ['companies', 'everything'],
+    // A helper may finish it as well.
+    ['reply-texts', 'manage'],
+  ])('is on the overview, with the way there: %s, %s', async (setUp, mayDo) => {
+    await during(setUp, mayDo);
+    const [note] = screen
+      .getAllByRole('status')
+      .filter(({ textContent }) => textContent.includes(NOT_FINISHED));
+    if (note === undefined) throw new Error('Nothing says so');
+    const links = within(note).getAllByRole('link');
+    expect(links.map((link) => link.getAttribute('href'))).toEqual([`/people/${ZOE}/set-up`]);
+  });
+
+  it.each<[string, SetUpStep, MayDo, Stuck | undefined]>([
+    ['it is finished', 'none', 'everything', undefined],
+    ['somebody may only look', 'reply-texts', 'view', undefined],
+    ['only the owner can agree', 'consent', 'manage', undefined],
+    ['another note says what is missing', 'mailbox', 'everything', 'no-mailbox'],
+    ['another note says why nothing goes on', 'reply-texts', 'everything', 'on-hold'],
+  ])('is not there when %s', async (_why, setUp, mayDo, stuck) => {
+    await during(setUp, mayDo, stuck);
+    expect(document.body).not.toHaveTextContent(NOT_FINISHED);
+  });
+});
+
 describe('[dashboard] how the work goes', () => {
   it('says when it was last updated', async () => {
     await openApp(`/people/${ZOE}`);
     expect(document.body).toHaveTextContent(/Last updated today, \d+:\d\d (am|pm)\./);
+  });
+
+  it('[first-letters] counts them while they are written, and not any more afterwards', async () => {
+    const running = { ...run('run-9', 'prepare'), state: 'running' } as const;
+    const { pretend } = await openApp(`/people/${ZOE}`, work({ running }));
+    /** They take seconds, so the page looks each second. */
+    const look = async (more: Parameters<typeof work>[0]) => {
+      pretend.world.of(ZOE).work = more;
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await settled();
+    };
+    // Nothing is there yet, so there is no number.
+    expect(document.body).not.toHaveTextContent('written so far');
+    await look({ running: { ...running, lettersWritten: 1 } });
+    expect(document.body).toHaveTextContent('1 letter is written so far');
+    await look({ running: { ...running, lettersWritten: 44 } });
+    const number = screen.getByText('44 letters are written so far');
+    // Not read out each time, and no total, because nobody knows it.
+    expect(number.closest('[role="status"]')).toBeNull();
+    expect(number).not.toHaveTextContent(' of ');
+    await look({});
+    expect(document.body).not.toHaveTextContent('written so far');
   });
 
   it('says that a job is running, looks again by itself, and stops when it has ended', async () => {

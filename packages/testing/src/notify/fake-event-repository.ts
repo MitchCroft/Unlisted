@@ -5,7 +5,10 @@ import type {
   Actor,
   AddedEvent,
   EventId,
+  EventKind,
+  EventPayload,
   EventRepository,
+  JobId,
   Message,
   MessageAbout,
   MessagePage,
@@ -126,6 +129,23 @@ export class FakeEventRepository implements EventRepository {
       if (!messages.has(id)) messages.set(id, undefined);
     }
     return { id, isNew: same === undefined };
+  }
+
+  broughtBy(
+    personId: PersonId,
+    kind: EventKind,
+    jobIds: readonly JobId[],
+  ): Promise<ReadonlyMap<JobId, EventPayload>> {
+    const its = [...this.events.values()].filter(
+      (event) => event.personId === personId && event.kind === kind && !this.damaged.has(event.id),
+    );
+    return Promise.resolve(
+      new Map(
+        its.flatMap(({ jobId, payload }) =>
+          jobId !== undefined && jobIds.includes(jobId) ? [[jobId, structuredClone(payload)]] : [],
+        ),
+      ),
+    );
   }
 
   peopleOf(accountId: AccountId): Promise<readonly PersonId[]> {

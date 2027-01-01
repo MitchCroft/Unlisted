@@ -3,7 +3,7 @@ import { ROUTES, type Overview as OverviewAnswer, type PersonLine } from '@unlis
 import { useAskAbout } from '../navigation/account.js';
 import { pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
-import { useLookAgain } from '../server/use-look-again.js';
+import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { longDay, moment, until } from '../time/dates.js';
@@ -23,7 +23,7 @@ import { texts } from './texts.js';
 import { OthersWhoNeedSomething, TheRest } from './the-rest.js';
 import { ThingRows } from './thing-rows.js';
 import { countCompanies, knownFromOverview, thingsToDo, type Thing } from './things.js';
-import { Damaged, Running, WhyStuck } from './work.js';
+import { Damaged, Running, SetUpNotFinished, WhyStuck } from './work.js';
 
 /** The first page of a person: what there is to do, and how everything else stands. */
 export function Overview(props: {
@@ -39,6 +39,8 @@ export function Overview(props: {
   const failed = useLookAgain(
     overview?.running !== undefined,
     loaded.state === 'there' ? loaded.again : undefined,
+    // The letters are written within seconds, once the companies are known.
+    overview?.running?.kind === 'prepare' ? EACH_SECOND : undefined,
   );
   return (
     <PersonFrame
@@ -69,8 +71,9 @@ export function Overview(props: {
                 <>
                   <WhenUpdated person={person} readAt={answer.readAt} now={now} />
                   <WhyStuck person={person} overview={answer} now={now} />
+                  <SetUpNotFinished person={person} stuck={answer.stuck} />
                   <Running running={answer.running} failed={failed} />
-                  <Damaged count={answer.damaged} />
+                  <Damaged requests={answer.damaged} replies={answer.damagedReplies} />
                   {isEmpty ? (
                     <Section title={texts.whatThen}>
                       <Points points={texts.steps} />

@@ -92,6 +92,7 @@ export const texts = {
   subject: 'Subject',
   law: 'Law',
   lawHint: 'The law that this letter quotes. It follows from where you live.',
+  lawHintOther: 'The law that this letter quotes. It follows from where the person lives.',
 
   // Sending one from the own mailbox
   byHandTab: 'Letters that you send yourself',
@@ -183,7 +184,9 @@ export const texts = {
   sentTab: 'Sent letters',
   sentTitle: (count: number) => `${letters(count)} sent`,
   sentSmall: (count: number) =>
-    count === 0 ? 'Newest first.' : `And ${forms(count)} that you sent yourself. Newest first.`,
+    count === 0
+      ? 'Newest first.'
+      : `And ${forms(count)} that ${count === 1 ? 'was' : 'were'} filled in. Newest first.`,
   noneSent: 'No letter has gone yet',
   noneSentLead: 'Each letter stands here from the moment it goes, with its day and its full text.',
   sentWhat: 'the sent letters',
@@ -195,12 +198,12 @@ export const texts = {
   noDay: 'No date',
   form: 'Form',
   formOf: (company: string) => `Form of ${company}`,
-  formSent: (day: string) => `You filled in their form on ${day}. It was not sent by email.`,
-  formSentNoDay: 'You filled in their form. It was not sent by email.',
+  formSent: (day: string) => `Their form was filled in on ${day}. It was not sent by email.`,
+  formSentNoDay: 'Their form was filled in. It was not sent by email.',
   formText: 'The text for it',
   noFormText: 'The text is not kept any more.',
   notByTheApp:
-    'Unlisted did not send this one. You sent it yourself, or it went before Unlisted was there. So the address is not known here.',
+    'Unlisted did not send this one. Somebody sent it from their own mail, or it went before Unlisted was there. So the address is not known here.',
   noText: 'The text is not here any more.',
   allWith: 'All with this company',
   damagedSent: (count: number) =>

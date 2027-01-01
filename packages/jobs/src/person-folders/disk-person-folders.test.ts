@@ -473,3 +473,28 @@ describe.each([
     await refused(onWindows.open(alice, how), 'unsafe');
   });
 });
+
+describe('[start-check] looking at the folder of all people', () => {
+  it('refuses a disk that is read-only, without a path', async () => {
+    vi.mocked(access).mockImplementation((path, wanted = constants.F_OK) =>
+      path === everybody && (wanted & constants.W_OK) !== 0
+        ? Promise.reject(systemError('EROFS', everybody))
+        : realAccess(path, wanted),
+    );
+    const error = await refused(folders.check(), 'disk');
+    expect(error.message).toContain('EROFS');
+  });
+
+  it('refuses a folder that others can change, and notices when that is over', async () => {
+    await chmod(everybody, 0o770);
+    await refused(folders.check(), 'unsafe');
+    await chmod(everybody, 0o700);
+    await expect(folders.check()).resolves.toBeUndefined();
+  });
+
+  it('asks the database nothing', async () => {
+    const asked = [vi.spyOn(people, 'folderStatus'), vi.spyOn(people, 'hasAnyFolder')];
+    await folders.check();
+    for (const one of asked) expect(one).not.toHaveBeenCalled();
+  });
+});

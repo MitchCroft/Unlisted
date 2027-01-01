@@ -42,6 +42,11 @@ export const ENTRIES: Entries = {
     answer: { statusCode: 409, reason: 'work-not-over' },
   },
 
+  'GET /api/admin/start-check': {
+    who: 'admin',
+    query: { openedAt: 'https://unlisted.example.org' },
+  },
+
   'GET /api/door': { who: 'anyone' },
   'POST /api/first-admin': {
     who: 'anyone',

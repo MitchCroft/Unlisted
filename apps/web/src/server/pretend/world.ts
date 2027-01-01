@@ -1,4 +1,4 @@
-import { CONSENT_WORDINGS, REPLY_TO_READ, type Bucket } from '@unlisted/core';
+import { CONSENT_WORDINGS, PROBLEM_CODES, REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
   ChannelAnswer,
   ConsentAnswer,
@@ -12,6 +12,7 @@ import type {
   PersonAnswer,
   PlaceAnswer,
   PlacesAnswer,
+  ProblemCode,
   RefusedLetter,
   ReplyAnswer,
   RequestAnswer,
@@ -21,6 +22,7 @@ import type {
   Sending,
   SendingEnded,
   SentLine,
+  StartCheckPoint,
   StatusView,
   WaitingLetterAnswer,
   WhatToDo,
@@ -80,7 +82,7 @@ export interface PersonWorld {
   replies: readonly ReplyAnswer[];
   runs: readonly RunAnswer[];
   /** What the overview says of the work, apart from what follows from the rest. */
-  work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged'>;
+  work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies'>;
 }
 
 const COMPANIES = [
@@ -231,6 +233,7 @@ function requestAt(at: number): RequestAnswer {
     ],
     waiting,
     damagedLetters: 0,
+    damagedReplies: 0,
     form:
       at === 2
         ? {
@@ -512,6 +515,21 @@ export const onHold = (more: Partial<OnHoldAnswer> = {}): OnHoldAnswer => ({
   ...more,
 });
 
+type Checked = Partial<
+  Record<StartCheckPoint['what'], readonly ['weaker' | 'wrong' | 'not-known', ProblemCode]>
+>;
+
+/** Everything is right but these. */
+export const pointsWith = (wrong: Checked): readonly StartCheckPoint[] =>
+  (['address', 'data', 'key', 'limits', 'tool'] as const).map((what) => {
+    const found = wrong[what];
+    if (found === undefined) return { what, state: 'right' };
+    const [state, code] = found;
+    if (state === 'not-known') return { what, state, code };
+    const detail = 'Made-up words about what to do, for whoever runs Unlisted.';
+    return { what, state, problem: { code, sentence: PROBLEM_CODES[code], detail } };
+  });
+
 /** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
 export class World {
   signedIn = true;
@@ -523,6 +541,8 @@ export class World {
   role: WhoIsSignedIn['role'] = 'admin';
   /** Ben's is an older copy, for the page of the admins. */
   onHold: readonly OnHoldAnswer[] = [onHold()];
+  /** What each look at the settings finds, and the last one stays. */
+  checks: Checked[] = [{}];
   readonly people = new Map([
     [ZOE, zoe()],
     [BEN, ben()],

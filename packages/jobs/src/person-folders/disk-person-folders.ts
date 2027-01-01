@@ -57,6 +57,10 @@ export class DiskPersonFolders implements PersonFolders {
     await this.make(people, PEOPLE);
   }
 
+  async check(): Promise<void> {
+    await refuseUnlessWritable(await this.findPeople(), PEOPLE);
+  }
+
   async create(personId: PersonId): Promise<void> {
     if ((await this.folderStatus(personId)) === 'made') {
       throw new PersonFolderError(
@@ -88,12 +92,8 @@ export class DiskPersonFolders implements PersonFolders {
         PERSON.affects,
       );
     }
-    try {
-      // Fails on a read-only disk, where upstream could send a letter but not record it.
-      await access(folder, constants.W_OK);
-    } catch (error) {
-      throw refusedBySystem(PERSON, error);
-    }
+    // Upstream could send a letter there but not record it.
+    await refuseUnlessWritable(folder, PERSON);
     return folder;
   }
 
@@ -113,9 +113,13 @@ export class DiskPersonFolders implements PersonFolders {
 
   /** Where the person's folder belongs. Looks at everything around it, but not at the folder. */
   private async locate(personId: PersonId): Promise<string> {
+    return join(await this.findPeople(), personId);
+  }
+
+  private async findPeople(): Promise<string> {
     const people = join(await this.findDataRoot(), 'people');
     if (!(await this.isThere(people, PEOPLE))) throw noData();
-    return join(people, personId);
+    return people;
   }
 
   /**
@@ -194,6 +198,15 @@ async function flushToDisk(folder: string, level: Level): Promise<void> {
   } catch (error) {
     // Some network drives cannot do this for a folder. They are then as safe as they can be.
     if (codeOf(error) !== 'EINVAL') throw refusedBySystem(level, error);
+  }
+}
+
+/** Also refuses on a disk that is read-only. */
+async function refuseUnlessWritable(folder: string, level: Level): Promise<void> {
+  try {
+    await access(folder, constants.W_OK);
+  } catch (error) {
+    throw refusedBySystem(level, error);
   }
 }
 

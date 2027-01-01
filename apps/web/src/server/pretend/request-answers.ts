@@ -125,8 +125,10 @@ const URGENCY: readonly (WhatToDo | undefined)[] = [
   'check-letter',
   'details',
   'read-reply',
+  'answer-missing',
   'fill-in-form',
   'send-by-hand',
+  'reply-damaged',
   'look',
   'identity',
   'complain',
@@ -193,6 +195,7 @@ export const requestAnswers: Answers<
             : undefined,
       hold: undefined,
       damaged: 0,
+      damagedReplies: 0,
       ...of.work,
     };
   },
@@ -209,7 +212,13 @@ export const requestAnswers: Answers<
       requests.sort((a, b) => (a.sentAt ?? '').localeCompare(b.sentAt ?? ''));
       if (sort === 'newest') requests.reverse();
     }
-    return { requests, total: of.requests.length, damaged: of.work?.damaged ?? 0, readAt: NOW };
+    return {
+      requests,
+      total: of.requests.length,
+      damaged: of.work?.damaged ?? 0,
+      damagedReplies: of.work?.damagedReplies ?? 0,
+      readAt: NOW,
+    };
   },
 
   request: ({ of, asks: { params } }) => found(of.requests.find(({ ref }) => ref === params.ref)),

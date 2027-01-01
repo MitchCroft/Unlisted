@@ -11,6 +11,7 @@ import {
   type JobArguments,
   type JobHold,
   type JobKind,
+  type LettersWritten,
   type PersonProfile,
   type PrepareOptions,
   type PrepareResult,
@@ -26,6 +27,7 @@ import {
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { createWritingHandlers } from './job-handlers.js';
+import { LettersSoFar } from './letters-so-far.js';
 
 /** All data is synthetic. */
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
@@ -68,9 +70,15 @@ async function world() {
       signals.push(stop);
       await during.setProfile?.();
     },
-    prepare: async (_id: unknown, what: PrepareOptions, stop: unknown) => {
+    prepare: async (
+      _id: unknown,
+      what: PrepareOptions,
+      stop: unknown,
+      onWritten?: LettersWritten,
+    ) => {
       asked.push(['prepare', what]);
       signals.push(stop);
+      onWritten?.(RESULT.letters);
       await during.prepare?.();
       return RESULT;
     },
@@ -83,8 +91,9 @@ async function world() {
     looks,
     mailboxes: { listMailConnections: () => Promise.resolve(mailboxes) },
   });
+  const lettersSoFar = new LettersSoFar();
   const handlers = createWritingHandlers({
-    ...{ people, folderDetails, gateway, questions, remindersWait, logger },
+    ...{ people, folderDetails, gateway, questions, remindersWait, lettersSoFar, logger },
   });
   const run = (
     kind: 'update_profile' | 'prepare',
@@ -93,7 +102,7 @@ async function world() {
   ) => handlers[kind].run(jobOf(kind, about), hold);
   return {
     ...{ people, folderDetails, logger, asked, signals, during, inDoubt, handlers, run },
-    ...{ looks, mailboxes },
+    ...{ lettersSoFar, looks, mailboxes },
   };
 }
 
@@ -232,6 +241,14 @@ describe('[job-cycle] prepare', () => {
     expect(asked).toEqual([
       ['prepare', { brokers: 'all', workContacts: true, mayHaveGone: [], letters: 5, forms: 0 }],
     ]);
+  });
+
+  it('[dashboard] counts the letters while it writes them', async () => {
+    const { during, lettersSoFar, run } = await world();
+    let meanwhile: unknown;
+    during.prepare = () => (meanwhile = lettersSoFar.of(jobOf('prepare', {})));
+    await run('prepare');
+    expect(meanwhile).toBe(3);
   });
 
   it('says in the log how much it wrote, and nothing else', async () => {

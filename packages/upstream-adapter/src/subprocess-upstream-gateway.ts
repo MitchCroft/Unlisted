@@ -7,6 +7,7 @@ import type {
   PastedReply,
   PersonId,
   PersonProfile,
+  LettersWritten,
   PrepareOptions,
   PrepareResult,
   ReadRepliesResult,
@@ -50,8 +51,9 @@ export class SubprocessUpstreamGateway implements UpstreamGateway {
     personId: PersonId,
     what: PrepareOptions,
     stop: StopSignal,
+    onWritten?: LettersWritten,
   ): Promise<PrepareResult> {
-    return prepare(await this.jobFor(personId, stop), what);
+    return prepare(await this.jobFor(personId, stop), what, onWritten);
   }
   async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
     return setAside(await this.jobFor(personId, stop), shown);

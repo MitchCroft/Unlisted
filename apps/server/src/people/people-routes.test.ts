@@ -287,6 +287,11 @@ describe('[http-messages] the answer about a person', () => {
     expect((await it.ask(viewer, 'GET', '/api/people')).json()).toMatchObject({
       people: [{ needsYou: 2 }],
     });
+    // Nobody can say what this one asks for, so somebody has to look, until they have.
+    it.replies.damage(asReplyId('reply-3-received'));
+    expect((await it.ask(viewer, 'GET', at())).json()).toMatchObject({ needsYou: 3 });
+    await it.replies.markRead(ZOE, asReplyId('reply-3-received'), new Date(0));
+    expect((await it.ask(viewer, 'GET', at())).json()).toMatchObject({ needsYou: 2 });
   });
 
   it('says when the text of replies is not wanted', async () => {

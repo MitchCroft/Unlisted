@@ -103,6 +103,7 @@ import {
   UpstreamMcpClient,
   upstreamMcpCommand,
   VersionCheckedGateway,
+  checkInstalledVersion,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
 import { SessionActorSource } from './auth/session-actor-source.js';
@@ -122,9 +123,11 @@ import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
+import { StartCheck } from './start-check/start-check.js';
 import type { WebApp } from './web/read-web-app.js';
 import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
+import { LettersSoFar } from './worker/letters-so-far.js';
 import { Worker } from './worker/worker.js';
 import { onlyWriting, withoutReadingMail, type ServerGateway } from './worker/writing-gateway.js';
 
@@ -165,6 +168,8 @@ export interface Container {
   readonly setUpEnd: SetUpEnd;
   /** The only way for a request to see the requests of a person, and what the app did for them. */
   readonly requestAnswers: RequestAnswers;
+  /** The job that writes them counts them, and the overview shows it. The same one for both. */
+  readonly lettersSoFar: LettersSoFar;
   /** The only way for a request to see the letters of a person. */
   readonly letterAnswers: LetterAnswers;
   /** The only way for a request to let letters go, or to decide anything else about them. */
@@ -279,6 +284,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   });
   const { openJobs, sendings } = adapters;
   const hash = new NodeTextHash();
+  const lettersSoFar = new LettersSoFar();
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
   const letterDecisions = new LetterDecisions({
@@ -327,13 +333,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, people, mailboxes, jobStarts, places },
       repository: adapters.people,
     }),
+    lettersSoFar,
     requestAnswers: new RequestAnswers({
+      lettersSoFar,
       access,
       people,
       requests,
       replies,
       jobs: jobRepository,
       sendings,
+      events: adapters.events,
       mailboxes: credentials,
       places,
       readHistoryLine,
@@ -386,7 +395,8 @@ export type UsedByRequests =
   | 'requests'
   | 'replies'
   | 'looks'
-  | 'sendings';
+  | 'sendings'
+  | 'events';
 
 export interface OpenRepositories extends Repositories {
   readonly close: () => Promise<void>;
@@ -435,6 +445,8 @@ export interface JobAdapters {
   readonly createMailboxTester: (
     needs: Pick<GatewayNeeds, 'mailServers' | 'logger'>,
   ) => MailboxTester;
+  /** The check that goes before each job. It fails with an `UpstreamError`, and starts nothing. */
+  readonly checkUpstream: () => Promise<void>;
 }
 
 /** Both only sign in and leave. Neither can send a letter or give a mail. */
@@ -461,7 +473,10 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
     temporaryFolder: resolve(tmpdir()),
     mailServers,
   });
+  // The version that is checked is the one that runs, because both look into the same folder.
+  const installedHere = () => new PackageFolderVersionReader(config.upstreamFolder);
   return {
+    checkUpstream: async () => checkInstalledVersion(installedHere()),
     createMailboxTester: ({ mailServers, logger }) => {
       const programs = mailPrograms(mailServers);
       const reader = new SubprocessReplyTextReader({ ...programs, logger });
@@ -487,9 +502,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
         people,
         timers,
       });
-      // The version that was checked is the one that runs, because both look into the same folder.
-      const installed = new PackageFolderVersionReader(upstream.packageFolder);
-      return withoutReadingMail(new VersionCheckedGateway(gateway, installed));
+      return withoutReadingMail(new VersionCheckedGateway(gateway, installedHere()));
     },
   };
 }
@@ -507,8 +520,9 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway' | 'create
   readonly timers: Timers;
   readonly logger: Logger;
   readonly ids: IdGenerator;
-  /** `access`, `mailServers` and `secretBox` are the ones of the `Container`. */
+  /** `access`, `lettersSoFar`, `mailServers` and `secretBox` are the ones of the `Container`. */
   readonly access: AccessService;
+  readonly lettersSoFar: LettersSoFar;
   readonly secretBox: SecretBox;
   readonly mailServers: MailServerCheck;
   readonly daily: DailyLimit;
@@ -530,7 +544,8 @@ export interface JobParts {
  * the log, and it and the gateway have to talk about the same `RunRecords`.
  */
 export function composeWorker(needs: WorkerNeeds): JobParts {
-  const { access, clock, folders, ids, logger, mailServers, repositories, timers } = needs;
+  const { access, clock, folders, ids, lettersSoFar, logger, mailServers, repositories, timers } =
+    needs;
   const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
   const { accountRepository: accounts, requests, sendings } = repositories;
   const runs = new RunRecords();
@@ -595,7 +610,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const handlers = afterJobs.around(
     questions.guard({
       ...createWritingHandlers({
-        ...{ people, folderDetails, questions, remindersWait, logger },
+        ...{ people, folderDetails, questions, remindersWait, lettersSoFar, logger },
         gateway: onlyWriting(gateway),
       }),
       send_approved: new SendApproved({
@@ -607,7 +622,11 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
       act: new ActOnLetters({ access, audit, gateway, hash, ids, logger, requests, sendings }),
     }),
   );
-  const guarded = check.guard(handlers, repositories.jobRepository);
+  const guarded = check.guard(
+    // Around all that, so that the number stays until the list of the requests has the letters.
+    lettersSoFar.around(handlers),
+    repositories.jobRepository,
+  );
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
@@ -651,6 +670,25 @@ function composeMailboxTests(
     ...createMailboxTester({ mailServers, logger }),
     ...{ people, credentials, clock, logger },
     store: new CredentialStore(credentialRepository, secretBox, ids),
+  });
+}
+
+/** `worker` and `folders` are the ones of the jobs. */
+export function composeStartCheck(
+  { config, ids, logger, secretBox, timers }: Container,
+  needs: Pick<JobAdapters, 'checkUpstream'> & {
+    readonly folders: PersonFolders;
+    readonly worker: Pick<Worker, 'hasSetUp'>;
+    readonly repositories: Pick<Repositories, 'credentialRepository' | 'people'>;
+    readonly findJobLimits: (settings: JobSettings) => Promise<JobLimits>;
+  },
+): StartCheck {
+  const { checkUpstream, findJobLimits, folders, repositories, worker } = needs;
+  const { credentialRepository, people } = repositories;
+  return new StartCheck({
+    ...{ checkUpstream, config, folders, logger, people, timers, worker },
+    mailboxes: new CredentialStore(credentialRepository, secretBox, ids),
+    findJobLimits: () => findJobLimits(config),
   });
 }
 

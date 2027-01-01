@@ -1,5 +1,6 @@
 import {
   UpstreamError,
+  type LettersWritten,
   type PrepareOptions,
   type PrepareResult,
   type RequestRef,
@@ -16,8 +17,13 @@ import type { OpenedFolder, PersonJob } from './job.js';
 const WITH_A_LIST = { minutes: 5, goesOn: true } as const;
 /** The most that upstream writes in one call. */
 const AT_ONCE = 500;
-/** With `AT_ONCE` in each, that is letters for 10,000 brokers. There are about a thousand. */
-const MOST_CALLS = 20;
+/**
+ * For somebody who waits for the number. Upstream says nothing until a call is over, and saves only then. It
+ * writes 50 letters in well under a second, and each more call costs about as much again.
+ */
+const AT_ONCE_WHEN_COUNTED = 50;
+/** So many are given up at. There are about a thousand brokers. */
+const MOST_AT_ALL = 20 * AT_ONCE;
 
 /**
  * Letters that are written stay when a later part fails: they wait like any other, and the next time
@@ -26,9 +32,13 @@ const MOST_CALLS = 20;
  * When the public registry does not answer, this goes on with the list that is there, as upstream does
  * when the registry refuses. Nothing is written by then.
  */
-export async function prepare(job: PersonJob, options: PrepareOptions): Promise<PrepareResult> {
+export async function prepare(
+  job: PersonJob,
+  options: PrepareOptions,
+  onWritten?: LettersWritten,
+): Promise<PrepareResult> {
   try {
-    return await prepareOnce(job, options, async (upstream) => {
+    return await prepareOnce(job, options, onWritten, async (upstream) => {
       const howLong = (await hasBrokerList(job.folder)) ? WITH_A_LIST : undefined;
       // A new person has no list of brokers until this is called, so nobody would get a letter.
       await askFirst(upstream, 'fdb_import_brokers', {}, howLong);
@@ -36,7 +46,7 @@ export async function prepare(job: PersonJob, options: PrepareOptions): Promise<
   } catch (error) {
     if (!(error instanceof NoNewListError && error.goesOn)) throw error;
     // This asks the registry only if the list is from before an update, and takes that one in then.
-    return prepareOnce(job, options, (upstream) => askFirst(upstream, 'fdb_status'));
+    return prepareOnce(job, options, onWritten, (upstream) => askFirst(upstream, 'fdb_status'));
   }
 }
 
@@ -51,6 +61,7 @@ async function hasBrokerList({ home }: OpenedFolder): Promise<boolean> {
 async function prepareOnce(
   job: PersonJob,
   options: PrepareOptions,
+  onWritten: LettersWritten | undefined,
   begin: (upstream: McpSession) => Promise<unknown>,
 ): Promise<PrepareResult> {
   const { brokers, letters = Infinity, forms = Infinity } = options;
@@ -64,25 +75,33 @@ async function prepareOnce(
     const mostOf = (most: number): number => (writesToSellers ? 0 : most);
 
     /** Calls the tool until it wrote as many as asked, or finds no more brokers to write to. */
-    const write = async (tool: string, key: string, most: number): Promise<number> => {
+    const write = async (
+      tool: string,
+      key: string,
+      most: number,
+      onPart?: LettersWritten,
+    ): Promise<number> => {
       let written = 0;
-      for (let call = 0; call < MOST_CALLS; call += 1) {
-        const limit = Math.min(most - written, AT_ONCE);
+      const atOnce = onPart === undefined ? AT_ONCE : AT_ONCE_WHEN_COUNTED;
+      const mostCalls = MOST_AT_ALL / atOnce;
+      for (let call = 0; call < mostCalls; call += 1) {
+        const limit = Math.min(most - written, atOnce);
         if (limit === 0) return written;
         const refs = await listed(upstream, tool, key, { limit: String(limit), type });
         // Upstream also lists the forms that it wrote before.
         const added = refs.filter((ref) => !known.has(ref));
         for (const ref of added) known.add(ref);
         written += added.length;
+        if (added.length > 0) onPart?.(written);
         if (added.length < limit) return written;
       }
       throw new UpstreamError(
         'not-finished',
-        `Upstream still wrote more after ${String(MOST_CALLS)} calls to ${tool}, for more brokers than there are`,
+        `Upstream still wrote more after ${String(mostCalls)} calls to ${tool}, for more brokers than there are`,
       );
     };
     return {
-      letters: await write('fdb_write_letters', 'letters', mostOf(letters)),
+      letters: await write('fdb_write_letters', 'letters', mostOf(letters), onWritten),
       forms: await write('fdb_forms', 'forms', mostOf(forms)),
       reminders: options.withoutReminders
         ? 0

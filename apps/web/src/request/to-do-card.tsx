@@ -83,6 +83,11 @@ export function ToDoCard(props: {
       );
     case 'read-reply':
       return card(texts.readTitle, texts.readText, notHere);
+    case 'answer-missing':
+      return card(texts.answerTitle, texts.answerText, notHere);
+    case 'reply-damaged':
+      // The timeline says it, also to somebody who may only look.
+      return null;
     case 'identity':
       return card(texts.identityTitle, texts.identityText, notHere);
     case 'complain':
