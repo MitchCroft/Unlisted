@@ -39,6 +39,7 @@ export async function surroundings(
   const mailboxes = await Promise.all(addresses.map(startMailbox));
   const certificates = join(folder, 'mail-servers.pem');
   writeFileSync(certificates, mailboxes.map(({ certificatesPem }) => certificatesPem).join(''));
+  const TZ = zoneAroundNoon(new Date());
   return {
     ...{ folder, service, mailboxes },
     settingsFor: (dataRoot) => ({
@@ -63,6 +64,7 @@ export async function surroundings(
       OIDC_ADMIN_GROUP: 'parents',
       // Letters leave two seconds apart, so a journey sends few.
       LETTERS_A_DAY: '2',
+      TZ,
     }),
     end: async () => {
       await service.stop();
@@ -72,8 +74,14 @@ export async function surroundings(
   };
 }
 
+/** Where it is about noon, because the letters of a day count from midnight and no journey may run over that. */
+function zoneAroundNoon(now: Date): string {
+  const ahead = 12 - now.getUTCHours();
+  // The names have it the other way round: Etc/GMT-5 is five hours ahead of UTC.
+  return ahead > 0 ? `Etc/GMT-${String(ahead)}` : `Etc/GMT+${String(-ahead)}`;
+}
+
 export interface StartedApp {
-  readonly port: number;
   /** Everything in the log so far. */
   readonly log: () => string;
   /** From the log, where the operator finds it. */
@@ -83,15 +91,15 @@ export interface StartedApp {
   readonly stop: RunningServer['stop'];
 }
 
-/** The app as `main.ts` starts it, in this process. `port` is for a later start at the same address. */
-export async function startApp(settings: Environment, port = 0): Promise<StartedApp> {
+/** The app as `main.ts` starts it, in this process, at a free port. */
+export async function startApp(settings: Environment): Promise<StartedApp> {
   const config = loadConfig(settings);
   const clock = new SystemClock();
   const lines: string[] = [];
   const write = (line: string): void => void lines.push(line);
   const logger = new ConsoleLogger('info', clock, write);
   const server = await startServer(
-    { ...config, port },
+    { ...config, port: 0 },
     {
       ...{ clock, logger, alwaysLogger: logger, timers: new NodeTimers() },
       ids: new RandomUuidGenerator(),
@@ -103,7 +111,6 @@ export async function startApp(settings: Environment, port = 0): Promise<Started
     },
   );
   return {
-    port: Number(new URL(server.address).port),
     log: () => lines.join('\n'),
     setupCode: () => setupCodeIn(lines.join('\n')),
     visitor: () => new Visitor(server.address, config.baseUrl),

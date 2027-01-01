@@ -1,7 +1,12 @@
 import { cpSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { ROUTES, type LettersToCheck, type WaitingLetterAnswer } from '@unlisted/core';
+import {
+  ROUTES,
+  type LettersToCheck,
+  type SentLine,
+  type WaitingLetterAnswer,
+} from '@unlisted/core';
 import { describe, expect, it, type TestContext } from 'vitest';
 // By path: the one place that says when the real removal tool may run.
 import {
@@ -10,7 +15,7 @@ import {
 } from '../../../../packages/upstream-adapter/src/live-upstream.test-helper.js';
 import { startApp, surroundings, type StartedApp, type Surroundings } from './app.test-helper.js';
 import type { Mailbox } from './mailbox.test-helper.js';
-import type { Requests, Visitor } from './visitor.test-helper.js';
+import type { Pages, Requests, Visitor } from './visitor.test-helper.js';
 
 /**
  * From the first sign-in to the first answer of a company, over HTTP: the app as `main.ts` starts it, with a
@@ -41,10 +46,9 @@ async function world({ onTestFinished }: TestContext, addresses: readonly string
     ...around,
     /** Starts it with its data in this folder, in place of the one before. */
     start: async (folder: string, more: Readonly<Record<string, string>> = {}) => {
-      const port = app?.port;
       await app?.stop();
       app = undefined;
-      app = await startApp({ ...around.settingsFor(folder), ...more }, port);
+      app = await startApp({ ...around.settingsFor(folder), ...more });
       return app;
     },
   };
@@ -82,6 +86,18 @@ async function sendSome(requests: Requests, mailbox: Mailbox, shown: LettersToCh
   );
   return went;
 }
+
+/** All of it is on the page with the sent letters, word for word, and nothing else is. */
+function expectSent({ sent }: Pages, went: readonly WaitingLetterAnswer[]): void {
+  const inWords = ({ followUp, ref, text, to }: SentLine | WaitingLetterAnswer) =>
+    JSON.stringify([ref, followUp, to, text?.trimEnd()]);
+  expect(sorted(sent.sent.map(inWords))).toEqual(sorted(went.map(inWords)));
+  expect(sent).toMatchObject({ total: went.length, damaged: 0 });
+}
+
+/** Without its name, which is another one for each person. */
+const asLine = ({ answeredAt, company, status }: Pages['requests'][number]): string =>
+  JSON.stringify([company, status.kind === 'mapped' ? status.label : status, answeredAt]);
 
 /** Everything in a folder, to look for somebody's name in it. */
 const filesIn = (folder: string): string =>
@@ -131,6 +147,7 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(first.whyNotSend).toBeUndefined();
       expect(first.letters.length).toBeGreaterThan(20);
       for (const { text } of first.letters) expect(text).toContain('Zoë Example');
+      const untouched = (await hers.pages()).requests;
       // Nothing goes before she has said so.
       expect(mail.delivered()).toEqual([]);
 
@@ -186,6 +203,11 @@ describe.skipIf(upstreamFolder === undefined)(
       const firstLetters = [...went, ...more].filter(({ followUp }) => followUp === undefined);
       expect(new Set(firstLetters.map(({ ref }) => ref)).size).toBe(3);
 
+      // What she has before anybody else is there.
+      const herPages = await hers.pages();
+      expectSent(herPages, [...went, ...more]);
+      expect(herPages.replies).toEqual(replies);
+
       // Somebody else, who writes to the same companies.
       const bob = app.visitor();
       isAtService(its, 'Bob Example', BOB, 'family');
@@ -200,8 +222,23 @@ describe.skipIf(upstreamFolder === undefined)(
       const wentForHim = await sendSome(his, mailOfBob, shown, 2);
       expect(wentForHim.map(({ to }) => to)).toContain(deleted.to);
 
+      // He has what he sent and no reply. His other requests are as hers were before she sent anything.
+      const hisPages = await his.pages();
+      expectSent(hisPages, wentForHim);
+      expect(hisPages.replies).toEqual([]);
+      const hisWent = wentForHim.map(({ company }) => company);
+      expect(sorted(hisPages.requests.map(asLine))).toEqual(
+        sorted(
+          untouched.map((each) =>
+            hisWent.includes(each.company)
+              ? JSON.stringify([each.company, 'Sent and waiting', undefined])
+              : asLine(each),
+          ),
+        ),
+      );
+      expect(await hers.pages()).toEqual(herPages);
+
       // An answer to her lands in his mailbox. It is none of his requests, and changes nothing of hers.
-      const [herPages, hisPages] = [await hers.pages(), await his.pages()];
       mailOfBob.answer(deleted, ID_DEMAND);
       await his.look();
       const after = await bob.ask(ROUTES.replies, his);

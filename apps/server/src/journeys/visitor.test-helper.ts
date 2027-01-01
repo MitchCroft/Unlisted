@@ -8,9 +8,12 @@ import {
   type ErrorAnswer,
   type GoToService,
   type LettersToCheck,
+  type RepliesAnswer,
+  type RequestsAnswer,
   type Route,
   type RunAnswer,
   type SendingEnded,
+  type SentLetters,
   type WaitingLetterAnswer,
 } from '@unlisted/core';
 import { expect, vi } from 'vitest';
@@ -125,6 +128,14 @@ export class Visitor {
   }
 }
 
+/** What the pages say of one person, without the times at which the app looked. */
+export interface Pages {
+  readonly requests: RequestsAnswer['requests'];
+  readonly sent: SentLetters;
+  readonly replies: RepliesAnswer['replies'];
+  readonly letters: LettersToCheck['letters'];
+}
+
 /** The requests of one person, as the visitor sees them. */
 export class Requests {
   readonly params: { readonly personId: string };
@@ -176,7 +187,7 @@ export class Requests {
   }
 
   /** Everything on the pages that should be the same after a move to another computer. */
-  async pages(): Promise<object> {
+  async pages(): Promise<Pages> {
     const [requests, sent, { replies }, { letters }] = await Promise.all([
       this.visitor.ask(ROUTES.requests, this),
       this.visitor.ask(ROUTES.sentLetters, this),
