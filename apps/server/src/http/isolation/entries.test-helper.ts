@@ -2,6 +2,7 @@ import { CONSENT_WORDINGS } from '@unlisted/core';
 import { HOUSEHOLDS, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
 import {
+  PASSWORD,
   afterTheSetUp,
   formOf,
   withAComplaint,
@@ -92,6 +93,11 @@ export const ENTRIES: Entries = {
     who: 'signed-in',
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
+  },
+  // Whoever asks changes their own, and nobody else's. The tests of the route have what it says no to.
+  'POST /api/account/password': {
+    who: 'signed-in',
+    body: { oldPassword: PASSWORD, newPassword: 'another long enough one' },
   },
   'POST /api/first-admin': {
     who: 'anyone',

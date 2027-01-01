@@ -8,6 +8,7 @@ import { TooManyPasswordsError, type PasswordHasher } from '../ports/password-ha
 import type { Timers } from '../ports/timers.js';
 import { problemCodeOf } from '../problems/problems.js';
 import type { FailedSignIns } from './failed-sign-ins.js';
+import { loginNameOf } from './login-name.js';
 import { isTooLong } from './new-login.js';
 import { OnceAnHour } from './once-an-hour.js';
 import { isDamage } from './sessions.js';
@@ -34,6 +35,15 @@ export interface TypedPassword {
   /** As in `TypedLogin`. */
   readonly from: string | undefined;
   readonly browser: Secret | undefined;
+}
+
+/** An account with a password signs in with its own address. */
+export async function loginOfAccount(
+  accounts: Pick<AccountRepository, 'find'>,
+  accountId: AccountId,
+): Promise<Pick<TypedPassword, 'loginName' | 'of'>> {
+  const account = await accounts.find(accountId);
+  return { loginName: loginNameOf(account?.email ?? '') ?? '', of: accountId };
 }
 
 export type Checked<Value> =

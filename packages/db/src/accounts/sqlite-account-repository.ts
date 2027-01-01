@@ -11,10 +11,12 @@ import type {
   LocalLogin,
   NewAuditEntry,
   NewLocalAccount,
+  PasswordChange,
   WaysToSignIn,
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import { account, localLogin } from '../schema/sqlite.js';
+import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
   addedAccount,
   addedLogin,
@@ -28,6 +30,7 @@ import {
   alone,
   answered,
   endSessions,
+  findProven,
   hasAdmin,
   isLastAdmin,
   record,
@@ -52,6 +55,10 @@ export class SqliteAccountRepository implements AccountRepository {
       .from(localLogin)
       .where(eq(localLogin.loginName, loginName));
     return row && toLogin(row);
+  }
+
+  async hasPassword(accountId: AccountId): Promise<boolean> {
+    return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
   }
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
@@ -145,6 +152,19 @@ export class SqliteAccountRepository implements AccountRepository {
       if (changes === 0) return false;
       endSessions(tx, accountId);
       record(tx, entry, this.clock.now());
+      return true;
+    });
+  }
+
+  changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
+    return alone(this.db, (tx) => {
+      if (findProven(tx, proven) === undefined) return false;
+      const { accountId } = proven;
+      const now = this.clock.now();
+      tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId)).run();
+      endSessions(tx, accountId);
+      record(tx, entry, now);
+      addSession(tx, session, now);
       return true;
     });
   }

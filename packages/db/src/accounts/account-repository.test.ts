@@ -1,4 +1,10 @@
-import type { AccountId, AuditEntryId, WaysToSignIn } from '@unlisted/core';
+import type {
+  AccountId,
+  AuditEntryId,
+  PasswordChange,
+  ProvenAccount,
+  WaysToSignIn,
+} from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PASSWORD_ONLY,
@@ -284,6 +290,86 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       expect(await isSignedIn('a')).toBe(true);
       expect(await accounts.setPassword(nobody, 'new-hash', entry('three'))).toBe(false);
       expect(await written()).not.toContain(idOf('three'));
+    });
+  });
+
+  describe('[own-password] a new password from somebody who gave the old one', () => {
+    const change = (proven: ProvenAccount, more: Partial<PasswordChange> = {}) =>
+      harness.accounts.changePassword({
+        proven,
+        passwordHash: 'new-hash',
+        entry: entry('password-changed'),
+        session: {
+          session: session('new', proven.accountId),
+          entry: entry('login'),
+          over: undefined,
+        },
+        ...more,
+      });
+    const annWith = (passwordHash: string): ProvenAccount => ({ accountId: ann, passwordHash });
+    beforeEach(async () => {
+      for (const id of [ann, ben]) await harness.accounts.addLocal(local(id), entry());
+      await harness.sessions.add(session('a', ann), entry());
+      await harness.sessions.add({ ...session('s', ann), method: 'service' }, entry());
+      await harness.sessions.add(session('b', ben), entry());
+      harness.clock.advanceMs(1);
+    });
+    const open = async (): Promise<readonly string[]> => {
+      const all = ['a', 's', 'b', 'new'];
+      const isOpen = await Promise.all(all.map(isSignedIn));
+      return all.filter((_, at) => isOpen[at]);
+    };
+    const hashOf = async (name: string): Promise<string | undefined> =>
+      (await harness.accounts.findLogin(`${name}@example.org`))?.passwordHash;
+
+    it('replaces it, ends every other session, and begins a new one', async () => {
+      expect(await change(annWith('hash-of-ann'))).toBe(true);
+      expect([await hashOf('ann'), await hashOf('ben')]).toEqual(['new-hash', 'hash-of-ben']);
+      expect(await open()).toEqual(['b', 'new']);
+      expect((await written()).slice(-2).sort()).toEqual(
+        [idOf('password-changed'), idOf('login')].sort(),
+      );
+    });
+
+    it('is not taken when the old one is not its password any more', async () => {
+      const before = await written();
+      expect(await change(annWith('hash-of-ben'))).toBe(false);
+      expect(await change({ accountId: nobody, passwordHash: 'hash-of-ann' })).toBe(false);
+      await harness.accounts.disable(ann, PASSWORD_ONLY, entry('disabled'));
+      expect(await change(annWith('hash-of-ann'))).toBe(false);
+      expect(await hashOf('ann')).toBe('hash-of-ann');
+      expect(await open()).toEqual(['b']);
+      expect(await written()).toEqual([...before, idOf('disabled')]);
+    });
+
+    it('counts once when two come at the same moment', async () => {
+      const both = await Promise.all([
+        change(annWith('hash-of-ann')),
+        change(annWith('hash-of-ann'), {
+          passwordHash: 'other-hash',
+          entry: entry(),
+          session: { session: session('other', ann), entry: entry(), over: undefined },
+        }),
+      ]);
+      expect([...both].sort()).toEqual([false, true]);
+      expect(await hashOf('ann')).toBe(both[0] ? 'new-hash' : 'other-hash');
+      expect([await isSignedIn('new'), await isSignedIn('other')]).toEqual(both);
+    });
+
+    it('changes nothing when one of its entries cannot be written', async () => {
+      const refused = { session: session('new', ann), entry: refusedEntry(), over: undefined };
+      await expect(change(annWith('hash-of-ann'), { entry: refusedEntry() })).rejects.toThrow();
+      await expect(change(annWith('hash-of-ann'), { session: refused })).rejects.toThrow();
+      expect(await hashOf('ann')).toBe('hash-of-ann');
+      expect(await open()).toEqual(['a', 's', 'b']);
+      expect(await written()).not.toContain(idOf('password-changed'));
+    });
+
+    it('is known to be there or not', async () => {
+      const { accounts } = harness;
+      await harness.addServiceAdmin(cas, ISSUER);
+      const all = await Promise.all([ann, cas, nobody].map((id) => accounts.hasPassword(id)));
+      expect(all).toEqual([true, false, false]);
     });
   });
 });

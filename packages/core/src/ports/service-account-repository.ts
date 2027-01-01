@@ -1,7 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountId } from '../ids.js';
 import type { AccountRole } from './access-repository.js';
-import type { Account, WaysToSignIn } from './account-repository.js';
+import type { Account, ProvenAccount, WaysToSignIn } from './account-repository.js';
 import type { SessionQuestion, SessionToAdd } from './session-repository.js';
 
 /** An address as the sign-in service gives it. */
@@ -92,13 +92,6 @@ export interface ServiceAnswerStep<Answer> extends Pick<
 > {
   /** The service vouches for them, so the session counts as asked about from now on. */
   readonly vouches: boolean;
-}
-
-/** An account whose password somebody has given a moment ago. */
-export interface ProvenAccount {
-  readonly accountId: AccountId;
-  /** With which it was compared. When it is not that of the account any more, nothing is proven. */
-  readonly passwordHash: string;
 }
 
 /** What there is when an account with a password is to be connected with a person of the service. */

@@ -20,6 +20,7 @@ import type {
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
+  PasswordChange,
   ProvenAccount,
   ServiceAccountRepository,
   ServiceAddress,
@@ -289,6 +290,27 @@ export class FakeAccountRepository implements AccountRepository {
       this.data.record(entry);
       logins.set(loginName, { accountId, passwordHash });
       this.data.endSessions(accountId);
+      return true;
+    });
+  }
+
+  hasPassword(accountId: AccountId): Promise<boolean> {
+    return later(() => this.data.hasPassword(accountId));
+  }
+
+  changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
+    return later(() => {
+      const { logins } = this.data;
+      const { accountId } = proven;
+      const [loginName] = [...logins].find(([, login]) => login.accountId === accountId) ?? [];
+      if (this.data.proven(proven) === undefined || loginName === undefined) return false;
+      // Both are looked at before the first one is kept.
+      checkAuditEntry(entry);
+      checkAuditEntry(session.entry);
+      this.data.record(entry);
+      logins.set(loginName, { accountId, passwordHash });
+      this.data.endSessions(accountId);
+      this.data.addSession(session);
       return true;
     });
   }

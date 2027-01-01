@@ -160,8 +160,8 @@ export const texts = {
   name: 'Your name',
   nameHint: 'Shown to people you share with. It is in no letter.',
   emailHint: 'You sign in with it.',
-  passwordHint: 'A few words in a row are easy to remember and hard to guess.',
-  passwordBelow: 'At least 12 characters.',
+  passwordHint: 'You need it each time you sign in with your email address.',
+  passwordBelow: 'At least 12 characters. A few random words work well.',
   show: 'Show the password',
   make: 'Make my account',
   making: 'Making it...',
@@ -203,6 +203,27 @@ export const texts = {
   cancel: 'Cancel',
   nowDisconnected: (service: string) =>
     `Your account is not connected with ${service} any more. You sign in with your password.`,
+
+  // The password of one's own account
+  ownPassword: 'Your password',
+  changePasswordText: 'You need the one that you have now.',
+  changeYourPassword: 'Change your password',
+  changeText:
+    'After that, you are signed out everywhere else. In this browser, you stay signed in.',
+  oldPassword: 'The password that you have now',
+  oldPasswordHint: 'It shows that it is you, and not somebody who found this page open.',
+  noOldPassword: 'Enter the password that you have now.',
+  newPassword: 'The new password',
+  newPasswordHint: 'You use it from now on, in every browser.',
+  noNewPassword: 'Enter a new password.',
+  showBoth: 'Show both passwords',
+  changeIt: 'Change the password',
+  changing: 'Changing it...',
+  passwordChanged: 'Your password is changed. You are signed out everywhere else.',
+  noPasswordToChange: 'This account has no password',
+  noPasswordToChangeText: 'Nothing was changed. You sign in with the sign-in service.',
+  offNothingChanged: 'Nothing was changed. Ask your admin how to sign in here.',
+
   signOut: 'Sign out',
   notOut: 'You are not signed out yet',
   toStart: 'Go to the start page',

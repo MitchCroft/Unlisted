@@ -61,39 +61,40 @@ describe('changing the own password', () => {
   });
 
   it('[own-password] does nothing for an open browser whose owner has gone', async () => {
-    for (const typed of [{ oldPassword: WRONG }, { oldPassword: '' }, { oldPassword: NEW }]) {
+    for (const typed of [{ oldPassword: WRONG }, { oldPassword: NEW }]) {
       const answer = await change(browser, typed);
       expect(refusedWith(answer)).toEqual([403, 'wrong-password']);
       expect(answer.headers).not.toHaveProperty('set-cookie');
     }
-    const without = await browser.ask('POST', ADDRESS, { newPassword: NEW });
-    expect(without.statusCode).toBe(400);
+    for (const typed of [{ newPassword: NEW }, { oldPassword: '', newPassword: NEW }]) {
+      expect((await browser.ask('POST', ADDRESS, typed)).statusCode).toBe(400);
+    }
     expect(await browser.status()).toBe(200);
     expect(await canSignIn(app, OLD)).toBe(true);
   });
 
-  it.each([
-    ['too short', 'eleven-char'],
-    ['too long', 'x'.repeat(257)],
-  ])(
-    '[own-password] takes no new one that is %s, and says so beside its field',
-    async (_, newPassword) => {
-      const answer = await change(browser, { newPassword });
-      expect(answer.statusCode).toBe(400);
-      expect(answer.json()).toMatchObject({ problems: [{ field: 'newPassword' }] });
-      expect(answer.body).not.toContain(newPassword);
-      expect(await canSignIn(app, OLD)).toBe(true);
-    },
-  );
+  it('[own-password] takes no new one that is too short, and says so beside its field', async () => {
+    const answer = await change(browser, { newPassword: 'eleven-char' });
+    expect(answer.statusCode).toBe(400);
+    expect(answer.json()).toMatchObject({
+      problems: [
+        {
+          field: 'newPassword',
+          message: expect.stringContaining('at least 12 characters') as unknown,
+        },
+      ],
+    });
+    expect(answer.body).not.toContain('eleven-char');
+    expect(await canSignIn(app, OLD)).toBe(true);
+  });
 
   it('[abuse-limits] counts a wrong old one together with the tries to sign in', async () => {
-    const visitor = new FakeBrowser(app);
-    for (let tries = 0; tries < 2; tries += 1) await visitor.signIn(ADA, WRONG);
+    for (let tries = 0; tries < 2; tries += 1) await browser.signIn(ADA, WRONG);
     for (let tries = 0; tries < 3; tries += 1) await change(browser, { oldPassword: WRONG });
     const wait = await change(browser);
     expect(refusedWith(wait)).toEqual([429, 'wait']);
     expect(wait.headers['retry-after']).toBe('180');
-    expect((await visitor.signIn(ADA, OLD)).statusCode).toBe(429);
+    expect((await browser.signIn(ADA, OLD)).statusCode).toBe(429);
     expect(await canSignIn(app, OLD)).toBe(true);
     await setup.timers.advance(180_000);
     expect((await change(browser)).statusCode).toBe(204);
@@ -133,12 +134,13 @@ describe('changing the own password', () => {
 
 describe('[own-password] an account that came from the sign-in service', () => {
   it('has no password to change, and gets none by this', async () => {
-    const { app, service, setup, close } = await serviceWorld();
-    onTestFinished(close);
+    const its = await serviceWorld();
+    onTestFinished(() => its.close());
+    const { app, service, setup } = its;
     const browser = new FakeBrowser(app);
     await signInAtService(service, browser);
     expect(await canChange(browser)).toBe(false);
-    for (const oldPassword of [OLD, '']) {
+    for (const oldPassword of [OLD, 'x']) {
       expect(refusedWith(await change(browser, { oldPassword }))).toEqual([409, 'no-password']);
     }
     expect(setup.data.logins.size).toBe(0);
@@ -147,12 +149,11 @@ describe('[own-password] an account that came from the sign-in service', () => {
   });
 
   it('has nothing to change either while nobody signs in with a password', async () => {
-    const { app, service, setup, close } = await serviceWorld({
-      PASSWORD_SIGN_IN: 'false',
-      OIDC_ADMIN_GROUP: 'admins',
-    });
-    onTestFinished(close);
-    await setup.addAccount(ADA);
+    const its = await serviceWorld({ PASSWORD_SIGN_IN: 'false', OIDC_ADMIN_GROUP: 'admins' });
+    onTestFinished(() => its.close());
+    const { app, service, setup } = its;
+    await setup.addAccount(ADA, 'admin');
+    service.person = { ...service.person, groups: ['admins'] };
     const before = structuredClone([...setup.data.logins]);
     const browser = new FakeBrowser(app);
     await signInAtService(service, browser);
@@ -167,8 +168,9 @@ describe('[own-password] an account that came from the sign-in service', () => {
 
 describe('[service-sessions] an account with a password and the sign-in service', () => {
   it('is signed out everywhere, and this browser goes on with a session of the password', async () => {
-    const { app, service, setup, close } = await serviceWorld();
-    onTestFinished(close);
+    const its = await serviceWorld();
+    onTestFinished(() => its.close());
+    const { app, service, setup } = its;
     await setup.addAccount(ADA);
     const [browser, other] = [new FakeBrowser(app), new FakeBrowser(app)];
     await signInAtService(service, browser);

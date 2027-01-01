@@ -3,7 +3,12 @@ import type { AccountId } from '../../ids.js';
 import type { AccountRepository, WaysToSignIn } from '../../ports/account-repository.js';
 import type { Connection } from '../../ports/service-account-repository.js';
 import { loginNameOf } from '../login-name.js';
-import { PasswordCheck, type PasswordCheckParts } from '../password-check.js';
+import {
+  PasswordCheck,
+  loginOfAccount,
+  type PasswordCheckParts,
+  type TypedPassword,
+} from '../password-check.js';
 import type { PreparedSession, Sessions } from '../sessions.js';
 import type { ConnectRefusal } from './decide-connection.js';
 import type { ForAWhile } from './for-a-while.js';
@@ -155,7 +160,7 @@ export class ServiceConnections {
     if (!ways.password || !hasPassword) return NO_OTHER_WAY;
     const begins = session && sessions.prepare('local', session);
     const checked = await this.passwords.whenRight(
-      { ...typed, ...(await this.loginOfAccount(accountId)) },
+      { ...typed, ...(await loginOfAccount(this.parts.accounts, accountId)) },
       async (login) => {
         const done = await service.disconnect(login, begins?.of(accountId));
         if (done === 'not-proven') return undefined;
@@ -192,21 +197,10 @@ export class ServiceConnections {
   }
 
   /** Whose password it has to be. */
-  private async loginOf(person: WaitingPerson): Promise<WhoseLogin> {
+  private async loginOf(person: WaitingPerson): Promise<Pick<TypedPassword, 'loginName' | 'of'>> {
     const accountId = person.of === 'account' ? person.accountId : person.disconnectedFrom;
     return accountId === undefined
       ? { loginName: loginNameOf(person.who.email) ?? '' }
-      : this.loginOfAccount(accountId);
+      : loginOfAccount(this.parts.accounts, accountId);
   }
-
-  /** An account with a password signs in with its own address. */
-  private async loginOfAccount(accountId: AccountId): Promise<WhoseLogin> {
-    const account = await this.parts.accounts.find(accountId);
-    return { loginName: loginNameOf(account?.email ?? '') ?? '', of: accountId };
-  }
-}
-
-interface WhoseLogin {
-  readonly loginName: string;
-  readonly of?: AccountId;
 }

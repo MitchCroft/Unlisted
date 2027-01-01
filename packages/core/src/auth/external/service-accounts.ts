@@ -1,6 +1,6 @@
 import { asAuditEntryId } from '../../audit/audit-entry.js';
 import type { AccountId } from '../../ids.js';
-import type { WaysToSignIn } from '../../ports/account-repository.js';
+import type { ProvenAccount, WaysToSignIn } from '../../ports/account-repository.js';
 import type { ExternalIdentity } from '../../ports/auth-provider.js';
 import type { IdGenerator } from '../../ports/id-generator.js';
 import type { Logger } from '../../ports/logger.js';
@@ -8,7 +8,6 @@ import type {
   AnswerForSession,
   Connection,
   Disconnected,
-  ProvenAccount,
   ServiceAccountRepository,
 } from '../../ports/service-account-repository.js';
 import type { SessionToAdd } from '../../ports/session-repository.js';

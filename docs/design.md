@@ -239,6 +239,7 @@ A sign-in service implements two steps: start a login, and turn the callback int
 - People sign in with their email address, which is unique among the accounts with a password.
 - Passwords use argon2id and have at least 12 characters, with no rule about which ones. A wrong password and an address that nobody has give the same answer after the same work.
 - Failed logins are rate-limited per account and per address. Nobody is locked out for good, because a stranger could do that to somebody else. Repeated failures become one entry in the audit trail with a count, once an hour. The numbers and the reasons are in [decision 0017](architecture/decisions/0017-passwords-and-sessions.md).
+- People change their own password under **Your account**, with the old one. It is offered only to an account that has a password, and only while signing in with one is on, and the server refuses it otherwise. All their other sessions end, and the browser that asked goes on with a new one (decided by the owner on 31 December 2026, [#439](https://github.com/MitchCroft/Unlisted/issues/439); [decision 0017](architecture/decisions/0017-passwords-and-sessions.md#changing-ones-own-password)).
 - Optional TOTP second factor per account.
 - The admin creates users and sends single-use, expiring invite links, or turns on self-registration (off by default).
 - Password reset by email works only if a system mail sender is configured. Otherwise the admin issues a reset link.

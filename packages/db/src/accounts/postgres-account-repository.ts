@@ -11,11 +11,13 @@ import type {
   LocalLogin,
   NewAuditEntry,
   NewLocalAccount,
+  PasswordChange,
   WaysToSignIn,
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin } from '../schema/postgres.js';
+import { addSession } from '../sessions/postgres-session-steps.js';
 import {
   addedAccount,
   addedLogin,
@@ -27,6 +29,7 @@ import {
 import {
   adminsWhoCanSignIn,
   endSessions,
+  findProven,
   hold,
   inTurn,
   hasAdmin,
@@ -52,6 +55,10 @@ export class PostgresAccountRepository implements AccountRepository {
       .from(localLogin)
       .where(eq(localLogin.loginName, loginName));
     return row && toLogin(row);
+  }
+
+  async hasPassword(accountId: AccountId): Promise<boolean> {
+    return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
   }
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
@@ -147,6 +154,21 @@ export class PostgresAccountRepository implements AccountRepository {
       if (changed.length === 0) return false;
       await endSessions(tx, accountId);
       await record(tx, entry, this.clock.now());
+      return true;
+    });
+  }
+
+  changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
+    return inTurn(this.db, async (tx) => {
+      const { accountId } = proven;
+      // First, as in `setPassword`.
+      await hold(tx, accountId);
+      if ((await findProven(tx, proven)) === undefined) return false;
+      const now = this.clock.now();
+      await tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId));
+      await endSessions(tx, accountId);
+      await record(tx, entry, now);
+      await addSession(tx, session, now);
       return true;
     });
   }

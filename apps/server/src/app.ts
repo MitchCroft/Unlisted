@@ -2,6 +2,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installVisitorAddress } from './app-visitor-address.js';
 import { installConnectingRoutes } from './auth/connecting-routes.js';
 import { installServiceSignInRoutes } from './auth/service-sign-in-routes.js';
+import { installOwnPasswordRoute } from './auth/own-password-routes.js';
 import { installSignInRoutes } from './auth/sign-in-routes.js';
 import type { Container, JobParts } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
@@ -56,6 +57,7 @@ export function buildApp(
     time: container.clock.now().toISOString(),
   }));
   installSignInRoutes(app, container);
+  installOwnPasswordRoute(app, container);
   installServiceSignInRoutes(app, container);
   installConnectingRoutes(app, container);
   installPeopleRoutes(app, container);

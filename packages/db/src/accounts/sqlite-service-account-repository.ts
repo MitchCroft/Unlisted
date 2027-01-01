@@ -1,6 +1,5 @@
 import { asAccountId } from '@unlisted/core';
 import type {
-  Account,
   AccountId,
   AnswerForSession,
   Clock,
@@ -34,6 +33,7 @@ import {
 import {
   alone,
   endSessions,
+  findProven,
   hasAdmin,
   adminsWhoCanSignIn,
   isLastAdmin,
@@ -218,21 +218,6 @@ function ofAccount(tx: Transaction, accountId: AccountId, issuer: string) {
     .from(identity)
     .where(isOfAccount(accountId, issuer))
     .get();
-}
-
-/** The account, if it is active and this is still its password. */
-function findProven(
-  tx: Transaction,
-  { accountId, passwordHash }: ProvenAccount,
-): Account | undefined {
-  const row = tx
-    .select({ account })
-    .from(account)
-    .innerJoin(localLogin, eq(localLogin.accountId, account.id))
-    .where(and(eq(account.id, accountId), eq(localLogin.passwordHash, passwordHash)))
-    .get();
-  const found = row && toAccount(row.account);
-  return found?.status === 'active' ? found : undefined;
 }
 
 function findKnown(
