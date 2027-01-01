@@ -60,6 +60,12 @@ export interface Refusals extends SignInRefusals {
   /** It did not pass its test as it is saved now, or needs another password. Lead to the mailbox. */
   'mailbox-not-ready': NoDetails;
   /**
+   * A reminder or a final notice is among the letters, and the last look for replies failed, so a company may
+   * have answered. Offer a new look, to set those letters aside, and "I looked myself, there is no answer"
+   * (`lookedMyself`). The removal tool sends everything that waits, so the other letters wait too.
+   */
+  'look-failed': NoDetails;
+  /**
    * Somebody has said that these went, also by hand, and the removal tool still has them waiting. Ask about
    * each of them,
    * by its name. Then send the same again with `mayArriveTwice` beside those with a yes, and set the others
@@ -100,6 +106,7 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'still-telling': true,
   'nothing-to-send': true,
   'mailbox-not-ready': true,
+  'look-failed': true,
   'may-arrive-twice': true,
   'work-not-over': true,
   'folder-unreadable': true,

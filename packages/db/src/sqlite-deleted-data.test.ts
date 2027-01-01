@@ -110,7 +110,7 @@ describe('[retention] deleted data in the files of a SQLite database', () => {
   it.each<[string, (database: SqliteAppDatabase) => unknown]>([
     [
       'texts of replies that nobody wants to keep',
-      (database) => createReplyRepository(database).stopKeeping(ann, 100),
+      (database) => createReplyRepository(database).chooseReplyTexts(ann, 'nothing', 100),
     ],
     [
       'texts that were replaced',
@@ -167,7 +167,7 @@ describe('[retention] deleted data in the files of a SQLite database', () => {
       await withDatabaseFile(async (setup) => {
         await createWithReplies(setup);
         const { db, close } = await setup.open();
-        // What `stopKeeping` does, but this looks before the end, when SQLite closes such a file.
+        // What `chooseReplyTexts` does, but this looks before the end, when SQLite closes such a file.
         db.run('BEGIN IMMEDIATE');
         db.update(replies)
           .set({ sender: null, subject: null, text: null, isCut: false })
@@ -264,8 +264,8 @@ describe('[retention] deleted texts while the app goes on', () => {
   it.each<[string, (database: SqliteAppDatabase) => Promise<unknown>, unknown]>([
     [
       'nobody wants to keep them',
-      (database) => createReplyRepository(database).stopKeeping(ann, 100),
-      { stopped: true },
+      (database) => createReplyRepository(database).chooseReplyTexts(ann, 'nothing', 100),
+      expect.objectContaining({ chosen: true, deleted: 40 }),
     ],
     [
       'they are too old',
@@ -307,7 +307,9 @@ describe('[retention] deleted texts while the app goes on', () => {
           reader.exec('BEGIN');
           reader.prepare('SELECT count(*) FROM reply').get();
           const startedAt = performance.now();
-          expect(await repository.stopKeeping(ann, 100)).toEqual({ stopped: true });
+          expect(await repository.chooseReplyTexts(ann, 'nothing', 100)).toMatchObject({
+            chosen: true,
+          });
           // Far less than the 5 seconds that a query waits for another program.
           expect(performance.now() - startedAt).toBeLessThan(2500);
         } finally {
@@ -325,7 +327,7 @@ describe('[retention] deleted texts while the app goes on', () => {
           },
         ]);
 
-        await repository.stopKeeping(ben, 100);
+        await repository.chooseReplyTexts(ben, 'nothing', 100);
         expect(await setup.filesWith(GONE)).toEqual([]);
       });
     });
@@ -350,8 +352,10 @@ describe('[retention] deleted texts while the app goes on', () => {
             return pragma.call(this, source, options);
           });
           const repository = createReplyRepository(database);
-          expect(await repository.stopKeeping(ann, 100)).toEqual({ stopped: true });
-          expect(await repository.keepsContent(ann)).toBe(false);
+          expect(await repository.chooseReplyTexts(ann, 'nothing', 100)).toMatchObject({
+            chosen: true,
+          });
+          expect(await repository.replyTexts(ann)).toBe('nothing');
           expect(waitsFor(database)).toEqual(AS_BEFORE);
           expect(setup.logger.entries).toEqual([
             {
@@ -376,8 +380,8 @@ describe('[retention] deleted texts while the app goes on', () => {
         try {
           reader.exec('BEGIN');
           reader.prepare('SELECT count(*) FROM reply').get();
-          const stopped = createReplyRepository(database).stopKeeping(ann, 100);
-          expect(await stopped).toEqual({ stopped: true });
+          const stopped = createReplyRepository(database).chooseReplyTexts(ann, 'nothing', 100);
+          expect(await stopped).toMatchObject({ chosen: true });
         } finally {
           reader.close();
         }
@@ -391,7 +395,10 @@ describe('[retention] deleted texts while the app goes on', () => {
       await withFreshReplies(setup, async (database) => {
         const pragma = vi.spyOn(Database.prototype, 'pragma');
         const repository = createReplyRepository(database);
-        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: false, replies: 40 });
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toEqual({
+          chosen: false,
+          replies: 40,
+        });
         expect(await repository.removeOld(lookAt(daysLater(1), 100))).toBe(0);
         expect(pragma).not.toHaveBeenCalled();
       });

@@ -557,6 +557,7 @@ describe('[review-approve] when nothing was sent', () => {
     // By the time that the page has looked again, it can be over.
     ['still-telling', /That is done now/],
     ['mailbox-not-ready', /has not passed its test/],
+    ['look-failed', /a company may have answered/],
     ['nothing-to-send', /Every letter is set aside/],
     ['letters-on-their-way', /on their way right now/],
     ['unreadable', /cannot be read/],

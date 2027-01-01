@@ -4,6 +4,7 @@ import {
   asPersonId,
   asRequestRef,
   JOB_KINDS,
+  RemindersWait,
   UnreadablePersonError,
   UpstreamError,
   type Job,
@@ -18,6 +19,7 @@ import {
 } from '@unlisted/core';
 import {
   FakeFolderDetails,
+  FakeMailboxLookRepository,
   FakePersonRepository,
   HELD,
   heldUntil,
@@ -83,9 +85,15 @@ async function world() {
   };
   const inDoubt: RequestRef[] = [];
   const questions = { mayHaveGone: () => Promise.resolve(inDoubt) };
+  const looks = new FakeMailboxLookRepository();
+  const mailboxes: unknown[] = ['one'];
+  const remindersWait = new RemindersWait({
+    looks,
+    mailboxes: { listMailConnections: () => Promise.resolve(mailboxes) },
+  });
   const lettersSoFar = new LettersSoFar();
   const handlers = createWritingHandlers({
-    ...{ people, folderDetails, gateway, questions, lettersSoFar, logger },
+    ...{ people, folderDetails, gateway, questions, remindersWait, lettersSoFar, logger },
   });
   const run = (
     kind: 'update_profile' | 'prepare',
@@ -93,16 +101,8 @@ async function world() {
     about: JobArguments = {},
   ) => handlers[kind].run(jobOf(kind, about), hold);
   return {
-    lettersSoFar,
-    people,
-    folderDetails,
-    logger,
-    asked,
-    signals,
-    during,
-    inDoubt,
-    handlers,
-    run,
+    ...{ people, folderDetails, logger, asked, signals, during, inDoubt, handlers, run },
+    ...{ lettersSoFar, looks, mailboxes },
   };
 }
 
@@ -262,6 +262,28 @@ describe('[job-cycle] prepare', () => {
         fields: { jobId: 'job-1', letters: 3, forms: 2, reminders: 1, takenOut: 4, notTakenOut: 0 },
       },
     ]);
+  });
+
+  it('[replies] writes no reminder after a look that failed, and says so in the log', async () => {
+    const { asked, folderDetails, logger, looks, mailboxes, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    const look = { jobId: asJobId('job-0'), startedAt: new Date(0), whyNot: undefined };
+    const found = { newReplies: 0, unclearMail: 0, hadMore: false };
+    const all = { brokers: 'all', workContacts: true, mayHaveGone: [] };
+    await looks.save(ann, { ...look, ...found, gotToEnd: false });
+    expect(await run('prepare')).toEqual({ outcome: 'done' });
+    expect(asked.at(-1)).toEqual(['prepare', { ...all, withoutReminders: true }]);
+    expect(logger.entries.at(-1)).toMatchObject({ fields: { remindersWait: true } });
+
+    // Nobody without a mailbox waits, and nobody after a look that works.
+    mailboxes.pop();
+    await run('prepare');
+    expect(asked.at(-1)).toEqual(['prepare', all]);
+    mailboxes.push('one');
+    await looks.save(ann, { ...look, ...found, gotToEnd: true });
+    await run('prepare');
+    expect(asked.at(-1)).toEqual(['prepare', all]);
+    expect(logger.entries.at(-1)?.fields).not.toHaveProperty('remindersWait');
   });
 
   // A job before it was cut off, or never ran. The letters would have the old name.

@@ -25,7 +25,7 @@ A look asks which mails have no mark (`notLookedAt`), fetches those, and saves r
 
 **Two mails with the same id.** The sender chooses the id, so two different mails can have the same one. If one look brings both, both replies are stored. They count as the same mail only if the request, the class, the sender, the subject, the text and the attachment are the same. The date is not compared, because a mail that is in two folders can have two. If only one of the two copies could be fetched, the look has to bring that one alone: a reply without its text does not say the same. If the second one comes later, `notLookedAt` says that its id is known, so nobody fetches it, and the app does not notice. Whoever reads the mailbox can see it (#169, #183).
 
-**The switch.** `person.keeps_replies` is read in the same step in which a reply is saved, and on Postgres a save and a change of the switch take turns. So no text can be left behind by a look that began before the switch went off. The question names how many replies lose their text, and the answer counts only for that many. If one more has come since, the app asks again.
+**The switch.** Since #459 it has three positions, `person.reply_texts` ([0029](0029-reading-what-companies-answer.md)). Only `nothing` is "off" on this page. It is read in the same step in which a reply is saved, and on Postgres a save and a change of the switch take turns. So no text can be left behind by a look that began before the switch went off. The question names how many replies lose their text, and the answer counts only for that many. If one more has come since, the app asks again.
 
 **When a reply waits to be read.** Nothing stores that. `waitsToBeRead` works it out from the class and from `read_at`: the classes `unclear` and `click_link` wait, and so does any class that a later upstream release brings. That somebody has read a reply counts for everybody who sees the person, because it says that the matter is dealt with.
 
@@ -53,7 +53,7 @@ Deleting cannot be undone, and the clock of a computer can be wrong by years. So
 
 The last two differ because nobody wrote a letter with upstream before 2026, so an earlier time is certainly wrong. Any other time could be right. To take a time back whenever it is before one that the database knows would be wrong the other way round: a clock that was ahead once would then keep every text for years.
 
-**Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply is saved until somebody sets the switch again. The next look then brings what was left out. If the time of storing is damaged, the 12 months begin again.
+**Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply with content is saved until somebody sets the switch again. The next look then brings what was left out. If the time of storing is damaged, the 12 months begin again.
 
 **Where a deleted text can still be.** "Deleted" means that the app cannot show it any more. Whoever gets hold of the disk can still find it in these places (#409, #384):
 

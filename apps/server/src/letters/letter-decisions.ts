@@ -61,6 +61,7 @@ export type DecisionRefusal =
         | WhoMayNot
         | 'letters-on-their-way'
         | 'letters-changed'
+        | 'look-failed'
         | 'mailbox-not-ready'
         | 'no-consent'
         | 'nothing-to-send'

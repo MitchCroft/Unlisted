@@ -177,7 +177,9 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       person.requests.push(request);
     }
     if (letters.length > 0) onWritten?.(letters.length);
-    const late = person.requests.filter((request) => isLate(request, this.clock.now()));
+    const late = what.withoutReminders
+      ? []
+      : person.requests.filter((request) => isLate(request, this.clock.now()));
     for (const request of late) remind(person, request, this.clock.now());
     return {
       letters: letters.length,

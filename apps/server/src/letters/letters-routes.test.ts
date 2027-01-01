@@ -1,4 +1,5 @@
 import {
+  asJobId,
   type AnswerOf,
   type NamedLetter,
   type ROUTES,
@@ -88,6 +89,7 @@ describe('[review-approve] the letters that wait', () => {
     expect(rest).toEqual({
       ...{ listVersion: (await it.requests.load(ZOE))?.lettersVersion, detailsVersion: 1 },
       ...{ consent: print, mailbox: print, hasLetters: true, damaged: 0, hasMailbox: true },
+      remindersWait: false,
       today: { limit: 50, left: 50, isOneMoreUsed: false },
     });
   });
@@ -437,6 +439,33 @@ describe('[review-approve] approving', () => {
     await connect(other, { lastTest: undefined });
     expect(refusal(await send(other, shown))).toEqual(refused('mailbox-not-ready'));
     expect([...it.jobRepository.queued, ...other.jobRepository.queued]).toEqual([]);
+  });
+
+  it('[replies] lets no reminder go after a look that failed, until the owner has looked', async () => {
+    const it = await ready();
+    const look = { jobId: asJobId('job-0'), startedAt: at(1), gotToEnd: false, whyNot: undefined };
+    await it.looks.save(ZOE, { ...look, newReplies: 0, unclearMail: 0, hadMore: false });
+    const seen = await page(it);
+    expect(seen).toMatchObject({ remindersWait: true });
+    expect(seen).not.toHaveProperty('whyNotSend');
+    const shown = approval(seen);
+    expect(refusal(await send(it, shown))).toEqual(refused('look-failed'));
+    expect(sends(it)).toBe(0);
+
+    // The others may go without it.
+    const other = await ready();
+    await other.looks.save(ZOE, { ...look, newReplies: 0, unclearMail: 0, hadMore: false });
+    const [first, ...rest] = shown.letters;
+    if (first === undefined) throw new Error('No letter');
+    const without = { ...shown, letters: rest, setAside: [first] };
+    expect((await send(other, without)).statusCode).toBe(200);
+
+    const looked = `/api/people/${ZOE}/replies/looked-myself`;
+    expect(await it.ask(manager, 'POST', looked)).toMatchObject({ statusCode: 403 });
+    expect(refusal(await send(it, shown))).toEqual(refused('look-failed'));
+    expect(await it.ask(owner, 'POST', looked)).toMatchObject({ statusCode: 204, body: '' });
+    expect(await page(it)).toMatchObject({ remindersWait: false });
+    expect((await send(it, shown)).statusCode).toBe(200);
   });
 
   it('asks first what became of a letter', async () => {

@@ -37,9 +37,11 @@ const ENTITIES = [
   'job',
   'letter',
   'local_login',
+  'mailbox_look',
   'mail_connection',
   'notification',
   'notification_channel',
+  'pasted_reply',
   'person',
   'person_access',
   'person_permission',
@@ -51,6 +53,7 @@ const ENTITIES = [
   'sending_letter',
   'session',
   'untold_news',
+  'waiting_form',
 ];
 
 interface TableShape {

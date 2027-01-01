@@ -65,6 +65,16 @@ export const replyRoutes = {
     url: '/api/people/:personId/replies/look',
     access: { person: 'manage' },
   }),
+  /**
+   * "I looked myself, there is no answer": reminders do not wait any more for a look that failed
+   * (`LettersToCheck.remindersWait`). The next look that fails ends that.
+   */
+  lookedMyself: route<undefined>()({
+    method: 'POST',
+    url: '/api/people/:personId/replies/looked-myself',
+    access: { person: 'manage' },
+    ownerOnly: true,
+  }),
   reply: route<ReplyAnswer>()({ method: 'GET', url, access: { person: 'view' } }),
   markReplyRead: route<undefined>()({
     method: 'POST',

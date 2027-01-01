@@ -31,7 +31,7 @@ export interface PersonAnswersParts {
   readonly accounts: Pick<Accounts, 'find'>;
   readonly people: Pick<People, 'listConsents'>;
   readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
-  readonly replies: Pick<Replies, 'list' | 'keepsContent'>;
+  readonly replies: Pick<Replies, 'list' | 'replyTexts'>;
   readonly requests: Pick<RequestRepository, 'list'>;
   readonly places: KnownPlaces;
   readonly clock: Clock;
@@ -139,9 +139,9 @@ export class PersonAnswers {
     return waiting.size;
   }
 
-  /** When nobody can tell, the app keeps none either. */
+  /** When nobody can tell, the app fetches and keeps none either. The log has it. */
   private async replyTexts(actor: Actor, personId: PersonId): Promise<ReplyTexts> {
-    const kept = await this.parts.replies.keepsContent(actor, personId);
-    return kept.ok && kept.keepsContent ? 'read-by-the-app' : 'nothing';
+    const chosen = await this.parts.replies.replyTexts(actor, personId);
+    return chosen.ok ? chosen.replyTexts : 'nothing';
   }
 }

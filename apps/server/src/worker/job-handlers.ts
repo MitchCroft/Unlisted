@@ -11,6 +11,7 @@ import {
   type Person,
   type PersonProfile,
   type PersonRepository,
+  type RemindersWait,
 } from '@unlisted/core';
 import type { LettersSoFar } from './letters-so-far.js';
 import type { WritingGateway } from './writing-gateway.js';
@@ -22,6 +23,7 @@ export interface JobHandlerParts {
   readonly gateway: Pick<WritingGateway, 'setProfile' | 'prepare'>;
   /** Knows the letters of which nobody can say whether they went. */
   readonly questions: Pick<OpenQuestions, 'mayHaveGone'>;
+  readonly remindersWait: Pick<RemindersWait, 'of'>;
   /** For the page that waits for the letters. */
   readonly lettersSoFar: Pick<LettersSoFar, 'countFor'>;
   readonly logger: Logger;
@@ -61,7 +63,7 @@ class WritingJobs {
   }
 
   async prepare(job: Job, hold: JobHold): Promise<JobResult> {
-    const { folderDetails, gateway, logger, questions } = this.parts;
+    const { folderDetails, gateway, logger, questions, remindersWait } = this.parts;
     let person = await this.findPerson(job);
     if ('outcome' in person) return person;
     // No other job of this person runs, so it stays as it is until this one is over.
@@ -82,8 +84,9 @@ class WritingJobs {
       person = await this.findPerson(job);
       if ('outcome' in person) return person;
     }
+    const mustWait = await remindersWait.of(person.id);
     if (!(await hold.confirm())) return FAILED;
-    const what = whatToPrepare(person, job.arguments, mayHaveGone);
+    const what = whatToPrepare(person, job.arguments, mayHaveGone, mustWait);
     const { notTakenOut, ...counts } = await gateway.prepare(
       person.id,
       what,
@@ -94,6 +97,8 @@ class WritingJobs {
       jobId: job.id,
       ...counts,
       notTakenOut: notTakenOut.length,
+      // The last look for replies failed, so nobody knows whether a company has answered.
+      ...(mustWait ? { remindersWait: true } : {}),
     });
     return DONE;
   }

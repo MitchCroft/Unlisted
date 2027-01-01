@@ -541,6 +541,14 @@ Then start the job again. You do not have to start the app again.
 
 **How to fix it.** When the database was away, start it again. Nothing else is needed. When the folder is the trouble, restore the newest copy of it from your backups, together with the database of the same time. Jobs do not start for that person before that, and another entry says why. When what a job did could not be saved and the database works again, wait a minute, and restart Unlisted if the next job of that person still does not start. Their jobs then start again. The letters that went stay in the history, but the address and the time of the last ones can be missing. When the list is still out of date a few minutes after everything works again, restart Unlisted once and look at the log.
 
+### JOB-08: Unlisted cannot tell whether it may keep the text of replies
+
+**What it means.** Each person chooses what happens with the text of what companies write: Unlisted reads it in the mailbox, the person pastes it, or nothing is kept. For one person, what is stored about this choice is damaged. Until somebody chooses again, Unlisted acts as if they had chosen that nothing is kept: it fetches no text, and it keeps none. The texts that are there already stay, and nobody else is affected.
+
+**How to check.** `personId` in the entry is the person, and `column` is `person.reply_texts`. Something other than Unlisted has changed the database, or its file is damaged. Look for other entries about values that cannot be read.
+
+**How to fix it.** The owner of the person opens their settings and chooses again. That repairs it. If there are more such entries, restore the newest copy from your backups, with the database and the folders of the same time.
+
 ## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses

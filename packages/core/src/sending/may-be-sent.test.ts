@@ -118,6 +118,22 @@ describe('[review-approve] whether an approval may be sent now', () => {
     expect(mayBeSent(it.sending, await nowIn(it, more), testHash)).toEqual(no(reason));
   });
 
+  it('is no while reminders wait for a look that works, but not for other letters', async () => {
+    const it = await approvedWorld();
+    const waits = await nowIn(it, { remindersWait: true });
+    expect(mayBeSent(it.sending, waits, testHash)).toEqual(no('look-failed'));
+    const asPart = (kind: 'reminder' | 'final-notice', part: 'send' | 'set-aside' | 'by-hand') => {
+      const letters = it.sending.letters.map((each) =>
+        each.kind === 'reminder' ? { ...each, kind, part } : each,
+      );
+      return mayBeSent({ ...it.sending, letters }, waits, testHash);
+    };
+    expect(asPart('final-notice', 'send')).toEqual(no('look-failed'));
+    // The letters differ from those that wait, which is said later.
+    expect(asPart('reminder', 'set-aside')).not.toEqual(no('look-failed'));
+    expect(asPart('reminder', 'by-hand')).not.toEqual(no('look-failed'));
+  });
+
   it.each(['to', 'subject', 'text', 'brokerName'] as const)(
     'is no when a letter has another "%s"',
     async (field) => {

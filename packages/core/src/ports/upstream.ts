@@ -173,6 +173,8 @@ export interface PrepareOptions extends ChosenCompanies {
   readonly letters?: number;
   /** At most this many new forms. */
   readonly forms?: number;
+  /** Write none for now. Those that wait already stay. See `RemindersWait`. */
+  readonly withoutReminders?: boolean;
 }
 
 /** Is told how many new first letters one `prepare` has written so far. Forms and reminders are not among them. */

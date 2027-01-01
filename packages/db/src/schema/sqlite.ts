@@ -27,12 +27,15 @@ import type {
   NoContentBecause,
   PersonRight,
   ReminderProgress,
+  ReplyOrigin,
+  ReplyTexts,
   Said,
   SendEnded,
   SendStop,
   SignInMethod,
   StartingSet,
   UpstreamRequest,
+  WaitingForm,
   WaitingLetter,
 } from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
@@ -176,8 +179,8 @@ export const person = sqliteTable(
     profileVersion: integer('profile_version').notNull().default(0),
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     workContacts: flag('work_contacts').notNull().default(false),
-    /** Whether the content of replies is stored. Only `ReplyRepository` reads and changes it. */
-    keepsReplies: flag('keeps_replies').notNull().default(true),
+    /** How the text of replies gets into the app. Only `ReplyRepository` reads and changes it. */
+    replyTexts: text('reply_texts').$type<ReplyTexts>().notNull().default('read-by-the-app'),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -639,10 +642,25 @@ export const reply = sqliteTable(
     hasAttachments: flag('has_attachments').notNull().default(false),
     sender: text('sender'),
     subject: text('subject'),
-    /** The last column: SQLite reads through a long text to get to what is after it. */
+    /** SQLite reads through a long text to get to what is after it, so a new long one goes last. */
     text: text('text'),
+    /** Where the line about it is in upstream's history of the request. Empty for one without a line. */
+    historyLine: integer('history_line'),
+    /** A hash of that line. An older copy of the folder can have another line at the same place. */
+    lineHash: text('line_hash'),
+    origin: text('origin').$type<ReplyOrigin>().notNull().default('mailbox'),
+    /** What it says can be about anything, so only the owner of the person gets it (#474). */
+    forOwnerOnly: flag('for_owner_only').notNull().default(false),
   },
-  (table) => [index('reply_request_idx').on(table.personId, table.requestRef)],
+  (table) => [
+    index('reply_request_idx').on(table.personId, table.requestRef),
+    uniqueIndex('reply_line_idx').on(
+      table.personId,
+      table.requestRef,
+      table.historyLine,
+      table.lineHash,
+    ),
+  ],
 );
 
 /**
@@ -657,8 +675,64 @@ export const seenMail = sqliteTable(
       .references(() => person.id, { onDelete: 'cascade' }),
     /** A hash of its id, which can be too long for an index and is a text of the sender. */
     mail: text('mail').notNull(),
+    /** How often its text was asked for and could not be had. */
+    tries: integer('tries').notNull().default(0),
+    /** Nobody asks for its text any more. */
+    isDone: flag('is_done').notNull().default(true),
   },
   (table) => [primaryKey({ name: 'seen_mail_pk', columns: [table.personId, table.mail] })],
+);
+
+/** How the last look into the mailbox of a person went. It never holds anything of a mail. */
+export const mailboxLook = sqliteTable('mailbox_look', {
+  personId: text('person_id')
+    .primaryKey()
+    .references(() => person.id, { onDelete: 'cascade' }),
+  /** No foreign key: this also stays when its job goes. */
+  jobId: text('job_id').notNull(),
+  startedAt: time('started_at').notNull(),
+  /** False from the start of a look until it is over, so one that was cut off counts as failed. */
+  gotToEnd: flag('got_to_end').notNull().default(false),
+  whyNot: text('why_not').$type<JobFailure>(),
+  newReplies: integer('new_replies').notNull().default(0),
+  /** How many mails changed nothing. Their subjects are never stored. */
+  unclearMail: integer('unclear_mail').notNull().default(0),
+  /** There were more texts than one look fetches. */
+  hadMore: flag('had_more').notNull().default(false),
+  /** When the owner said that they looked themselves. The next look empties it. */
+  lookedMyselfAt: time('looked_myself_at'),
+});
+
+/** An answer that somebody pasted, until its job has given it to upstream. The job only names the id. */
+export const pastedReply = sqliteTable(
+  'pasted_reply',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    /** Who pasted it. No foreign key, as in `job`. */
+    pastedBy: text('pasted_by').notNull(),
+    pastedAt: time('pasted_at').notNull(),
+    text: text('text').notNull(),
+  },
+  (table) => [index('pasted_reply_person_idx').on(table.personId)],
+);
+
+/** The forms that wait for the person, from the last job that listed them. */
+export const waitingForm = sqliteTable(
+  'waiting_form',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    /** Of what was listed, so that nobody says something about another form than the one they saw. */
+    fingerprint: text('fingerprint').notNull(),
+    form: json('form').$type<WaitingForm>().notNull(),
+  },
+  (table) => [primaryKey({ name: 'waiting_form_pk', columns: [table.personId, table.requestRef] })],
 );
 
 /**

@@ -6,6 +6,7 @@ import {
   FakeJobRepository,
   FakePersonFolders,
   FakePersonRepository,
+  FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
@@ -45,6 +46,7 @@ export function fakeAdapters(
     folderDetails: new FakeFolderDetails(),
     requests,
     replies: new FakeReplyRepository(),
+    looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
     credentialRepository: new FakeCredentialRepository(),
     sendings: new FakeSendingRepository({
