@@ -200,9 +200,19 @@ describe('[oidc-login] groups', () => {
     expect((await refusalOf(its.signIn())).problem).toBe('answer-too-large');
   });
 
-  it.each(['admins', 5, { admins: true }, ['admins', 5], [['admins']]])(
-    'that are %j are refused',
+  // Nobody can tell whether `admins,users` is one name or two, so a text is never taken for a group.
+  it.each(['admins', 'admins,users', 5, { admins: true }])(
+    'that are %j and no list are not in the answer',
     async (groups) => {
+      const { service } = await start({ groups: 'groups' });
+      service.person = { ...ADA, groups };
+      expect((await its.signIn()).groups).toBeUndefined();
+    },
+  );
+
+  it.each([['admins', 5], [['admins']]].map((groups) => ({ groups })))(
+    'that are a list with something else in it are refused: $groups',
+    async ({ groups }) => {
       const { service } = await start({ groups: 'groups' });
       service.person = { ...ADA, groups };
       expect((await refusalOf(its.signIn())).problem).toBe('claim-unusable');

@@ -91,6 +91,10 @@ export const PROBLEM_CODES = {
   'START-30': 'The data would be lost together with the container',
   'START-31': 'In the container, a job could read the key',
   'START-32': 'LETTERS_A_DAY is not a number of letters',
+  'START-33': 'A setting of the sign-in service is missing or cannot be used',
+  'START-34': 'With these settings, nobody could sign in or become an admin',
+  'START-35': 'The sign-in service is asked without encryption',
+  'START-36': 'Passwords are switched off, and some accounts have no other way to sign in',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
@@ -112,6 +116,13 @@ export const PROBLEM_CODES = {
   'SIGNIN-04': 'The only admin is not in the group for admins any more',
   'SIGNIN-05': 'The sign-in service gives an address or an id that Unlisted cannot use',
   'SIGNIN-06': 'Somebody from the sign-in service gets no account by themselves',
+  'SIGNIN-07': 'The sign-in service cannot be reached, or does not answer',
+  'SIGNIN-08': 'Unlisted may not connect to an address of the sign-in service',
+  'SIGNIN-09': 'The sign-in service calls itself by another address',
+  'SIGNIN-10': 'The sign-in service does not accept Unlisted',
+  'SIGNIN-11': 'An answer of the sign-in service cannot be used',
+  'SIGNIN-12': 'The sign-in service refused somebody, or what Unlisted asked for',
+  'SIGNIN-13': 'A sign-in through the service could not be finished',
 
   // The pages that the browser shows.
   'WEB-01': 'The pages of Unlisted are missing or cannot be read',

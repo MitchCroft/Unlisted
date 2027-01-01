@@ -15,12 +15,13 @@ import type {
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import { account, localLogin } from '../schema/sqlite.js';
-import { addedAccount, addedLogin, toAccount, toLogin } from './account-row.js';
+import { addedAccount, addedLogin, isActiveWithoutWay, toAccount, toLogin } from './account-row.js';
 import {
   adminsWhoCanSignIn,
   alone,
   answered,
   endSessions,
+  hasAdmin,
   isLastAdmin,
   record,
   type Database,
@@ -50,12 +51,24 @@ export class SqliteAccountRepository implements AccountRepository {
     return alone(this.db, (tx) => this.insert(tx, added, entry));
   }
 
+  hasAdmin(): Promise<boolean> {
+    return answered(() => hasAdmin(this.db));
+  }
+
   hasLocalAdmin(): Promise<boolean> {
     return answered(() => hasLocalAdmin(this.db));
   }
 
   adminsFrom(service: string): Promise<readonly AccountId[]> {
     return answered(() => adminsWhoCanSignIn(this.db, { password: false, service }));
+  }
+
+  countWithoutWay(ways: WaysToSignIn): Promise<number> {
+    return answered(
+      () =>
+        this.db.select({ id: account.id }).from(account).where(isActiveWithoutWay(ways)).all()
+          .length,
+    );
   }
 
   addFirstAdmin(

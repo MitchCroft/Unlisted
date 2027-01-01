@@ -2,6 +2,8 @@ import {
   DOOR_ADDRESS,
   FIRST_ADMIN_ADDRESS,
   ROUTES,
+  SERVICE_LOGIN_ADDRESS,
+  SERVICE_RETURN_ADDRESS,
   SESSION_ADDRESS,
   type Route,
 } from '@unlisted/core';
@@ -132,6 +134,8 @@ describe('[isolation-rule-2] what is open to anybody', () => {
         `HEAD ${DOOR_ADDRESS}`,
         `POST ${SESSION_ADDRESS}`,
         `POST ${FIRST_ADMIN_ADDRESS}`,
+        `POST ${SERVICE_LOGIN_ADDRESS}`,
+        `GET ${SERVICE_RETURN_ADDRESS}`,
       ].sort(),
     );
     // What no route has: the page or a file for a GET, and otherwise nothing.

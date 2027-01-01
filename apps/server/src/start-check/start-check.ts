@@ -1,5 +1,4 @@
 import {
-  PROBLEM_CODES,
   PersonFolderError,
   UpstreamError,
   folderProblemCode,
@@ -9,10 +8,8 @@ import {
   type Logger,
   type PersonFolders,
   type PersonRepository,
-  type ProblemCode,
   type StartCheckAnswer,
   type StartCheckPoint,
-  type StartProblem,
   type Timers,
 } from '@unlisted/core';
 import type { AppConfig } from '../config.js';
@@ -20,6 +17,7 @@ import { describeJobLimits } from '../job-isolation/describe-job-limits.js';
 import type { JobLimits } from '../job-isolation/find-job-limits.js';
 import { whatWentWrong } from '../what-went-wrong.js';
 import type { Worker } from '../worker/worker.js';
+import { RIGHT, problem, type Finding } from './finding.js';
 import { OneLook } from './one-look.js';
 
 export interface StartCheckParts {
@@ -32,16 +30,11 @@ export interface StartCheckParts {
   readonly findJobLimits: () => Promise<JobLimits>;
   /** The one that goes before each job. */
   readonly checkUpstream: () => Promise<void>;
+  /** Undefined when nobody signs in through a service. */
+  readonly lookAtService: (() => Promise<Finding>) | undefined;
   readonly timers: Timers;
   readonly logger: Logger;
 }
-
-/** A point without its name. */
-type Finding =
-  | { readonly state: 'right' }
-  | { readonly state: 'weaker' | 'wrong'; readonly problem: StartProblem }
-  | { readonly state: 'not-known'; readonly code: ProblemCode };
-const RIGHT: Finding = { state: 'right' };
 
 /**
  * Says whether what the app needs is right, for the admin who has just installed it. Whatever it says, it has
@@ -52,8 +45,9 @@ export class StartCheck {
   private readonly looks;
 
   constructor(private readonly parts: StartCheckParts) {
-    const { timers } = parts;
+    const { timers, lookAtService } = parts;
     this.looks = {
+      service: lookAtService && new OneLook(timers, lookAtService),
       data: new OneLook(timers, () => this.data()),
       key: new OneLook(timers, () => this.key()),
       limits: new OneLook(timers, () => this.jobLimits()),
@@ -67,7 +61,8 @@ export class StartCheck {
     const { baseUrl } = this.parts.config;
     const { looks } = this;
     let hasMailboxes = false;
-    const [data, key, limits, tool] = await Promise.all([
+    const [service, data, key, limits, tool] = await Promise.all([
+      looks.service && this.orNotKnown('service', looks.service.find()),
       this.orNotKnown('data', looks.data.find()),
       this.orNotKnown(
         'key',
@@ -81,6 +76,7 @@ export class StartCheck {
     ]);
     const points: readonly StartCheckPoint[] = [
       { what: 'address', ...this.address(openedAt) },
+      ...(service === undefined ? [] : [{ what: 'service', ...service } as const]),
       { what: 'data', ...data },
       { what: 'key', ...key },
       { what: 'limits', ...limits },
@@ -192,8 +188,3 @@ export class StartCheck {
     }
   }
 }
-
-const problem = (state: 'weaker' | 'wrong', code: ProblemCode, detail: string): Finding => ({
-  state,
-  problem: { code, sentence: PROBLEM_CODES[code], detail },
-});

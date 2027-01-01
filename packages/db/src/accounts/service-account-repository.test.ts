@@ -76,7 +76,7 @@ describe.each(accountHarnesses())(
       (await harness.sessions.find(tokenHash)) !== undefined;
 
     it('[oidc-matching] adds an account with its entry, and finds it again only by both of its names', async () => {
-      const nobodyYet = { known: undefined, isAddressTaken: false };
+      const nobodyYet = { known: undefined, isAddressTaken: false, hasAdmin: false };
       const details = { account: ann, role: 'admin' };
       const account = { id: ann, displayName: 'Zoë Example', role: 'admin' } as const;
       const address = { email: 'Ann@example.org', isVerified: false };
@@ -93,6 +93,7 @@ describe.each(accountHarnesses())(
       expect(await signIn(who('ann'))).toEqual({
         known: { account: added, address, hasPassword: false, isLastAdmin: true },
         isAddressTaken: false,
+        hasAdmin: true,
       });
       expect(await harness.accounts.findLogin('ann@example.org')).toBeUndefined();
       for (const other of [
@@ -103,7 +104,10 @@ describe.each(accountHarnesses())(
         who(''),
         who('ann', { issuer: SERVICE.slice(0, -1) }),
       ]) {
-        expect(await signIn({ ...other, loginName: 'x@example.org' })).toEqual(nobodyYet);
+        expect(await signIn({ ...other, loginName: 'x@example.org' })).toEqual({
+          ...nobodyYet,
+          hasAdmin: true,
+        });
       }
     });
 
@@ -129,6 +133,19 @@ describe.each(accountHarnesses())(
         known: { account: { id: ben } },
         isAddressTaken: true,
       });
+    });
+
+    it('[first-start] says whether there is an active admin, in whatever way they sign in', async () => {
+      const { accounts } = harness;
+      const both = async () => [(await signIn(who('new'))).hasAdmin, await accounts.hasAdmin()];
+      await accounts.addLocal(local(ann), entry());
+      expect(await both()).toEqual([false, false]);
+      await harness.addServiceAdmin(cas, 'https://former.example.org/');
+      expect(await both()).toEqual([true, true]);
+      await accounts.setRole(cas, 'user', BOTH, entry());
+      expect(await both()).toEqual([false, false]);
+      await accounts.addLocal(local(ben, { role: 'admin' }), entry());
+      expect(await both()).toEqual([true, true]);
     });
 
     it('[oidc-matching] says whether it is the last admin who can sign in, and has a password', async () => {
@@ -226,6 +243,92 @@ describe.each(accountHarnesses())(
       expect(await harness.entries()).toEqual(before);
     });
 
+    describe('[sessions] the session that begins with it', () => {
+      const begun = (tokenHash: string, accountId: AccountId, replaces?: string) => ({
+        session: { tokenHash, accountId, method: 'service', replaces } as const,
+        entry: entry(tokenHash, { accountId }),
+        over: { startedBefore: new Date(0), seenBefore: new Date(0) },
+      });
+
+      it('is there together with a new account, and with one that is known', async () => {
+        const account = { id: ann, identityId: randomUUID(), displayName: 'Ann Example' };
+        const address = { email: 'ann@example.org', isVerified: true };
+        await signIn(who('ann'), {
+          add: { ...account, role: 'admin', address },
+          session: begun('first', ann),
+        });
+        const now = harness.clock.now();
+        expect(await harness.sessions.find('first')).toMatchObject({
+          ...{ accountId: ann, method: 'service', role: 'admin' },
+          ...{ startedAt: now, lastSeenAt: now },
+        });
+        harness.clock.advanceMs(1000);
+        await signIn(who('ann'), { session: begun('second', ann) });
+        expect([await isSignedIn('first'), await isSignedIn('second')]).toEqual([true, true]);
+        expect(await harness.entries()).toMatchObject([
+          { id: idOf('first'), accountId: ann, action: 'login' },
+          { id: idOf('second'), accountId: ann, action: 'login' },
+        ]);
+      });
+
+      it('takes the place of the one that the browser had, and of nobody else', async () => {
+        await add(ann, who('ann'));
+        await add(ben, who('ben'));
+        await harness.sessions.add(session('of-ann', ann), entry());
+        await harness.sessions.add(session('of-ben', ben), entry());
+        await signIn(who('ann'), { session: begun('new', ann, 'of-ben') });
+        expect(await isSignedIn('of-ben')).toBe(true);
+        await signIn(who('ann'), { session: begun('newer', ann, 'of-ann') });
+        expect(await Promise.all(['of-ann', 'new', 'newer'].map(isSignedIn))).toEqual([
+          false,
+          true,
+          true,
+        ]);
+      });
+
+      it('ends the one that was not used for the longest time when there are too many', async () => {
+        await add(ann, who('ann'));
+        for (let index = 0; index < 21; index += 1) {
+          await signIn(who('ann'), { session: begun(`s${String(index)}`, ann) });
+          harness.clock.advanceMs(1000);
+        }
+        expect([await isSignedIn('s0'), await isSignedIn('s1')]).toEqual([false, true]);
+      });
+
+      it('is not there when anything else of the step fails, and then nothing else is', async () => {
+        await add(ann, who('ann'));
+        const wrong = { ...begun('one', ann), entry: refusedEntry() };
+        await expect(signIn(who('ann'), { role: 'admin', session: wrong })).rejects.toThrow();
+        await expect(
+          signIn(who('ann'), { session: begun('two', ann), entries: [refusedEntry()] }),
+        ).rejects.toThrow();
+        expect([await isSignedIn('one'), await isSignedIn('two')]).toEqual([false, false]);
+        expect(await harness.accounts.find(ann)).toMatchObject({ role: 'user' });
+      });
+
+      it('never outlasts an account that is disabled at the same moment', async () => {
+        const service = harness.withRules({}, BOTH);
+        const { person } = new FakeServiceAuthProvider();
+        await service.accountFor(person);
+        const [id] = (await harness.entries()).map(({ details }) => details['account']);
+        const known = id as AccountId;
+        for (let round = 0; round < 5; round += 1) {
+          const name = `round-${String(round)}`;
+          const [answer] = await Promise.all([
+            service.accountFor(person, (accountId) => begun(name, accountId)),
+            harness.accounts.disable(known, BOTH, entry()),
+          ]);
+          expect(await isSignedIn(name)).toBe(false);
+          // It began before that, or it did not begin.
+          const began = (await harness.entries()).some((each) => each.id === idOf(name));
+          expect(answer.ok).toBe(began);
+          await harness.accounts.enable(known, entry());
+          // Nothing of it comes back with the account.
+          expect(await isSignedIn(name)).toBe(false);
+        }
+      });
+    });
+
     describe('with the rules of the app', () => {
       const ada: ExternalIdentity = {
         ...new FakeServiceAuthProvider().person,
@@ -240,19 +343,31 @@ describe.each(accountHarnesses())(
         expect((await harness.entries()).map(({ action }) => action)).toEqual(['account-added']);
       });
 
-      it('[first-start] has one outcome when the one-time code is used at the same moment', async () => {
-        const service = harness.withRules(GROUPS, BOTH);
-        const typed = local(ann, { role: 'admin', email: ada.email, loginName: ada.email });
-        const [fromService, withCode] = await Promise.all([
-          service.accountFor(ada),
-          harness.accounts.addFirstAdmin(typed, entry(), { service: SERVICE, admins: [] }),
-        ]);
-        expect([fromService.ok, withCode]).toEqual(
-          fromService.ok ? [true, 'has-admin'] : [false, 'added'],
-        );
-        expect(await harness.accounts.adminsFrom(SERVICE)).toHaveLength(fromService.ok ? 1 : 0);
-        expect((await harness.accounts.find(ann)) === undefined).toBe(fromService.ok);
+      it('[first-start] gives one account to two of the group for admins who come at the same moment', async () => {
+        const service = harness.withRules({ ...GROUPS, automaticAccounts: false }, BOTH);
+        const bea = { ...ada, subject: 'person-8', email: 'bea@example.org' };
+        const answers = await Promise.all([ada, bea].map((each) => service.accountFor(each)));
+        expect(answers.map(({ ok }) => ok).toSorted()).toEqual([false, true]);
+        expect(answers).toContainEqual({ ok: false, reason: 'no-account' });
+        expect(await harness.accounts.adminsFrom(SERVICE)).toHaveLength(1);
       });
+
+      it.each([true, false])(
+        '[first-start] has one outcome when the one-time code is used at the same moment (%j)',
+        async (automaticAccounts) => {
+          const service = harness.withRules({ ...GROUPS, automaticAccounts }, BOTH);
+          const typed = local(ann, { role: 'admin', email: ada.email, loginName: ada.email });
+          const [fromService, withCode] = await Promise.all([
+            service.accountFor(ada),
+            harness.accounts.addFirstAdmin(typed, entry(), { service: SERVICE, admins: [] }),
+          ]);
+          expect([fromService.ok, withCode]).toEqual(
+            fromService.ok ? [true, 'has-admin'] : [false, 'added'],
+          );
+          expect(await harness.accounts.adminsFrom(SERVICE)).toHaveLength(fromService.ok ? 1 : 0);
+          expect((await harness.accounts.find(ann)) === undefined).toBe(fromService.ok);
+        },
+      );
 
       it('[oidc-matching] leaves an admin when the other one loses the right at the same moment', async () => {
         const service = harness.withRules(GROUPS, BOTH);

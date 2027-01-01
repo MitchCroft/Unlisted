@@ -7,7 +7,7 @@ export type Claims = Readonly<Record<string, unknown>>;
 type Said = Pick<ExternalIdentity, 'email' | 'emailVerified' | 'displayName' | 'groups'>;
 
 /** The fields to look at. Undefined where there is none, so that it is always "not said". */
-interface Fields {
+export interface Fields {
   readonly email: string;
   readonly emailVerified: string | undefined;
   readonly name: string;
@@ -48,7 +48,7 @@ export function whatIsSaid(answers: readonly Claims[], fields: Fields): Said {
     email,
     emailVerified: said(source, fields.emailVerified) === true,
     displayName: name === undefined ? email : text(name),
-    groups: groups === undefined ? undefined : list(groups),
+    groups: list(groups),
   };
 }
 
@@ -63,7 +63,9 @@ function text(value: unknown): string {
   return value;
 }
 
-function list(value: unknown): readonly string[] {
-  if (!Array.isArray(value)) throw new ServiceSignInError('claim-unusable');
-  return value.map(text);
-}
+/**
+ * What is no list does not say which groups somebody is in. A text is not taken for the name of one group,
+ * because it can be several names in one.
+ */
+const list = (value: unknown): readonly string[] | undefined =>
+  Array.isArray(value) ? value.map(text) : undefined;

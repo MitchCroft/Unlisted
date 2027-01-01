@@ -117,6 +117,7 @@ describe('[first-run] the first admin of a new server', { timeout: 30_000 }, () 
     const [code = ''] = codes;
     expect(await door(server)).toEqual({
       needsFirstAdmin: true,
+      takesCode: true,
       takesPasswords: true,
       needsHttps: false,
     });
@@ -130,6 +131,7 @@ describe('[first-run] the first admin of a new server', { timeout: 30_000 }, () 
     expect(await makeAdmin(server, code, { email: 'eva@example.org' })).toBe(409);
     expect(await door(server)).toEqual({
       needsFirstAdmin: false,
+      takesCode: false,
       takesPasswords: true,
       needsHttps: false,
     });

@@ -132,6 +132,12 @@ export class OidcSignIn implements ServiceAuthProvider {
     return { issuer: this.settings.issuer, subject, ...whatIsSaid(answers, fields) };
   }
 
+  async check(): Promise<void> {
+    // A login that begins at this moment waits for the same answer.
+    this.described = undefined;
+    await this.describedService();
+  }
+
   /** What the service says about itself: its addresses, its keys and what it can do. */
   private describedService(): Promise<Configuration> {
     const now = this.parts.timers.now();

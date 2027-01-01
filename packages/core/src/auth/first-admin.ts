@@ -87,6 +87,18 @@ export class FirstAdmin {
     return false;
   }
 
+  /**
+   * Whether there is no admin at all, so that the first page should ask for the code. When all admins come
+   * from the service, the code works too, but nobody has to set anything up.
+   */
+  async isNeeded(): Promise<boolean> {
+    const { accounts, ways } = this.parts;
+    if (!(await this.isOpen())) return false;
+    return (
+      ways.service === undefined || (await accounts.adminsFrom(ways.service)).admins.length === 0
+    );
+  }
+
   async setUp({ code, from, ...typed }: SetUp): Promise<SetUpResult> {
     if (this.codeHash === undefined) return CLOSED;
     // One key for both, so that each visitor counts alone. Together, strangers could use up all tries.

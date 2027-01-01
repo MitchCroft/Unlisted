@@ -4,8 +4,11 @@ import {
   DOOR_ADDRESS,
   FIRST_ADMIN_ADDRESS,
   LONGEST_SETUP_CODE,
+  SERVICE_LOGIN_ADDRESS,
   SESSION_ADDRESS,
   type Door,
+  type GoToService,
+  type SignInSettingsAnswer,
   type WhoIsSignedIn,
 } from './signing-in.js';
 
@@ -34,5 +37,16 @@ export const sessionRoutes = {
     url: FIRST_ADMIN_ADDRESS,
     access: 'public',
     body: object({ code: text(LONGEST_SETUP_CODE), displayName: text(200), email, password }),
+  }),
+  /** Send the browser to where it says at once: the login is over after 15 minutes. */
+  beginAtService: route<GoToService>()({
+    method: 'POST',
+    url: SERVICE_LOGIN_ADDRESS,
+    access: 'public',
+  }),
+  signInSettings: route<SignInSettingsAnswer>()({
+    method: 'GET',
+    url: '/api/admin/sign-in',
+    access: 'admin',
   }),
 } as const;

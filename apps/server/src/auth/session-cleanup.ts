@@ -16,7 +16,8 @@ export interface SessionCleanupParts {
 
 /**
  * Deletes sessions that are over, at each start and once a day. Nobody can use them any more, with or
- * without this. It only keeps the table from growing.
+ * without this. It keeps the table from growing, and one that began in a way that is switched off now from
+ * coming back later.
  */
 export class SessionCleanup {
   private stopWaiting: (() => void) | undefined;

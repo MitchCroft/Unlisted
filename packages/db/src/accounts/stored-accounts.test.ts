@@ -72,6 +72,7 @@ function partsOn(database: TestDatabase) {
     clock,
     logger,
     limits: DEFAULT_SESSION_LIMITS,
+    ways: PASSWORD_ONLY,
   });
   const accounts = new Accounts({ repository, hasher, ids, ways: PASSWORD_ONLY });
   const limits = new SignInLimits(timers);

@@ -1,6 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountRole } from './access-repository.js';
 import type { Account, WaysToSignIn } from './account-repository.js';
+import type { SessionToAdd } from './session-repository.js';
 
 /** An address as the sign-in service gives it. */
 export interface ServiceAddress {
@@ -33,6 +34,8 @@ export interface FoundForService {
   readonly known: KnownServiceAccount | undefined;
   /** Whether another account than `known` has this address, however it is written. */
   readonly isAddressTaken: boolean;
+  /** As `AccountRepository.hasAdmin`. */
+  readonly hasAdmin: boolean;
 }
 
 export interface NewServiceAccount extends Pick<Account, 'id' | 'displayName' | 'role'> {
@@ -55,6 +58,11 @@ export interface ServiceSignInStep<Answer> {
   readonly endsSessions?: boolean | undefined;
   /** For the audit trail. One that `checkAuditEntry` refuses undoes everything. */
   readonly entries?: readonly NewAuditEntry[] | undefined;
+  /**
+   * Begins with the other changes, or not at all. Only for the account of this person, and only when it is
+   * active: nobody looks at that again. Others of the account end as with `SessionRepository.add`.
+   */
+  readonly session?: SessionToAdd | undefined;
 }
 
 /** The accounts of those who come through the sign-in service. The time comes from the app's clock. */
