@@ -35,6 +35,14 @@ describeAccessRepositoryContract('FakeAccessRepository', () => {
       repository.permit(personId, accountId, permission);
       return Promise.resolve();
     },
+    setStatus: (accountId, status) => {
+      repository.setActive(accountId, status === 'active');
+      return Promise.resolve();
+    },
+    removeAccount: (accountId) => {
+      repository.setActive(accountId, false);
+      return Promise.resolve();
+    },
     close: () => Promise.resolve(),
   });
 });
@@ -52,6 +60,12 @@ describeAccessRepositoryContract('SQLite', async (): Promise<AccessRepositoryHar
     },
     permit: async (personId, accountId, permission) => {
       await db.insert(schema.personPermission).values({ personId, accountId, permission });
+    },
+    setStatus: async (accountId, status) => {
+      await db.update(schema.account).set({ status }).where(eq(schema.account.id, accountId));
+    },
+    removeAccount: async (accountId) => {
+      await db.delete(schema.account).where(eq(schema.account.id, accountId));
     },
     close,
   };
@@ -73,6 +87,12 @@ describeAccessRepositoryContract('Postgres', async (): Promise<AccessRepositoryH
     },
     permit: async (personId, accountId, permission) => {
       await db.insert(schema.personPermission).values({ personId, accountId, permission });
+    },
+    setStatus: async (accountId, status) => {
+      await db.update(schema.account).set({ status }).where(eq(schema.account.id, accountId));
+    },
+    removeAccount: async (accountId) => {
+      await db.delete(schema.account).where(eq(schema.account.id, accountId));
     },
     close,
   };
@@ -186,4 +206,52 @@ describe('[isolation-rule-2] a damaged permission in SQLite, which stores anythi
       await close();
     }
   });
+});
+
+describe.each([
+  ['SQLite', openTestSqlite],
+  ['Postgres', openTestPostgres],
+])('[isolation-rule-2] the status of an account that is stored on %s', (name, open) => {
+  const [alice = '', bob = ''] = CONTRACT_ACCOUNTS;
+  const person = asPersonId('person-1');
+  const view = async (access: AccessService, accountId: string): Promise<boolean> =>
+    (await access.authorise({ accountId: asAccountId(accountId), role: 'user' }, person, 'view'))
+      .allowed;
+
+  it.each([
+    ['disabled', "'disabled'"],
+    ['other capitals', "'Active'"],
+    ['a space behind it', "'active '"],
+    ['no text', "''"],
+    // SQLite stores anything in any column.
+    ...(name === 'SQLite'
+      ? [
+          ['bytes that spell the same', "cast('active' as blob)"],
+          ['a number', '1'],
+        ]
+      : []),
+  ])(
+    'allows nothing when it is not the one word, and takes nothing from others: %s',
+    async (_what, status) => {
+      const { db, schema, accessRepository, close } = await open();
+      try {
+        await db.insert(schema.account).values(seedAccounts(CONTRACT_ACCOUNTS));
+        await db.insert(schema.person).values(seedPerson(person, asAccountId(alice)));
+        await db
+          .insert(schema.personAccess)
+          .values({ personId: person, accountId: bob, rights: 'view' });
+        const access = new AccessService(accessRepository);
+        expect([await view(access, alice), await view(access, bob)]).toEqual([true, true]);
+        await db
+          .update(schema.account)
+          .set({ status: sql.raw(status) })
+          .where(eq(schema.account.id, alice));
+        // The helper of a disabled owner keeps their own right (isolation rule 3).
+        expect([await view(access, alice), await view(access, bob)]).toEqual([false, true]);
+        expect(await accessRepository.isActive(asAccountId('never there'))).toBe(false);
+      } finally {
+        await close();
+      }
+    },
+  );
 });

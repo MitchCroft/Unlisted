@@ -15,10 +15,15 @@ export interface PersonGrant {
   readonly permissions: readonly string[];
 }
 
-/** Read-only view of who owns a person and who has been granted access. */
+/** Read-only view of who owns a person, who has been granted access, and whose account may do anything. */
 export interface AccessRepository {
   /** The owner account of a person, or undefined if the person does not exist. */
   findOwner(personId: PersonId): Promise<AccountId | undefined>;
   /** What was granted to an account on a person through sharing, if anything. */
   findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined>;
+  /**
+   * Whether the account is there and active. Any other word that is stored, also a damaged one, is a no, and
+   * nothing says which of these it was.
+   */
+  isActive(accountId: AccountId): Promise<boolean>;
 }

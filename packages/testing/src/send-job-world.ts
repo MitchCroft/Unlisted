@@ -4,8 +4,6 @@ import {
   RequestReadModel,
   SendApproved,
   StoredMailboxes,
-  type Account,
-  type AccountId,
   type JobArguments,
   type JobHold,
   type JobResult,
@@ -76,22 +74,15 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   const it = await world([]);
   const { clock, jobs, logger, mailboxes, people, requests, sendings } = it;
   let isGivenAway = false;
-  let status: Account['status'] = 'active';
+  let isDisabled = false;
   const access = new AccessService({
     findOwner: (id) => (isGivenAway ? Promise.resolve(helper.accountId) : people.findOwner(id)),
     findGrant: (id, account) =>
       isGivenAway
         ? Promise.resolve({ right: 'manage', permissions: [] })
         : people.findGrant(id, account),
+    isActive: (account) => Promise.resolve(!(isDisabled && account === owner.accountId)),
   });
-  const accounts = {
-    find: (id: AccountId): Promise<Account | undefined> =>
-      Promise.resolve(
-        id === owner.accountId
-          ? { id, displayName: 'Zoë', email: 'zoe@example.org', role: 'user', status }
-          : undefined,
-      ),
-  };
   const gateway = new FakeUpstreamGateway(undefined, clock, people);
   gateway.brokers = Array.from({ length: first + answers }, (_, index) => ({
     key: `fake-${String(index + 1)}`,
@@ -113,7 +104,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   await readModel.rebuild(zoe);
 
   const parts = (more: Partial<SendApprovedParts> = {}): SendApprovedParts => ({
-    ...{ access, accounts, clock, folderDetails, gateway, logger, people, requests, sendings },
+    ...{ access, clock, folderDetails, gateway, logger, people, requests, sendings },
     remindersWait: it.remindersWait,
     mailboxes: new StoredMailboxes(mailboxes, reader, testHash),
     hash: testHash,
@@ -183,7 +174,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
     return Promise.resolve();
   };
   const disableOwner = (): Promise<unknown> => {
-    status = 'disabled';
+    isDisabled = true;
     return Promise.resolve();
   };
   const last = async (): Promise<StoredSending> => {

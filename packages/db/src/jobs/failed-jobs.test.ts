@@ -258,6 +258,44 @@ describe.each(DIALECTS)('[notify-dedup] a job that failed, on %s', (_name, datab
       expect(stored).toHaveLength(1);
     });
   });
+
+  it('[isolation-rule-2] does not run what an account left waiting that is disabled now, and runs that of others', async () => {
+    await withTwo(async (one, _two, jobs) => {
+      const { db, schema } = one;
+      const setStatus = (status: string) =>
+        db.update(schema.account).set({ status }).where(eq(schema.account.id, owner));
+      await db
+        .insert(schema.personAccess)
+        .values({ personId: ben, accountId: helper, rights: 'manage' });
+      await jobs.add(waitingJob('job-1', ann));
+      // Ben belongs to the disabled account too. The helper keeps their own right.
+      await jobs.add({ ...waitingJob('job-2', ben), requestedBy: helper });
+      await setStatus('disabled');
+      const ran: string[] = [];
+      const handler: JobHandler = {
+        run: ({ id }) => {
+          ran.push(id);
+          return Promise.resolve({ outcome: 'done' });
+        },
+      };
+      const runner = runnerOn(one, handler, LIMITS);
+      runner.start();
+      await expect.poll(() => stateOf(jobs, ann, 'job-1')).toBe('failed');
+      await expect.poll(() => stateOf(jobs, ben, 'job-2')).toBe('done');
+      await allTold(jobs);
+      expect((await jobs.find(ann, asJobId('job-1')))?.failure).toBe('not-allowed');
+      expect(await messagesOf(one)).toEqual([]);
+
+      await setStatus('active');
+      // What it left waiting does not start by itself. Somebody has to ask for it again.
+      await jobs.add(waitingJob('job-3', ann));
+      await expect.poll(() => stateOf(jobs, ann, 'job-3')).toBe('done');
+      expect(await runner.stop()).toBe(true);
+      expect(ran).toEqual(['job-2', 'job-3']);
+      // It was told all the same, and finds it now.
+      expect(await messagesOf(one)).toEqual([failedFor(ann, 'not-allowed')]);
+    });
+  });
 });
 
 describe.each(DIALECTS)(

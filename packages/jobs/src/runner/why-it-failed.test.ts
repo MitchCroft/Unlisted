@@ -12,7 +12,9 @@ import {
   World,
   ann,
   ben,
+  everybodyManagedBy,
   helper,
+  owner,
   type AppProcess,
   type Interference,
   type Method,
@@ -230,6 +232,14 @@ const WAYS: readonly Way[] = [
       repository.removeAccount(helper);
     },
     more: { requestedBy: helper },
+    ran: false,
+  },
+  {
+    how: 'an admin disabled the account of whoever asked for it, after it was queued',
+    reason: 'not-allowed',
+    before: (world) => {
+      world.rights = everybodyManagedBy(owner).setActive(owner, false);
+    },
     ran: false,
   },
   {
