@@ -224,7 +224,12 @@ describe('[replies] one reply', () => {
   it('[isolation-rule-6] has no text for a helper when it can be about anything', async () => {
     const it = await withReplies();
     it.replies.makeForOwnerOnly(asReplyId('r1'));
-    expect(await body<ReplyAnswer>(it, owner, '/r1')).toMatchObject({ content: { text: MARKER } });
+    // The owner gets why as well: nothing but the text says that it belongs here.
+    expect(await body<ReplyAnswer>(it, owner, '/r1')).toMatchObject({
+      ...{ text: 'kept', content: { sender: `${MARKER}@example.org`, text: MARKER } },
+      namedOnlyInText: true,
+    });
+    expect(await body<ReplyAnswer>(it, owner, '/r2')).not.toHaveProperty('namedOnlyInText');
     const request = `/api/people/${ZOE}/requests/req-00000001`;
     for (const who of [manager, viewer]) {
       const answers = [
@@ -232,6 +237,8 @@ describe('[replies] one reply', () => {
         (await body<RepliesAnswer>(it, who)).replies.find(({ id }) => id === 'r1'),
       ];
       for (const answer of answers) expect(answer).toMatchObject({ text: 'for-owner-only' });
+      const marked = await it.ask(who, 'POST', `${REPLIES}/r1/read`);
+      expect(marked.body).not.toContain(MARKER);
       expect(JSON.stringify(answers)).not.toContain(MARKER);
       expect((await it.ask(who, 'GET', request)).body).not.toContain(MARKER);
     }

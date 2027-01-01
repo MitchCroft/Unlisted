@@ -315,6 +315,15 @@ describe('[untrusted-content] what a company wrote', () => {
     expect(reply).toHaveTextContent('<script>x()</script>');
   });
 
+  it('says so when nothing but its text names the request', async () => {
+    const says = 'Only the text of this mail names the request';
+    await openApp(address(5));
+    expect(pane()).not.toHaveTextContent(says);
+    await openApp(address(5), changed(5, {}, { text: 'kept', content, namedOnlyInText: true }));
+    expect(pane()).toHaveTextContent(says);
+    expect(pane()).toHaveTextContent(content.sender);
+  });
+
   it.each<[NoContentBecause | 'not-for-you', RegExp]>([
     ['not-fetched', /A reply is there.*not in Unlisted.*mailbox/],
     ['switched-off', /A reply is there.*texts are not kept/],

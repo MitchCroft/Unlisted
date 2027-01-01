@@ -119,20 +119,86 @@ describe.skipIf(!machine?.landlock)(
       named([], 'Hello', `You wrote: [${REF}]`);
       named([], 'Undelivered', `Message-ID: ${LETTER}`);
       const textOnly = mails.length;
+      expect(textOnly - given).toBe(2);
       named([], '[req-00000000]');
       named(['In-Reply-To: <letter-10@example.org>']);
       named(['In-Reply-To: <a-letter-1@example.org>']);
       named([], 'req-1a2b3c4');
       const found = await bench.readAll(mails);
       expect(
-        found.map((each) =>
-          each.outcome === 'read' ? each.ref : [each.because, ...(each.ref ? [each.ref] : [])],
-        ),
+        found.map((each) => {
+          if (each.outcome === 'read') return each.ref;
+          const is = each.outcome === 'not-read' ? each.because : each.outcome;
+          return [is, ...(each.ref ? [each.ref] : [])];
+        }),
       ).toEqual([
         ...[REF, REF, REF, REF, OTHER_REF, OTHER_REF],
-        ...Array.from({ length: textOnly - given }, () => ['only-in-text', REF]),
+        // The second one names it in no way that a person knows.
+        ...[
+          ['named-in-text', REF],
+          ['only-in-text', REF],
+        ],
         ...Array.from({ length: mails.length - textOnly }, () => ['names-no-request']),
       ]);
+    });
+
+    it('is there, apart, where only the text that can be seen names one request', async () => {
+      const text = `marker. You wrote: [${REF}]`;
+      const html = 'Content-Type: text/html; charset=utf-8';
+      const parts = (...each: readonly string[]): string =>
+        [...each.map((part) => `--b\n${part}`), '--b--'].join('\n');
+      const mixed = 'Content-Type: multipart/mixed; boundary=b';
+      const plain = 'Content-Type: text/plain\n\n';
+      const odd = { subject: 'Your request' };
+      const cases: readonly (readonly [string, Parameters<typeof mail>[2]])[] = [
+        // Given.
+        [text, {}],
+        [text.toUpperCase(), {}],
+        [`<p>marker <b>${REF}</b></p>`, { headers: [html] }],
+        [`marker ${REF} and again ${REF}`, {}],
+        // It names another one as well, also one that is not known here, or where nobody sees it.
+        [`${text} [${OTHER_REF}]`, {}],
+        [`${text} [req-00000000]`, {}],
+        [text, { subject: '=?utf-8?q?About_req-0000=300000?=' }],
+        [`<p>${text}</p><p hidden>${OTHER_REF}</p>`, { headers: [html] }],
+        [parts(`${plain}${text}`, `${plain}${OTHER_REF}`), { headers: [mixed] }],
+        // Nobody sees it.
+        [`<p>marker</p><p style="display:none">${REF}</p>`, { headers: [html] }],
+        [parts(`${plain}marker`, `${plain}${REF}`), { headers: [mixed] }],
+        ['marker', { headers: [`X-About: ${REF}`] }],
+        // It is not whole, or the name comes after what is kept of it.
+        [`${text}\n${'a\n'.repeat(1_100_000)}`, {}],
+        [`marker${'a\n'.repeat(50_001)}${REF}`, {}],
+        // A report that a letter did not arrive.
+        [text, { from: 'Mail <MAILER-DAEMON@alpha.example.net>' }],
+        [text, { from: 'postmaster@alpha.example.net' }],
+        [text, { headers: ['X-Failed-Recipients: privacy@alpha.example.net'] }],
+        [
+          parts(`${plain}${text}`, 'Content-Type: message/delivery-status\n\nAction: failed\n'),
+          { headers: ['Content-Type: multipart/report; boundary=b'] },
+        ],
+        [
+          parts(`${plain}${text}`, `Content-Type: message/rfc822\n\nSubject: x\n\n${REF}`),
+          { headers: [mixed] },
+        ],
+        [
+          parts(`${plain}${text}`, `Content-Type: text/rfc822-headers\n\nSubject: ${REF}`),
+          { headers: [mixed] },
+        ],
+      ];
+      const found = await bench.readAll(
+        cases.map(([body, more], at) =>
+          mail(`<${String(at)}@alpha.example.net>`, body, { ...odd, ...more }),
+        ),
+      );
+      const given = found.map(({ outcome }) => outcome === 'named-in-text');
+      expect(given).toEqual(cases.map((_, at) => at < 4));
+      expect(found[0]).toMatchObject({
+        ...{ ref: REF, receivedAt: ARRIVED, place: [0, 101], withThisId: 1 },
+        ...{ senderAddress: 'privacy@alpha.example.net', content: { text } },
+      });
+      expect(JSON.stringify(found.slice(4))).not.toContain('marker');
+      expect(JSON.stringify(bench.logger.entries)).not.toContain('marker');
     });
 
     it('is not that of a mail whose id only has the wanted one in it', async () => {

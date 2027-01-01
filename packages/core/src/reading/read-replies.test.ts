@@ -375,6 +375,65 @@ describe('[replies] [reply-text] the texts of a look', () => {
   });
 });
 
+describe('[replies] [reply-text] a reply that names the request only in its text', () => {
+  const inText = { outcome: 'named-in-text', content: content({ text: 'It is gone.' }) } as const;
+  const marks = async (world: World): Promise<readonly string[]> =>
+    (await world.stored())
+      .map((reply) => `${textOf(reply)}, ${reply.forOwnerOnly ? 'owner' : 'all'}`)
+      .sort();
+
+  it('is stored with its text and a mark, and others are as before', async () => {
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    world.receive(alpha, 'done', inText);
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    await world.look();
+    expect(await marks(world)).toEqual(['It is gone., owner', 'We got it., all']);
+    expect(JSON.stringify(world.logger.entries)).not.toContain('It is gone.');
+  });
+
+  it('has no text when that was not fetched in the look that read it', async () => {
+    const world = await lettersWent();
+    const { look } = world.reader;
+    world.receive(twoOf(world)[0], 'done', inText);
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    await world.look();
+    expect(await marks(world)).toEqual(['not-yet, all']);
+    world.reader.look = look;
+    await world.look();
+    expect(await marks(world)).toEqual(['not-fetched, all']);
+  });
+
+  it('does not get to a reply of an earlier look whose mail is gone', async () => {
+    const world = await lettersWent();
+    const [alpha] = twoOf(world);
+    const { look } = world.reader;
+    world.receive(alpha, 'received', notThere('not-found'));
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    await world.look();
+    world.reader.look = look;
+    // The tool reads it, and writes nothing about it.
+    const mailId = '<later@broker.example.org>';
+    const senderAddress = world.gateway.brokers[0]?.email ?? '';
+    const about = { mailId, withThisId: 1, ref: alpha, receivedAt: NOW, senderAddress };
+    world.reader.mails.set(mailId, [{ ...about, ...inText }]);
+    const { readRecord } = world.gateway;
+    let isRead = false;
+    const gateway = {
+      readRecord: async (...given: Parameters<typeof readRecord>) => {
+        const record = await readRecord.apply(world.gateway, given);
+        return isRead ? { ...record, mailRead: [...record.mailRead, mailId] } : record;
+      },
+      readReplies: (...given: Parameters<typeof world.gateway.readReplies>) => {
+        isRead = true;
+        return world.gateway.readReplies(...given);
+      },
+    };
+    await world.look({ parts: { gateway } });
+    expect(await marks(world)).toEqual(['not-fetched, all']);
+  });
+});
+
 /** Mail of companies that names no request. */
 function otherMail({ reader }: World, count: number): readonly string[] {
   const ids = Array.from({ length: count }, (_, index) => `<other-${String(index)}@example.org>`);
