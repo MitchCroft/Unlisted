@@ -1,11 +1,12 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { KeptFor, PersonAnswer } from '@unlisted/core';
+import { DEFAULT_KEPT_FOR_DAYS, type KeptFor, type PersonAnswer } from '@unlisted/core';
 import { settled, type OpenedApp } from '../server/pretend/open-app.js';
 import { atTheMailbox, openSetUp, part, press } from '../server/pretend/open-set-up.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
 import { NOW, ZOE } from '../server/pretend/world.js';
 import { setNarrow } from '../ui/narrow.test-helper.js';
+import { OTHER_TIMES } from './texts.js';
 
 beforeEach(() => {
   setNarrow(false);
@@ -92,7 +93,11 @@ describe('[retention] how long the texts of replies are kept', () => {
     const asked = screen.getByRole('dialog');
     expect(asked).toHaveTextContent('They are older than 30 days.');
     expect(asked).toHaveTextContent('3 days at the earliest');
-    expect(asked).toHaveTextContent('What is gone does not come back.');
+    expect(asked).toHaveTextContent('Until then you can choose a time that is long enough');
+    expect(asked).toHaveTextContent('A backup from before still has them');
+    expect(asked).not.toHaveTextContent('does not come back');
+    // They would have stayed, so there is nothing to say about going back.
+    expect(asked).not.toHaveTextContent('If you go back');
     expect(asked).not.toHaveTextContent('more now');
     await answer('Go back');
     expect(stored(pretend)).toBe(365);
@@ -103,7 +108,63 @@ describe('[retention] how long the texts of replies are kept', () => {
     await answer('Take them out');
     expect(sent(app).at(-1)).toEqual({ keep: 'for-days', days: 30, deletes: 2 });
     expect(time()).toHaveValue('30');
-    expect(mailbox()).toHaveTextContent('Saved. Texts are kept for 30 days.');
+    expect(mailbox()).toHaveTextContent(
+      'Saved. Texts are kept for 30 days. The 2 older ones are still there until 3 January at least.',
+    );
+  });
+
+  it('asks again for a longer time that is not long enough for a text that is there', async () => {
+    const pretend = withTexts([60, 200]);
+    const app = await openSetUp(pretend);
+    await press(OTHER, 'radio');
+    await choose('30');
+    await answer('Take them out');
+    await choose('91');
+    expect(dialog().getByRole('heading')).toHaveTextContent('Take out the text of 1 reply?');
+    const asked = screen.getByRole('dialog');
+    expect(asked).toHaveTextContent('It is older than 3 months.');
+    expect(asked).toHaveTextContent('A backup from before still has it');
+    expect(asked).toHaveTextContent('If you go back, texts are kept for 30 days, as before.');
+    await answer('Go back');
+    expect(stored(pretend)).toBe(30);
+
+    await choose('91');
+    await answer('Take it out');
+    expect(sent(app).at(-1)).toEqual({ keep: 'for-days', days: 91, deletes: 1 });
+    expect(mailbox()).toHaveTextContent(
+      'Saved. Texts are kept for 3 months. The older one is still there until 3 January at least.',
+    );
+    expect(mailbox()).not.toHaveTextContent('All texts that are still there');
+    // This one is long enough for both.
+    await choose('730');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(mailbox()).toHaveTextContent('All texts that are still there are kept for 2 years.');
+  });
+
+  it('does not say that all stay when somebody has chosen the same on another page', async () => {
+    const pretend = withTexts([200], 30);
+    await openSetUp(pretend);
+    pretend.world.of(ZOE).person.textsKeptFor = 91;
+    await choose('91');
+    expect(mailbox()).toHaveTextContent(
+      'Saved. Texts are kept for 3 months. The older one is still there, and goes when Unlisted next looks for old texts.',
+    );
+  });
+
+  it('calls each time what it is', async () => {
+    await openSetUp(withTexts([], 730));
+    const DAYS = { days: 1, months: 365 / 12, years: 365 };
+    const names = [
+      ...within(time()).getAllByRole<HTMLOptionElement>('option'),
+      // 12 months has a place of its own.
+      { value: String(DEFAULT_KEPT_FOR_DAYS), textContent: YEAR.replace('For ', '') },
+    ].map(({ value, textContent }) => [Number(value), textContent] as const);
+    expect(names.map(([days]) => days)).toEqual([...OTHER_TIMES, DEFAULT_KEPT_FOR_DAYS]);
+    for (const [days, name] of names) {
+      const [, count, unit] = /^(\d+) (days|months|years)$/.exec(name) ?? [];
+      const said = Number(count) * DAYS[unit as keyof typeof DAYS];
+      expect(Math.abs(said - days), `${name} are ${String(days)} days`).toBeLessThan(1);
+    }
   });
 
   it('asks once more when one more is too old by then', async () => {
@@ -185,6 +246,17 @@ describe('[retention] how long the texts of replies are kept', () => {
     await press(KEEP, 'radio');
     expect(within(mailbox()).queryByRole('alert')).toBeNull();
     expect(radio(KEEP)).toBeChecked();
+
+    // How long the older ones stay was in the answer, so the page does not say that.
+    pretend.world.of(ZOE).replies = withTexts([400]).world.of(ZOE).replies;
+    await press(OTHER, 'radio');
+    await choose('91');
+    pretend.behave({ kind: 'loses-answer' }, 'chooseTextsKeptFor');
+    await answer('Take it out');
+    expect(mailbox()).toHaveTextContent(
+      'Saved. Texts are kept for 3 months. The older one is still there, and goes when Unlisted next looks for old texts.',
+    );
+    await press(KEEP, 'radio');
 
     pretend.behave({ kind: 'no-connection' }, 'chooseTextsKeptFor');
     await press(YEAR, 'radio');

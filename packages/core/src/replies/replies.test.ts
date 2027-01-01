@@ -480,7 +480,9 @@ describe('[retention] the choice how long the texts are kept', () => {
     expect((await audit.list(ann)).entries).toEqual([]);
 
     const yes = { replies: 2 };
-    expect(await replies.chooseKeptFor(olive, ann, 30, yes)).toEqual({ ok: true, keptFor: 30 });
+    expect(await replies.chooseKeptFor(olive, ann, 30, yes)).toEqual({
+      ...{ ok: true, keptFor: 30, older: 2, stayUntil: new Date(START.getTime() + 34 * DAY_MS) },
+    });
     expect(await replies.keptFor(viewer, ann)).toEqual({ ok: true, keptFor: 30 });
     expect(await repository.keptFor(ben)).toBe(365);
     // They are still there, so that a longer time can save them.
@@ -503,12 +505,39 @@ describe('[retention] the choice how long the texts are kept', () => {
     expect(await repository.keptFor(ann)).toBe(365);
   });
 
-  it('asks nothing when it is longer', async () => {
+  it('asks nothing when no text is older than that', async () => {
     const { replies, clock } = await world();
     clock.advanceMs(400 * DAY_MS);
     for (const keptFor of [730, 'until-deleted'] as const) {
-      expect(await replies.chooseKeptFor(olive, ann, keptFor)).toEqual({ ok: true, keptFor });
+      expect(await replies.chooseKeptFor(olive, ann, keptFor)).toEqual({
+        ...{ ok: true, keptFor, older: 0, stayUntil: undefined },
+      });
     }
+  });
+
+  it('asks again when it is longer, and not long enough for a text that is there', async () => {
+    const { replies, repository, clock } = await world();
+    clock.advanceMs(200 * DAY_MS);
+    await replies.chooseKeptFor(olive, ann, 30, { replies: 1 });
+    clock.advanceMs(DAY_MS);
+    expect(await replies.chooseKeptFor(olive, ann, 91)).toEqual({
+      ...{ ok: false, reason: 'confirm-delete-replies', replies: 1 },
+    });
+    expect(await repository.keptFor(ann)).toBe(30);
+    const yes = await replies.chooseKeptFor(olive, ann, 91, { replies: 1 });
+    const stayUntil = new Date(START.getTime() + 204 * DAY_MS);
+    expect(yes).toEqual({ ok: true, keptFor: 91, older: 1, stayUntil });
+  });
+
+  it('says that texts are older when nothing changes, and not for how long they stay', async () => {
+    const { replies, clock } = await world();
+    clock.advanceMs(200 * DAY_MS);
+    await replies.chooseKeptFor(olive, ann, 30, { replies: 1 });
+    clock.advanceMs(2 * DAY_MS);
+    // They can go a day from now, because the time began with the yes.
+    expect(await replies.chooseKeptFor(olive, ann, 30)).toEqual({
+      ...{ ok: true, keptFor: 30, older: 1, stayUntil: undefined },
+    });
   });
 
   it.each([0, 6, 1.5, NaN, 100_000])('cannot be %d days', async (days) => {

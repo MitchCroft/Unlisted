@@ -837,11 +837,67 @@ export function describeReplyRepositoryContract(
         expect(await goesOn('r1', 700, 740)).toBe(731);
       });
 
-      it('asks nothing when it is as before, or longer, and begins no new wait then', async () => {
+      it('asks nothing when it is as before, begins no new wait then, and says what is older', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
         await lookOn(363);
-        expect(await choose(365, 366)).toEqual({ chosen: true, before: 365, old: 0 });
+        expect(await choose(365, 366)).toEqual({ chosen: true, before: 365, old: 1 });
         expect(await lookOn(366)).toBe(1);
+      });
+
+      it('asks again when it is longer, and not long enough for a text that is there', async () => {
+        const later = mail(reply('r2', 'alpha', { storedAt: daysLater(160) }));
+        await repository.add(ann, [mail(reply('r1')), later]);
+        expect(await choose(30, 200, 2)).toMatchObject({ chosen: true, old: 2 });
+        for (const atMost of [0, 0.5]) {
+          expect(await choose(91, 201, atMost)).toEqual({ chosen: false, replies: 1 });
+        }
+        expect(await repository.keptFor(ann)).toBe(30);
+        expect(await choose(91, 201, 1)).toEqual({ chosen: true, before: 30, old: 1 });
+        expect(await lookOn(203.9)).toBe(0);
+        expect(await lookOn(204)).toBe(1);
+        expect(await contentOf('r1')).toBe('too-old');
+        // The other one has its whole time, although somebody agreed to 30 days before.
+        expect(await goesOn('r2', 205, 260)).toBe(252);
+      });
+
+      it('asks as well when nobody has looked for so long that a longer one is over too', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        expect(await choose(730, 800)).toEqual({ chosen: false, replies: 1 });
+        expect(await repository.keptFor(ann)).toBe(365);
+      });
+
+      it('takes out exactly the texts that it names, from any time to any other', async () => {
+        const ages = [10, 60, 200, 500, 900];
+        const times = [7, 30, 91, 365, 730, 'until-deleted'] as const;
+        const olderThan = (keptFor: KeptFor) =>
+          keptFor === 'until-deleted' ? 0 : ages.filter((age) => age > keptFor).length;
+        const texts = async () =>
+          (await repository.list(ann)).replies.filter((each) => each.content === 'kept').length;
+        for (const first of times) {
+          for (const second of times.filter((each) => each !== first)) {
+            const pair = `${String(first)}-${String(second)}`;
+            await repository.chooseReplyTexts(ann, 'nothing', Infinity);
+            await repository.chooseReplyTexts(ann, 'read-by-the-app', 0);
+            await choose('until-deleted', 1_000);
+            await repository.add(
+              ann,
+              ages.map((age) =>
+                mail(reply(`${pair}-${String(age)}`, 'alpha', { storedAt: daysLater(1_000 - age) })),
+              ),
+            );
+            await choose(first, 1_000, Infinity);
+            const goes = olderThan(second);
+            if (goes > 0) {
+              const asks = { chosen: false, replies: goes };
+              expect(await choose(second, 1_001, goes - 1), pair).toEqual(asks);
+            }
+            expect(await choose(second, 1_001, goes), pair).toMatchObject({ old: goes });
+            expect(await texts(), pair).toBe(ages.length);
+            expect(await lookOn(1_003.9), pair).toBe(0);
+            expect(await lookOn(1_004), pair).toBe(goes);
+            expect(await lookOn(1_005), pair).toBe(0);
+          }
+        }
       });
 
       it('names only what is older, whatever the clock says', async () => {

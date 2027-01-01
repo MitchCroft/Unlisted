@@ -136,10 +136,13 @@ describe('[retention] how long the texts of replies are kept', () => {
     const it = await withReplies();
     expect(await keptFor(it)).toBe(365);
     const longer = await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'until-deleted' });
-    expect([longer.statusCode, longer.json()]).toEqual([200, { textsKeptFor: 'until-deleted' }]);
+    expect([longer.statusCode, longer.json()]).toEqual([
+      200,
+      { textsKeptFor: 'until-deleted', older: 0 },
+    ]);
     expect(await keptFor(it)).toBe('until-deleted');
     const days = await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 730 });
-    expect([days.statusCode, days.json()]).toEqual([200, { textsKeptFor: 730 }]);
+    expect([days.statusCode, days.json()]).toEqual([200, { textsKeptFor: 730, older: 0 }]);
     expect(await kept(it)).toEqual(['kept', 'kept']);
   });
 
@@ -155,11 +158,25 @@ describe('[retention] how long the texts of replies are kept', () => {
     }
     expect(await keptFor(it)).toBe(365);
     const yes = await it.ask(owner, 'PUT', KEPT_FOR, { ...body, deletes: 2 });
-    expect(yes.json()).toEqual({ textsKeptFor: 30 });
+    expect(yes.json()).toEqual({
+      ...{ textsKeptFor: 30, older: 2, stayUntil: '2027-02-02T12:00:00.000Z' },
+    });
     expect(it.written()).toMatchObject([
       { action: 'reply-texts-time-chosen', details: { keep: 'for-days', days: 30, texts: 2 } },
     ]);
     expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  it('asks again for a longer one when a text that is there is older than that too', async () => {
+    const it = await withOld();
+    it.clock.advanceMs(169 * 24 * 60 * 60 * 1000);
+    await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 30, deletes: 2 });
+    const response = await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 91 });
+    expect([response.statusCode, response.json()]).toMatchObject([
+      409,
+      { reason: 'confirm-delete-replies', details: { texts: 2 } },
+    ]);
+    expect(await keptFor(it)).toBe(30);
   });
 
   it('[isolation-rule-2] is only for the owner', async () => {

@@ -2,7 +2,14 @@ import { readdirSync } from 'node:fs';
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { ReplyKeeper, asPersonId, asReplyId, type ReplyRepository } from '@unlisted/core';
+import {
+  ReplyKeeper,
+  asAccountId,
+  asPersonId,
+  asReplyId,
+  type PersonId,
+  type ReplyRepository,
+} from '@unlisted/core';
 import { FakeClock, RecordingLogger, SequentialIdGenerator } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq, sql, type SQL } from 'drizzle-orm';
@@ -10,6 +17,8 @@ import { describe, expect, it, vi } from 'vitest';
 import { migrationsFolderFor, type Dialect } from '../migrations.js';
 import type { SqliteAppDatabase } from '../open-database.js';
 import { preparePostgres, type PostgresDatabase } from '../postgres.js';
+import { createRequestRepository } from '../requests/index.js';
+import { keptBackRow } from '../requests/kept-back-row.js';
 import { seedPeople, testDatabases } from '../requests/test-support.js';
 import { openSqlite } from '../sqlite.js';
 import {
@@ -17,6 +26,7 @@ import {
   connectPglite,
   keepFirstMigrations,
   openTestSqlite,
+  seedPerson,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
@@ -51,6 +61,12 @@ const failureOf = (work: Promise<unknown>): Promise<unknown> =>
     () => undefined,
     (thrown: unknown) => thrown,
   );
+
+/** A row with a text that came on the first day, as every version since the first reply has it. */
+const oldText = (its: string, personId: PersonId) => ({
+  ...{ id: its, personId, requestRef: 'alpha', class: 'unclear', receivedAt: START },
+  ...{ storedAt: START, sender: 'privacy@broker.example.org', subject: 'Re: Request', text: 'Text' },
+});
 
 /** Calls this with each query just before it runs. */
 function beforeEachQuery({ db }: SqliteAppDatabase, call: () => void): void {
@@ -395,6 +411,28 @@ describe.each(databases)('[retention] a damaged time for the texts in %s', (name
     },
   );
 
+  it('keeps nobody else waiting when many people have a time of their own', async () => {
+    await withPeople(open, async (repository, database) => {
+      // More than SQLite takes as parts of one question.
+      const many = Array.from({ length: 1_500 }, (_, at) => asPersonId(`person-${String(at)}`));
+      const { db, schema } = database;
+      for (let from = 0; from < many.length; from += 500) {
+        const some = many.slice(from, from + 500);
+        await db.insert(schema.person).values(
+          some.map((personId, at) => ({
+            ...seedPerson(personId, asAccountId('account-owner')),
+            replyTextsKeptFor: 100 + from + at,
+          })),
+        );
+        await db.insert(schema.reply).values(some.map((personId) => oldText(`of-${personId}`, personId)));
+      }
+      await repository.add(ann, [mail(reply('r1'))]);
+      expect(await repository.removeOld(daysLater(360))).toEqual({ replies: 0, damaged: [] });
+      // The times from 100 to 365 are over: 266 of theirs, and the one of 12 months.
+      expect(await repository.removeOld(daysLater(366))).toEqual({ replies: 267, damaged: [] });
+    });
+  });
+
   it('counts as "until somebody deletes them" when it is missing', async () => {
     await withPeople(open, async (repository, database) => {
       await repository.add(ann, [mail(reply('r1'))]);
@@ -650,6 +688,39 @@ describe.each([
       const database = await open();
       try {
         expect(await createReplyRepository(database).keptFor(ann)).toBe(365);
+      } finally {
+        await database.close();
+      }
+    });
+  });
+
+  it('changes nothing else in a database that has the reminders that somebody set aside', async () => {
+    const before = all.findIndex((file) => file.includes('reminders_kept_back')) + 1;
+    expect(all[before]).toBe('0022_reply_texts_kept_for.sql');
+    await withTempFolder(async (folder) => {
+      const older = join(folder, 'older-migrations');
+      await cp(migrationsFolderFor(dialect), older, { recursive: true });
+      await keepFirstMigrations(older, before);
+      const open = await databaseIn(folder);
+      const first = await open(older);
+      await seedOldPeople(first, dialect);
+      const { reminderKeptBack, reply: replies } = first.schema;
+      await first.db.insert(reminderKeptBack).values(keptBackRow(ann, 'alpha', 'left-out', START));
+      await first.db.insert(replies).values(oldText('r1', ann));
+      await first.close();
+
+      const database = await open();
+      try {
+        const repository = createReplyRepository(database);
+        expect(await createRequestRepository(database).listKeptBack(ann)).toEqual({
+          requests: new Map([['alpha', { reason: 'left-out', since: START }]]),
+          damaged: [],
+        });
+        expect((await repository.find(ann, id('r1')))?.content).toMatchObject({ text: 'Text' });
+        expect(await repository.keptFor(ann)).toBe(365);
+        expect(await repository.chooseKeptFor(ann, 30, daysLater(40), 1)).toMatchObject({
+          ...{ chosen: true, old: 1 },
+        });
       } finally {
         await database.close();
       }

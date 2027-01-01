@@ -2,10 +2,10 @@ import { describe, expect, it } from 'vitest';
 import {
   DEFAULT_KEPT_FOR_DAYS,
   isKeptFor,
-  isShorter,
   lookAt,
   olderThan,
   retentionStep,
+  stayUntil,
   type KeptFor,
 } from './retention.js';
 
@@ -140,23 +140,17 @@ describe('[retention] how long content is kept', () => {
     expect(step(4_000, 358, 'until-deleted')).toBe('forget-note');
   });
 
-  it.each<[KeptFor, KeptFor | undefined, boolean]>([
-    [30, 365, true],
-    [365, 'until-deleted', true],
-    [36_500, undefined, true],
-    [365, 365, false],
-    [730, 365, false],
-    ['until-deleted', 365, false],
-    ['until-deleted', 'until-deleted', false],
-    ['until-deleted', undefined, false],
-  ])('can let texts go when it is %s after %s: %s', (keptFor, before, is) => {
-    expect(isShorter(keptFor, before)).toBe(is);
-  });
-
   it('is over for the same texts that a question names', () => {
     const { from, before } = olderThan(30, after(30));
     expect([from, before]).toEqual([new Date('2026-01-01T00:00:00Z'), STORED]);
     expect(step(30, 20, 30)).toBe('leave');
     expect(step(30.001, 20, 30)).toBe('delete');
+  });
+
+  it('lets a text stay after a yes for as long as the answer to it says', () => {
+    const until = (stayUntil(after(200)).getTime() - STORED.getTime()) / (24 * 60 * 60 * 1000);
+    expect(until).toBe(203);
+    expect(step(until - 0.001, 200, 30)).toBe('leave');
+    expect(step(until, 200, 30)).toBe('delete');
   });
 });
