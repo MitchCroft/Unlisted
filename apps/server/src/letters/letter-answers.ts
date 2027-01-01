@@ -17,6 +17,7 @@ import {
   type CredentialStore,
   type DailyLimit,
   type FolderDetails,
+  type Job,
   type JobRepository,
   type LetterId,
   type LetterInDoubt,
@@ -188,7 +189,7 @@ export class LetterAnswers {
     const { waiting } = await this.parts.requests.list(personId);
     const stillWaits = new Set(waiting.map(letterName));
     const answer = {
-      ...endedAnswer(sending, stillWaits, job?.finishedAt),
+      ...endedAnswer(sending, stillWaits, job),
       canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
     };
     return { ok: true, answer };
@@ -400,13 +401,13 @@ const questionsAbout = (
 function endedAnswer(
   { approvedAt, beganAt, ended, id, letters }: StoredSending,
   stillWaits: ReadonlySet<string>,
-  /** When its job was over. */
-  jobEnded: Date | undefined,
+  job: Job | undefined,
 ): Omit<SendingEnded, 'canCloseAnyway'> {
   // Its job is over, and has not said how it ended. The next approval or answer notes the same.
   const { at, mayHaveGone, stopped, stoppedAt }: NonNullable<StoredSending['ended']> = ended ?? {
-    at: jobEnded ?? approvedAt,
-    stopped: 'cut-off',
+    at: job?.finishedAt ?? approvedAt,
+    // That one never began, because whoever approved may not send any more.
+    stopped: job?.failure === 'not-allowed' ? 'not-allowed' : 'cut-off',
     mayHaveGone: beganAt === undefined ? 'none' : 'any',
   };
   const those = (...states: readonly SendingLetter['state'][]): readonly SendingLetter[] =>

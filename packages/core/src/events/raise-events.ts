@@ -34,7 +34,7 @@ type ForPeople = Exclude<EventKind, 'work_on_hold'>;
 interface Told {
   /** Whoever finds the message in the app. */
   readonly inside: readonly AccountId[];
-  /** Whoever may get it outside as well. `OutsideMessages` leaves out those that are disabled. */
+  /** Whoever may get it outside as well. `OutsideMessages` asks again, and leaves out a disabled account. */
   readonly outside: readonly Actor[];
 }
 
@@ -90,7 +90,8 @@ export class Events {
     let damage: Error | undefined;
     for (const actor of await repository.accountsNear(personId)) {
       try {
-        const decision = await access.authorise(actor, personId, 'manage');
+        // A disabled account is told too. It sees that only once an admin has enabled it again.
+        const decision = await access.authoriseOnceActive(actor, personId, 'manage');
         if (!decision.allowed) continue;
         inside.push(actor.accountId);
         outside.push(actor);

@@ -36,4 +36,13 @@ export class PostgresAccessRepository implements AccessRepository {
     const permissions = rows.flatMap(({ permission }) => (permission !== null ? [permission] : []));
     return { right: grant.right, permissions };
   }
+
+  async isActive(accountId: AccountId): Promise<boolean> {
+    const { account } = schema;
+    const [row] = await this.db
+      .select({ status: account.status })
+      .from(account)
+      .where(eq(account.id, accountId));
+    return row?.status === 'active';
+  }
 }

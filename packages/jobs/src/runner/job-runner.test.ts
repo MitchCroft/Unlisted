@@ -942,7 +942,7 @@ describe('[job-cycle] a database call that is never answered', () => {
       await world.queue('job-1', ann, { requestedBy: helper });
       await world.queue('job-2', ann);
       world.startApp({ prepare: (app) => (app.interference = swallowOne(method, false)) });
-      await world.pass(25 * SECOND);
+      await world.pass(35 * SECOND);
       expect(world.handler.started).toEqual(['job-1']);
       expect(world.logger.entries).toEqual([
         {
@@ -957,7 +957,7 @@ describe('[job-cycle] a database call that is never answered', () => {
 });
 
 describe('[isolation-rule-2] the check of the right on a slow database', () => {
-  it('waits for both of its answers, also when each of them takes nearly 10 seconds', async () => {
+  it('waits for all of its answers, also when each of them takes nearly 10 seconds', async () => {
     const world = new World();
     world.rights = everybodyManagedBy(owner).grant(ann, helper, 'manage');
     await world.queue('job-1', ann, { requestedBy: helper });
@@ -992,7 +992,7 @@ describe('[isolation-rule-2] the check of the right on a slow database', () => {
         };
       },
     });
-    await world.pass(39 * SECOND);
+    await world.pass(59 * SECOND);
     expect(await world.state('job-1')).toBe('running');
     // Each holds one of the three calls, and a job that runs needs one for its signs of life.
     expect(checks).toBe(2);

@@ -56,6 +56,9 @@ export class UnreadableAccessError extends Error {
  *
  * Admins get no automatic access to other people's data: the design says an admin cannot read
  * other people's letters, replies or credentials by default.
+ *
+ * An account that an admin disabled is a stranger to everybody, also to its own people. Its helpers keep
+ * what they have, because that belongs to the person and not to the login (isolation rule 3).
  */
 export class AccessService {
   constructor(private readonly repository: AccessRepository) {}
@@ -70,24 +73,48 @@ export class AccessService {
     personId: PersonId,
     required: PersonAction,
   ): Promise<AccessDecision> {
-    // Always make both lookups before deciding. Stopping early for a missing person would let a
+    return this.decide(actor, personId, required, false);
+  }
+
+  /**
+   * The same as if the account were active. **Only for whom a message is kept,** so that somebody whose
+   * account is enabled again finds what happened meanwhile. It allows nobody to see, start or send
+   * anything: for that, and before the message is shown, `authorise` is asked.
+   */
+  async authoriseOnceActive(
+    actor: Actor,
+    personId: PersonId,
+    required: PersonAction,
+  ): Promise<AccessDecision> {
+    return this.decide(actor, personId, required, true);
+  }
+
+  private async decide(
+    actor: Actor,
+    personId: PersonId,
+    required: PersonAction,
+    isAlsoForDisabled: boolean,
+  ): Promise<AccessDecision> {
+    // Always make all lookups before deciding. Stopping early for a missing person would let a
     // stranger tell it apart, by timing, from a person that belongs to someone else. The same goes for
-    // a person whose owner cannot be read.
+    // a person whose owner cannot be read, and for an account that is disabled or gone.
     const owner = await orDamage(this.repository.findOwner(personId));
     const grant = await orDamage(this.repository.findGrant(personId, actor.accountId));
+    const isActive = (await this.repository.isActive(actor.accountId)) || isAlsoForDisabled;
+    const isOwner = isActive && owner === actor.accountId;
 
     if (owner instanceof DatabaseError) {
-      const isHelper = !(grant instanceof DatabaseError) && ALLOWS.has(grant?.right);
+      const isHelper = isActive && !(grant instanceof DatabaseError) && ALLOWS.has(grant?.right);
       throw isHelper ? owner : new UnreadableAccessError(owner);
     }
     if (grant instanceof DatabaseError) {
-      throw owner === actor.accountId ? grant : new UnreadableAccessError(grant);
+      throw isOwner ? grant : new UnreadableAccessError(grant);
     }
 
     if (owner === undefined) return { allowed: false, reason: 'no_such_person' };
-    if (owner === actor.accountId) return { allowed: true, via: 'owner' };
+    if (isOwner) return { allowed: true, via: 'owner' };
     const allowed = ALLOWS.get(grant?.right);
-    if (grant === undefined || allowed === undefined) {
+    if (!isActive || grant === undefined || allowed === undefined) {
       return { allowed: false, reason: 'no_access' };
     }
     const isAllowed = NEEDS_PERMISSION.has(required)
