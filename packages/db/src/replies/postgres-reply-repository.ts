@@ -1,10 +1,11 @@
 import {
+  FEWEST_KEPT_FOR_DAYS,
   FIRST_LETTERS,
+  MOST_KEPT_FOR_DAYS,
   MOST_TRIES,
+  NOTED_BEFORE_DAYS,
   asReplyId,
   asRequestRef,
-  isShorter,
-  lookAt,
   olderThan,
 } from '@unlisted/core';
 import type {
@@ -45,7 +46,7 @@ import * as schema from '../schema/postgres.js';
 import {
   ANY_DOUBT,
   HIGHEST_NUMBER,
-  choicesOf,
+  damagedIn,
   chosenIn,
   contentColumns,
   firstTry,
@@ -305,12 +306,10 @@ export class PostgresReplyRepository implements ReplyRepository {
       const row = await lock(tx, personId);
       if (row === undefined) return undefined;
       const before = keptForIn(row.keptFor);
-      if (before === keptFor) return { chosen: true, before, old: 0 };
       const theirs = eq(reply.personId, personId);
-      const old = isShorter(keptFor, before)
-        ? and(theirs, CONTENT, isOlderThan(keptFor, now))
-        : undefined;
-      const found = old === undefined ? 0 : await tx.$count(reply, old);
+      const old = and(theirs, CONTENT, isOlderThan(keptFor, now));
+      const found = await tx.$count(reply, old);
+      if (before === keptFor) return { chosen: true, before, old: found };
       if (found > atMost) return { chosen: false, replies: found };
       await tx
         .update(person)
@@ -330,7 +329,7 @@ export class PostgresReplyRepository implements ReplyRepository {
     return this.db.transaction(async (tx) => {
       const { storedAt, oldNotedAt } = reply;
       const keptFor = person.replyTextsKeptFor;
-      const { damaged, days } = choicesOf(await tx.select({ id: person.id, keptFor }).from(person));
+      const damaged = damagedIn(await tx.select({ id: person.id, keptFor }).from(person));
       const found = await tx
         .select({ id: reply.id, storedAt, oldNotedAt, keptFor })
         .from(reply)
@@ -339,12 +338,7 @@ export class PostgresReplyRepository implements ReplyRepository {
           and(
             CONTENT,
             or(
-              ...days.map((each) =>
-                and(
-                  eq(keptFor, each),
-                  lt(storedAt, lookAt(now, each).old?.soonBefore ?? FIRST_LETTERS),
-                ),
-              ),
+              isNearlyOver(now),
               lt(storedAt, FIRST_LETTERS),
               isNotNull(oldNotedAt),
               sql`not isfinite(${storedAt})`,
@@ -377,6 +371,15 @@ type Changes = Partial<typeof reply.$inferInsert>;
 /** Postgres refuses a question with the character 0 in it. Nothing that is stored has it. */
 const is = (column: Column, value: string): SQL =>
   value.includes('\0') ? sql`false` : eq(column, value);
+
+/**
+ * Compared row by row, because each person can have a time of their own. What is damaged is no number from 7 to
+ * 36,500, so nothing is calculated with it. In hours, because a day of Postgres can have 23 or 25.
+ */
+const isNearlyOver = (now: Date): SQL => sql`${reply.storedAt} < case
+  when ${person.replyTextsKeptFor} between ${FEWEST_KEPT_FOR_DAYS} and ${MOST_KEPT_FOR_DAYS}
+  then ${now.toISOString()}::timestamptz
+    - make_interval(hours => (${person.replyTextsKeptFor} - ${NOTED_BEFORE_DAYS}) * 24) end`;
 
 const isOlderThan = (keptFor: KeptFor, now: Date): SQL | undefined => {
   if (keptFor === 'until-deleted') return sql`false`;

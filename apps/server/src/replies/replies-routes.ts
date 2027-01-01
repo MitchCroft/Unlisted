@@ -65,7 +65,9 @@ export function installRepliesRoutes(
     const { deletes } = body;
     const yes = deletes === undefined ? undefined : { replies: deletes };
     const result = await replies.chooseKeptFor(actor, personId, keptForIn(body), yes);
-    return result.ok ? { textsKeptFor: result.keptFor } : no(reply, result);
+    if (!result.ok) return no(reply, result);
+    const { keptFor, older, stayUntil } = result;
+    return { textsKeptFor: keptFor, older, stayUntil: stayUntil?.toISOString() };
   });
 
   addRoute(app, ROUTES.lookedMyself, async ({ actor, personId, body, reply }) => {
@@ -163,7 +165,8 @@ function no(reply: FastifyReply, result: No): FastifyReply {
     case 'confirm-delete-replies':
       return refuse(reply, {
         statusCode: 409,
-        message: 'This deletes texts that are kept, which cannot be undone. Say yes to that first',
+        message:
+          'Texts go because of this, and Unlisted cannot bring them back. Say yes to that first',
         reason: 'confirm-delete-replies',
         details: { texts: result.replies },
       });

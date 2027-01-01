@@ -1,6 +1,13 @@
 import { useState, type ReactElement } from 'react';
-import { DEFAULT_KEPT_FOR_DAYS, ROUTES, type KeptFor, type PersonAnswer } from '@unlisted/core';
+import {
+  DEFAULT_KEPT_FOR_DAYS,
+  ROUTES,
+  type IsoTime,
+  type KeptFor,
+  type PersonAnswer,
+} from '@unlisted/core';
 import { useSaving, useServer } from '../server/use-server.js';
+import { longDay } from '../time/dates.js';
 import {
   Choices,
   Note,
@@ -16,6 +23,9 @@ import { OTHER_TIMES, texts } from './texts.js';
 type Way = 'year' | 'other' | 'until-deleted';
 const wayOf = (keptFor: KeptFor): Way =>
   keptFor === 'until-deleted' ? keptFor : keptFor === DEFAULT_KEPT_FOR_DAYS ? 'year' : 'other';
+
+const isLonger = (keptFor: KeptFor, before: KeptFor | undefined): boolean =>
+  typeof keptFor === 'number' && typeof before === 'number' && keptFor > before;
 
 interface Asking {
   readonly days: number;
@@ -41,10 +51,15 @@ export function TextsKeptFor(props: {
   const [wantsOther, setWantsOther] = useState(false);
   const params = { personId: person.id };
 
-  const store = (keptFor: KeptFor) => {
+  /** `older` is undefined when nobody knows whether texts are older than that. */
+  const store = (keptFor: KeptFor, older: number | undefined, stayUntil?: IsoTime) => {
     setAsking(undefined);
     setWantsOther(false);
-    setSaved(texts.savedTime(keptFor, stored));
+    setSaved(
+      typeof keptFor === 'number' && older !== undefined && older > 0
+        ? texts.savedWithOlder(keptFor, older, stayUntil && longDay(stayUntil))
+        : texts.savedTime(keptFor, older === 0 && isLonger(keptFor, stored)),
+    );
     onSaved(keptFor);
   };
   const send = (keptFor: KeptFor, deletes?: number) => {
@@ -61,7 +76,8 @@ export function TextsKeptFor(props: {
         },
       });
       if (sent.ok) {
-        store(sent.answer.textsKeptFor);
+        const { textsKeptFor, older, stayUntil } = sent.answer;
+        store(textsKeptFor, older, stayUntil);
         return undefined;
       }
       if (sent.error?.reason === 'confirm-delete-replies' && keptFor !== 'until-deleted') {
@@ -74,7 +90,8 @@ export function TextsKeptFor(props: {
       // Only the answer may have got lost, so the server says what is so.
       const now = await server.send(ROUTES.person, { params });
       if (now.ok && now.answer.textsKeptFor === keptFor) {
-        store(keptFor);
+        // For how long those stay was in the answer, and nobody can say it now.
+        store(keptFor, deletes);
         return undefined;
       }
       setIsUnknown(!now.ok);
@@ -172,7 +189,10 @@ export function TextsKeptFor(props: {
         >
           {asking.isNew ? <p>{texts.moreNow}</p> : null}
           <p>{texts.tooOld(asking.texts, asking.days)}</p>
-          <p>{texts.goneText}</p>
+          <p>{texts.goneText(asking.texts)}</p>
+          {typeof stored === 'number' && isLonger(asking.days, stored) ? (
+            <p>{texts.ifYouGoBack(stored)}</p>
+          ) : null}
         </Question>
       )}
     </Section>

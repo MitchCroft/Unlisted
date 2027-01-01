@@ -51,6 +51,14 @@ const settings: Shape<MailSettings> = object({
 
 const url = '/api/people/:personId/mailbox';
 
+export interface KeptForAnswer {
+  readonly textsKeptFor: KeptFor;
+  /** So many texts are older than that, and go with one of the next looks. */
+  readonly older: number;
+  /** Those are still there until then at least. Undefined when there are none, or they can go before. */
+  readonly stayUntil: IsoTime | undefined;
+}
+
 export const mailboxRoutes = {
   mailbox: route<MailboxAnswer>()({ method: 'GET', url, access: { person: 'manage' } }),
   /** Saves it and starts a test. The password only ever goes in. */
@@ -97,7 +105,7 @@ export const mailboxRoutes = {
    * For how long the texts are kept. `for-days` needs `days`, so that a number that got lost is never taken for
    * something else. `deletes` is as above: the texts that are older than that, which go with one of the next looks.
    */
-  chooseTextsKeptFor: route<{ readonly textsKeptFor: KeptFor }>()({
+  chooseTextsKeptFor: route<KeptForAnswer>()({
     method: 'PUT',
     url: '/api/people/:personId/reply-texts/kept-for',
     access: { person: 'manage' },

@@ -45,6 +45,7 @@ Some of the fixes below end with a backup. Before you restore one:
 - Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
 - Take the database and the folders of the people from the same backup.
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
+- Texts of replies that were deleted since the backup are there again. So is the time for which each person wanted to keep them then, and whether they wanted to keep any.
 - A consent that somebody took back since the backup counts again too, and the choice of brokers is the one from then, which can be more companies than now. So look at each person before letters go out.
 
 **Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.

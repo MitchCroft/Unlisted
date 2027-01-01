@@ -882,7 +882,9 @@ export function describeReplyRepositoryContract(
             await repository.add(
               ann,
               ages.map((age) =>
-                mail(reply(`${pair}-${String(age)}`, 'alpha', { storedAt: daysLater(1_000 - age) })),
+                mail(
+                  reply(`${pair}-${String(age)}`, 'alpha', { storedAt: daysLater(1_000 - age) }),
+                ),
               ),
             );
             await choose(first, 1_000, Infinity);

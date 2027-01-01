@@ -65,7 +65,12 @@ const failureOf = (work: Promise<unknown>): Promise<unknown> =>
 /** A row with a text that came on the first day, as every version since the first reply has it. */
 const oldText = (its: string, personId: PersonId) => ({
   ...{ id: its, personId, requestRef: 'alpha', class: 'unclear', receivedAt: START },
-  ...{ storedAt: START, sender: 'privacy@broker.example.org', subject: 'Re: Request', text: 'Text' },
+  ...{
+    storedAt: START,
+    sender: 'privacy@broker.example.org',
+    subject: 'Re: Request',
+    text: 'Text',
+  },
 });
 
 /** Calls this with each query just before it runs. */
@@ -424,7 +429,9 @@ describe.each(databases)('[retention] a damaged time for the texts in %s', (name
             replyTextsKeptFor: 100 + from + at,
           })),
         );
-        await db.insert(schema.reply).values(some.map((personId) => oldText(`of-${personId}`, personId)));
+        await db
+          .insert(schema.reply)
+          .values(some.map((personId) => oldText(`of-${personId}`, personId)));
       }
       await repository.add(ann, [mail(reply('r1'))]);
       expect(await repository.removeOld(daysLater(360))).toEqual({ replies: 0, damaged: [] });

@@ -7,9 +7,9 @@ export type KeptFor = number | 'until-deleted';
 /** Upstream is younger than this, so nobody answered one of its letters before. */
 export const FIRST_LETTERS = new Date('2026-01-01T00:00:00Z');
 
-const DAY_MS = 24 * 60 * 60 * 1000;
+export const DAY_MS = 24 * 60 * 60 * 1000;
 /** Content is noted this long before its time is over, so that a look once a week still notes it. */
-const NOTED_BEFORE_DAYS = 8;
+export const NOTED_BEFORE_DAYS = 8;
 /** Content goes only when this much time lies between the look that noted it and a later one. */
 const NOTED_FOR_DAYS = 3;
 /** No shorter, or the time between the two looks would decide and not the setting. */
@@ -41,10 +41,6 @@ export const isKeptFor = (value: unknown): value is KeptFor =>
     Number(value) >= FEWEST_KEPT_FOR_DAYS &&
     Number(value) <= MOST_KEPT_FOR_DAYS);
 
-/** Texts can go with this time that stayed with the one before. Undefined when nobody can tell what that was. */
-export const isShorter = (keptFor: KeptFor, before: KeptFor | undefined): boolean =>
-  keptFor !== 'until-deleted' && (typeof before !== 'number' || keptFor < before);
-
 export const lookAt = (now: Date, keptFor: KeptFor): RetentionLook => ({
   now,
   old:
@@ -57,9 +53,12 @@ export const lookAt = (now: Date, keptFor: KeptFor): RetentionLook => ({
   notedUntil: daysBefore(now, NOTED_FOR_DAYS),
 });
 
+/** Until then at least, a text is there that was noted now. It is the clock of the looks that counts. */
+export const stayUntil = (now: Date): Date => daysBefore(now, -NOTED_FOR_DAYS);
+
 /**
- * Which texts somebody is asked about who chooses a shorter time: those stored from `from` on and before
- * `before`. What is older than `from` was stored by a wrong clock, and its time begins again.
+ * Which texts somebody is asked about who chooses a time: those stored from `from` on and before `before`.
+ * What is older than `from` was stored by a wrong clock, and its time begins again.
  */
 export const olderThan = (
   days: number,

@@ -23,7 +23,7 @@ import type {
   ShownReply,
   ShownSummary,
 } from './reply.js';
-import { isKeptFor, type KeptFor } from './retention.js';
+import { isKeptFor, stayUntil, type KeptFor } from './retention.js';
 import { withoutPageBreaks, wordsOf } from './same-text.js';
 
 export interface RepliesParts {
@@ -61,7 +61,16 @@ export type ReplyTextsResult =
 export type KeptForResult = { readonly ok: true; readonly keptFor: KeptFor } | Refused | Unreadable;
 
 export type ChooseTextsResult = { readonly ok: true; readonly replyTexts: ReplyTexts } | NotChosen;
-export type ChooseKeptForResult = { readonly ok: true; readonly keptFor: KeptFor } | NotChosen;
+export type ChooseKeptForResult =
+  | {
+      readonly ok: true;
+      readonly keptFor: KeptFor;
+      /** So many texts are older than that, and go with one of the next looks. */
+      readonly older: number;
+      /** Those are still there until then at least. Undefined when there are none, or they can go before. */
+      readonly stayUntil: Date | undefined;
+    }
+  | NotChosen;
 type NotChosen =
   | Refused
   /** The texts are what companies wrote to the person, so nobody else decides about them. */
@@ -242,9 +251,9 @@ export class Replies {
   }
 
   /**
-   * It counts for all texts that are there. With a shorter time, those that are older than it go, and that needs
-   * a yes to how many they are, as with `chooseReplyTexts`. They go with a later look, in 3 days at the earliest:
-   * until then a longer time keeps them (docs/architecture/decisions, 0013).
+   * It counts for all texts that are there. Those that are older than it go, and that needs a yes to how many
+   * they are, as with `chooseReplyTexts`, whatever the time before was. They go with a later look, in 3 days at
+   * the earliest: until then a time that is long enough keeps them (docs/architecture/decisions, 0013).
    */
   async chooseKeptFor(
     actor: Actor,
@@ -256,20 +265,24 @@ export class Replies {
     const no = await this.unlessOwner(actor, personId);
     if (no !== undefined) return no;
     const { clock, repository } = this.parts;
-    const result = await repository.chooseKeptFor(personId, keptFor, clock.now(), yesTo(confirmed));
+    const now = clock.now();
+    const result = await repository.chooseKeptFor(personId, keptFor, now, yesTo(confirmed));
     if (result === undefined) return NO_SUCH_PERSON;
     if (!result.chosen) {
       return { ok: false, reason: 'confirm-delete-replies', replies: result.replies };
     }
-    if (result.before !== keptFor) {
+    const { before, old } = result;
+    if (before !== keptFor) {
       const time =
         keptFor === 'until-deleted'
           ? ({ keep: 'until-deleted', days: 0 } as const)
           : ({ keep: 'for-days', days: keptFor } as const);
-      const details = { ...time, texts: result.old };
+      const details = { ...time, texts: old };
       await this.note(actor, personId, { action: 'reply-texts-time-chosen', details });
     }
-    return { ok: true, keptFor };
+    // With the same time as before, what was noted for it counts from then.
+    const isFromNow = old > 0 && before !== keptFor;
+    return { ok: true, keptFor, older: old, stayUntil: isFromNow ? stayUntil(now) : undefined };
   }
 
   private async unlessOwner(

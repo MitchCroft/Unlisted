@@ -5,8 +5,9 @@ import {
   checkProfile,
   countMoreCompanies,
   isSameProfile,
-  isShorter,
+  olderThan,
   placeListOf,
+  stayUntil,
   wordingAsText,
   type AddsCompanies,
   type PersonAnswer,
@@ -246,19 +247,21 @@ export const peopleAnswers: Answers<
     const { days, deletes } = body;
     const textsKeptFor = body.keep === 'until-deleted' ? body.keep : days;
     if (textsKeptFor === undefined) throw new Refused(400);
-    if (isShorter(textsKeptFor, of.person.textsKeptFor)) {
-      const from = Date.parse(NOW) - Number(textsKeptFor) * 24 * 60 * 60 * 1000;
-      const texts = of.replies.filter(
-        ({ text, receivedAt }) =>
-          (text === 'kept' || text === 'pasted') && Date.parse(receivedAt) < from,
-      ).length;
-      if (texts > 0 && deletes !== texts) {
-        throw new Refused(409, {
-          refusal: { reason: 'confirm-delete-replies', details: { texts } },
-        });
-      }
+    const now = new Date(NOW);
+    const texts = of.replies.filter(
+      ({ text, receivedAt }) =>
+        textsKeptFor !== 'until-deleted' &&
+        (text === 'kept' || text === 'pasted') &&
+        new Date(receivedAt) < olderThan(textsKeptFor, now).before,
+    ).length;
+    const isNew = of.person.textsKeptFor !== textsKeptFor;
+    if (isNew && texts > (deletes ?? 0)) {
+      throw new Refused(409, {
+        refusal: { reason: 'confirm-delete-replies', details: { texts } },
+      });
     }
     of.person.textsKeptFor = textsKeptFor;
-    return { textsKeptFor };
+    const until = isNew && texts > 0 ? stayUntil(now).toISOString() : undefined;
+    return { textsKeptFor, older: texts, stayUntil: until };
   },
 };

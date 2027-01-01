@@ -117,7 +117,7 @@ export const AUDIT_ACTIONS = {
   },
   /**
    * How long the texts are kept from now on. `days` is 0 with `until-deleted`. So many `texts` were older than
-   * that, and go with one of the next looks unless somebody chooses a longer time before.
+   * that, and go with one of the next looks unless somebody chooses a time that is long enough before.
    */
   'reply-texts-time-chosen': {
     keep: ['for-days', 'until-deleted'],

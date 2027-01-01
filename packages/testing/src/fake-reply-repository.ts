@@ -3,7 +3,6 @@ import {
   KEPT_FOR_PLACE,
   MOST_TRIES,
   UnreadableReplyError,
-  isShorter,
   lookAt,
   olderThan,
   retentionStep,
@@ -294,14 +293,14 @@ export class FakeReplyRepository implements ReplyRepository {
   ): Promise<ChosenKeptFor | undefined> {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
     const before = this.timeOf(personId);
-    if (before === keptFor) return Promise.resolve({ chosen: true, before, old: 0 });
     const old = new Set(
       this.of(personId).flatMap(([id, { reply, storedAt }]) => {
-        if (keptFor === 'until-deleted' || !isShorter(keptFor, before)) return [];
+        if (keptFor === 'until-deleted') return [];
         const its = olderThan(keptFor, now);
         return isContent(reply) && storedAt >= its.from && storedAt < its.before ? [id] : [];
       }),
     );
+    if (before === keptFor) return Promise.resolve({ chosen: true, before, old: old.size });
     if (old.size > atMost) return Promise.resolve({ chosen: false, replies: old.size });
     this.times.set(personId, keptFor);
     for (const [id, stored] of this.of(personId)) {

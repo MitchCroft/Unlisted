@@ -150,7 +150,7 @@ export type ChosenKeptFor =
       readonly chosen: true;
       /** What it was before. Undefined when that was damaged. */
       readonly before: KeptFor | undefined;
-      /** So many texts are older than that now, and go with one of the next looks. */
+      /** So many texts are older than that now, and go with one of the next looks. Also when it was so before. */
       readonly old: number;
     }
   /** Nothing was changed: so many texts are older than that, and that are more than somebody agreed to. */
@@ -254,11 +254,12 @@ export interface ReplyRepository {
    */
   keptFor(personId: PersonId): Promise<KeptFor | undefined>;
   /**
-   * It counts for all content that is there, and brings nothing back. With a shorter time than before, some can
-   * be older than that (`olderThan`): then it changes nothing when those are more than `atMost`.
+   * It counts for all content that is there, and brings nothing back. Some can be older than that (`olderThan`),
+   * also when it is longer than the time before: then it changes nothing when those are more than `atMost`. When
+   * it is as before, there is nothing to change and nothing to agree to.
    *
    * It deletes nothing itself, because the clock can be wrong. What is too old by now counts as noted at `now`,
-   * and every earlier note is gone, so nothing goes in the next 3 days. Undefined when there is no such person.
+   * and every earlier note is gone, so nothing goes before `stayUntil`. Undefined when there is no such person.
    */
   chooseKeptFor(
     personId: PersonId,

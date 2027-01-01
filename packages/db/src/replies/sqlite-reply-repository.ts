@@ -1,10 +1,12 @@
 import {
+  DAY_MS,
+  FEWEST_KEPT_FOR_DAYS,
   FIRST_LETTERS,
+  MOST_KEPT_FOR_DAYS,
   MOST_TRIES,
+  NOTED_BEFORE_DAYS,
   asReplyId,
   asRequestRef,
-  isShorter,
-  lookAt,
   olderThan,
 } from '@unlisted/core';
 import type {
@@ -46,7 +48,7 @@ import * as schema from '../schema/sqlite.js';
 import {
   ANY_DOUBT,
   HIGHEST_NUMBER,
-  choicesOf,
+  damagedIn,
   chosenIn,
   contentColumns,
   firstTry,
@@ -363,15 +365,10 @@ export class SqliteReplyRepository implements ReplyRepository {
         .get();
       if (row === undefined) return undefined;
       const before = keptForIn(row.keptFor);
-      if (before === keptFor) return { chosen: true, before, old: 0 };
       const theirs = eq(reply.personId, personId);
-      const old = isShorter(keptFor, before)
-        ? and(theirs, CONTENT, isOlderThan(keptFor, now))
-        : undefined;
-      const found =
-        old === undefined
-          ? 0
-          : (tx.select({ replies: count() }).from(reply).where(old).get()?.replies ?? 0);
+      const old = and(theirs, CONTENT, isOlderThan(keptFor, now));
+      const found = tx.select({ replies: count() }).from(reply).where(old).get()?.replies ?? 0;
+      if (before === keptFor) return { chosen: true, before, old: found };
       if (found > atMost) return { chosen: false, replies: found };
       tx.update(person)
         .set({ replyTextsKeptFor: keptForColumn(keptFor) })
@@ -390,9 +387,7 @@ export class SqliteReplyRepository implements ReplyRepository {
   removeOld(now: Date): Promise<RemovedOld> {
     return this.deleting((tx) => {
       const { storedAt, oldNotedAt } = reply;
-      const { damaged, days } = choicesOf(
-        tx.select({ id: person.id, keptFor: KEPT_FOR }).from(person).all(),
-      );
+      const damaged = damagedIn(tx.select({ id: person.id, keptFor: KEPT_FOR }).from(person).all());
       const rows = tx
         .select({
           row: ROWID,
@@ -406,12 +401,7 @@ export class SqliteReplyRepository implements ReplyRepository {
           and(
             CONTENT,
             or(
-              ...days.map((each) =>
-                and(
-                  eq(person.replyTextsKeptFor, each),
-                  lt(storedAt, lookAt(now, each).old?.soonBefore ?? FIRST_LETTERS),
-                ),
-              ),
+              isNearlyOver(now),
               lt(storedAt, FIRST_LETTERS),
               isNotNull(oldNotedAt),
               sql`typeof(${storedAt}) <> 'integer'`,
@@ -474,6 +464,14 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
 /** Both have to fit: an id alone may be somebody else's. */
 const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
   and(eq(reply.id, id), eq(reply.personId, personId));
+
+/**
+ * Compared row by row, because each person can have a time of their own. What is damaged is no number from 7 to
+ * 36,500, so it never counts here.
+ */
+const isNearlyOver = (now: Date): SQL => sql`${reply.storedAt} < case
+  when ${person.replyTextsKeptFor} between ${FEWEST_KEPT_FOR_DAYS} and ${MOST_KEPT_FOR_DAYS}
+  then ${now.getTime()} - (${person.replyTextsKeptFor} - ${NOTED_BEFORE_DAYS}) * ${DAY_MS} end`;
 
 /** A time that is no number is larger than every number here, so that one is not among them. */
 const isOlderThan = (keptFor: KeptFor, now: Date): SQL | undefined => {

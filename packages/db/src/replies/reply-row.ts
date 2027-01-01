@@ -168,20 +168,11 @@ export function toKeptFor(personId: PersonId, value: unknown): KeptFor {
 export const keptForColumn = (keptFor: KeptFor): number | null =>
   keptFor === 'until-deleted' ? null : keptFor;
 
-/** What people chose, each number once, and those of whom nobody can tell. */
-export function choicesOf(people: readonly { readonly id: string; readonly keptFor: unknown }[]): {
-  readonly days: readonly number[];
-  readonly damaged: readonly PersonId[];
-} {
-  const days = new Set<number>();
-  const damaged: PersonId[] = [];
-  for (const { id, keptFor } of people) {
-    const its = keptForIn(keptFor);
-    if (its === undefined) damaged.push(asPersonId(id));
-    else if (its !== 'until-deleted') days.add(its);
-  }
-  return { days: [...days], damaged };
-}
+/** The people of whom nobody can tell what they chose. */
+export const damagedIn = (
+  people: readonly { readonly id: string; readonly keptFor: unknown }[],
+): readonly PersonId[] =>
+  people.flatMap(({ id, keptFor }) => (keptForIn(keptFor) === undefined ? [asPersonId(id)] : []));
 
 /** What a look does with a text. If nobody can tell how long it is to be kept, it stays. */
 export const stepFor = (
