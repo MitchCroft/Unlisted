@@ -99,6 +99,9 @@ const KNOWN = [
   'SIGNIN-13: A sign-in through the service could not be finished',
   'SIGNIN-14: The sign-in service gives Unlisted no refresh token',
   'SIGNIN-15: The sign-in service does not vouch for somebody any more',
+  'MESSAGES-01: Messages do not get through to a channel outside the app',
+  'MESSAGES-02: NTFY_SERVER or OUTBOUND_ALLOW cannot be used as it is',
+  'MESSAGES-03: Messages may go out without encryption',
   'WEB-01: The pages of Unlisted are missing or cannot be read',
 ];
 

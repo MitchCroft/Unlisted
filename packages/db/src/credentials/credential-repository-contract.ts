@@ -216,6 +216,19 @@ export function describeCredentialRepositoryContract(
       }
     });
 
+    it('replaces the secret of a channel together with its settings', async () => {
+      await repository.saveChannelSecret(alice, 'channel-1', 'sealed-1');
+      const settings = { server: 'https://two.example.org' };
+      for (const sealedSecret of ['sealed-2', undefined]) {
+        const changed = { settings, sealedSecret };
+        expect(await repository.replaceChannel(bob, 'channel-1', changed)).toBe(false);
+        expect(await repository.replaceChannel(alice, 'missing', changed)).toBe(false);
+        expect(await repository.replaceChannel(alice, 'channel-1', changed)).toBe(true);
+        expect(await repository.findChannelSecret(alice, 'channel-1')).toEqual({ sealedSecret });
+        expect(await repository.findChannelSecret(bob, 'channel-2')).toEqual({});
+      }
+    });
+
     it('keeps the secret of a channel to its account', async () => {
       await repository.saveChannelSecret(alice, 'channel-1', 'sealed-1');
       expect(await repository.findChannelSecret(bob, 'channel-1')).toBeUndefined();

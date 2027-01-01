@@ -3,6 +3,7 @@ import type {
   CredentialRepository,
   MailTest,
   PersonId,
+  StoredChannelDetails,
   StoredMailConnection,
 } from '@unlisted/core';
 import { and, asc, eq, isNull, type SQL } from 'drizzle-orm';
@@ -126,6 +127,19 @@ export class PostgresCredentialRepository implements CredentialRepository {
       .where(ownChannel(accountId, channelId))
       .returning({ id: notificationChannel.id });
     if (saved.length === 0) throw new Error('This account has no such notification channel');
+  }
+
+  async replaceChannel(
+    accountId: AccountId,
+    channelId: string,
+    { settings, sealedSecret }: StoredChannelDetails,
+  ): Promise<boolean> {
+    const replaced = await this.db
+      .update(notificationChannel)
+      .set({ settings, encryptedSecret: sealedSecret ?? null, failedAt: null, failure: null })
+      .where(ownChannel(accountId, channelId))
+      .returning({ id: notificationChannel.id });
+    return replaced.length > 0;
   }
 }
 
