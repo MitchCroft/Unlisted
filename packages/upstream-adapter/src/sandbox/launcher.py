@@ -33,8 +33,10 @@ try:
     import contextlib
     import ctypes
     import errno
+    import fcntl
     import ipaddress
     import json
+    import re
     import resource
     import runpy
     import signal
@@ -44,6 +46,7 @@ try:
     import struct
     import tempfile
     import threading
+    import time
 except ImportError:
     # Such as the package python3-minimal of Debian, which has no ctypes.
     say('this Python lacks a module that the launcher needs')
@@ -948,6 +951,84 @@ def end_when_refused(frame, event, what):
     return end_when_refused
 
 
+# What an earlier job left ---------------------------------------------------------------------------
+
+# Upstream writes each file under such a name first, beside its place (`tempfile.mkstemp`). It does that only
+# while it holds its lock. When it is killed, the file stays, and nothing ever reads it.
+LEFT_OVER = re.compile('tmp[a-z0-9_]{8}')
+# The app writes these into the folder itself before a send, to try the room on the disk, and removes them (send-room.ts). It holds
+# no lock of upstream then, so they count as left only when they are older than any job can be.
+ROOM = ('.unlisted-room-1', '.unlisted-room-2')
+DAY = 24 * 60 * 60
+
+
+def remove_left_over():
+    """Removes what an earlier job left in this one's folder when it was killed. It never stops the job.
+
+    The limits hold by then, so nothing outside the folder can be reached. Without a record nothing is
+    removed: then somebody may have to look at what there is. The app starts no job on a damaged one.
+    """
+    folders = []  # Each one open, with the names beside those of upstream that count in it.
+    lock = None
+    removed = still_there = 0
+    with contextlib.suppress(OSError):
+        try:
+            if not is_own_file(os.lstat('state.json')):
+                return
+            for name in ('.', *USED_FOLDERS):
+                with contextlib.suppress(OSError):
+                    folder = os.open(name, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                    folders.append((folder, ROOM if name == '.' else ()))
+            still_there = sum(len(left_over(*folder)) for folder in folders)
+            if still_there > 0:
+                # Another run can hold it, which the app has given up although it goes on. On a disk without
+                # locks nobody can tell. Upstream makes this file itself, so after a restore without it the
+                # next job can remove them.
+                try:
+                    lock = os.open('state.lock', os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK)
+                except FileNotFoundError:
+                    still_there = 0
+                    return
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                still_there = 0
+                # Looks again, because that run may have ended only now.
+                for folder, others in folders:
+                    for name in left_over(folder, others):
+                        try:
+                            os.unlink(name, dir_fd=folder)
+                            removed += 1
+                        except OSError:
+                            still_there += 1
+        finally:
+            for opened in [*(folder for folder, _ in folders), *([] if lock is None else [lock])]:
+                os.close(opened)
+    if removed:
+        say(f'files that an earlier job left were removed: {removed}')
+    if still_there:
+        say(f'files that an earlier job left are still there: {still_there}')
+
+
+def left_over(folder, others):
+    """The names of such files in an open folder."""
+    with os.scandir(folder) as entries:
+        return [entry.name for entry in entries if is_left_over(entry, others)]
+
+
+def is_left_over(entry, others):
+    if not (LEFT_OVER.fullmatch(entry.name) or entry.name in others):
+        return False
+    try:
+        found = entry.stat(follow_symlinks=False)
+    except FileNotFoundError:
+        return False
+    return is_own_file(found) and (entry.name not in others or time.time() - found.st_mtime > DAY)
+
+
+def is_own_file(found):
+    """An ordinary file that has no other name."""
+    return stat.S_ISREG(found.st_mode) and found.st_uid == os.geteuid() and found.st_nlink == 1
+
+
 def run(job, version, mail_servers):
     kind, name = job['run']['kind'], job['run'].get('name')
     if kind == 'check':
@@ -958,6 +1039,7 @@ def run(job, version, mail_servers):
         }
         print(json.dumps({**limits, 'landlock': version}))
         return
+    remove_left_over()
     sys.argv = [name, *job['run']['arguments']]
     # Python looks for compiled files below this, where none can be. It would run one that is damaged or
     # left over, and nobody compares those: see installed-version-files.ts.

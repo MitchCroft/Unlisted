@@ -426,7 +426,7 @@ print(json.dumps(sorted(os.listdir('.') + ['outbox/' + name for name in os.listd
       // A second process holds it until the job has ended.
       const change = startAfter(`
 import fcntl, os, time
-lock = open(${JSON.stringify(join(place.own, 'state.lock'))}, 'a+')
+lock = os.open(${JSON.stringify(join(place.own, 'state.lock'))}, os.O_RDWR)
 fcntl.flock(lock, fcntl.LOCK_EX)
 job = os.getpid()
 if os.fork() == 0:

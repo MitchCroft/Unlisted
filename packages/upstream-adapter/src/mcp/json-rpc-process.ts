@@ -1,6 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { Logger } from '@unlisted/core';
-import { leftAFolder, sandboxRefusal, type SandboxCommand } from '../sandbox/index.js';
+import { leftAFolder, leftOver, sandboxRefusal, type SandboxCommand } from '../sandbox/index.js';
 import { UpstreamMcpError, type UpstreamMcpFailure } from './errors.js';
 import { isObject, notUnderstood } from './messages.js';
 
@@ -57,6 +57,8 @@ export class JsonRpcProcess {
   private firstErrors: string | undefined = '';
   /** Whether the launcher left a folder in the job's folder as it is. Complete once the process has ended. */
   leftAFolder = false;
+  /** What the launcher did about files of an earlier job. Complete once the process has ended. */
+  leftOver = { removed: 0, stillThere: 0 };
 
   constructor(
     command: SandboxCommand,
@@ -99,6 +101,9 @@ export class JsonRpcProcess {
       // The launcher writes this in one piece, before upstream can write anything.
       this.leftAFolder ||= leftAFolder(chunk);
       if (this.firstErrors === undefined) return;
+      const { removed, stillThere } = leftOver(chunk);
+      this.leftOver.removed ||= removed;
+      this.leftOver.stillThere ||= stillThere;
       this.firstErrors = (this.firstErrors + chunk).slice(0, MOST_ERRORS_KEPT);
     });
     this.child.stdout.setEncoding('utf8').on('data', (chunk: string) => {

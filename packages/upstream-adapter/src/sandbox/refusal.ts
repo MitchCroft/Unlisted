@@ -50,6 +50,21 @@ export function leftAFolder(problem: string): boolean {
   );
 }
 
+/** How many files of an earlier job the launcher removed, and how many it had to leave. */
+export interface LeftOver {
+  readonly removed: number;
+  readonly stillThere: number;
+}
+
+/** Reads what the launcher said about files that an earlier job left. A job could say so too. */
+export function leftOver(problem: string): LeftOver {
+  const count = (what: RegExp): number => Number(what.exec(problem)?.[1] ?? 0);
+  return {
+    removed: count(/^sandbox: files that an earlier job left were removed: (\d{1,9})$/m),
+    stillThere: count(/^sandbox: files that an earlier job left are still there: (\d{1,9})$/m),
+  };
+}
+
 function isOfLauncher(sentence: string): boolean {
   if (SENTENCES.has(sentence)) return true;
   const [step = '', code = '', ...more] = sentence.split(': ');
