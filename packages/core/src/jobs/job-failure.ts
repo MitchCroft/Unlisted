@@ -28,6 +28,15 @@ export const JOB_FAILURES = [
   'app-stopped',
   /** The mail server refused the login. */
   'wrong-password',
+  /** Only for a look for replies: there is no mailbox that has passed its test. None was opened. */
+  'no-mailbox',
+  /** Only for a look for replies, which did not get to its end. */
+  'mailbox-not-read',
+  /**
+   * Only for a look for replies: some mail makes upstream leave a record that cannot be used, so the one from
+   * before is there again. It is so each time, until that mail is gone (RECORD-01).
+   */
+  'mailbox-stops-reading',
   /**
    * Only for a send, and only when it is certain that no letter went or was tried. The send itself says why
    * (`SendEnded.stopped`).
@@ -73,6 +82,15 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'wrong-password':
     'The mailbox did not accept the password. Connect the mailbox again, and then start this again. ' +
     ONE_LETTER,
+  'no-mailbox':
+    'Unlisted did not look for replies, because no mailbox is connected that has passed its test. Connect ' +
+    'the mailbox, or test it again.',
+  'mailbox-not-read':
+    'Unlisted could not read the mailbox to the end, so there may be replies that it does not know of. ' +
+    'Look again later. If this stays so, let Unlisted read fewer folders of the mailbox.',
+  'mailbox-stops-reading':
+    'Some mail in the mailbox stops the look for replies, so Unlisted does not know of new replies. Ask ' +
+    'whoever runs Unlisted. Until then, look into the mailbox yourself.',
   'nothing-sent':
     'No letter was sent. The page with the letters says why. Look at them there, and approve them again.',
   'letters-changed':

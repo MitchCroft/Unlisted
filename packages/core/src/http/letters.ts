@@ -88,10 +88,15 @@ export interface LettersToCheck {
   readonly today: LeftToday & { readonly limit: number };
   readonly whyNotSend: WhyNotSend | undefined;
   /**
-   * The last look for replies failed, so "Send" is refused with `look-failed` as long as a reminder or a final
-   * notice is among the letters. The others can go once those are set aside.
+   * The last look for replies has not got to its end, so "Send" is refused with `look-failed` as long as a
+   * reminder or a final notice is among the letters. The others can go once those are set aside.
    */
   readonly remindersWait: boolean;
+  /**
+   * The look that reminders wait for, when it has failed. Send it back with `lookedMyself`. Undefined while it
+   * is still on: then say that the app is looking, and not that it did not work.
+   */
+  readonly failedLook: string | undefined;
   /** Letters that wait and cannot be read. While there are any, nothing goes. */
   readonly damaged: number;
 }

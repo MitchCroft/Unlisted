@@ -3,7 +3,14 @@ import type { PersonId, RequestRef } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
-import type { NewReply, ReplyRepository } from '../ports/reply-repository.js';
+import type {
+  FetchedTexts,
+  LineOfReply,
+  NewReply,
+  ReadInLook,
+  ReplyRepository,
+  ReplyWithoutText,
+} from '../ports/reply-repository.js';
 import { asReplyId, type ReplyContent, type ReplyId } from './reply.js';
 import { DEFAULT_KEPT_FOR_DAYS, FIRST_LETTERS, isKeptFor, lookAt } from './retention.js';
 
@@ -32,8 +39,17 @@ export interface ReadReply {
   readonly receivedAt: Date | undefined;
   /** When the first letter of the request went, if that is known. No answer is older. */
   readonly letterSentAt: Date | undefined;
-  /** Undefined when the mail could not be fetched, or when nobody wants its content. */
-  readonly content: ReplyContent | undefined;
+  /** As in `NewReply`. */
+  readonly content: NewReply['content'];
+  readonly line?: LineOfReply;
+}
+
+/** The text of a reply that is stored without one. */
+export interface FetchedText {
+  readonly id: ReplyId;
+  readonly receivedAt: Date | undefined;
+  readonly letterSentAt: Date | undefined;
+  readonly content: ReplyContent;
 }
 
 /** As much as upstream reads of a reply. */
@@ -65,9 +81,31 @@ export class ReplyKeeper {
     return (await this.parts.repository.replyTexts(personId)) === 'read-by-the-app';
   }
 
-  /** Those of these mails that no look has dealt with yet, also when it was cut off. */
+  /** Those of these mails that no look is done with yet, also when it was cut off. */
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {
     return this.parts.repository.notLookedAt(personId, mailIds);
+  }
+
+  /** As `ReplyRepository.listWithoutText`. */
+  listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {
+    return this.parts.repository.listWithoutText(personId);
+  }
+
+  /** As `ReplyRepository.addTexts`, with texts as they were found. */
+  addTexts(
+    personId: PersonId,
+    { texts, ...mails }: Omit<FetchedTexts, 'texts'> & { readonly texts: readonly FetchedText[] },
+  ): Promise<boolean> {
+    const now = this.parts.clock.now();
+    return this.parts.repository.addTexts(personId, {
+      ...mails,
+      texts: texts.map(({ id, receivedAt, letterSentAt, content }) => ({
+        id,
+        receivedAt: rightTime(receivedAt, letterSentAt, now),
+        storedAt: now,
+        content: toStorable(content),
+      })),
+    });
   }
 
   /**
@@ -77,10 +115,13 @@ export class ReplyKeeper {
    *
    * Bring all mails with the same id at once: they can be different ones, and after this look the app
    * takes every mail with that id for one that it knows.
+   *
+   * `read` is as in `ReplyRepository.add`.
    */
   async save(
     personId: PersonId,
     mails: readonly ReadMail[],
+    read?: ReadInLook,
   ): Promise<readonly ReplyId[] | undefined> {
     const { repository, clock, ids } = this.parts;
     const now = clock.now();
@@ -91,6 +132,7 @@ export class ReplyKeeper {
         mailId: mailId === '' ? undefined : mailId,
         reply: reply === undefined ? undefined : toNew(reply, asReplyId(ids.newId()), now),
       })),
+      read,
     );
     await this.removeOld();
     return added;
@@ -122,7 +164,7 @@ export class ReplyKeeper {
 }
 
 const toNew = (
-  { ref, kind, receivedAt, letterSentAt, content }: ReadReply,
+  { ref, kind, receivedAt, letterSentAt, content, line }: ReadReply,
   id: ReplyId,
   now: Date,
 ): NewReply => ({
@@ -131,7 +173,8 @@ const toNew = (
   receivedAt: rightTime(receivedAt, letterSentAt, now),
   storedAt: now,
   kind: storable(kind, MOST_LINE),
-  content: content === undefined ? undefined : toStorable(content),
+  content: typeof content === 'object' ? toStorable(content) : content,
+  ...(line === undefined ? {} : { line }),
 });
 
 /**

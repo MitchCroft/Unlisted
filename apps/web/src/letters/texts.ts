@@ -171,7 +171,9 @@ export const texts = {
     'no-consent':
       'The letters are waiting for your OK. It may have been taken back since this page was opened.',
     'look-failed':
-      'The last look for replies did not work, so a company may have answered. Set the reminders aside, and the other letters can go.',
+      'The last look for replies has not got to its end, so a company may have answered. Set the reminders aside, and the other letters can go.',
+    'another-look':
+      'Unlisted has looked for replies again since, or is doing so now. So that does not count for it. What you see now is up to date.',
     'nothing-to-send': 'Every letter is set aside, so there is nothing to send.',
     unreadable:
       'Some of what is stored for these letters cannot be read. Ask your admin if it stays like this.',

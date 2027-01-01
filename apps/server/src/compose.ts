@@ -27,6 +27,7 @@ import {
   PasswordSignIn,
   People,
   PeopleOnHold,
+  ReadReplies,
   RecordCheck,
   RemindersWait,
   Replies,
@@ -38,6 +39,8 @@ import {
   Sessions,
   SignInLimits,
   StoredMailboxes,
+  StoredMailboxesToLookInto,
+  UnclearMail,
   UpToDate,
   settledBy,
   type AccessRepository,
@@ -122,6 +125,7 @@ import { FewerCompanies } from './people/fewer-companies.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
+import { ReplyAnswers } from './replies/reply-answers.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import { StartCheck } from './start-check/start-check.js';
 import type { WebApp } from './web/read-web-app.js';
@@ -129,7 +133,13 @@ import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
 import { LettersSoFar } from './worker/letters-so-far.js';
 import { Worker } from './worker/worker.js';
-import { onlyWriting, withoutReadingMail, type ServerGateway } from './worker/writing-gateway.js';
+import {
+  onlyForServer,
+  onlyReading,
+  onlyWriting,
+  withoutReadingMail,
+  type ServerGateway,
+} from './worker/writing-gateway.js';
 
 /** Everything the application needs, built once. Services receive these through constructors. */
 export interface Container {
@@ -161,7 +171,11 @@ export interface Container {
   /** The only way for a request to see or change a person. */
   readonly people: People;
   readonly replies: Replies;
+  /** What the pages see of the replies, and "Check now". */
+  readonly replyAnswers: ReplyAnswers;
   readonly looks: MailboxLooks;
+  /** For `composeWorker`, which fills it. It is in memory only. */
+  readonly unclearMail: UnclearMail;
   readonly personAnswers: PersonAnswers;
   readonly detailsHandOver: DetailsHandOver;
   readonly fewerCompanies: FewerCompanies;
@@ -281,12 +295,14 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const replies = new Replies({
     ...{ repository: adapters.replies, access, ids, clock, logger },
     audit: adapters.auditRepository,
+    mailboxes: adapters.credentialRepository,
   });
   const { openJobs, sendings } = adapters;
   const hash = new NodeTextHash();
   const lettersSoFar = new LettersSoFar();
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
+  const unclearMail = new UnclearMail(clock);
   const letterDecisions = new LetterDecisions({
     ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
     decide: new Sendings({
@@ -316,7 +332,15 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     places,
     people,
     replies,
-    looks: new MailboxLooks({ repository: adapters.looks, access, clock }),
+    replyAnswers: new ReplyAnswers({
+      ...{ access, replies, requests, jobs: jobRepository, looks: adapters.looks },
+      people,
+      ...{ unclearMail, mailboxes: credentials, jobStarts },
+    }),
+    looks: new MailboxLooks({
+      ...{ repository: adapters.looks, jobs: jobRepository, access, clock },
+    }),
+    unclearMail,
     personAnswers: new PersonAnswers({
       access,
       accounts,
@@ -344,6 +368,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       sendings,
       events: adapters.events,
       mailboxes: credentials,
+      looks: adapters.looks,
       places,
       readHistoryLine,
       hash,
@@ -445,6 +470,10 @@ export interface JobAdapters {
   readonly createMailboxTester: (
     needs: Pick<GatewayNeeds, 'mailServers' | 'logger'>,
   ) => MailboxTester;
+  /** What gives the texts of mails, for the look for replies only. */
+  readonly createReplyReader: (
+    needs: Pick<GatewayNeeds, 'mailServers' | 'logger'>,
+  ) => Pick<ReplyTextReader, 'read'>;
   /** The check that goes before each job. It fails with an `UpstreamError`, and starts nothing. */
   readonly checkUpstream: () => Promise<void>;
 }
@@ -486,6 +515,10 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
         reader: { signIn: (...given) => reader.signIn(...given) },
       };
     },
+    createReplyReader: ({ mailServers, logger }) => {
+      const reader = new SubprocessReplyTextReader({ ...mailPrograms(mailServers), logger });
+      return { read: (...given) => reader.read(...given) };
+    },
     createFolders: (people) =>
       new DiskPersonFolders({ dataRoot: config.dataRoot, people, userId: process.geteuid?.() }),
     createGateway: ({ folders, logger, mailServers, people, runs, timers }) => {
@@ -502,7 +535,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
         people,
         timers,
       });
-      return withoutReadingMail(new VersionCheckedGateway(gateway, installedHere()));
+      return onlyForServer(new VersionCheckedGateway(gateway, installedHere()));
     },
   };
 }
@@ -513,7 +546,7 @@ function ownPorts({ databaseUrl, port }: AppConfig): readonly number[] {
   return ofDatabase === undefined ? [port] : [port, ofDatabase];
 }
 
-export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway' | 'createMailboxTester'> {
+export interface WorkerNeeds extends Omit<JobAdapters, 'createFolders' | 'checkUpstream'> {
   /** The same ones as in `Adapters`. */
   readonly folders: PersonFolders;
   readonly clock: Clock;
@@ -525,6 +558,8 @@ export interface WorkerNeeds extends Pick<JobAdapters, 'createGateway' | 'create
   readonly lettersSoFar: LettersSoFar;
   readonly secretBox: SecretBox;
   readonly mailServers: MailServerCheck;
+  /** `Container.unclearMail`. */
+  readonly unclearMail: UnclearMail;
   readonly daily: DailyLimit;
   readonly repositories: Repositories;
 }
@@ -604,6 +639,8 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     mailboxes: credentialRepository,
   });
   const questions = new OpenQuestions({ sendings, readModel, logger });
+  const keeper = new ReplyKeeper({ repository: repositories.replies, clock, ids, logger });
+  const sending = withoutReadingMail(gateway);
   const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
   // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
   // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
@@ -614,12 +651,21 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
         gateway: onlyWriting(gateway),
       }),
       send_approved: new SendApproved({
-        ...{ access, accounts, clock, folderDetails, gateway, hash, ids, logger },
+        ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
         ...{ people, remindersWait, requests, sendings },
         mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
         daily: needs.daily,
       }),
-      act: new ActOnLetters({ access, audit, gateway, hash, ids, logger, requests, sendings }),
+      act: new ActOnLetters({
+        ...{ access, audit, gateway: sending, hash, ids, logger, requests, sendings },
+      }),
+      read_replies: new ReadReplies({
+        ...{ people, keeper, clock, logger, looks: repositories.looks },
+        mailboxes: new StoredMailboxesToLookInto(credentialRepository, reader, hash),
+        gateway: onlyReading(gateway),
+        reader: needs.createReplyReader({ mailServers, logger }),
+        unclearMail: needs.unclearMail,
+      }),
     }),
   );
   const guarded = check.guard(
@@ -630,7 +676,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
-    replies: new ReplyKeeper({ repository: repositories.replies, clock, ids, logger }),
+    replies: keeper,
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
       ...guarded,

@@ -7,7 +7,7 @@ import {
   type AnswerOf,
   type Bucket,
   type ReplyDamage,
-  type ReplySummary,
+  type ShownSummary,
   type RequestLine,
   type RequestSummary,
   type ROUTES,
@@ -33,7 +33,7 @@ export interface LineFacts {
   readonly requests: readonly RequestSummary[];
   /** In the order in which they go. */
   readonly waiting: readonly WaitingNote[];
-  readonly replies: readonly ReplySummary[];
+  readonly replies: readonly ShownSummary[];
   readonly damagedReplies: readonly ReplyDamage[];
 }
 
@@ -72,7 +72,7 @@ function byRef<Item extends { readonly ref: string | undefined }>(
 export function lineOf(
   request: RequestSummary,
   waiting: readonly WaitingNote[],
-  replies: readonly ReplySummary[],
+  replies: readonly ShownSummary[],
   context: StatusContext,
   damagedReplies: readonly Pick<ReplyDamage, 'isRead'>[] = [],
 ): RequestLine {
@@ -115,7 +115,7 @@ export const asksNothing = (status: StatusView): boolean =>
 /** What a reply asks of somebody in place of what the request says. */
 function replyFirst(
   status: StatusView,
-  replies: readonly ReplySummary[],
+  replies: readonly ShownSummary[],
   damaged: readonly Pick<ReplyDamage, 'isRead'>[],
 ): ReplyFirst | undefined {
   if (replies.some(waitsToBeRead)) return TO_READ;

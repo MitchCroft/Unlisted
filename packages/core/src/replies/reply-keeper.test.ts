@@ -75,6 +75,8 @@ describe('[reply-text] what a look into the mailbox stores', () => {
       kind: 'wants_id',
       receivedAt: START,
       readAt: undefined,
+      origin: 'mailbox',
+      forOwnerOnly: false,
       content: content(),
     });
     expect(await keeper.notLookedAt(ann, ['<1@example.org>', '<3@example.org>'])).toEqual([

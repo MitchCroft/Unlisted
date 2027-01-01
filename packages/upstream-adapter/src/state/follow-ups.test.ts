@@ -405,6 +405,25 @@ describe('[events] the lines that say that something went', () => {
     expect(lines).toEqual(['1 first-letter', ...expected]);
   });
 
+  it('of replies are told apart, each with its place and what upstream took it to mean', () => {
+    const log = [
+      '2026-12-01  Letter written.',
+      '2026-12-04  Reply: received.',
+      '2026-12-04  Reply: received.',
+      'Reply: odd.',
+      '2026-12-05  Note: Reply: done.',
+      '2026-12-06  Reply: done. More',
+      '2026-12-07  Reply: done.',
+    ];
+    expect(read({ request: { log } }).replyLines).toEqual([
+      { line: 1, kind: 'received', day: '2026-12-04' },
+      { line: 2, kind: 'received', day: '2026-12-04' },
+      { line: 3, kind: 'odd' },
+      { line: 6, kind: 'done', day: '2026-12-07' },
+    ]);
+    expect(read({ request: { log: log.slice(0, 1) } }).replyLines).toBeUndefined();
+  });
+
   it('are left out when nothing went', () => {
     expect(read({ request: { log: ['2026-12-29  Letter written.'] } }).wentLines).toBeUndefined();
   });

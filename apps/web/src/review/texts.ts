@@ -541,7 +541,7 @@ export const texts = {
       text: 'Say first whether it went. Then look at the letters again, and press Send once more.',
     },
     'look-failed': {
-      title: 'The last look for replies did not work',
+      title: 'The last look for replies has not got to its end',
       text: 'So a company may have answered, and a reminder would be wrong. Set the reminders aside, and the other letters can go.',
     },
     'not-set-aside': {

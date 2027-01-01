@@ -1,5 +1,11 @@
 import { appendFileSync } from 'node:fs';
-import { AccessService, MailServerCheck, type MailServerInUse, type Timers } from '@unlisted/core';
+import {
+  AccessService,
+  MailServerCheck,
+  UnclearMail,
+  type MailServerInUse,
+  type Timers,
+} from '@unlisted/core';
 import {
   composeWorker,
   jobAdaptersFor,
@@ -12,17 +18,18 @@ import {
 import { loadConfig } from '../../../../apps/server/src/config.js';
 import { AesGcmSecretBox } from '../../../../apps/server/src/infrastructure/aes-gcm-secret-box.js';
 import { ConsoleLogger } from '../../../../apps/server/src/infrastructure/console-logger.js';
+import type { ServerGateway } from '../../../../apps/server/src/worker/writing-gateway.js';
 import { LettersSoFar } from '../../../../apps/server/src/worker/letters-so-far.js';
 import { NodeTimers } from '../../../jobs/src/index.js';
 import { FakeAllowedMailServers } from '../fake-allowed-mail-servers.js';
 import { FakeNameLookup } from '../fake-name-lookup.js';
 import { stepsAround } from '../kill-steps.js';
-import { ToolOnDisk } from './tool-on-disk.test-helper.js';
+import { textsOnDisk, ToolOnDisk } from './tool-on-disk.test-helper.js';
 
 /**
  * Test helper: the part of the server that does the jobs, in a process of its own, put together as the app
  * does it. Two things differ: mail servers on this machine are allowed, and it can end at any step of
- * sending, or of setting letters aside and marking them. Without `end` it goes on until it is told to stop.
+ * sending, of setting letters aside and marking them, or of looking for replies. Without `end` it goes on until it is told to stop.
  */
 export interface SendingProcess {
   readonly settings: Readonly<Record<string, string>>;
@@ -59,7 +66,7 @@ let isEnding = false;
  */
 const READS = /\.(accountsNear|find(?!ByJob).*|list.*|load|readRecord|versionIn)$/;
 
-const BEGINS = /^before (sendings\.findByJob|gateway\.(setAside|markSent))$/;
+const BEGINS = /^before (looks\.save|sendings\.findByJob|gateway\.(setAside|markSent))$/;
 
 async function step(name: string): Promise<void> {
   hasBegun ||= BEGINS.test(name);
@@ -92,6 +99,8 @@ const withSteps = (repositories: Repositories): Repositories => ({
   folderDetails: stepsAround('folderDetails', repositories.folderDetails, step),
   credentialRepository: stepsAround('credentials', repositories.credentialRepository, step),
   events: stepsAround('events', repositories.events, step),
+  replies: stepsAround('replies', repositories.replies, step),
+  looks: stepsAround('looks', repositories.looks, step),
 });
 
 async function main(): Promise<void> {
@@ -106,7 +115,7 @@ async function main(): Promise<void> {
   });
   const adapters = jobAdaptersFor(config);
   const createGateway: JobAdapters['createGateway'] = (needs) =>
-    stepsAround(
+    stepsAround<ServerGateway>(
       'gateway',
       deliverTo === undefined
         ? adapters.createGateway(needs)
@@ -117,6 +126,9 @@ async function main(): Promise<void> {
     folders: adapters.createFolders(database.knownPeople),
     createGateway,
     createMailboxTester: adapters.createMailboxTester,
+    createReplyReader:
+      deliverTo === undefined ? adapters.createReplyReader : () => textsOnDisk(deliverTo, step),
+    unclearMail: new UnclearMail(clock),
     ...{ clock, timers, logger },
     ids: new RandomUuidGenerator(),
     access: new AccessService(database.accessRepository),
