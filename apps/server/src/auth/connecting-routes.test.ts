@@ -423,7 +423,7 @@ describe('[account-link] disconnecting', () => {
     expect((await browser.ask('GET', ROUTES.people.url)).body).toBe(people);
     expect(setup.data.entries.slice(-2)).toMatchObject([
       { action: 'service-disconnected', accountId, details: { account: accountId } },
-      { action: 'login', accountId },
+      { action: 'login-with-password', accountId },
     ]);
   });
 

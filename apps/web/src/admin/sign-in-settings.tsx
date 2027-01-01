@@ -1,5 +1,6 @@
 import type { ReactElement } from 'react';
 import { ROUTES, type SignInSettingsAnswer } from '@unlisted/core';
+import { RefusedSignIns } from '../audit/refused-sign-ins.js';
 import { useAccount } from '../navigation/account.js';
 import { OwnFrame } from '../navigation/person-frame.js';
 import { SIGN_IN, START_CHECK } from '../navigation/places.js';
@@ -32,6 +33,7 @@ export function SignInSettings(): ReactElement {
                 ) : (
                   <WithService service={service} takesPasswords={takesPasswords} />
                 )}
+                <RefusedSignIns />
               </>
             )}
           </WhenLoaded>

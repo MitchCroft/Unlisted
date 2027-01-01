@@ -136,7 +136,11 @@ export class ServiceConnections {
         ? this.prepare(person, sessions.prepare('service', session))
         : undefined;
     const checked = await this.passwords.whenRight(
-      { ...typed, ...(await this.loginOf(person)) },
+      {
+        ...typed,
+        ...(await this.loginOf(person)),
+        wrongIs: accountId === undefined ? 'wrong-password' : 'wrong-password-to-connect',
+      },
       async (login) => {
         const sessionOf = begins?.of;
         const result = await service.connect(who, login, { withoutAdminRight, sessionOf });
@@ -162,7 +166,11 @@ export class ServiceConnections {
     if (!ways.password || !hasPassword) return NO_OTHER_WAY;
     const begins = session && sessions.prepare('local', session);
     const checked = await this.passwords.whenRight(
-      { ...typed, ...(await loginOfAccount(this.parts.accounts, accountId)) },
+      {
+        ...typed,
+        ...(await loginOfAccount(this.parts.accounts, accountId)),
+        wrongIs: 'wrong-password-to-connect',
+      },
       async (login) => {
         const done = await service.disconnect(login, begins?.of(accountId));
         if (done === 'not-proven') return undefined;

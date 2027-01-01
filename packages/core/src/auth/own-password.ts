@@ -81,6 +81,7 @@ export class OwnPassword {
       ...visitor,
       ...(await loginOfAccount(accounts, accountId)),
       password: oldPassword,
+      wrongIs: 'wrong-old-password' as const,
     };
     const checked = await this.passwords.whenRight(typed, async (proven) => {
       const { token, of } = sessions.prepare('local');

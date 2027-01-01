@@ -388,6 +388,19 @@ describe('connecting a password account with the service', () => {
     });
   });
 
+  it('[audit-trail] counts wrong passwords of somebody who is signed in apart from sign-ins', async () => {
+    await connect(await waitsAfter(ann), { ...inSession(ann), password: new Secret('wrong') });
+    await connect(await waitsAfter(ann), inSession(ann));
+    await disconnect(ann, 'wrong');
+    await app.failed.stop();
+    expect(app.audit.written).toMatchObject([
+      {
+        action: 'login-refused-to-account',
+        details: { account: ann, why: 'wrong-password-to-connect', times: 2 },
+      },
+    ]);
+  });
+
   describe('[account-link] disconnecting', () => {
     beforeEach(async () => {
       await connect(await waitsAfter());

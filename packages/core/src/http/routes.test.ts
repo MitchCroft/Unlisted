@@ -132,6 +132,7 @@ describe('[http-messages] the list of routes', () => {
       'agree',
       'chooseReplyTexts',
       'lookedMyself',
+      'personTrail',
       'removeMailbox',
       'saveMailbox',
       'saveMailboxesToRead',

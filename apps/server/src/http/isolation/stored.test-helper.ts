@@ -19,6 +19,7 @@ import {
 } from '@unlisted/core';
 import {
   createAllowedMailServers,
+  createAuditRepository,
   createChannelRepository,
   createEventRepository,
   createJobRepository,
@@ -78,6 +79,11 @@ export async function store(
     });
     const passwordHash = await hasher.hash(new Secret(PASSWORD));
     await db.insert(schema.localLogin).values({ accountId: id, loginName: email, passwordHash });
+    await createAuditRepository(database, { now: () => NOW }).add({
+      ...{ id: asAuditEntryId(id), personId: undefined, accountId: id },
+      action: 'login',
+      details: {},
+    });
   }
   for (const its of HOUSEHOLDS) await storeHousehold(database, its, secretBox);
   const { host, port } = mailSettingsOf('').sending;
@@ -141,6 +147,18 @@ async function storeHousehold(
     sent: [{ ...letter, kind: 'first-letter', sentAt: NOW }],
   });
   await storeSend(database, { accountId, things }, reminder);
+  // A page that goes on from the newer one has the older one on it, with the name of the company.
+  for (const [id, minutes] of [
+    [things.auditId, 1],
+    [things.auditId.replace(/2$/, 'c'), 2],
+  ] as const) {
+    const before = new Date(NOW.getTime() - minutes * 60_000);
+    await createAuditRepository(database, { now: () => before }).add({
+      ...{ id: asAuditEntryId(id), personId, accountId },
+      action: 'letter-skipped',
+      details: { request: ref },
+    });
+  }
 
   const jobId = asJobId(things.jobId);
   const job = { id: jobId, personId, kind: 'prepare', arguments: {}, createdAt: NOW } as const;

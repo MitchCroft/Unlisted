@@ -26,12 +26,16 @@ export interface PasswordCheckParts {
   readonly timers: Pick<Timers, 'now'>;
 }
 
+type WrongPassword = 'wrong-password' | 'wrong-old-password' | 'wrong-password-to-connect';
+
 export interface TypedPassword {
   /** In the form of `loginNameOf`, or empty when it is no address. */
   readonly loginName: string;
   /** Whose login it has to be. Without it, that of anybody will do. */
   readonly of?: AccountId | undefined;
   readonly password: Secret;
+  /** What the audit trail says when it is wrong. Without it, that somebody wanted to sign in. */
+  readonly wrongIs?: WrongPassword | undefined;
   /** As in `TypedLogin`. */
   readonly from: string | undefined;
   readonly browser: Secret | undefined;
@@ -76,7 +80,7 @@ export class PasswordCheck {
    * from a wrong one.
    */
   async whenRight<Value>(
-    { loginName, of, password, from, browser }: TypedPassword,
+    { loginName, of, password, wrongIs = 'wrong-password', from, browser }: TypedPassword,
     use: (login: LocalLogin) => Promise<Value | undefined>,
   ): Promise<Checked<Value>> {
     const { browsers, failed, limits } = this.parts;
@@ -96,7 +100,7 @@ export class PasswordCheck {
         failed.add(
           login === undefined
             ? { why: 'unknown-address' }
-            : { why: 'wrong-password', account: login.accountId },
+            : { why: wrongIs, account: login.accountId },
         );
         return REFUSED;
       }

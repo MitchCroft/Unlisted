@@ -114,11 +114,25 @@ describe('[own-password] changing the own password', () => {
     expect(app.data.logins.size).toBe(0);
   });
 
+  it('[audit-trail] counts a wrong old password by itself, and not as a sign-in', async () => {
+    await change('wrong');
+    await change('wrong');
+    await app.signIn(ANN, 'wrong');
+    await app.failed.stop();
+    expect(app.audit.written).toMatchObject([
+      {
+        action: 'login-refused-to-account',
+        details: { account: ann, why: 'wrong-old-password', times: 2 },
+      },
+      { action: 'login-refused-to-account', details: { why: 'wrong-password', times: 1 } },
+    ]);
+  });
+
   it('[audit-trail] writes down who did it, and nothing that was typed', async () => {
     await change();
     expect(app.data.entries.slice(-2)).toMatchObject([
       { action: 'password-changed', accountId: ann, details: { account: ann } },
-      { action: 'login', accountId: ann },
+      { action: 'login-with-password', accountId: ann },
     ]);
     const kept = JSON.stringify([app.data.entries, app.logger.entries]);
     expect(kept).not.toMatch(/marker|example\.org|fake-hash/);
