@@ -303,7 +303,7 @@ Rules that must hold:
 
 ### Connecting an account
 
-Decided by the owner on [#449](https://github.com/MitchCroft/Unlisted/issues/449). How it is kept safe is in [decision 0033](architecture/decisions/0033-connecting-accounts.md).
+Decided by the owner on [#449](https://github.com/MitchCroft/Unlisted/issues/449). How it is kept safe is in [decision 0035](architecture/decisions/0035-connecting-accounts.md).
 
 - **An account with a password is connected by giving that password once:** after signing in at the service with the address of the account, or under **Your account**. The password is asked for in both cases. It works for that also while signing in with a password is off.
 - **One person of the service for each account.** An account that has one already takes no second one, and somebody who has another account here keeps that one. Nothing is moved or deleted by connecting or disconnecting.

@@ -1,4 +1,4 @@
-# 0033. Connecting an account with the sign-in service, and disconnecting it
+# 0035. Connecting an account with the sign-in service, and disconnecting it
 
 **Status:** accepted, 1 Jan 2027 (#449). The owner decided how an account is connected: with its password, once. This page says how that is kept safe, and what it leaves out.
 

@@ -335,6 +335,8 @@ describe('[account-link] disconnecting', () => {
     ]);
     expect(setup.data.identities).toHaveLength(1);
     expect((await inBrowser(browser).disconnect()).statusCode).toBe(204);
+    // The page has got what it has to bring along with a change from now on.
+    expect((await inBrowser(browser).begin()).statusCode).toBe(200);
     expect(setup.data.identities).toEqual([]);
     expect(await inBrowser(browser).service()).toEqual({ name: 'Our home', canDisconnect: false });
     // The sessions that the service has begun are over, and this browser has a new one.
