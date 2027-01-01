@@ -71,7 +71,7 @@ export const texts = {
 } as const;
 
 function at(domains: readonly string[] | undefined): string {
-  return domains === undefined ? '' : ` with an address at ${either(domains)}`;
+  return domains === undefined ? '' : ` with a verified address at ${either(domains)}`;
 }
 /** At the beginning of a sentence. */
 function upper(words: string): string {

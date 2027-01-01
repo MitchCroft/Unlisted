@@ -43,8 +43,8 @@
 ## What the pages do
 
 - **Each word has a page of its own** in place of the page to sign in, with what to do next. "You do not have access" gives no reason and no code. The others have the code that is in the log, except for `not-possible`, which has `APP-01`.
-- **The tab remembers where somebody wanted to go,** in its `sessionStorage`, while they are at the service. It is used once, only when they come back signed in to the first page, and only if it is a page of the app.
-- **The button asks the server first,** so a service that cannot be reached is said on the same page, and nobody lands on an error of the browser.
+- **The tab remembers where somebody wanted to go,** in its `sessionStorage`, while they are at the service. It is used once, when the first page is opened after that, and only if it is a page of the app. Whoever is signed in by then goes there, and so does whoever comes back with one of the words, because the next try begins at the same page. Whoever gives up at the service and opens the first page themselves stays there, and the tab forgets the other one.
+- **The button asks the server first,** so a service that cannot be reached is said on the same page, and nobody lands on an error of the browser. It can be pressed again after 10 seconds: if somebody stops the browser on the way, or the service sends no page, nothing tells the page so.
 - **`GET /api/session` says how somebody signed in** (`signedInWith`), because the page about the own account has to know whether there is a password.
 - **The code from the log stays within reach** on the page to sign in while the server has one, so an admin can get back in when the service is away.
 - **After signing out, the page says that the service still knows the person,** if there is a service.

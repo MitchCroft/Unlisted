@@ -29,20 +29,21 @@ The return address is the one in `UNLISTED_URL`, with `/api/oidc/callback` after
 
 ### An example: Authentik
 
-The names of the menus can differ a little from version to version.
+**Nobody has followed these steps with a real Authentik yet.** They were compared with its documentation and its source code for version 2026.11, in January 2027. In other versions, the names can differ a little. If a step is not right, please [say so](https://github.com/MitchCroft/Unlisted/issues).
 
-1. Under **Directory > Groups**, make the groups `unlisted-admins` and `unlisted-users`, and add the people. Put yourself into `unlisted-admins`.
-2. Under **Applications > Applications**, create an application with a provider. Name it `Unlisted`, with `unlisted` as the slug.
-3. As the kind of provider, take **OAuth2/OpenID**.
-4. As the client type, take **Confidential**. Copy the client ID and the client secret.
-5. As the redirect URI, enter `https://unlisted.example.org/api/oidc/callback`, and let it compare strictly.
-6. **Choose a signing key,** such as the one that Authentik has made for itself. Without one, Unlisted refuses the answers (`SIGNIN-11`).
-7. Leave the scopes `openid`, `profile` and `email` as they are. The groups come with `profile`.
-8. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. The groups in the settings of Unlisted count all the same.
+1. Under **Directory > Groups**, make the groups `unlisted-admins` and `unlisted-users`. Leave off that their people are super-users of Authentik: Unlisted does not need that.
+2. Add the people under **Directory > Users**: open somebody, and choose **Groups > Add to existing group**. Put yourself into `unlisted-admins`. Add people to these groups themselves, because Authentik does not tell Unlisted about a group above them.
+3. Under **Applications > Applications**, press **New Application**. Name it `Unlisted`, with `unlisted` as the slug.
+4. As the type of provider, take **OAuth2/OpenID Connect**, which is called **OAuth2/OIDC** in some places. Choose one of the authorization flows that are there.
+5. As the client type, take **Confidential**. Copy the client ID and the client secret.
+6. Add the redirect URI `https://unlisted.example.org/api/oidc/callback`, of the kind **Strict** and **Authorization**. If you leave it empty, Authentik takes the first address that comes along.
+7. **See that a signing key is chosen,** such as the one that Authentik has made for itself. Without one, it signs with the client secret, and Unlisted refuses the answers (`SIGNIN-11`). Leave the **encryption key** empty, under **Advanced protocol settings**. Unlisted cannot read answers that are encrypted.
+8. Leave the scopes there as they are, with `openid`, `profile` and `email` among them. The names of the groups come with `profile`. Leave the **issuer mode** as it is too: each provider has an issuer of its own.
+9. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
 
 The address for `OIDC_ISSUER` is then `https://auth.example.org/application/o/unlisted/`. **The slash at the end is a part of it.**
 
-Newer versions of Authentik say of each email address that it is not verified, unless you change that there. For Unlisted this matters in two cases: with `OIDC_ALLOWED_DOMAINS` nobody new gets an account, and when somebody's address changes in Authentik, Unlisted keeps the old one.
+**From version 2025.10 on, Authentik says of each email address that it is not verified,** unless you change that there. [Its documentation](https://github.com/goauthentik/authentik/blob/version-2026.11/website/docs/add-secure-apps/providers/oauth2/verify-email-address.mdx) says how. For Unlisted this matters in two cases: with `OIDC_ALLOWED_DOMAINS` nobody new gets an account, and when somebody's address changes in Authentik, Unlisted keeps the old one.
 
 **Other services** such as Keycloak, Authelia, Google or Microsoft Entra take the same steps under other names; look which field has the groups, and with Microsoft take the address for your own organisation.
 
@@ -67,6 +68,7 @@ Newer versions of Authentik say of each email address that it is not verified, u
          OIDC_ADMIN_GROUP: unlisted-admins
          OIDC_USER_GROUP: unlisted-users
          OIDC_AUTO_ACCOUNTS: 'true'
+         OIDC_ALLOW_PRIVATE_ADDRESS: 'true'
        secrets:
          - oidc_secret
 
@@ -74,6 +76,10 @@ Newer versions of Authentik say of each email address that it is not verified, u
      oidc_secret:
        file: ./oidc_secret.txt
    ```
+
+   **Leave out `OIDC_ALLOW_PRIVATE_ADDRESS` only if the service has an address on the internet.** A service in your own network needs it, or nobody can sign in with it: people see `APP-01`, and the log has `SIGNIN-08`.
+
+   **If `.env` has a line `COMPOSE_FILE`, such as behind a proxy, write `:docker-compose.override.yml` at its end.** Otherwise Docker ignores your file without a word, and the page to sign in has no button for the service.
 
 3. Run `docker compose up -d`. If a setting is missing or wrong, the app does not start, and `docker compose logs` says which one (`START-33` or `START-34`). A name that is spelled wrongly is refused too, and so is a setting without a value: otherwise, a group that got lost could let everybody in.
 
@@ -125,7 +131,7 @@ If the service is gone for longer, or a group is wrong and nobody is an admin:
 1. Take `PASSWORD_SIGN_IN` out of your file, if it is there. Leave the `OIDC_` settings as they are: without them, everybody who came through the service is signed out.
 2. Run `docker compose up -d`. If you have changed nothing, run `docker compose restart`.
 3. If you have a password, sign in with it.
-4. If no admin has a password, the log has a new code: `docker compose logs | grep setupCode`. Open Unlisted, choose **I have the code from the log**, and make an admin with it. Take an email address that has no account yet.
+4. If no admin has a password, the log has a new code: `docker compose logs | grep setupCode`. Open Unlisted. If there is no admin at all, it asks for the code at once. Otherwise choose **I have the code from the log**. Make an admin with it. Take an email address that has no account yet.
 
 An admin with a password is worth having for such a day, if passwords are on.
 
@@ -151,7 +157,7 @@ They go under `environment:` in `docker-compose.override.yml`, as above. Values 
 | `OIDC_EMAIL_CLAIM`           | `mail`                                             | The field that has the email address. `email` if absent                                                                     |
 | `OIDC_EMAIL_VERIFIED_CLAIM`  | `mail_verified`                                    | The field that says whether that address is verified. `email_verified` if absent. Set it too if you have set the one before |
 | `OIDC_SECRET_IN`             | `form`                                             | `header` or `form`: where Unlisted shows its secret. Only if the service refuses it (`SIGNIN-10`)                           |
-| `OIDC_ALLOW_PRIVATE_ADDRESS` | `'true'`                                           | The service is in your own network. Without it, Unlisted connects to the internet only (`SIGNIN-08`)                        |
+| `OIDC_ALLOW_PRIVATE_ADDRESS` | `'true'`                                           | The service is in your own network. Without it, Unlisted connects to addresses on the internet only (`SIGNIN-08`)           |
 | `OIDC_ALLOW_HTTP`            | `'true'`                                           | The service has no `https`. Read the next part first                                                                        |
 
 **Do not change `OIDC_ISSUER` later.** It is stored with everybody who has signed in, and with another address they are all somebody new to Unlisted.

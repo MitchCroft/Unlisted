@@ -16,18 +16,38 @@ export function keepPlace(): void {
   }
 }
 
+/** Whoever is in the app has given up the way to the service that the place was kept for. */
+export function forgetPlace(): void {
+  try {
+    window.sessionStorage.removeItem(PLACE);
+  } catch {
+    // Then there is none.
+  }
+}
+
 /**
- * When the page is loaded. Goes on where somebody was, and takes the word of the service out of the address.
- * Says whether this tab was at the service. What the address says has to be read before.
+ * When the page is loaded. Takes the word of the service out of the address, which has to be read before.
+ * Undefined if this tab was not at the service, or came back with a word. Otherwise it gives the way back to
+ * where somebody was. That is only for somebody who is signed in, because the others may have left the
+ * service and opened the first page themselves.
  */
-export function arriveFromService(): boolean {
+export function arriveFromService(): (() => void) | undefined {
   const place = takePlace();
-  const { pathname, search, href } = window.location;
-  const hasWord = outcomeOfService(search) !== undefined;
+  const { origin, pathname, search, href } = window.location;
   // The server leads to other pages for a reason, such as a new admin to the check of the settings.
   const back = pathname === '/' && place !== undefined ? withinApp(place, href) : undefined;
-  if (back !== undefined || hasWord) window.history.replaceState(null, '', back ?? pathname);
-  return place !== undefined;
+  const goTo = (address: string) => {
+    window.history.replaceState(null, '', address);
+  };
+  if (outcomeOfService(search) !== undefined) {
+    // The next try begins at the same page. Alone, a path such as `//` would be no address, or another host.
+    goTo(back ?? `${origin}${pathname}`);
+    return undefined;
+  }
+  if (place === undefined) return undefined;
+  return () => {
+    if (back !== undefined) goTo(back);
+  };
 }
 
 function takePlace(): string | undefined {
