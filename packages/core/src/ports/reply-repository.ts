@@ -1,5 +1,5 @@
 import type { PersonId, RequestRef } from '../ids.js';
-import type { Reply, ReplyContent, ReplyId, ReplySummary } from '../replies/reply.js';
+import type { Reply, ReplyContent, ReplyId, ReplySummary, ReplyTexts } from '../replies/reply.js';
 import type { RetentionLook } from '../replies/retention.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 
@@ -55,11 +55,17 @@ export class UnreadableReplyError extends DatabaseError {
   }
 }
 
-/** What came of switching the keeping of content off. */
-export type StoppedKeeping =
-  | { readonly stopped: true }
+/** What came of a choice about the text of replies. */
+export type ChosenReplyTexts =
+  | {
+      readonly chosen: true;
+      /** What it was before. Undefined when that was damaged. */
+      readonly before: ReplyTexts | undefined;
+      /** So many replies lost their content. */
+      readonly deleted: number;
+    }
   /** Nothing was changed: so many replies have content, and that are more than somebody agreed to. */
-  | { readonly stopped: false; readonly replies: number };
+  | { readonly chosen: false; readonly replies: number };
 
 /**
  * The replies of companies, and which mails were looked at.
@@ -77,15 +83,16 @@ export interface ReplyRepository {
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]>;
   /**
    * Remembers these mails and stores their replies. A mail that was looked at before is left alone, so
-   * several processes can bring the same one at the same moment. The content is left out when the person
-   * wants none to be kept, and the reply says so, also when there was none.
+   * several processes can bring the same one at the same moment. The content of a mail is left out unless
+   * the app is to read it (`ReplyTexts`). The reply says so when the person wants none to be kept, also when
+   * there was none.
    *
    * Two of these mails with the same id are one mail if they say the same, as when it is in two folders.
    * Otherwise the sender gave two mails the same id, and both replies are stored.
    *
    * Answers with the ids of the replies that were stored now, or undefined when there is no such person.
-   * Fails with an `UnreadableReplyError` when there is a reply to store, and nobody can tell whether the
-   * person wants content to be kept.
+   * Fails with an `UnreadableReplyError` when there is content to store, and nobody can tell whether the
+   * person wants it to be kept. That a company answered is stored in any case.
    */
   add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined>;
   /** All replies of a person, or those to one request, without their content. */
@@ -98,17 +105,20 @@ export interface ReplyRepository {
   /** The first time stays. False when the person has no such reply. */
   markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean>;
   /**
-   * Whether the content of new replies is kept. Undefined when there is no such person. Fails with an
-   * `UnreadableReplyError` when that is damaged. Setting it again repairs it.
+   * How the content of new replies gets here. Undefined when there is no such person. Fails with an
+   * `UnreadableReplyError` when that is damaged. Choosing again repairs it.
    */
-  keepsContent(personId: PersonId): Promise<boolean | undefined>;
-  /** Does not bring back what was deleted. False when there is no such person. */
-  startKeeping(personId: PersonId): Promise<boolean>;
+  replyTexts(personId: PersonId): Promise<ReplyTexts | undefined>;
   /**
-   * Keeps no content from now on and deletes what there is, in one step. Changes nothing when more than
-   * `atMost` replies have content. Undefined when there is no such person.
+   * For what comes from now on: nothing brings back what was deleted. `nothing` also deletes the content that
+   * is there, in the same step, and changes nothing when more than `atMost` replies have some. The other two
+   * delete none. Undefined when there is no such person.
    */
-  stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined>;
+  chooseReplyTexts(
+    personId: PersonId,
+    texts: ReplyTexts,
+    atMost: number,
+  ): Promise<ChosenReplyTexts | undefined>;
   /**
    * Deletes the content that is too old, of all people, as `retentionStep` says for each. Answers with
    * how many replies lost theirs.

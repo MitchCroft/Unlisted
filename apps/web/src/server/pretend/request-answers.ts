@@ -160,6 +160,7 @@ export const requestAnswers: Answers<
   | 'replies'
   | 'lookForReplies'
   | 'reply'
+  | 'lookedMyself'
   | 'markReplyRead'
   | 'sayWhatReplyMeans'
   | 'pasteReplyText'
@@ -234,6 +235,7 @@ export const requestAnswers: Answers<
     ...(of.person.mayDo === 'view' ? {} : { hasMailbox: of.mailbox.state !== 'none' }),
     today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
     whyNotSend: whyNotSend(of),
+    remindersWait: of.remindersWait === true,
     damaged: of.damagedLetters ?? 0,
   }),
 
@@ -256,6 +258,11 @@ export const requestAnswers: Answers<
     if (why === 'mailbox-not-ready' || why === 'open-question' || why === 'still-telling')
       throw refuse(why);
     if (body.letters.length === 0) throw refuse('nothing-to-send');
+    const isReminder = ({ kind }: (typeof list)[number]) =>
+      kind === 'reminder' || kind === 'final-notice';
+    const reminders = list.filter(isReminder);
+    if (of.remindersWait && body.letters.some((one) => reminders.some((it) => sameLetter(one, it))))
+      throw refuse('look-failed');
     const again = list.filter((letter) => {
       const asked = body.letters.find((one) => sameLetter(one, letter));
       return asked?.mayArriveTwice !== true && asked && isAmong(of.mayArriveTwice, letter);
@@ -439,6 +446,11 @@ export const requestAnswers: Answers<
   }),
 
   lookForReplies: ({ world, of }) => start(world, of, 'read_replies'),
+
+  lookedMyself: ({ of }) => {
+    of.remindersWait = false;
+    return undefined;
+  },
 
   reply: ({ of, asks: { params } }) => found(of.replies.find(({ id }) => id === params.replyId)),
 

@@ -6,6 +6,7 @@ import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
 import { installLettersRoutes } from './letters/letters-routes.js';
+import { installRepliesRoutes } from './replies/replies-routes.js';
 import { installMailboxRoutes } from './mailbox/mailbox-routes.js';
 import { installOnHoldRoutes } from './on-hold/on-hold-routes.js';
 import { installPeopleRoutes } from './people/people-routes.js';
@@ -56,6 +57,7 @@ export function buildApp(
   installRequestsRoutes(app, container, holdOf);
   installLettersRoutes(app, container, { holdOf, wentSoFar });
   if (onHold !== undefined) installOnHoldRoutes(app, onHold);
+  installRepliesRoutes(app, container);
   if (startCheck !== undefined) installStartCheckRoutes(app, startCheck);
 
   installWebApp(app, container.webApp);

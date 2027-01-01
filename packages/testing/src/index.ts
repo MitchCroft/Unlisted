@@ -6,6 +6,7 @@ export * from './fake-credential-repository.js';
 export * from './fake-folder-details.js';
 export * from './fake-job-repository.js';
 export * from './fake-mail-check.js';
+export * from './fake-mailbox-look-repository.js';
 export * from './fake-name-lookup.js';
 export * from './fake-open-jobs.js';
 export * from './fake-person-folders.js';

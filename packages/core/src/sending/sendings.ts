@@ -16,6 +16,8 @@ import type {
 } from '../ports/sending-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { LetterId, WaitingLetter } from '../ports/upstream.js';
+import { saysNoAnswerCame } from '../reading/last-look.js';
+import type { RemindersWait } from '../reading/reminders-wait.js';
 import {
   approvalFingerprint,
   connectionFingerprint,
@@ -35,6 +37,7 @@ export interface SendingsParts {
     listMailConnections(personId: PersonId): Promise<readonly MailConnection[]>;
   };
   readonly requests: Pick<RequestRepository, 'load'>;
+  readonly remindersWait: Pick<RemindersWait, 'of'>;
   readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find' | 'listUndone'>;
   readonly hash: TextHash;
   readonly clock: Clock;
@@ -87,7 +90,12 @@ export type SendResponse =
         /** Upstream is being told what somebody said about letters. */
         | 'still-telling'
         /** It is the one that was shown, and has not passed its test, or needs another password. */
-        | 'mailbox-not-ready';
+        | 'mailbox-not-ready'
+        /**
+         * A reminder or a final notice is among them, and the last look for replies failed. They go after a
+         * look that works, without that letter, or once the person has looked themselves (`MailboxLooks`).
+         */
+        | 'look-failed';
     }
   /**
    * Somebody said before that these went, and the removal tool still has them waiting: the question was closed,
@@ -116,7 +124,7 @@ export class Sendings {
 
   /** Throws only the errors of the database. */
   async approve(actor: Actor, personId: PersonId, shown: WhatWasShown): Promise<SendResponse> {
-    const { clock, hash, ids, people, requests, sendings } = this.parts;
+    const { clock, hash, ids, people, remindersWait, requests, sendings } = this.parts;
     const refusal = await this.refusal(actor, personId);
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const person = await people.find(personId);
@@ -142,6 +150,10 @@ export class Sendings {
     if (mailbox === undefined) return { ok: false, reason: 'look-again' };
     // The job asks the same once more, of what it reads together with the password.
     if (connectedSettings(mailbox) === undefined) return { ok: false, reason: 'mailbox-not-ready' };
+    const isAnyReminder = letters.some((each) => each.part === 'send' && saysNoAnswerCame(each));
+    if (isAnyReminder && (await remindersWait.of(personId))) {
+      return { ok: false, reason: 'look-failed' };
+    }
 
     const sendId = asSendId(ids.newId());
     const approval = {

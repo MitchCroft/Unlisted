@@ -1,4 +1,5 @@
 import {
+  problemCodeOf,
   UpstreamError,
   type LettersWritten,
   type PrepareOptions,
@@ -15,6 +16,11 @@ import type { OpenedFolder, PersonJob } from './job.js';
 
 /** Upstream asks for a newer list each time, so somebody who has one does not wait long for it. */
 const WITH_A_LIST = { minutes: 5, goesOn: true } as const;
+/**
+ * What upstream says when no registry gave it a list. It says something else when one of several did, and
+ * for the places for which it asks none.
+ */
+const ITS_OWN_LIST = 'the list shipped with this tool';
 /** The most that upstream writes in one call. */
 const AT_ONCE = 500;
 /**
@@ -37,17 +43,33 @@ export async function prepare(
   options: PrepareOptions,
   onWritten?: LettersWritten,
 ): Promise<PrepareResult> {
-  try {
-    return await prepareOnce(job, options, onWritten, async (upstream) => {
-      const howLong = (await hasBrokerList(job.folder)) ? WITH_A_LIST : undefined;
+  const first = await prepareOnce(job, options, onWritten, async (upstream) => {
+    const howLong = (await hasBrokerList(job.folder)) ? WITH_A_LIST : undefined;
+    try {
       // A new person has no list of brokers until this is called, so nobody would get a letter.
-      await askFirst(upstream, 'fdb_import_brokers', {}, howLong);
-    });
-  } catch (error) {
-    if (!(error instanceof NoNewListError && error.goesOn)) throw error;
+      const { from } = await askFirst(upstream, 'fdb_import_brokers', {}, howLong);
+      // Also when it was told not to ask, so this is no warning.
+      if (from === ITS_OWN_LIST) {
+        job.logger.info(
+          'The public registry gave no list of companies, so the one that came with the app is used',
+        );
+      }
+      return undefined;
+    } catch (error) {
+      if (error instanceof NoNewListError && error.goesOn) return error;
+      throw error;
+    }
+  });
+  if (!(first instanceof NoNewListError)) return first;
+  job.logger.warn(
+    'Letters are written from the list of companies that is there, without a newer one',
+    { reason: first.message, problemCode: problemCodeOf(first) },
+  );
+  return prepareOnce<never>(job, options, onWritten, async (upstream) => {
     // This asks the registry only if the list is from before an update, and takes that one in then.
-    return prepareOnce(job, options, onWritten, (upstream) => askFirst(upstream, 'fdb_status'));
-  }
+    await askFirst(upstream, 'fdb_status');
+    return undefined;
+  });
 }
 
 /** Upstream gives a broker that the person added a key that begins with `me-`. */
@@ -57,20 +79,24 @@ async function hasBrokerList({ home }: OpenedFolder): Promise<boolean> {
   return isRecord(brokers) && Object.keys(brokers).some((key) => !key.startsWith('me-'));
 }
 
-/** Runs upstream once. `begin` sees to the list of brokers. */
-async function prepareOnce(
+/**
+ * Runs upstream once. `begin` sees to the list of brokers. When it gives back why there is none, that is
+ * the result, and nothing is written.
+ */
+async function prepareOnce<NoList extends NoNewListError>(
   job: PersonJob,
   options: PrepareOptions,
   onWritten: LettersWritten | undefined,
-  begin: (upstream: McpSession) => Promise<unknown>,
-): Promise<PrepareResult> {
+  begin: (upstream: McpSession) => Promise<NoList | undefined>,
+): Promise<PrepareResult | NoList> {
   const { brokers, letters = Infinity, forms = Infinity } = options;
   if (![letters, forms].every(isCount)) throw refused('this is not a number of letters or forms');
   const type = brokers === 'all' ? '' : brokers;
   return job.run(async (upstream) => {
     const { requests } = await requireRecord(job);
     const known = new Set<string>(requests.map(({ ref }) => ref));
-    await begin(upstream);
+    const noList = await begin(upstream);
+    if (noList !== undefined) return noList;
     const { takenOut, notTakenOut, writesToSellers } = await keepToChosen(job, upstream, options);
     const mostOf = (most: number): number => (writesToSellers ? 0 : most);
 
@@ -103,7 +129,9 @@ async function prepareOnce(
     return {
       letters: await write('fdb_write_letters', 'letters', mostOf(letters), onWritten),
       forms: await write('fdb_forms', 'forms', mostOf(forms)),
-      reminders: (await listed(upstream, 'fdb_chase', 'reminders')).length,
+      reminders: options.withoutReminders
+        ? 0
+        : (await listed(upstream, 'fdb_chase', 'reminders')).length,
       takenOut,
       notTakenOut,
     };

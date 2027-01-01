@@ -293,4 +293,60 @@ describe('[contract-tests] prepare when the public registry does not answer', ()
     expect(problemCodeOf(error)).toBe('APP-01');
     expect(upstream.jobs).toBe(1);
   });
+
+  /** What upstream says where its list came from, when no registry gave it. */
+  const ITS_OWN_LIST = 'the list shipped with this tool';
+  const WENT_ON = {
+    level: 'warn',
+    message: 'Letters are written from the list of companies that is there, without a newer one',
+    fields: {
+      reason: expect.stringMatching(
+        /5 minutes in fdb_import_brokers.*cppa\.ca\.gov.*goes on with the list that is there/,
+      ) as string,
+      problemCode: 'BROKERS-01',
+    },
+  };
+
+  it('[logging] has one warning with its code when it goes on without an answer, and no failure', async () => {
+    const upstream = writingFor({ letters: 3, forms: 2 }, SILENT);
+    upstream.edit((state) => Object.assign(state, { profile: { name: 'MARKER' } }));
+    await upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS);
+    expect(upstream.logger.entries).toEqual([WENT_ON]);
+    for (const personal of ['MARKER', person, upstream.home]) {
+      expect(upstream.logger.contains(personal)).toBe(false);
+    }
+  });
+
+  it('[logging] says that the list that came with the app was used, in its own words', async () => {
+    const upstream = writingFor(
+      { letters: 3, forms: 2 },
+      { fdb_import_brokers: answers({ in_registry: 3, from: ITS_OWN_LIST, note: 'MARKER' }) },
+    );
+    await upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS);
+    expect(upstream.logger.entries).toEqual([
+      {
+        level: 'info',
+        message:
+          'The public registry gave no list of companies, so the one that came with the app is used',
+        fields: {},
+      },
+    ]);
+    expect(upstream.jobs).toBe(1);
+  });
+
+  it.each([
+    'the live registry and the list shipped with this tool',
+    // For a person in a place for which upstream asks no registry.
+    'reviewed regional coverage',
+    'MARKER',
+    undefined,
+    7,
+  ])('[logging] says nothing when the list is from: %s', async (from) => {
+    const upstream = writingFor(
+      { letters: 3, forms: 2 },
+      { fdb_import_brokers: answers({ in_registry: 3, from }) },
+    );
+    await upstream.gateway.prepare(person, EVERYONE, NEVER_STOPS);
+    expect(upstream.logger.entries).toEqual([]);
+  });
 });

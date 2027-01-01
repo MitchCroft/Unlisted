@@ -1,4 +1,12 @@
-import { HELD, KillSteps, sendJobWorld, sendingWorld, testHash } from '@unlisted/testing';
+import {
+  EVERY_BROKER,
+  HELD,
+  KillSteps,
+  NEVER_STOPS,
+  sendJobWorld,
+  sendingWorld,
+  testHash,
+} from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asJobId, asSendId } from '../ids.js';
 import type { JobHold } from '../jobs/job-handler.js';
@@ -330,6 +338,49 @@ describe('[review-approve] letters that the person set aside', () => {
     await it.run({ hold });
     await expectNothingWent(it, 'interrupted');
     expect(await it.waiting()).toEqual(waiting);
+  });
+});
+
+describe('[replies] reminders after a look that failed', () => {
+  const look = {
+    ...{ jobId: asJobId('job-0'), startedAt: new Date(0), whyNot: undefined, gotToEnd: false },
+    ...{ newReplies: 0, unclearMail: 0, hadMore: false },
+  };
+  const LATE_MS = 40 * 24 * 3_600_000;
+
+  /** One company has not answered in time, so its reminder waits beside nothing else. */
+  async function withReminder(): Promise<SendJob> {
+    const it = await sendJob({ first: 2 });
+    await it.approved();
+    await it.run();
+    it.clock.advanceMs(LATE_MS);
+    await it.gateway.prepare(zoe, EVERY_BROKER, NEVER_STOPS);
+    await it.readModel.rebuild(zoe);
+    expect((await it.waiting()).map(({ kind }) => kind)).toEqual(['reminder', 'reminder']);
+    return it;
+  }
+
+  it('do not go when the look failed after the approval, and go once the owner has looked', async () => {
+    const it = await withReminder();
+    const before = it.delivered().length;
+    await it.approved();
+    await it.looks.save(zoe, look);
+    expect(await it.run()).toMatchObject(NOTHING_SENT);
+    expect((await it.last()).ended).toMatchObject({ stopped: 'look-failed' });
+    expect(it.delivered()).toHaveLength(before);
+
+    await it.looks.lookedMyself(zoe, it.clock.now());
+    await it.approved();
+    expect(await it.run()).toMatchObject({ outcome: 'done' });
+    expect(it.delivered()).toHaveLength(before + 2);
+  });
+
+  it('do not keep first letters from going', async () => {
+    const it = await sendJob();
+    await it.looks.save(zoe, look);
+    await it.approved();
+    expect(await it.run()).toMatchObject({ outcome: 'done' });
+    expect(it.delivered()).toHaveLength(3);
   });
 });
 

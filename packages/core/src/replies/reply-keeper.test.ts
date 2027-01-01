@@ -86,7 +86,7 @@ describe('[reply-text] what a look into the mailbox stores', () => {
     const { keeper, repository } = world();
     repository.deletePerson(ann);
     expect(await keeper.save(ann, [mail('<1@example.org>')])).toBeUndefined();
-    expect(await keeper.keepsContent(ann)).toBe(false);
+    expect(await keeper.readsTexts(ann)).toBe(false);
   });
 
   it('is also a reply whose text could not be fetched, and one that comes without an id', async () => {
@@ -111,8 +111,8 @@ describe('[reply-text] what a look into the mailbox stores', () => {
       logger,
     });
     await model.rebuild(ann);
-    await repository.stopKeeping(ann, 0);
-    expect(await keeper.keepsContent(ann)).toBe(false);
+    await repository.chooseReplyTexts(ann, 'nothing', 0);
+    expect(await keeper.readsTexts(ann)).toBe(false);
 
     now = record([sent('alpha', { state: 'refused' })]);
     await model.rebuild(ann);
@@ -127,7 +127,7 @@ describe('[reply-text] what a look into the mailbox stores', () => {
 describe('[reply-text] a reply whose text nobody fetched, because the switch is off', () => {
   it('says that the switch is why', async () => {
     const { keeper, repository, first } = world();
-    await repository.stopKeeping(ann, 0);
+    await repository.chooseReplyTexts(ann, 'nothing', 0);
     await keeper.save(ann, [mail('<1@example.org>', { content: undefined })]);
     expect((await first())?.content).toBe('switched-off');
   });

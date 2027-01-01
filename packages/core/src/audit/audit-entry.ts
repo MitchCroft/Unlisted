@@ -77,7 +77,11 @@ export const AUDIT_ACTIONS = {
     problem: ['lost', 'older', 'other', 'cut-off', 'unknown', 'damaged'],
   },
   'letter-skipped': { request: 'request-ref' },
-  'reply-storing-switched': { on: 'yes-or-no', deleted: 'count' },
+  /** `texts` is what counts from now on, and `deleted` is how many replies lost their text by it. */
+  'reply-storing-switched': {
+    texts: ['read-by-the-app', 'pasted', 'nothing'],
+    deleted: 'count',
+  },
   'autopilot-switched': { on: 'yes-or-no' },
   /** `account` is the one that the person is shared with. */
   'sharing-granted': { account: 'app-id' },

@@ -540,6 +540,10 @@ export const texts = {
       title: 'Nobody has said yet what became of an earlier letter',
       text: 'Say first whether it went. Then look at the letters again, and press Send once more.',
     },
+    'look-failed': {
+      title: 'The last look for replies did not work',
+      text: 'So a company may have answered, and a reminder would be wrong. Set the reminders aside, and the other letters can go.',
+    },
     'not-set-aside': {
       title: 'A letter could not be set aside',
       text: 'So nothing went, because it could have gone with the others. Try again. If this happens each time, tell your admin.',
