@@ -34,7 +34,7 @@ async function world(...options: Parameters<typeof serviceWorld>) {
   return { ...its, browser: new FakeBrowser(its.app) };
 }
 const problemsIn = ({ setup }: ServiceWorld): unknown =>
-  setup.logger.entries.map(({ fields }) => fields?.['problem'] ?? fields?.['why']);
+  setup.logger.entries.map(({ fields }) => fields['problem'] ?? fields['why']);
 
 describe('[oidc-login] signing in through the service', () => {
   it('gives somebody new an account and a session, and nobody whose data is removed', async () => {
@@ -282,7 +282,7 @@ describe('[oidc-login] what somebody gets to know who does not get in', () => {
     expect(answers[2]).toEqual(answers[0]);
     expect(setup.data.sessions.size).toBe(0);
     // Whoever runs the app finds the two that are about the settings.
-    expect(setup.logger.entries.map(({ fields }) => fields?.['problemCode'])).toEqual([
+    expect(setup.logger.entries.map(({ fields }) => fields['problemCode'])).toEqual([
       'SIGNIN-02',
       'SIGNIN-01',
     ]);
@@ -340,11 +340,11 @@ describe('[oidc-login] beginning a login', () => {
     ]) {
       const switchOff = { OIDC_ALLOW_PRIVATE_ADDRESS: 'false' };
       const its = await world(answers.length === 2 ? switchOff : {});
-      await breaks(its);
+      breaks(its);
       const { statusCode, body } = await press(its.browser);
       expect(its.browser.cookies.size).toBe(0);
       answers.push({ statusCode, body: JSON.parse(body) as unknown });
-      codes.push(its.setup.logger.entries.map(({ fields }) => fields?.['problemCode']));
+      codes.push(its.setup.logger.entries.map(({ fields }) => fields['problemCode']));
     }
     expect(answers[0]).toMatchObject({
       statusCode: 503,

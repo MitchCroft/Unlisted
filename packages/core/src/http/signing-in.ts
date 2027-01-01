@@ -86,15 +86,15 @@ export const SERVICE_OUTCOMES = [
 ] as const;
 export type ServiceOutcome = (typeof SERVICE_OUTCOMES)[number];
 
-const OUTCOME_FIELD = 'service';
+/** The words have only small letters and dashes, so nothing in an address has to be written in another way. */
+const WORD_OF_SERVICE = /^\?(?:.*&)?service=([a-z-]+)(?:&|$)/;
 
 /** The page that says how it ended. It is the first page of the app, because nobody is signed in. */
-export const pageAfterService = (outcome: ServiceOutcome): string =>
-  `/?${OUTCOME_FIELD}=${outcome}`;
+export const pageAfterService = (outcome: ServiceOutcome): string => `/?service=${outcome}`;
 
 /** What the page reads from `location.search`. Undefined for anything that the server did not write. */
 export function outcomeOfService(search: string): ServiceOutcome | undefined {
-  const word = new URLSearchParams(search).get(OUTCOME_FIELD);
+  const word = WORD_OF_SERVICE.exec(search)?.[1];
   return SERVICE_OUTCOMES.find((outcome) => outcome === word);
 }
 

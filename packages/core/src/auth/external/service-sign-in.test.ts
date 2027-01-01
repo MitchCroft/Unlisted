@@ -1,6 +1,6 @@
 import { FakeServiceAuthProvider, SignInSetup } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { Secret } from '../../credentials/secret.js';
+import type { Secret } from '../../credentials/secret.js';
 import {
   SERVICE_SIGN_IN_PROBLEMS,
   ServiceSignInError,

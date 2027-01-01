@@ -36,7 +36,7 @@ export interface PreparedSession {
   /** Belongs to nobody until the session is stored. */
   readonly token: Secret;
   /** What to store, for the account that it turns out to be. */
-  of(accountId: AccountId): SessionToAdd;
+  readonly of: (accountId: AccountId) => SessionToAdd;
 }
 
 export interface SessionsParts {

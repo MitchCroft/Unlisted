@@ -1,8 +1,10 @@
 import { ROUTES, SERVICE_LOGIN_ADDRESS, SERVICE_RETURN_ADDRESS } from '@unlisted/core';
-import { FakeNameLookup, FakeOidcService, SignInSetup } from '@unlisted/testing';
+import type { SignInSetup } from '@unlisted/testing';
+import { FakeNameLookup, FakeOidcService } from '@unlisted/testing';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import type { Adapters, Container } from '../compose.js';
-import { FakeBrowser, fakeApp, origin } from '../test-support.js';
+import type { FakeBrowser } from '../test-support.js';
+import { fakeApp, origin } from '../test-support.js';
 
 /** The app with a sign-in service on this machine, and somebody in front of it. All data is synthetic. */
 

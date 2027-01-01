@@ -1326,7 +1326,7 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 
 **How to fix it.** Give the service an `https://` address, write that one into `OIDC_ISSUER`, and take `OIDC_ALLOW_HTTP` out. Then make a new client secret in the service.
 
-**If people have signed in through the service before, read this first.** The address is stored with each of them. With another one, everybody is somebody new to Unlisted, and whoever has an account with the same email address is refused (SIGNIN-03). So change it before people begin.
+Do that before people begin to use the service. Its address is stored with everybody who has signed in through it. **With another address, all of them are somebody new to Unlisted,** and whoever has an account with the same email address is refused (SIGNIN-03).
 
 ## The record of a person's requests
 
@@ -1576,7 +1576,7 @@ docker compose exec unlisted node -e "fetch(process.env.OIDC_ISSUER.replace(/\/$
 
 **How to fix it.** If it is the right service, copy `namedIssuer` into `OIDC_ISSUER`, letter by letter, and start Unlisted again. If you do not know the address in `namedIssuer`, do not copy it: then `OIDC_ISSUER` leads to the wrong service. With Microsoft, use the address for your own organisation, and not the one for all customers.
 
-**If people have signed in through the service before, look what has changed in the service, and change it back there.** Its address is stored with each of them. With another one, everybody is somebody new to Unlisted.
+If people have signed in through the service before, look what has changed in the service, and change it back there. Its address is stored with each of them, and **with another address, all of them are somebody new to Unlisted.**
 
 ### SIGNIN-10: The sign-in service does not accept Unlisted
 
