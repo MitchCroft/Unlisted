@@ -11,6 +11,7 @@
 | `no-details`            | Nobody has filled in the details of the person. The handler says so before it calls upstream                                                                          |
 | `letters-in-doubt`      | Nobody has said yet whether some letters went ([0024](0024-approvals-and-open-questions.md)). Upstream was not told to do anything                                    |
 | `unknown-place`         | This version does not know the place of the person, so upstream was not started (JOB-09)                                                                              |
+| `unknown-law`           | This version does not know the law of a letter that waits, or of an open request, so no mail was sent or read (JOB-09)                                                |
 | `folder`                | The person's folder is missing, damaged, or not the one that the last job left ([0012](0012-no-job-on-another-copy.md)). It can also turn out after letters have gone |
 | `system`                | The disk is full or refuses something, or no sandbox can be made                                                                                                      |
 | `cut-off`               | The app that ran it is gone, or had no database for a minute. Something may have been sent                                                                            |

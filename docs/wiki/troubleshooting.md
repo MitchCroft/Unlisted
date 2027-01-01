@@ -555,9 +555,19 @@ Then start the job again. You do not have to start the app again.
 
 **What it means.** A newer version of Unlisted can have more places to live in. Somebody chose one of them, and then an older version was started, which does not know it. To be safe, this version does nothing for that person: it writes and sends no letters, and reads no replies. What waits stays as it is, and everybody else goes on as before.
 
+The message can also be about the law in a request. Then the details have another place by now, but requests from the newer version still have the law of the old one. While the letter of such a request waits to go again, for example to another address of the company, nothing goes for this person, because that letter could arrive twice. While such a request that went has no outcome yet, no replies are read, because this version could not note them. Another place in the details changes neither.
+
 **How to check.** See whether an older version of Unlisted runs than some days ago, for example because you went back after an upgrade. The details of the person say where they live.
 
-**How to fix it.** Run the newer version again. Then everything goes on by itself, and replies that came in the meantime are read. If you have to stay with the older version, whoever looks after the person can choose another place that fits in the details, and agree again. Letters then use the law of that place. Replies to requests from before may not be read until the newer version runs again, so look into the mailbox yourself. And if a letter that went before waits to go again to another address of the company, send nothing until the newer version runs: that letter could arrive twice.
+**How to fix it.** Run the newer version again. Nothing that stopped starts again by itself. So look for replies again, and look at the letters that wait and approve them again.
+
+If you have to stay with the older version, whoever looks after the person can choose another place that fits in the details, and agree again. New letters then use the law of that place. For the requests from the newer version, wait until that one runs again:
+
+- **Look into the mailbox yourself for replies to them.** This version cannot note such an answer if you add it by hand either. Add it once the newer version runs.
+- **If a company writes again after such a request had its outcome,** a look for replies shows that mail as one to look at yourself. It counts as read then, so the newer version does not note it either. Add it by hand there if it matters.
+- **Writing letters can end with "The removal tool did not finish this",** although new letters are there. Look at them before you start it again.
+
+If somebody looked for replies with a version that does not have this message yet, after another place was chosen: the answers to the earlier requests count as read, and the newer version does not note them afterwards. Look into the mailbox, and add those answers by hand once the newer version runs.
 
 ## Mailboxes
 
