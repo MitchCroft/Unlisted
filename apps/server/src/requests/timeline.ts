@@ -54,6 +54,7 @@ export const replyLine = (reply: ShownSummary, company: string): ReplyLine => ({
   isRead: reply.readAt !== undefined,
   waitsToBeRead: waitsToBeRead(reply),
   text: reply.origin === 'pasted' && reply.content === 'kept' ? 'pasted' : reply.content,
+  ...(reply.mayBeTwice === true ? { mayBeTwice: true } : {}),
 });
 
 interface Placed {

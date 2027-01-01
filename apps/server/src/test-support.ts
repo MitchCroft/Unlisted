@@ -5,11 +5,13 @@ import {
   FakeFolderDetails,
   FakeJobRepository,
   FakePersonFolders,
+  FakePastedAnswerRepository,
   FakePersonRepository,
   FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
+  FakeWaitingFormRepository,
   SignInSetup,
   type RecordingLogger,
 } from '@unlisted/testing';
@@ -48,6 +50,8 @@ export function fakeAdapters(
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
+    pastedAnswers: new FakePastedAnswerRepository(jobRepository),
+    waitingForms: new FakeWaitingFormRepository(),
     credentialRepository: new FakeCredentialRepository(),
     sendings: new FakeSendingRepository({
       people,

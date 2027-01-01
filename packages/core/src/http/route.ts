@@ -22,6 +22,8 @@ interface RouteParts {
   readonly body?: Shape<unknown>;
   /** The body names up to 2,000 letters, which is more than the server takes elsewhere. */
   readonly takesLongLists?: true;
+  /** The body has a text as long as a whole mail, which is more than the server takes elsewhere. */
+  readonly takesLongText?: true;
   /** Everything in an address is text, so a query has no numbers and no yes or no. */
   readonly query?: Shape<Readonly<Record<string, string | undefined>>>;
 }

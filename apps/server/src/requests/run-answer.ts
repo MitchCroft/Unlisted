@@ -1,5 +1,6 @@
 import {
   mailProblemCode,
+  whyAnswerFailed,
   whyJobFailed,
   type Job,
   type JobKind,
@@ -19,6 +20,9 @@ const DONE: Readonly<Record<JobKind, string>> = {
   test_mailbox: 'The test has ended. The page of the mailbox says what came out.',
 };
 
+const ANSWER_NOTED =
+  'The answer is noted. The history of the request says what it was taken to mean.';
+
 /**
  * `needs` comes from `RunsNeed`, and `result` from `RunResults`. A job that was only just queued has none, and
  * has written nothing.
@@ -30,6 +34,7 @@ export function runAnswer(
   lettersWritten?: number,
 ): RunAnswer {
   const { id, kind, state, createdAt, startedAt, finishedAt, failure } = job;
+  const isAnswer = job.arguments.action === 'add-reply';
   return {
     id,
     kind,
@@ -37,9 +42,9 @@ export function runAnswer(
     at: (finishedAt ?? startedAt ?? createdAt).toISOString(),
     outcome:
       state === 'done'
-        ? (result ?? DONE[kind])
+        ? (result ?? (isAnswer ? ANSWER_NOTED : DONE[kind]))
         : state === 'failed'
-          ? whyJobFailed(failure)
+          ? (isAnswer ? whyAnswerFailed : whyJobFailed)(failure)
           : undefined,
     problemCode: codeOf(failure),
     needs,

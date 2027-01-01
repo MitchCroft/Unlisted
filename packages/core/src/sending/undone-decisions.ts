@@ -55,7 +55,9 @@ function decisionsOf({ arguments: about, id: jobId }: StoredActJob): readonly Un
   if (read?.action === undefined) return [{ jobId, action: 'mark-sent', letter: undefined }];
   const { action, letters = [] } = read;
   if (action === 'report-form') return [];
-  return letters.map((name) => ({ jobId, action, letter: letterNamed(name) }));
+  // Whoever pasted an answer said of these that they had sent them.
+  const decided = action === 'add-reply' ? 'mark-sent' : action;
+  return letters.map((name) => ({ jobId, action: decided, letter: letterNamed(name) }));
 }
 
 function readArguments(value: unknown): JobArguments | undefined {

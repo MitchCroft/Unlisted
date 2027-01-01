@@ -2,6 +2,8 @@ import {
   UnreadableRequestError,
   checkMailSettings,
   connectedSettings,
+  formFingerprint,
+  isFormOnHold,
   type AccessService,
   type Actor,
   type AnswerOf,
@@ -27,6 +29,7 @@ import {
   type StatusContext,
   type Stuck,
   type TextHash,
+  type WaitingFormRepository,
   readMailTest,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
@@ -34,6 +37,7 @@ import { waitingLetterAnswer } from '../letters/waiting-letter.js';
 import type { KnownPlaces } from '../people/known-places.js';
 import type { LettersSoFar } from '../worker/letters-so-far.js';
 import { DamageReports } from './damage-reports.js';
+import { formAnswer } from './form-answer.js';
 import { filtered, lineOf, linesOf, sorted, summaryOf, type Wanted } from './request-lines.js';
 import { isOpen, openJobOf, runAnswer } from './run-answer.js';
 import { RunResults } from './run-results.js';
@@ -53,6 +57,7 @@ export interface RequestAnswersParts {
   readonly events: Pick<EventRepository, 'broughtBy'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly looks: Pick<MailboxLookRepository, 'find'>;
+  readonly forms: Pick<WaitingFormRepository, 'find'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly lettersSoFar: Pick<LettersSoFar, 'of'>;
@@ -154,8 +159,10 @@ export class RequestAnswers {
         ),
         damagedLetters: damaged.length,
         damagedReplies: received.damaged.length,
-        // Only upstream knows the page of a form, and no request may start it. That comes with #268.
-        form: undefined,
+        form: formAnswer(this.parts, request, await this.parts.forms.find(personId, request.ref)),
+        formOnHold: isFormOnHold(request)
+          ? formFingerprint({ ref: request.ref, formText: request.formText ?? '' }, this.parts.hash)
+          : undefined,
         expert: { state, law, theirRef, bouncedTo },
       },
     };

@@ -12,6 +12,8 @@ export type Schema =
       readonly minLength?: number;
       readonly maxLength?: number;
       readonly enum?: readonly string[];
+      /** In the words of JSON Schema, which are those of JavaScript with the flag `u`. */
+      readonly pattern?: string;
     }
   | { readonly type: 'integer'; readonly minimum: number; readonly maximum: number }
   | { readonly type: 'boolean' }
@@ -51,6 +53,16 @@ type ObjectOf<F extends Fields> = {
 export const text = (atMost: number, atLeast = 1): Shape<string> => ({
   schema: { type: 'string', minLength: atLeast, maxLength: atMost },
 });
+
+/**
+ * Something that can have many lines. It has at least one character that is no space, and none that only
+ * controls a machine, or that is half of one: no person types those, and not every program can take them.
+ */
+export const longText = (atMost: number): Shape<string> => ({
+  schema: { type: 'string', minLength: 1, maxLength: atMost, pattern: PLAIN_LINES },
+});
+const PLAIN_LINES =
+  '^(?=[\\s\\S]*\\S)[^\\u0000-\\u0008\\u000b\\u000e-\\u001f\\u007f-\\u0084\\u0086-\\u009f\\p{Surrogate}]*$';
 
 /** An id, or a reference or a fingerprint that the server gave out. */
 export const id = text(100);
@@ -148,7 +160,9 @@ function wrongWith(schema: Schema, value: unknown): string | undefined {
       const { minLength = 0, maxLength = Infinity } = schema;
       const length = lengthOf(value, maxLength);
       if (length < minLength) return 'This is too short';
-      return length > maxLength ? 'This is too long' : undefined;
+      if (length > maxLength) return 'This is too long';
+      const isPlain = schema.pattern === undefined || new RegExp(schema.pattern, 'u').test(value);
+      return isPlain ? undefined : 'This is empty, or has a character that is not text';
     }
     case 'integer':
       if (typeof value !== 'number' || !Number.isInteger(value)) {

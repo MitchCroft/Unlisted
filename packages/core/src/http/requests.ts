@@ -151,6 +151,11 @@ export interface RequestAnswer extends RequestLine {
   readonly damagedLetters: number;
   readonly damagedReplies: number;
   readonly form: FormAnswer | undefined;
+  /**
+   * The person said that the form does not work or asks for too much, so it waits no more. The fingerprint is
+   * for "I want to try it again" (`reportForm` with `try-again`).
+   */
+  readonly formOnHold?: string | undefined;
   /** Only for the part that is closed until somebody opens it. */
   readonly expert: {
     readonly state: string;

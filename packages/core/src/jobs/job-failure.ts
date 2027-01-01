@@ -44,6 +44,15 @@ export const JOB_FAILURES = [
   'nothing-sent',
   /** Some letters or forms are not as they were shown any more, so nothing was done with those. */
   'letters-changed',
+  /**
+   * Only for an answer that somebody pasted, and only when it is certain that the removal tool recorded
+   * nothing: it names other requests than the one that it was pasted beside.
+   */
+  'which-request',
+  /** The same: the letter of the request still waits, so the tool would count that as sent. */
+  'still-waits',
+  /** The same: the tool got these words for this request before. */
+  'same-answer',
   /** A send that ended early. What came of each letter is with the send, also of those in doubt. */
   'sending-stopped',
   /** Upstream did not do its work. */
@@ -95,6 +104,15 @@ const WHY: Readonly<Record<JobFailure, string>> = {
     'No letter was sent. The page with the letters says why. Look at them there, and approve them again.',
   'letters-changed':
     'Something had changed since you looked, so some of it stayed as it was. Look at it again.',
+  'which-request':
+    'The text names another request than the one it was added to, so nothing was noted. Add it to the ' +
+    'request that it answers.',
+  'still-waits':
+    'The letter to this company still waits here, so the answer was not noted. If you sent the letter ' +
+    'yourself, say so, and then add the answer again.',
+  'same-answer':
+    'Unlisted has this answer already, so it was not noted a second time. A second one could make a ' +
+    'company look as if it had asked twice.',
   'sending-stopped':
     'Sending stopped before it was done. The page with the letters says what came of each one. Unlisted ' +
     'does not go on by itself.',
@@ -107,6 +125,32 @@ const WHY: Readonly<Record<JobFailure, string>> = {
  * has none.
  */
 export const whyJobFailed = (reason: JobFailure | undefined): string => WHY[reason ?? 'other'];
+
+/** After these, it is certain that the removal tool did not get the answer that somebody pasted. */
+const NOT_GIVEN: readonly (JobFailure | undefined)[] = [
+  'not-started',
+  'not-allowed',
+  'letters-in-doubt',
+  'letters-changed',
+  'which-request',
+  'still-waits',
+  'same-answer',
+];
+
+/** The same for an answer that somebody pasted. Nothing of it is ever done again by itself. */
+export function whyAnswerFailed(reason: JobFailure | undefined): string {
+  switch (reason) {
+    case 'not-started':
+      return 'This did not start, so the answer was not noted. Add it again.';
+    case 'letters-changed':
+      return 'Something had changed since you looked, so the answer was not noted. Look at it again.';
+    default:
+      return NOT_GIVEN.includes(reason)
+        ? whyJobFailed(reason)
+        : 'This did not get to its end, and Unlisted does not try again by itself. Look at the history of ' +
+            'this request: if the answer is not there, add it again. Nothing is noted twice.';
+  }
+}
 
 /**
  * The reason for a job whose handler threw this. `folder` does not mean that nothing was sent: the record

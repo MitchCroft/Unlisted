@@ -66,6 +66,8 @@ export type ForOwnerOnly = 'for-owner-only';
 /** As whoever asked may see it (`Replies`). */
 export interface ShownSummary extends Omit<ReplySummary, 'content'> {
   readonly content: ReplySummary['content'] | ForOwnerOnly;
+  /** One that was pasted and one from the mailbox say the same. Only in a list, and only for these two. */
+  readonly mayBeTwice?: true;
 }
 export interface ShownReply extends Omit<Reply, 'content'> {
   readonly content: Reply['content'] | ForOwnerOnly;

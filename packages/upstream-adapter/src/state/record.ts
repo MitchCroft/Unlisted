@@ -3,6 +3,7 @@ import type { AnswersFrom, UpstreamRecord, UpstreamRequest } from '@unlisted/cor
 import { DamagedStateError } from './errors.js';
 import { answersFromReader } from './answers-from.js';
 import { followUpReader, replyLines, wentLines, type FollowUps } from './follow-ups.js';
+import { readHistoryLine } from './history-line.js';
 import { decode, isRecord, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
@@ -88,6 +89,7 @@ function toUpstreamRequest(request: RequestView, { answer, reminder }: FollowUps
     ...(request.sentIds.length === 0 ? {} : { letterIds: request.sentIds }),
     ...(went.length === 0 ? {} : { wentLines: went }),
     ...(replies.length === 0 ? {} : { replyLines: replies }),
+    ...(log.some((line) => readHistoryLine(line).isIdDemandOfForm) ? { formDemandsId: true } : {}),
     ...(via === 'form' && request.body !== undefined
       ? { formText: asUpstreamUses(request.body) }
       : {}),

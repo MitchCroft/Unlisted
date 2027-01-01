@@ -262,6 +262,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const wentByMail = sentAt !== undefined && addressOf(request) !== undefined;
     if (problem === 'demands-id') {
       if (!waits && !(isOpen && request.via === 'form')) throw refused();
+      request.log.push(FORM_DEMANDS_ID);
       if (wentByMail) answer(person, { ref, kind: 'wants_id' });
       else request.state = 'id_wall';
       return;
@@ -566,6 +567,8 @@ interface FakeRequest {
 }
 
 const DAY = 24 * 60 * 60 * 1000;
+/** In upstream's words. */
+const FORM_DEMANDS_ID = 'Their form demands an identity document.';
 
 /** After these replies, what waits for the broker stays. */
 const CHANGES_NOTHING: readonly string[] = ['received', 'unclear', 'click_link', 'suppressed'];
@@ -889,6 +892,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     log: [...request.log],
     ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
     ...(replyLines.length === 0 ? {} : { replyLines }),
+    ...(request.log.includes(FORM_DEMANDS_ID) ? { formDemandsId: true } : {}),
     ...(broker.email === undefined
       ? {}
       : { answersFrom: { address: broker.email, domains: [broker.email.split('@')[1] ?? ''] } }),
