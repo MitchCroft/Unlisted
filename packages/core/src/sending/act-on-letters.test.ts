@@ -3,8 +3,13 @@ import { describe, expect, it } from 'vitest';
 import { asJobId, type RequestRef } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
 import type { JobResult } from '../jobs/job-handler.js';
-import { UpstreamError, type UpstreamGateway, type WaitingLetter } from '../ports/upstream.js';
-import { ActOnLetters, whatToAct } from './act-on-letters.js';
+import {
+  UpstreamError,
+  type FormProblem,
+  type UpstreamGateway,
+  type WaitingLetter,
+} from '../ports/upstream.js';
+import { ActOnLetters, canReport, whatToAct, type ActOnLettersParts } from './act-on-letters.js';
 import { fingerprintOf, formFingerprint } from './fingerprints.js';
 import type { Said } from './sending.js';
 
@@ -12,26 +17,39 @@ const { helper, owner, shown, zoe } = sendingWorld;
 const { sendJob } = sendJobWorld;
 
 type SendJob = Awaited<ReturnType<typeof sendJob>>;
-type Gateway = Pick<UpstreamGateway, 'readRecord' | 'setAside' | 'markSent'>;
+type Gateway = ActOnLettersParts['gateway'];
 
 const gatewayOf = ({ gateway }: SendJob, more: Partial<Gateway> = {}): Gateway => ({
   readRecord: (...given) => gateway.readRecord(...given),
   setAside: (...given) => gateway.setAside(...given),
   markSent: (...given) => gateway.markSent(...given),
+  reportForm: (...given) => gateway.reportForm(...given),
   ...more,
 });
+
+/** Most jobs here are about letters, and none of those may touch a pasted answer. */
+const NO_ANSWERS: ActOnLettersParts['answers'] = {
+  run: () => Promise.reject(new Error('This job is not about an answer')),
+};
+interface HowToRun {
+  readonly answers?: ActOnLettersParts['answers'];
+  readonly by?: typeof owner;
+  readonly confirm?: boolean;
+  readonly gateway?: Gateway;
+}
 
 let last = 0;
 /** Runs the job, saves what it says and reads the record again, as the app does after each job. */
 async function act(
   it: SendJob,
   about: JobArguments,
-  { by = owner, confirm = true, gateway = gatewayOf(it) } = {},
+  { answers = NO_ANSWERS, by = owner, confirm = true, gateway = gatewayOf(it) }: HowToRun = {},
 ): Promise<JobResult> {
   const { audit, clock, jobs, logger, requests, sendings } = it;
   const handler = new ActOnLetters({
     ...{
       access: it.access,
+      answers,
       audit,
       gateway,
       hash: testHash,
@@ -189,6 +207,113 @@ describe('[manual-send] marking letters that the person sent themselves', () => 
     const waiting = await it.waiting();
     expect(await act(it, about)).toEqual({ outcome: 'failed', failure: 'not-started' });
     expect(await it.waiting()).toEqual(waiting);
+  });
+});
+
+/** Zoë, for whom a company with a form waits. */
+async function withForm() {
+  const it = await sendJob({ first: 1 });
+  it.gateway.brokers = [{ key: 'form', name: 'Form', form: 'https://form.example.org' }];
+  await it.gateway.prepare(
+    zoe,
+    { brokers: 'all', workContacts: false, mayHaveGone: [] },
+    HELD.stop,
+  );
+  const form = async () => {
+    const found = (await it.gateway.readRecord(zoe)).requests.find(({ via }) => via === 'form');
+    if (found === undefined) throw new Error('No form');
+    return found;
+  };
+  const { formText = '', ref } = await form();
+  const seen = { ref, fingerprint: formFingerprint({ ref, formText }, testHash) };
+  const report = (problem: FormProblem, its = seen) =>
+    act(it, { ...whatToAct('report-form', [its]), problem });
+  return { ...it, form, report, seen };
+}
+
+describe('[action-cards] what the person says about a form', () => {
+  it('reaches the removal tool, and the form waits no more until they want it again', async () => {
+    const { form, report } = await withForm();
+    expect(await report('broken')).toEqual({ outcome: 'done' });
+    expect((await form()).state).toBe('form_blocked');
+    expect(await report('broken')).toMatchObject({ failure: 'letters-changed' });
+    expect(await report('try-again')).toEqual({ outcome: 'done' });
+    expect((await form()).state).toBe('draft');
+    expect(await report('try-again')).toMatchObject({ failure: 'letters-changed' });
+  });
+
+  it('is only about the form that was on the screen', async () => {
+    const { form, gateway, report, seen } = await withForm();
+    const other = { ...seen, fingerprint: 'f'.repeat(64) };
+    expect(await report('demands-id', other)).toMatchObject({ failure: 'letters-changed' });
+    expect((await form()).state).toBe('draft');
+    expect(gateway.calls.some(({ method }) => method === 'reportForm')).toBe(false);
+  });
+
+  it('asks for an ID only once: the second time can make a final notice', () => {
+    const waits = { formText: 'Please delete', state: 'form' };
+    expect(canReport('demands-id', waits)).toBe(true);
+    expect(canReport('demands-id', { ...waits, formDemandsId: true })).toBe(false);
+    expect(canReport('broken', { ...waits, formDemandsId: true })).toBe(true);
+    expect(canReport('broken', { state: 'form' })).toBe(false);
+  });
+});
+
+describe('[reply-classes] an answer to a letter that still waits here', () => {
+  /** Notes what the removal tool had waiting when the answer was given. */
+  const answersOf = (it: SendJob) => {
+    const waitedThen: number[] = [];
+    const run = async (): Promise<JobResult> => {
+      waitedThen.push((await it.waiting()).length);
+      return { outcome: 'done' };
+    };
+    return { answers: { run }, waitedThen };
+  };
+
+  it('marks exactly the letter that the person says they sent, and then gives the answer', async () => {
+    const it = await sendJob({ first: 2 });
+    const [first, second] = await it.waiting();
+    const { answers, waitedThen } = answersOf(it);
+    const about = whatToAct('add-reply', [first].flatMap(known).map(shown));
+    expect(await act(it, about, { answers })).toMatchObject({ outcome: 'done' });
+    expect(waitedThen).toEqual([1]);
+    expect(await it.waiting()).toEqual([second]);
+    expect(await sentOf(it, first?.ref)).toMatchObject([{ text: first?.text }]);
+  });
+
+  it('gives no answer and marks nothing when that letter changed', async () => {
+    const it = await sendJob({ first: 1 });
+    const [first] = await it.waiting();
+    const { answers, waitedThen } = answersOf(it);
+    const about = whatToAct('add-reply', [first].flatMap(known).map(shown));
+    await it.rewriteLetters();
+    expect(await act(it, about, { answers })).toMatchObject({ failure: 'letters-changed' });
+    expect(waitedThen).toEqual([]);
+    expect(await it.waiting()).toHaveLength(1);
+  });
+
+  it('marks nothing without that word of the person', async () => {
+    const it = await sendJob({ first: 1 });
+    const { answers, waitedThen } = answersOf(it);
+    expect(await act(it, { action: 'add-reply' }, { answers })).toEqual({ outcome: 'done' });
+    expect([waitedThen, (await it.waiting()).length]).toEqual([[1], 1]);
+  });
+
+  it('does nothing with two letters, or without what was shown', async () => {
+    const it = await sendJob({ first: 2 });
+    const { answers, waitedThen } = answersOf(it);
+    const all = whatToAct('add-reply', (await it.waiting()).map(shown));
+    const { shown: _, ...without } = whatToAct(
+      'add-reply',
+      (await it.waiting()).slice(1).map(shown),
+    );
+    for (const about of [all, without]) {
+      expect(await act(it, about, { answers })).toEqual({
+        outcome: 'failed',
+        failure: 'not-started',
+      });
+    }
+    expect([waitedThen, (await it.waiting()).length]).toEqual([[], 2]);
   });
 });
 

@@ -424,6 +424,15 @@ describe('[events] the lines that say that something went', () => {
     expect(read({ request: { log: log.slice(0, 1) } }).replyLines).toBeUndefined();
   });
 
+  it('say whether somebody noted that the form demands an ID', () => {
+    const log = [
+      '2026-12-01  Form submitted.',
+      '2026-12-02  Their form demands an identity document.',
+    ];
+    expect(read({ request: { log } }).formDemandsId).toBe(true);
+    expect(read({ request: { log: log.slice(0, 1) } }).formDemandsId).toBeUndefined();
+  });
+
   it('are left out when nothing went', () => {
     expect(read({ request: { log: ['2026-12-29  Letter written.'] } }).wentLines).toBeUndefined();
   });

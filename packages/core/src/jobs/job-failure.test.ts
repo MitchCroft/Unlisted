@@ -2,7 +2,13 @@ import { describe, expect, it } from 'vitest';
 import { PersonFolderError, type PersonFolderProblem } from '../ports/person-folders.js';
 import { UpstreamError, type UpstreamProblem } from '../ports/upstream.js';
 import { OutsideGuardedJobError, RecordReplacedError } from '../record-check/run-records.js';
-import { JOB_FAILURES, asJobFailure, jobFailureOf, whyJobFailed } from './job-failure.js';
+import {
+  JOB_FAILURES,
+  asJobFailure,
+  jobFailureOf,
+  whyAnswerFailed,
+  whyJobFailed,
+} from './job-failure.js';
 
 const ONE_LETTER = 'If it was sending letters, one may arrive twice.';
 const IF_AGAIN = 'If it fails again, ask whoever runs Unlisted.';
@@ -44,6 +50,15 @@ describe('[job-cycle] why a job failed', () => {
         'again.',
       'letters-changed':
         'Something had changed since you looked, so some of it stayed as it was. Look at it again.',
+      'which-request':
+        'The text names another request than the one it was added to, so nothing was noted. Add it to ' +
+        'the request that it answers.',
+      'still-waits':
+        'The letter to this company still waits here, so the answer was not noted. If you sent the ' +
+        'letter yourself, say so, and then add the answer again.',
+      'same-answer':
+        'Unlisted has this answer already, so it was not noted a second time. A second one could make ' +
+        'a company look as if it had asked twice.',
       'sending-stopped':
         'Sending stopped before it was done. The page with the letters says what came of each one. ' +
         'Unlisted does not go on by itself.',
@@ -76,12 +91,34 @@ describe('[job-cycle] why a job failed', () => {
             'no-mailbox',
             'mailbox-not-read',
             'mailbox-stops-reading',
+            // An answer that somebody pasted is no letter.
+            'which-request',
+            'still-waits',
+            'same-answer',
             // The page with the letters says it of each one.
             'nothing-sent',
             'sending-stopped',
           ].includes(each),
       ),
     );
+  });
+
+  it('says of a pasted answer whether to add it again, and never to start it again', () => {
+    const notNoted = [
+      ...['not-started', 'not-allowed', 'letters-in-doubt', 'letters-changed'],
+      ...['which-request', 'still-waits', 'same-answer'],
+    ];
+    for (const each of JOB_FAILURES) {
+      const words = whyAnswerFailed(each);
+      // Only a look at the history tells what became of it.
+      expect([each, words.includes('Look at the history')]).toEqual([
+        each,
+        !notNoted.includes(each),
+      ]);
+      expect(words).not.toContain('arrive twice');
+    }
+    expect(whyAnswerFailed(undefined)).toBe(whyAnswerFailed('cut-off'));
+    expect(whyAnswerFailed('not-started')).toContain('the answer was not noted');
   });
 
   const folders: Record<PersonFolderProblem, string> = {

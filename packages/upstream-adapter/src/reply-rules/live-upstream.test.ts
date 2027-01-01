@@ -8,7 +8,7 @@ import {
   type Installation,
   type Letter,
 } from '../person.test-helper.js';
-import { readUpstreamState } from '../state/index.js';
+import { readUpstreamRecord, readUpstreamState } from '../state/index.js';
 
 // What became of the four findings in upstream's own security review, and what a later reply changes
 // (docs/research/upstream-findings.md, sections 7 and 11), on the real pinned release.
@@ -102,6 +102,27 @@ describe
         await answer(person, bravo, demand);
         expect(await queued()).toEqual(['final-notice']);
         expect(await person.states(letters)).toEqual(['done', 'refused']);
+      });
+
+      it('[action-cards] "their form demands an ID" counts as a demand each time, and leaves a line', async (test) => {
+        const person = await personWith(test, { ...ALPHA, website: 'https://alpha.example.net' });
+        const [letter] = await person.recordLetters();
+        if (letter === undefined) throw new Error('Expected a letter');
+        const text = 'Please use our online form to submit your request.';
+        expect(await answer(person, letter, text)).toBe('use_form');
+        const { ref } = letter;
+        const now = async () => {
+          const state = await readUpstreamRecord(person.home);
+          const request = state?.requests.find((each) => each.ref === ref);
+          const waits = state?.waiting.map(({ followUp }) => followUp);
+          return [request?.formDemandsId, waits];
+        };
+        expect(await now()).toEqual([undefined, []]);
+        await person.call('fdb_form_demands_id', { ref });
+        expect(await now()).toEqual([true, ['answer-wants_id']]);
+        await person.call('fdb_send');
+        await person.call('fdb_form_demands_id', { ref });
+        expect(await now()).toEqual([true, ['final-notice']]);
       });
 
       it.for(['-1', '0', '501'])(

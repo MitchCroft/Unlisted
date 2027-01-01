@@ -18,6 +18,7 @@ import {
   type UpstreamRecord,
   type UpstreamRequest,
   type UpstreamRuns,
+  type WaitingForm,
   type WaitingLetter,
 } from '@unlisted/core';
 import type { ServerGateway } from '../../../../apps/server/src/worker/writing-gateway.js';
@@ -217,6 +218,19 @@ export class ToolOnDisk implements ServerGateway {
       }
       return NOTHING_READ;
     });
+  }
+
+  /** No company of this one has a form. */
+  listForms(): Promise<readonly WaitingForm[]> {
+    return Promise.resolve([]);
+  }
+
+  reportForm(): Promise<never> {
+    return Promise.reject(new UpstreamError('refused', 'This one has no forms'));
+  }
+
+  addReply(): Promise<never> {
+    return Promise.reject(new UpstreamError('refused', 'This one takes no pasted answers'));
   }
 
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {

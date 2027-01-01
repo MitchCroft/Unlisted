@@ -31,6 +31,7 @@ import {
   FakeMailCheck,
   FakeNameLookup,
   FakePersonFolders,
+  FakePastedAnswerRepository,
   FakeReplyTextReader,
   FakeTimers,
   FakeUpstreamGateway,
@@ -112,7 +113,8 @@ async function world(settings: Environment = {}) {
   }, signIn);
   const accounts = [owner, admin];
   const events = new FakeEventRepository(repositories.accessRepository, accounts).addPerson(ann);
-  const database: OpenRepositories = { ...repositories, events };
+  const pastedAnswers = new FakePastedAnswerRepository(repositories.jobRepository);
+  const database: OpenRepositories = { ...repositories, events, pastedAnswers };
   await database.people.add({
     id: ann,
     owner: owner.accountId,
@@ -174,6 +176,9 @@ async function world(settings: Environment = {}) {
         markSent: (id, ...rest) => telling(id, () => upstream.markSent(id, ...rest)),
         sendQueued: (id, ...rest) => telling(id, () => upstream.sendQueued(id, ...rest)),
         readReplies: (id, ...rest) => telling(id, () => upstream.readReplies(id, ...rest)),
+        reportForm: (id, ...rest) => telling(id, () => upstream.reportForm(id, ...rest)),
+        addReply: (id, ...rest) => telling(id, () => upstream.addReply(id, ...rest)),
+        listForms: (id, ...rest) => upstream.listForms(id, ...rest),
         readRecord: (id) => upstream.readRecord(id),
       } satisfies ServerGateway);
     },
@@ -225,6 +230,7 @@ async function world(settings: Environment = {}) {
     reader,
     messages,
     parts,
+    pastedAnswers,
     queue,
     setOwner,
     start,
@@ -355,7 +361,8 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
         expect([kind, await stateOf()]).toEqual([kind, isWriting ? 'done' : 'failed']);
       }
       const called = new Set(upstream.calls.map(({ method }) => method));
-      expect([...called].sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
+      // The forms that wait are listed at the end of a job, which sends nothing either.
+      expect([...called].sort()).toEqual(['listForms', 'prepare', 'readRecord', 'setProfile']);
       expect(upstream.delivered).toEqual([]);
     },
   );
@@ -648,6 +655,61 @@ describe('[review-approve] a server with letters that somebody approved', () => 
     expect(started).toMatchObject({ queued: true });
     await timers.advance(POLL_MS);
     expect(upstream.calls.map(({ method }) => method)).not.toContain('markSent');
+  });
+});
+
+describe('[reply-classes] an answer that somebody pasted, and the forms', () => {
+  it('go through the jobs of the server: the letter is marked, the answer is noted once, and no text stays', async () => {
+    const it = await world();
+    const { database, logger, pastedAnswers, queue, start, timers, upstream } = it;
+    await queue('prepare');
+    const { container } = await start();
+    await timers.advance(0);
+    const stored = await database.requests.load(ann);
+    const [letter] = stored?.waiting ?? [];
+    const form = stored?.requests.find(({ via }) => via === 'form');
+    if (letter === undefined || form === undefined) throw new Error('No letter or form');
+    // The job that wrote them has listed the forms too.
+    expect(await database.waitingForms.find(ann, form.ref)).toMatchObject({
+      form: { ref: form.ref, brokerName: form.brokerName },
+    });
+
+    const text = 'We need your ID. marker';
+    const sentMyself = fingerprintOf(letter, new NodeTextHash());
+    const add = () =>
+      container.answersByHand.add(owner, ann, { ref: letter.ref, text, sentMyself });
+    const started = await add();
+    if (!started.ok) throw new Error(started.reason);
+    await timers.advance(POLL_MS);
+    expect(await database.jobRepository.find(ann, asJobId(started.run.id))).toMatchObject({
+      state: 'done',
+    });
+    const { replies } = await database.replies.list(ann);
+    expect(replies).toMatchObject([{ ref: letter.ref, origin: 'pasted', content: 'kept' }]);
+    expect(upstream.calls.filter(({ method }) => method === 'addReply')).toHaveLength(1);
+    expect(upstream.delivered).toEqual([]);
+    expect(pastedAnswers.texts).toEqual([]);
+    expect(logger.contains('marker')).toBe(false);
+    expect(await add()).toMatchObject({ ok: false, reason: 'same-answer' });
+  });
+
+  it('leave no text of a job that is never done', async () => {
+    const { database, pastedAnswers, queue, start, timers, upstream } = await world();
+    await queue('prepare');
+    const { container } = await start();
+    await timers.advance(0);
+    const [letter] = (await database.requests.load(ann))?.waiting ?? [];
+    if (letter === undefined) throw new Error('No letter');
+    const sentMyself = fingerprintOf(letter, new NodeTextHash());
+    await container.answersByHand.add(owner, ann, { ref: letter.ref, text: 'marker', sentMyself });
+    expect(pastedAnswers.texts).toEqual(['marker']);
+    // Their record was changed by somebody else, so no job starts for them.
+    const record = { ...(await upstream.readRecord(ann)), fingerprint: 'made-up' };
+    vi.spyOn(upstream, 'readRecord').mockResolvedValue(record);
+    await timers.advance(POLL_MS);
+    expect((await database.jobRepository.listNewest(ann, 1))[0]?.state).toBe('failed');
+    expect(upstream.calls.map(({ method }) => method)).not.toContain('addReply');
+    expect(pastedAnswers.texts).toEqual([]);
   });
 });
 

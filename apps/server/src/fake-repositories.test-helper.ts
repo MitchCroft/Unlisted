@@ -3,11 +3,13 @@ import {
   FakeEventRepository,
   FakeFolderDetails,
   FakeJobRepository,
+  FakePastedAnswerRepository,
   FakePersonRepository,
   FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
+  FakeWaitingFormRepository,
   SignInSetup,
 } from '@unlisted/testing';
 import type { OpenRepositories } from './compose.js';
@@ -35,6 +37,8 @@ export function fakeRepositories(
     looks: new FakeMailboxLookRepository(),
     sendings: new FakeSendingRepository({ people, jobs, requests, audit }),
     events: new FakeEventRepository(people, []),
+    pastedAnswers: new FakePastedAnswerRepository(jobs),
+    waitingForms: new FakeWaitingFormRepository(),
     close,
   };
 }
