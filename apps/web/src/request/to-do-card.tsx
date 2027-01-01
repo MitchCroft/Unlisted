@@ -11,6 +11,7 @@ import { useIsOwn } from '../navigation/account.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
+import type { Again } from '../server/use-server.js';
 import { Button, Card, Section, SmallText } from '../ui/index.js';
 import { FormCard } from './form-card.js';
 import { texts } from './texts.js';
@@ -28,10 +29,12 @@ export function ToDoCard(props: {
   readonly readIn: 'app' | 'mailbox' | undefined;
   /** Opens the form for an answer that Unlisted did not find. Undefined while it is open. */
   readonly onAnswer: (() => void) | undefined;
+  /** Asks for the request once more. */
+  readonly again: Again;
   /** Something about the request is different now. */
   readonly onChanged: (says?: string) => void;
 }): ReactElement | null {
-  const { person, request, reply, readIn, onAnswer, onChanged } = props;
+  const { person, request, reply, readIn, onAnswer, again, onChanged } = props;
   const isOwn = useIsOwn(person.id);
   const mailbox = isOwn ? texts.yourMailbox : texts.theMailbox;
   const { toDo, waiting } = request;
@@ -100,7 +103,7 @@ export function ToDoCard(props: {
       );
     }
     case 'fill-in-form':
-      return <FormCard person={person} request={request} onChanged={onChanged} />;
+      return <FormCard person={person} request={request} again={again} onChanged={onChanged} />;
     case 'read-reply':
       if (reply?.text === 'for-owner-only') {
         return card(texts.othersReadTitle, texts.othersReadText(person.displayName), null);

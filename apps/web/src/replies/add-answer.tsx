@@ -3,6 +3,7 @@ import { ROUTES, type PersonLine, type RequestAnswer } from '@unlisted/core';
 import { Refused } from '../letters/refused.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { pageOf } from '../navigation/people.js';
+import { useLookAgain } from '../server/use-look-again.js';
 import { useAnswer, useSaving, useServer, type Again } from '../server/use-server.js';
 import { LetterSheetOf, LinkList, Note, PlainText, Question, Section, Words } from '../ui/index.js';
 import { CheckNow } from './check-now.js';
@@ -20,6 +21,12 @@ interface Waits {
 
 const repliesIn = ({ timeline }: RequestAnswer) =>
   timeline.flatMap((entry) => (entry.kind === 'reply' ? [entry.reply] : []));
+
+/** Those that came another way than from the mailbox. */
+const addedAfter = (known: ReadonlySet<string>, request: RequestAnswer) =>
+  repliesIn(request).filter(
+    ({ id, text }) => !known.has(id) && text !== 'kept' && text !== 'not-yet',
+  );
 
 /** An answer to what was written already comes after the letter went, so nobody asks about that one. */
 function waitsIn({ waiting, form }: RequestAnswer): Waits | undefined {
@@ -72,6 +79,10 @@ export function AddAnswer(props: {
   const { save, saving } = useSaving();
   const [problem, setProblem] = useState<ReactNode>();
   const [asking, setAsking] = useState<Waits & { readonly answer: string }>();
+  /** The replies that were known when the answer of the server got lost. */
+  const [lost, setLost] = useState<ReadonlySet<string>>();
+  const isThere = lost !== undefined && addedAfter(lost, request).length > 0;
+  useLookAgain(lost !== undefined && !isThere, again);
   const params = { personId: person.id, ref: request.ref };
   const whole = useAnswer(ROUTES.person, { params: { personId: person.id } });
   const isNotKept = whole.state === 'there' && whole.answer.replyTexts === 'nothing';
@@ -106,6 +117,7 @@ export function AddAnswer(props: {
   const add = (text: string, sentMyself?: string) => {
     save(async () => {
       setProblem(undefined);
+      setLost(undefined);
       const known = new Set(repliesIn(request).map(({ id }) => id));
       const body = { text, ...(sentMyself === undefined ? {} : { sentMyself }) };
       const came = await work(server.send(ROUTES.addReply, { params, body }));
@@ -117,20 +129,23 @@ export function AddAnswer(props: {
       }
       const says = inTheWay && notThisOne(inTheWay);
       if (says !== undefined) setProblem(says);
-      else if (came.kind === 'refused') {
+      else if (came.kind === 'refused' && came.no.error?.statusCode === 404) {
+        setProblem(<Problem title={texts.notAdded} text={texts.requestGone} />);
+        return undefined;
+      } else if (came.kind === 'refused') {
         setProblem(<Refused no={came.no} title={texts.notAdded} />);
         return undefined;
       } else if (came.kind === 'lost') {
-        setProblem(<Problem title={texts.notKnownAdded} text={texts.notKnownAddedText} />);
+        setLost(known);
       } else {
         const fresh = await newest();
-        const others = fresh && repliesIn(fresh).filter(({ id }) => !known.has(id));
         if (came.run.state === 'done') {
           // A look into the mailbox can have found others at the same time.
-          const added = others?.filter(({ text }) => text !== 'kept' && text !== 'not-yet') ?? [];
+          const added = fresh === undefined ? [] : addedAfter(known, fresh);
           onNoted(added.length === 1 ? added[0]?.kind : undefined);
           return undefined;
         }
+        const others = fresh && repliesIn(fresh).filter(({ id }) => !known.has(id));
         setProblem(
           <Problem
             title={others?.length === 0 ? texts.notThere : texts.notKnownAdded}
@@ -159,7 +174,14 @@ export function AddAnswer(props: {
         onSave={add}
         onCancel={onCancel}
       >
-        {problem}
+        {lost === undefined ? (
+          problem
+        ) : (
+          <Problem
+            title={texts.notKnownAdded}
+            text={isThere ? texts.likelyThere : texts.notKnownAddedText}
+          />
+        )}
       </PasteForm>
       {asking === undefined ? null : (
         <Question

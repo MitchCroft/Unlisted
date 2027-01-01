@@ -1,5 +1,6 @@
 import type {
   ForOwnerOnly,
+  FormAnswer,
   JobKind,
   NoContentBecause,
   RequestLine,
@@ -60,6 +61,11 @@ export const texts = {
   noting: 'Noting it',
   noIdNeeded: 'You do not have to show an ID. Say so here, and Unlisted looks for another way.',
   idNoted: 'It is noted already that this form asks for ID.',
+  toldThem: {
+    broken: 'They were told already that this form does not work. Unlisted tells them only once.',
+    'asks-for-more':
+      'They were told already that this form asks for too much. Unlisted tells them only once.',
+  } satisfies Record<FormAnswer['toldThem'][number], string>,
   formNoted: 'It is noted that the form was submitted.',
   formSaid: 'It is noted. This page shows what comes next.',
   formNotNoted: 'It is not noted',

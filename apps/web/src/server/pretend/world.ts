@@ -267,6 +267,7 @@ function requestAt(at: number): RequestAnswer {
             asksFor: 'It asks for a name and an email address.',
             text: 'Please delete what you hold about me.',
             canDemandId: true,
+            toldThem: [],
           }
         : undefined,
     expert: {

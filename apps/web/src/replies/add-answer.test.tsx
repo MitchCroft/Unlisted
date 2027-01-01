@@ -344,7 +344,7 @@ describe('[add-answer] what is not noted', () => {
   });
 
   it('[failure-contract] asks by itself what became of an answer that got lost', async () => {
-    const { pretend, of } = await adding(10, (of, pretend) => {
+    const { asked, of } = await adding(10, (of, pretend) => {
       of.takesLong = true;
       pretend.behave({ kind: 'loses-answer' }, 'addReply');
     });
@@ -357,11 +357,12 @@ describe('[add-answer] what is not noted', () => {
     expect(inPane().getByRole('alert')).toHaveTextContent('A new answer is in the timeline now');
     expect(field()).toHaveValue(TEXT);
     // The list beside it knows it too.
-    const list = screen.getByRole('link', { name: /Quiet Example Lists/ });
-    expect(list).toHaveTextContent('They say deleted');
-    const requests = vi.spyOn(pretend, 'fetch');
+    expect(screen.getByRole('link', { name: /Quiet Example Lists/ })).toHaveTextContent(
+      'answered 31 Dec',
+    );
+    const before = asked.length;
     await wait();
-    expect(requests).not.toHaveBeenCalled();
+    expect(asked).toHaveLength(before);
   });
 
   it('keeps the words when the work did not get to its end, and says what to do', async () => {

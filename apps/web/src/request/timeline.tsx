@@ -64,6 +64,8 @@ export function Timeline(props: {
         if (add === null && mark === null) return event;
         return {
           ...event,
+          // Nobody looks for a button behind a line that says that there is nothing to read.
+          open: add !== null,
           children: (
             <>
               {add}
@@ -88,7 +90,11 @@ export function Timeline(props: {
   };
 
   const last = events.at(-1);
-  const newest = last === undefined ? [] : [last];
+  /** The last reply whose text can be added stands here too, so that the button for it is in sight. */
+  const withoutText = events.findLast(
+    ({ reply }) => reply !== undefined && reply.id !== above && addText(reply) !== null,
+  );
+  const newest = events.filter((one) => one === last || one === withoutText);
   const hidden = events.length - newest.length;
   const [first] = events;
   return (

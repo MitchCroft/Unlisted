@@ -93,6 +93,10 @@ export const texts = {
   notKnownAdded: 'Unlisted does not know whether it has the answer',
   notKnownAddedText:
     'Look at the timeline of this request. If the answer is not there, add the same text again: it counts once.',
+  likelyThere:
+    'The answer got lost. A new answer is in the timeline now, and it is most likely this one. If you add the same text again, it counts once.',
+  requestGone:
+    'This request is not here any more. Its letter was set aside, or the company was taken out. If you still need the text, copy it first.',
   sameAnswer: 'Unlisted has this answer already',
   sameAnswerText: 'It is in the timeline of this request, and counts once.',
   otherRequest: 'This looks like an answer about another request',

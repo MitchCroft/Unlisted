@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ROUTES,
   type PersonLine,
@@ -63,6 +63,17 @@ export function RequestPane(props: {
   const [said, say] = useSaid();
   const loaded = useAnswer(ROUTES.request, { params: { personId: person.id, ref: request } });
   const { catchUp } = useCatchUp(loaded.state === 'there' ? loaded.again : undefined);
+  // The list beside it says this too, and only this page may have asked again.
+  const stands =
+    loaded.state === 'there'
+      ? JSON.stringify([loaded.answer.status, loaded.answer.toDo])
+      : undefined;
+  const stood = useRef(stands);
+  useEffect(() => {
+    if (stands === undefined || stands === stood.current) return;
+    if (stood.current !== undefined) onChanged?.();
+    stood.current = stands;
+  }, [stands, onChanged]);
   if (
     loaded.state === 'failed' &&
     loaded.failure.kind === 'answer' &&
@@ -139,6 +150,11 @@ function Whole(props: {
         </Button>
       </Buttons>
     );
+  /** What was said about an answer is not about what is done after it. */
+  const changed = (says?: string) => {
+    setNoted(undefined);
+    onChanged(says);
+  };
   const openAnswer = () => {
     setNoted(undefined);
     setIsAdding(true);
@@ -159,7 +175,8 @@ function Whole(props: {
         reply={above}
         readIn={above && readInOf(above, words)}
         onAnswer={isAdding ? undefined : openAnswer}
-        onChanged={onChanged}
+        again={again}
+        onChanged={changed}
       />
       {pasting === undefined ? null : (
         <PasteText
@@ -167,9 +184,9 @@ function Whole(props: {
           reply={pasting}
           onSaved={() => {
             setPasting(undefined);
-            onChanged(replyTexts.textSaved);
+            changed(replyTexts.textSaved);
           }}
-          onChanged={onChanged}
+          onChanged={changed}
           onCancel={() => {
             setPasting(undefined);
           }}
@@ -210,7 +227,7 @@ function Whole(props: {
         above={above?.id}
         now={now}
         addText={addText}
-        onRead={onChanged}
+        onRead={changed}
       />
       <ForExperts request={request} />
     </KeepKeys>

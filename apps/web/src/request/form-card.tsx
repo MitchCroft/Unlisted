@@ -9,7 +9,8 @@ import {
 import { Refused } from '../letters/refused.js';
 import { useIsOwn } from '../navigation/account.js';
 import { useWork, type Came } from '../replies/use-work.js';
-import { useSaving, useServer } from '../server/use-server.js';
+import { useLookAgain } from '../server/use-look-again.js';
+import { useSaving, useServer, type Again } from '../server/use-server.js';
 import {
   AppLink,
   Button,
@@ -33,17 +34,25 @@ type Said = 'submitted' | FormProblem;
 export function FormCard(props: {
   readonly person: PersonLine;
   readonly request: RequestAnswer;
+  /** Asks for the request once more. */
+  readonly again: Again;
   /** What the page shows of the request is older than what the server has. */
   readonly onChanged: (says?: string) => void;
 }): ReactElement {
-  const { person, request, onChanged } = props;
+  const { person, request, again, onChanged } = props;
   const { form, formOnHold } = request;
   const isOwn = useIsOwn(person.id);
   const server = useServer();
   const work = useWork(person.id);
   const { save, saving } = useSaving();
   const [now, setNow] = useState<Said>();
-  const [came, setCame] = useState<Came>();
+  /** With what was here then. */
+  const [came, setCame] = useState<{ readonly end: Came; readonly about: string }>();
+  // A form on hold can have the same fingerprint as before.
+  const about = form === undefined ? `on hold ${formOnHold ?? ''}` : form.fingerprint;
+  // If only the answer got lost, this page shows what became of it as soon as the server knows.
+  if (came?.end.kind === 'lost' && came.about !== about) setCame(undefined);
+  useLookAgain(came?.end.kind === 'lost', again);
 
   const say = (said: Said, fingerprint: string) => {
     save(async () => {
@@ -59,8 +68,8 @@ export function FormCard(props: {
         onChanged(said === 'submitted' ? texts.formNoted : texts.formSaid);
         return undefined;
       }
-      setCame(end);
-      if (end.kind !== 'refused' || end.no.error?.reason === 'letters-changed') onChanged();
+      setCame({ end, about });
+      onChanged();
       return undefined;
     });
   };
@@ -74,7 +83,7 @@ export function FormCard(props: {
       {saving && now === said ? texts.noting : label}
     </Button>
   );
-  const problem = came === undefined ? null : <NotNoted came={came} />;
+  const problem = came === undefined ? null : <NotNoted came={came.end} />;
 
   if (form === undefined) {
     return (
@@ -87,7 +96,7 @@ export function FormCard(props: {
       </Card>
     );
   }
-  const { fingerprint, canDemandId } = form;
+  const { fingerprint, canDemandId, toldThem } = form;
   return (
     <Section title={texts.formTitle}>
       <Steps
@@ -110,10 +119,17 @@ export function FormCard(props: {
                         'plain',
                       )
                     : null}
-                  {button('asks-for-more', fingerprint, texts.asksMore, 'plain')}
-                  {button('broken', fingerprint, texts.broken, 'plain')}
+                  {toldThem.includes('asks-for-more')
+                    ? null
+                    : button('asks-for-more', fingerprint, texts.asksMore, 'plain')}
+                  {toldThem.includes('broken')
+                    ? null
+                    : button('broken', fingerprint, texts.broken, 'plain')}
                 </Buttons>
                 {problem}
+                {toldThem.map((what) => (
+                  <SmallText key={what}>{texts.toldThem[what]}</SmallText>
+                ))}
                 <SmallText>{canDemandId ? texts.noIdNeeded : texts.idNoted}</SmallText>
               </>
             ),

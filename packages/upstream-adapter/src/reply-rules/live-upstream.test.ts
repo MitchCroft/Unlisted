@@ -8,6 +8,7 @@ import {
   type Installation,
   type Letter,
 } from '../person.test-helper.js';
+import { readHistoryLine } from '../state/history-line.js';
 import { readUpstreamRecord, readUpstreamState } from '../state/index.js';
 
 // What became of the four findings in upstream's own security review, and what a later reply changes
