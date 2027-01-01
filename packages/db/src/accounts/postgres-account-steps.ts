@@ -1,0 +1,69 @@
+import { asAccountId } from '@unlisted/core';
+import type { AccountId, NewAuditEntry, WaysToSignIn } from '@unlisted/core';
+import { eq, sql } from 'drizzle-orm';
+import { toRow } from '../audit/audit-row.js';
+import type { PostgresDatabase } from '../postgres.js';
+import { account, auditEvent, session } from '../schema/postgres.js';
+import { isAdminWhoCanSignIn } from './account-row.js';
+
+/** What both account repositories do inside a step. */
+
+export type Transaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
+
+/**
+ * Changes of accounts take turns, whichever process makes them. So two admins who take the right from each
+ * other cannot both succeed, and only one of two first admins is added. Everybody else can go on reading
+ * and signing in. Whatever else adds or changes accounts one day waits too.
+ */
+export function inTurn<Result>(
+  db: PostgresDatabase,
+  work: (tx: Transaction) => Promise<Result>,
+): Promise<Result> {
+  return db.transaction(
+    async (tx) => {
+      await tx.execute(sql`lock table account in share row exclusive mode`);
+      return work(tx);
+    },
+    // Each statement has to see what was committed while an earlier one waited.
+    { isolationLevel: 'read committed' },
+  );
+}
+
+export async function adminsWhoCanSignIn(
+  db: Pick<PostgresDatabase, 'select'>,
+  ways: WaysToSignIn,
+): Promise<readonly AccountId[]> {
+  const rows = await db.select({ id: account.id }).from(account).where(isAdminWhoCanSignIn(ways));
+  return rows.map(({ id }) => asAccountId(id));
+}
+
+/** Whether nobody could manage the app without this account. */
+export async function isLastAdmin(
+  tx: Transaction,
+  accountId: AccountId,
+  ways: WaysToSignIn,
+): Promise<boolean> {
+  const admins = await adminsWhoCanSignIn(tx, ways);
+  return admins.length === 1 && admins[0] === accountId;
+}
+
+/**
+ * Holds the row of an account, as a sign-in does until its session is there. So whatever comes next waits
+ * for a sign-in that is going on, and sees what it did.
+ */
+export async function hold(tx: Transaction, accountId: AccountId): Promise<void> {
+  await tx
+    .select({ id: account.id })
+    .from(account)
+    .where(eq(account.id, accountId))
+    .for('no key update');
+}
+
+export async function endSessions(tx: Transaction, accountId: AccountId): Promise<void> {
+  await hold(tx, accountId);
+  await tx.delete(session).where(eq(session.accountId, accountId));
+}
+
+export async function record(tx: Transaction, entry: NewAuditEntry, now: Date): Promise<void> {
+  await tx.insert(auditEvent).values(toRow(entry, now));
+}

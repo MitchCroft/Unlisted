@@ -100,6 +100,12 @@ async function postgresDatabase(): Promise<TestDatabase> {
 const VERSIONS = 'SELECT version, app_version, applied_at FROM database_version ORDER BY version';
 const minute = (count: number): number => START.getTime() + count * 60_000;
 
+/** What a later version has dropped on purpose, and why nobody loses anything by it. */
+const DROPPED: Readonly<Record<string, readonly string[]>> = {
+  // Which stored sign-in service somebody uses. None was ever stored: the one is set in the environment.
+  identity: ['provider_id'],
+};
+
 /** Every table with one synthetic row, using only what database version 1 has. */
 const syntheticRows = (time: string): Record<string, string> => ({
   account: `'account-1', 'Synthetic Name', 'one@example.org', 'admin', 'active', ${time}, ${time}`,
@@ -443,7 +449,11 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
                   display_name: 'SYNTHETIC NAME (one@example.org)',
                   former_name: 'Synthetic Name',
                 }
-              : row;
+              : Object.fromEntries(
+                  Object.entries(row as object).filter(
+                    ([column]) => DROPPED[table]?.includes(column) !== true,
+                  ),
+                );
           // Later versions may add columns, but what was there must still be there.
           expect(await database.query(`SELECT * FROM ${table}`)).toMatchObject([expected]);
         }

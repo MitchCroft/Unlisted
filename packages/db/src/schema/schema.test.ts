@@ -283,16 +283,7 @@ describe.each([
 
   it('an issuer and subject belong to one identity only', async () => {
     const { db, schema, close } = await seeded();
-    await db.insert(schema.authProvider).values({
-      id: 'provider-1',
-      kind: 'oidc',
-      config: {},
-      enabled: true,
-      allowedEmailDomains: ['example.org'],
-      groupRules: {},
-    });
     const identity = {
-      providerId: 'provider-1',
       issuer: 'https://id.example.org',
       subject: 'subject-1',
       emailAtLogin: 'login@example.org',
