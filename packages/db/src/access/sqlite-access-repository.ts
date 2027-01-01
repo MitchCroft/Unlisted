@@ -39,4 +39,14 @@ export class SqliteAccessRepository implements AccessRepository {
     );
     return { right: grant.right, permissions };
   }
+
+  async isActive(accountId: AccountId): Promise<boolean> {
+    const { account } = schema;
+    const [row] = await this.db
+      // As it is stored, so that damage is a no and not an error.
+      .select({ status: sql<unknown>`${account.status}` })
+      .from(account)
+      .where(eq(account.id, accountId));
+    return row?.status === 'active';
+  }
 }

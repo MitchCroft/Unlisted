@@ -45,6 +45,7 @@ Some of the fixes below end with a backup. Before you restore one:
 - Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
 - Take the database and the folders of the people from the same backup.
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
+- Texts of replies that were deleted since the backup are there again. So is the time for which each person wanted to keep them then, and whether they wanted to keep any.
 - A consent that somebody took back since the backup counts again too, and the choice of brokers is the one from then, which can be more companies than now. So look at each person before letters go out.
 
 **Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.
@@ -569,8 +570,6 @@ If you have to stay with the older version, whoever looks after the person can c
 
 If somebody looked for replies with a version that does not have this message yet, after another place was chosen: the answers to the earlier requests count as read, and the newer version does not note them afterwards. Look into the mailbox, and add those answers by hand once the newer version runs.
 
-## Mailboxes
-
 ### JOB-10: Unlisted cannot tell which reminders somebody set aside
 
 **What it means.** When somebody sets a reminder aside, Unlisted remembers that, and no reminder goes to that company until they undo it. What is stored about that for this person is damaged. To be safe, no reminder goes to any company for them. All other letters go as before, and nobody else is affected.
@@ -578,6 +577,18 @@ If somebody looked for replies with a version that does not have this message ye
 **How to check.** The log names the person by their id, and says it once until it is repaired. The page of each company that would get a reminder says that Unlisted cannot tell whether it was set aside.
 
 **How to fix it.** Look for the reason first: a full or failing disk, or somebody who changed the database by hand. If you have a backup of the database and of the folders from before, you can put both back. Otherwise, whoever added the person opens the page of a company that should get its reminder, and presses "Let the reminder go". Do that for each such company. Unlisted writes the reminder the next time it looks for what is due, and it waits for a check before it goes.
+
+### JOB-11: Unlisted cannot tell for how long it keeps the texts of replies
+
+**What it means.** Each person chooses for how long the texts of replies are kept. For one person, that choice is damaged in the database, so nobody can tell what it was. To be safe, Unlisted deletes none of their texts because of their age. New replies are still kept, and everybody else goes on as before.
+
+**How to check.** The log has the id of the person, and `person.reply_texts_kept_for` as the place. It does not say what stands there. The part "How long the texts are kept" on the page of that person's mailbox says that the choice cannot be read any more.
+
+**How to fix it.** The owner of that person chooses again there. Unlisted asks first if texts would go because of it, and says how many.
+
+If it comes back, or more than one person has it, something else changed the database, or the disk fails. Put back a backup from before that.
+
+## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 
@@ -1475,6 +1486,29 @@ To put a copy back:
 In a container, the page shows the folder as it is inside the container. On the computer it is in the place that stands before the colon under `volumes:` in the compose file.
 
 If there is no newer copy, or the person is still in the list with the newest one, open the person on that page and press **Use what is there**. The page says before what follows: letters that wait have to be checked again, and companies that got a letter after the copy was made may get a second one. If nothing is there, the person begins from nothing, and every company is written to again. This cannot be undone. It does not work while the last job is not over, which takes a few minutes at most, and not when the folder cannot be read: then a copy has to be put back.
+
+### RECORD-03: The record of the requests of somebody is very large, or grew a lot at once
+
+**What it means.** Unlisted keeps one file with the requests of each person, and reads it up to 33554432 bytes (32 MiB). It only ever grows. This message comes from the half of that on, long before anything stops. Above the limit, Unlisted cannot read the file any more, and then it does nothing more for that person: no list, no letters and no replies.
+
+The message says one of two things:
+
+- **The record is getting very large.** Somebody who wrote to every company on the list needs about eight years to fill it. If it went faster, mail has filled it: an id of each mail that Unlisted reads is kept there.
+- **One look for replies added a lot,** which is more than 1 MiB. An ordinary mail adds about 80 bytes. So there were more than 13,000 new ones, for example at the first look into a large mailbox, or a few with an extremely long id, which only a broken or hostile program makes.
+
+The log has the message once for each person, and again after a week, after another MiB, and after each start. The person sees on their own page that the history is getting very large. An admin sees it in the check of the settings too.
+
+**How to check.** `personId` in the entry says whose record it is, and is the name of the folder. `bytes` is its size. `addedBytes` is what one look added. To see the sizes of all of them, the fifth thing in each line:
+
+```sh
+sudo sh -c 'ls -ln /path/to/the/data/people/*/state.json'
+```
+
+**How to fix it.** Nothing has to be done at once, and letters and replies go on as before.
+
+1. If one look added a lot, ask the person to look into their mailbox for many or odd mails from about that time, and to delete them, or to move them to a folder that Unlisted does not look into. What is in the record already stays there, but the next ones can be stopped: block whoever sends them.
+2. Look again after some days whether it still grows.
+3. Unlisted has no way to make a record smaller yet. Please open an issue, and write the size in it and how fast it grows, but never the record itself: it has the person's name and address. Never change or delete the file yourself. Unlisted would stop the work for this person ([RECORD-02](#record-02-the-work-for-a-person-is-on-hold-because-their-folder-is-not-as-unlisted-left-it)), or companies could get a letter a second time.
 
 ## Saved passwords
 

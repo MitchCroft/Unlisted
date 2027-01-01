@@ -20,6 +20,7 @@ import {
   type JobRepository,
   type KeptBackReminders,
   type KnownRequest,
+  type LargeRecords,
   type Logger,
   type MailboxLookRepository,
   type People,
@@ -81,6 +82,7 @@ export interface RequestAnswersParts {
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly lettersSoFar: Pick<LettersSoFar, 'of'>;
+  readonly largeRecords: Pick<LargeRecords, 'isLarge'>;
   readonly hash: TextHash;
   readonly clock: Clock;
   readonly ids: IdGenerator;
@@ -152,6 +154,7 @@ export class RequestAnswers {
       canFindReplies:
         (damaged > 0 || lines.some(({ sentAt }) => sentAt !== undefined)) &&
         (await this.parts.mailboxes.listMailConnections(personId)).length > 0,
+      isHistoryLarge: this.parts.largeRecords.isLarge(personId),
     } as const;
     return { ok: true, answer };
   }

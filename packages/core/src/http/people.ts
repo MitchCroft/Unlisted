@@ -1,6 +1,7 @@
 import type { AddsCompanies, ConsentFor, ConsentWording, PersonSettings } from '../people/index.js';
 import type { PersonProfile } from '../ports/upstream.js';
 import type { ReplyTexts } from '../replies/reply.js';
+import type { KeptFor } from '../replies/retention.js';
 import { route, type IsoTime } from './route.js';
 import { list, object, oneOf, optional, text, wholeNumber, yesOrNo, type Shape } from './shape.js';
 
@@ -56,6 +57,8 @@ export interface PersonAnswer extends PersonLine {
   /** Letters can be written for where they live. */
   readonly hasLetters: boolean;
   readonly replyTexts: ReplyTexts;
+  /** Undefined when nobody can tell. Then no text goes until the owner chooses again. */
+  readonly textsKeptFor: KeptFor | undefined;
 }
 
 /** What somebody has to be told after something was saved. */

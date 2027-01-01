@@ -209,6 +209,7 @@ describe('[http-messages] the answer about a person', () => {
       workContacts: false,
       hasLetters: true,
       replyTexts: 'read-by-the-app',
+      textsKeptFor: 365,
     } satisfies PersonAnswer);
   });
 
@@ -298,7 +299,10 @@ describe('[http-messages] the answer about a person', () => {
     const it = await world();
     await it.addPerson();
     await it.replies.chooseReplyTexts(ZOE, 'nothing', 0);
-    expect((await it.ask(owner, 'GET', at())).json()).toMatchObject({ replyTexts: 'nothing' });
+    await it.replies.chooseKeptFor(ZOE, 'until-deleted', new Date(), 0);
+    expect((await it.ask(owner, 'GET', at())).json()).toMatchObject({
+      ...{ replyTexts: 'nothing', textsKeptFor: 'until-deleted' },
+    });
   });
 });
 

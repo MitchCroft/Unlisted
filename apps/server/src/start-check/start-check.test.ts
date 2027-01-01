@@ -14,6 +14,7 @@ import {
   FakeCredentialRepository,
   FakePersonFolders,
   FakePersonRepository,
+  FakeRecordSizes,
   FakeTimers,
 } from '@unlisted/testing';
 import { describe, expect, it, vi } from 'vitest';
@@ -39,9 +40,10 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
   const credentialRepository = new FakeCredentialRepository();
   const folders = new FakePersonFolders(people);
   await folders.setUp();
+  const recordSizes = new FakeRecordSizes();
   const { config } = fakeApp(settings).container;
   const container = compose(config, {
-    ...{ ...adapters, people, folders, credentialRepository },
+    ...{ ...adapters, people, folders, credentialRepository, recordSizes },
     actorSource: signedInByHeader([admin, owner]),
   });
   const findJobLimits = vi.fn((): Promise<JobLimits> => Promise.resolve({ kind: 'full' }));
@@ -76,7 +78,8 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
       saveMailbox,
       startCheck,
     },
-    ...{ credentialRepository, timers, worker },
+    ...{ credentialRepository, recordSizes, timers, worker },
+    largeRecords: container.largeRecords,
   };
 }
 
@@ -318,5 +321,31 @@ describe('[start-check] the limits of the jobs', () => {
     const { look, findJobLimits } = await world();
     findJobLimits.mockResolvedValue({ kind: 'no-udp-limits' });
     expect(wrong(await look())).toEqual([]);
+  });
+});
+
+describe('[record-size-warning] records that get too large', () => {
+  const MIB = 1024 * 1024;
+
+  it('are in the check long before the app cannot read them, without saying whose they are', async () => {
+    const { folders, largeRecords, look, people, recordSizes } = await world();
+    const withSize = async (id: PersonId, bytes: number) => {
+      recordSizes.set(id, bytes);
+      await largeRecords.look();
+      return look();
+    };
+    for (const id of [ANN, BEN]) {
+      people.addWithoutProfile(id, owner.accountId);
+      await folders.create(id);
+    }
+    expect(wrong(await withSize(ANN, 16 * MIB - 1))).toEqual([]);
+
+    const answer = await withSize(ANN, 17.5 * MIB);
+    expect(wrong(answer)).toEqual([['data', 'weaker', 'RECORD-03']]);
+    expect(detailOf(answer)).toMatch(/one person has 17\.5 MiB\. Above 32\.0 MiB/);
+    expect(JSON.stringify(answer)).not.toContain(ANN);
+
+    const both = detailOf(await withSize(BEN, 20 * MIB));
+    expect(both).toMatch(/2 people are large\. The largest has 20\.0 MiB/);
   });
 });

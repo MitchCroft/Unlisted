@@ -102,7 +102,7 @@ describe('[start-check] the check after the first start', () => {
   it('says that it works where something is only weaker', async () => {
     await openApp(PAGE, checking({ limits: ['weaker', 'JOB-03'] }));
     expect(title()).toHaveTextContent('Unlisted is ready');
-    expect(main()).toHaveTextContent('one thing could be safer');
+    expect(main()).toHaveTextContent('one thing could be better');
     expect(rows()[3]).toContain('Jobs run with weaker protection (JOB-03)');
     expect(screen.getByRole('button', { name: 'Look again' })).toBeEnabled();
   });

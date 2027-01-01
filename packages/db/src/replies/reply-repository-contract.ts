@@ -4,18 +4,17 @@ import {
   asPersonId,
   asReplyId,
   asRequestRef,
-  lookAt,
 } from '@unlisted/core';
 import type {
   AccountId,
   FetchedTexts,
+  KeptFor,
   NewReply,
   PersonId,
   Reply,
   ReplyContent,
   ReplyId,
   ReplyRepository,
-  RetentionLook,
   SeenMail,
 } from '@unlisted/core';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -26,6 +25,8 @@ export interface ReplyRepositoryHarness {
   removePerson(personId: PersonId): Promise<void>;
   /** Puts a word that means nothing where it says why there is no content. */
   damage(id: ReplyId): Promise<void>;
+  /** Puts something where it says how long the person keeps their texts that the app cannot have written. */
+  damageKeptFor(personId: PersonId): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -43,9 +44,18 @@ export const CONTRACT_PEOPLE: readonly (readonly [PersonId, AccountId])[] = [
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const START = new Date('2026-12-29T01:00:02.345Z');
 export const daysLater = (days: number): Date => new Date(START.getTime() + days * DAY_MS);
-/** A look at that time, for content that is kept for so many days. */
-const lookOn = (day: number, keptForDays = 100): RetentionLook =>
-  lookAt(daysLater(day), keptForDays);
+/** All people of the suite keep their texts for so many days from now on. None of theirs is older. */
+export async function keepFor(
+  repository: ReplyRepository,
+  keptFor: KeptFor,
+  now = START,
+): Promise<void> {
+  for (const [personId] of CONTRACT_PEOPLE) {
+    expect(await repository.chooseKeptFor(personId, keptFor, now, 0)).toMatchObject({
+      chosen: true,
+    });
+  }
+}
 
 export const content = (more: Partial<ReplyContent> = {}): ReplyContent => ({
   sender: 'Privacy team <privacy@broker.example.org>',
@@ -108,6 +118,9 @@ export function describeReplyRepositoryContract(
     };
     const contentOf = async (its: string, personId = ann): Promise<unknown> =>
       (await repository.find(personId, id(its)))?.content;
+    /** How many replies lose their text with a look on this day. */
+    const lookOn = async (day: number): Promise<number> =>
+      (await repository.removeOld(daysLater(day))).replies;
 
     describe('[reply-text] stored replies', () => {
       it('are given back as they were saved', async () => {
@@ -303,7 +316,8 @@ export function describeReplyRepositoryContract(
         expect(await contentOf('r2')).toEqual(content());
         expect(await repository.listWithoutText(ann)).toEqual([]);
         // Its time begins with the text.
-        expect(await repository.removeOld(lookOn(100.5))).toBe(0);
+        await keepFor(repository, 100, daysLater(1));
+        expect(await lookOn(100.5)).toBe(0);
       });
 
       it('keeps with its text that only the owner of the person gets it', async () => {
@@ -669,13 +683,14 @@ export function describeReplyRepositoryContract(
       });
 
       it('[retention] goes after its time, from the day on which it was pasted', async () => {
+        await keepFor(repository, 100);
         await repository.add(ann, [without('r1')]);
         await paste('r1', 'One', daysLater(50));
-        await repository.removeOld(lookOn(140));
-        await repository.removeOld(lookOn(149));
+        await lookOn(140);
+        await lookOn(149);
         expect(await contentOf('r1')).toEqual(words('One'));
-        await repository.removeOld(lookOn(151));
-        await repository.removeOld(lookOn(160));
+        await lookOn(151);
+        await lookOn(160);
         expect(await contentOf('r1')).toBe('too-old');
       });
 
@@ -687,73 +702,77 @@ export function describeReplyRepositoryContract(
     });
 
     describe('[retention] content that is too old', () => {
+      beforeEach(() => keepFor(repository, 100));
+
       it('goes after its time, of everybody, and the rest of the reply stays', async () => {
         const [old, young] = [reply('r1'), reply('r3', 'alpha', { storedAt: daysLater(50) })];
         await repository.add(ann, [mail(old), mail(young)]);
         await repository.add(ben, [mail(reply('r2'))]);
-        expect(await repository.removeOld(lookOn(95))).toBe(0);
+        expect(await lookOn(95)).toBe(0);
         expect(await contentOf('r1')).toEqual(content());
-        expect(await repository.removeOld(lookOn(101))).toBe(2);
+        expect(await lookOn(101)).toBe(2);
         expect(await repository.find(ann, old.id)).toStrictEqual({
           ...stored(old),
           content: 'too-old',
         });
         expect(await contentOf('r2', ben)).toBe('too-old');
         expect(await repository.find(ann, young.id)).toStrictEqual(stored(young));
-        expect(await repository.removeOld(lookOn(102))).toBe(0);
+        expect(await lookOn(102)).toBe(0);
         expect(await repository.add(ann, [mail(reply('again'), '<r1@example.org>')])).toEqual([]);
       });
 
       it('is not deleted by one look alone, however old it is', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
-        expect(await repository.removeOld(lookOn(4_000))).toBe(0);
-        expect(await repository.removeOld(lookOn(4_002))).toBe(0);
+        expect(await lookOn(4_000)).toBe(0);
+        expect(await lookOn(4_002)).toBe(0);
         expect(await contentOf('r1')).toEqual(content());
-        expect(await repository.removeOld(lookOn(4_003))).toBe(1);
+        expect(await lookOn(4_003)).toBe(1);
       });
 
       it('is safe again when the clock was wrong and is right now', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
-        await repository.removeOld(lookOn(4_000));
-        await repository.removeOld(lookOn(1));
-        expect(await repository.removeOld(lookOn(4_010))).toBe(0);
+        await lookOn(4_000);
+        await lookOn(1);
+        expect(await lookOn(4_010)).toBe(0);
         expect(await contentOf('r1')).toEqual(content());
       });
 
       it('goes on time when looks in between have a clock from before it was stored', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
         for (const day of [95, 98, 100]) {
-          await repository.removeOld(lookOn(-20_000));
-          expect(await repository.removeOld(lookOn(day))).toBe(0);
+          await lookOn(-20_000);
+          expect(await lookOn(day)).toBe(0);
         }
-        expect(await repository.removeOld(lookOn(-20_000))).toBe(0);
-        expect(await repository.removeOld(lookOn(101))).toBe(1);
+        expect(await lookOn(-20_000)).toBe(0);
+        expect(await lookOn(101)).toBe(1);
       });
 
       it('does not count what was looked at in the future', async () => {
         await repository.add(ann, [mail(reply('r1'))]);
-        await repository.removeOld(lookOn(4_000));
-        expect(await repository.removeOld(lookOn(101))).toBe(0);
-        expect(await repository.removeOld(lookOn(104))).toBe(1);
+        await lookOn(4_000);
+        expect(await lookOn(101)).toBe(0);
+        expect(await lookOn(104)).toBe(1);
       });
 
       it('has its time again when it was stored while the clock was at its first day', async () => {
         const storedAt = new Date('1970-01-01T00:00:07Z');
         await repository.add(ann, [mail(reply('r1', 'alpha', { storedAt })), mail(reply('r2'))]);
-        for (const day of [1, 5, 50]) expect(await repository.removeOld(lookOn(day))).toBe(0);
-        expect(await repository.removeOld(lookOn(98))).toBe(0);
-        expect(await repository.removeOld(lookOn(101))).toBe(1);
+        for (const day of [1, 5, 50]) expect(await lookOn(day)).toBe(0);
+        expect(await lookOn(98)).toBe(0);
+        expect(await lookOn(101)).toBe(1);
         expect(await contentOf('r1')).toEqual(content());
-        expect(await repository.removeOld(lookOn(102))).toBe(1);
+        expect(await lookOn(102)).toBe(1);
       });
 
       it('has its time again also when content is kept for longer than there are letters', async () => {
         const storedAt = new Date('1970-01-01T00:00:07Z');
         await repository.add(ann, [mail(reply('r1', 'alpha', { storedAt }))]);
-        await repository.removeOld(lookOn(1, 36_500));
-        await repository.removeOld(lookOn(95));
-        expect(await repository.removeOld(lookOn(101))).toBe(0);
-        expect(await repository.removeOld(lookOn(102))).toBe(1);
+        await keepFor(repository, 36_500);
+        await lookOn(1);
+        await keepFor(repository, 100, daysLater(1));
+        await lookOn(95);
+        expect(await lookOn(101)).toBe(0);
+        expect(await lookOn(102)).toBe(1);
       });
 
       it('says why the content is not there, also when the switch goes off later', async () => {
@@ -761,12 +780,204 @@ export function describeReplyRepositoryContract(
           mail(reply('r1')),
           mail(reply('r2', 'alpha', { content: undefined })),
         ]);
-        await repository.removeOld(lookOn(95));
-        await repository.removeOld(lookOn(101));
+        await lookOn(95);
+        await lookOn(101);
         expect(await repository.chooseReplyTexts(ann, 'nothing', 0)).toMatchObject({
           chosen: true,
         });
         expect([await contentOf('r1'), await contentOf('r2')]).toEqual(['too-old', 'not-fetched']);
+      });
+    });
+
+    describe('[retention] the time that each person chooses', () => {
+      const choose = (keptFor: KeptFor, day: number, atMost = 0, personId = ann) =>
+        repository.chooseKeptFor(personId, keptFor, daysLater(day), atMost);
+      /** The first day on which the text is gone, with a look on each of these days. */
+      const goesOn = async (its: string, from: number, until: number, personId = ann) => {
+        for (let day = from; day <= until; day += 1) {
+          await lookOn(day);
+          if ((await contentOf(its, personId)) === 'too-old') return day;
+        }
+        return undefined;
+      };
+
+      it('is 12 months at first', async () => {
+        expect(await repository.keptFor(ann)).toBe(365);
+        expect(await repository.keptFor(nobody)).toBeUndefined();
+        await repository.add(ann, [mail(reply('r1'))]);
+        expect(await goesOn('r1', 340, 400)).toBe(366);
+      });
+
+      it('is their own, and changes nothing for anybody else', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.add(ben, [mail(reply('r2'))]);
+        expect(await choose(30, 0)).toEqual({ chosen: true, before: 365, old: 0 });
+        expect(await repository.keptFor(ann)).toBe(30);
+        expect(await repository.keptFor(ben)).toBe(365);
+        expect(await goesOn('r1', 1, 60)).toBe(31);
+        expect(await contentOf('r2', ben)).toEqual(content());
+        expect(await goesOn('r2', 340, 400, ben)).toBe(366);
+      });
+
+      it('has no end when somebody wants to keep them, also after 10 years', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.add(ben, [mail(reply('r2'))]);
+        expect(await choose('until-deleted', 0)).toEqual({ chosen: true, before: 365, old: 0 });
+        expect(await repository.keptFor(ann)).toBe('until-deleted');
+        for (let day = 1; day <= 3_660; day += 20) await lookOn(day);
+        expect(await contentOf('r1')).toEqual(content());
+        expect(await contentOf('r2', ben)).toBe('too-old');
+        // Only the other choice deletes them.
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toMatchObject({ deleted: 1 });
+      });
+
+      it('is not shorter before somebody has agreed to what goes, by its number', async () => {
+        const at = (its: string, day: number) =>
+          mail(reply(its, 'alpha', { storedAt: daysLater(day) }));
+        const without = mail(reply('r0', 'alpha', { content: undefined }));
+        await repository.add(ann, [without, at('r1', 0), at('r2', 10), at('r3', 60)]);
+        await repository.add(ben, [mail(reply('r4'))]);
+        // On day 41, two are older than 30 days. On day 39.9, it was one.
+        expect(await choose(30, 39.9)).toEqual({ chosen: false, replies: 1 });
+        for (const atMost of [0, 1]) {
+          expect(await choose(30, 41, atMost)).toEqual({ chosen: false, replies: 2 });
+        }
+        expect(await repository.keptFor(ann)).toBe(365);
+        for (const day of [41, 45, 50]) expect(await lookOn(day)).toBe(0);
+
+        expect(await choose(30, 61, 2)).toEqual({ chosen: true, before: 365, old: 2 });
+        expect(await lookOn(61)).toBe(0);
+        expect(await lookOn(63.9)).toBe(0);
+        expect(await lookOn(64)).toBe(2);
+        expect(await contentOf('r3')).toEqual(content());
+        expect(await contentOf('r4', ben)).toEqual(content());
+      });
+
+      it('deletes nothing for 3 days, so that a longer one still keeps all', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        // The look before has noted it already, for the time that was chosen then.
+        await lookOn(358);
+        expect(await choose(30, 362, 1)).toEqual({ chosen: true, before: 365, old: 1 });
+        expect(await lookOn(364.9)).toBe(0);
+        expect(await choose('until-deleted', 364.9)).toMatchObject({ chosen: true, before: 30 });
+        for (const day of [365, 368, 4_000]) expect(await lookOn(day)).toBe(0);
+        expect(await contentOf('r1')).toEqual(content());
+      });
+
+      it('saves what is nearly over when it is longer, also from one look with a wrong clock', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await lookOn(358);
+        expect(await choose(730, 365)).toEqual({ chosen: true, before: 365, old: 0 });
+        // Without the note from before, this look alone deletes nothing.
+        expect(await lookOn(4_000)).toBe(0);
+        expect(await goesOn('r1', 700, 740)).toBe(731);
+      });
+
+      it('asks nothing when it is as before, begins no new wait then, and says what is older', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await lookOn(363);
+        expect(await choose(365, 366)).toEqual({ chosen: true, before: 365, old: 1 });
+        expect(await lookOn(366)).toBe(1);
+      });
+
+      it('asks again when it is longer, and not long enough for a text that is there', async () => {
+        const later = mail(reply('r2', 'alpha', { storedAt: daysLater(160) }));
+        await repository.add(ann, [mail(reply('r1')), later]);
+        expect(await choose(30, 200, 2)).toMatchObject({ chosen: true, old: 2 });
+        for (const atMost of [0, 0.5]) {
+          expect(await choose(91, 201, atMost)).toEqual({ chosen: false, replies: 1 });
+        }
+        expect(await repository.keptFor(ann)).toBe(30);
+        expect(await choose(91, 201, 1)).toEqual({ chosen: true, before: 30, old: 1 });
+        expect(await lookOn(203.9)).toBe(0);
+        expect(await lookOn(204)).toBe(1);
+        expect(await contentOf('r1')).toBe('too-old');
+        // The other one has its whole time, although somebody agreed to 30 days before.
+        expect(await goesOn('r2', 205, 260)).toBe(252);
+      });
+
+      it('asks as well when nobody has looked for so long that a longer one is over too', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        expect(await choose(730, 800)).toEqual({ chosen: false, replies: 1 });
+        expect(await repository.keptFor(ann)).toBe(365);
+      });
+
+      it('takes out exactly the texts that it names, from any time to any other', async () => {
+        const ages = [10, 60, 200, 500, 900];
+        const times = [7, 30, 91, 365, 730, 'until-deleted'] as const;
+        const olderThan = (keptFor: KeptFor) =>
+          keptFor === 'until-deleted' ? 0 : ages.filter((age) => age > keptFor).length;
+        const texts = async () =>
+          (await repository.list(ann)).replies.filter((each) => each.content === 'kept').length;
+        for (const first of times) {
+          for (const second of times.filter((each) => each !== first)) {
+            const pair = `${String(first)}-${String(second)}`;
+            await repository.chooseReplyTexts(ann, 'nothing', Infinity);
+            await repository.chooseReplyTexts(ann, 'read-by-the-app', 0);
+            await choose('until-deleted', 1_000);
+            await repository.add(
+              ann,
+              ages.map((age) =>
+                mail(
+                  reply(`${pair}-${String(age)}`, 'alpha', { storedAt: daysLater(1_000 - age) }),
+                ),
+              ),
+            );
+            await choose(first, 1_000, Infinity);
+            const goes = olderThan(second);
+            if (goes > 0) {
+              const asks = { chosen: false, replies: goes };
+              expect(await choose(second, 1_001, goes - 1), pair).toEqual(asks);
+            }
+            expect(await choose(second, 1_001, goes), pair).toMatchObject({ old: goes });
+            expect(await texts(), pair).toBe(ages.length);
+            expect(await lookOn(1_003.9), pair).toBe(0);
+            expect(await lookOn(1_004), pair).toBe(goes);
+            expect(await lookOn(1_005), pair).toBe(0);
+          }
+        }
+      });
+
+      it('names only what is older, whatever the clock says', async () => {
+        const first = mail(reply('r1', 'alpha', { storedAt: new Date('1970-01-01T00:00:07Z') }));
+        await repository.add(ann, [first, mail(reply('r2'))]);
+        // The time of the first one begins again with the next look.
+        expect(await choose(30, 31, 0)).toEqual({ chosen: false, replies: 1 });
+        // Its clock is far ahead. The yes is for both, and the right clock takes that back.
+        expect(await choose(30, 5_000, 1)).toMatchObject({ chosen: true, old: 1 });
+        for (const day of [1, 5, 9]) expect(await lookOn(day)).toBe(0);
+        expect(await contentOf('r2')).toEqual(content());
+        // Before all of them, nobody can tell how old they are.
+        expect(await choose(7, -20_000, 0)).toMatchObject({ chosen: true, old: 0 });
+        expect(await lookOn(-20_000)).toBe(0);
+        expect([await contentOf('r1'), await contentOf('r2')]).toEqual([content(), content()]);
+      });
+
+      it('deletes nothing while nobody can tell what it is, and can be chosen again', async () => {
+        await repository.add(ann, [mail(reply('r1'))]);
+        await repository.add(ben, [mail(reply('r2'))]);
+        await lookOn(360);
+        await harness.damageKeptFor(ann);
+        const look = await repository.removeOld(daysLater(366));
+        expect(look).toEqual({ replies: 1, damaged: [ann] });
+        expect(await contentOf('r2', ben)).toBe('too-old');
+        for (const day of [400, 500]) {
+          expect(await repository.removeOld(daysLater(day))).toEqual({
+            ...{ replies: 0, damaged: [ann] },
+          });
+        }
+        const error: unknown = await repository.keptFor(ann).catch((thrown: unknown) => thrown);
+        expect(error).toBeInstanceOf(UnreadableReplyError);
+        expect(error).toMatchObject({ personId: ann, place: 'person.reply_texts_kept_for' });
+        // Any time can be shorter than one that nobody knows, so it asks.
+        expect(await choose(365, 500)).toEqual({ chosen: false, replies: 1 });
+        expect(await choose(730, 500)).toEqual({ chosen: true, before: undefined, old: 0 });
+        expect(await repository.removeOld(daysLater(501))).toEqual({ replies: 0, damaged: [] });
+        expect(await contentOf('r1')).toEqual(content());
+      });
+
+      it('is for a person who is there', async () => {
+        expect(await choose(30, 0, 0, nobody)).toBeUndefined();
       });
     });
 
@@ -810,8 +1021,9 @@ export function describeReplyRepositoryContract(
           chosen: false,
           replies: 2,
         });
-        await repository.removeOld(lookOn(95));
-        expect(await repository.removeOld(lookOn(101))).toBe(2);
+        await keepFor(repository, 100);
+        await lookOn(95);
+        expect(await lookOn(101)).toBe(2);
       });
     });
   });

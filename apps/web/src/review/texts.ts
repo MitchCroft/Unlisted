@@ -549,7 +549,7 @@ export const texts = {
       text: 'Go back to the start page.',
     },
     'not-allowed': {
-      title: 'Whoever approved these letters may not send them any more',
+      title: 'Whoever approved the letters was not allowed to send any more at that moment',
       text: 'Whoever added this person has to approve them again.',
     },
     'details-changed': {

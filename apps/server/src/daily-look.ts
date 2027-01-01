@@ -18,14 +18,22 @@ export interface CleanUp {
   readonly remove: () => Promise<unknown>;
 }
 
+/** Something that looks at how things are, and changes nothing. */
+export interface Look {
+  /** What it looks at, as the log names it when that fails. */
+  readonly what: string;
+  readonly look: () => Promise<unknown>;
+}
+
 export interface DailyLookParts {
   readonly cleanUps: readonly CleanUp[];
+  readonly looks?: readonly Look[];
   readonly timers: Timers;
   readonly logger: Logger;
 }
 
 /**
- * Runs the clean-ups at each start and once a day. None of them waits for another, and nobody waits for
+ * Runs the clean-ups and the looks at each start and once a day. None of them waits for another, and nobody waits for
  * them: one that fails is in the log, and is tried again the next day.
  */
 export class DailyLook {
@@ -40,7 +48,9 @@ export class DailyLook {
     this.stopWaiting = this.parts.timers.after(DAY_MS, () => {
       this.start();
     });
-    for (const cleanUp of this.parts.cleanUps) void this.run(cleanUp);
+    const { cleanUps, looks = [] } = this.parts;
+    for (const { what, remove } of cleanUps) void this.run(`${what} could not be deleted`, remove);
+    for (const { what, look } of looks) void this.run(`${what} could not be looked at`, look);
   }
 
   /**
@@ -54,19 +64,19 @@ export class DailyLook {
   }
 
   /** Never fails. */
-  private async run({ what, remove }: CleanUp): Promise<void> {
+  private async run(whatFailed: string, work: () => Promise<unknown>): Promise<void> {
     const { logger } = this.parts;
     try {
-      await remove();
+      await work();
     } catch (error) {
       if (this.isStopped) {
         logger.info(
-          `${what} could not be deleted, because the app stopped. The next start tries again`,
+          `${whatFailed}, because the app stopped. The next start tries again`,
           describeError(error),
         );
         return;
       }
-      logger.error(`${what} could not be deleted. The app tries again in a day`, {
+      logger.error(`${whatFailed}. The app tries again in a day`, {
         problemCode: problemCodeOf(error),
         ...describeError(error),
       });
