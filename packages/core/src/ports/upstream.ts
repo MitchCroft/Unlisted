@@ -337,6 +337,13 @@ export interface UpstreamRequest {
    * while it waited. Only a new one of `letterIds` says that a letter was mailed.
    */
   readonly wentLines?: readonly WentLine[];
+  /**
+   * The lines of `log` that say that a reply was read, in their order. Upstream writes one for each reply that
+   * it acted on, and takes none back. Left out when there are none.
+   */
+  readonly replyLines?: readonly ReplyLogLine[];
+  /** From where the company writes. Left out when upstream knows no address of it. */
+  readonly answersFrom?: AnswersFrom;
   /** What goes into the broker's form, or went into it. */
   readonly formText?: string;
   /** Upstream's dated history lines, oldest first, exactly as written. */
@@ -345,6 +352,25 @@ export interface UpstreamRequest {
   readonly bouncedTo?: string;
   /** The mail server refused a letter of this request. It goes last the next time. */
   readonly sendRefused: boolean;
+}
+
+export interface ReplyLogLine {
+  /** Its place in `log`. */
+  readonly line: number;
+  /** `BrokerReply.kind` */
+  readonly kind: string;
+  /** When upstream wrote it, such as `2026-12-29`, by the clock of the server. Left out when it is odd. */
+  readonly day?: string;
+}
+
+/** Whose mail upstream takes for an answer of a company. Everything is in small letters. */
+export interface AnswersFrom {
+  readonly address: string;
+  /**
+   * Mail from these and from what is below them. It has the company's own domains, and those of services that
+   * answer such requests for many companies. So a mail counts only if it names the request as well.
+   */
+  readonly domains: readonly string[];
 }
 
 export interface SentLetter {

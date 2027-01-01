@@ -52,6 +52,21 @@ export function went(
   };
 }
 
+/** The request after replies of these kinds were read. */
+export const replied = (
+  request: UpstreamRequest,
+  kinds: readonly string[],
+  more: Partial<UpstreamRequest> = {},
+): UpstreamRequest => ({
+  ...request,
+  log: [...request.log, ...kinds.map((kind) => `2026-12-04  Reply: ${kind}.`)],
+  replyLines: [
+    ...(request.replyLines ?? []),
+    ...kinds.map((kind, index) => ({ line: request.log.length + index, kind })),
+  ],
+  ...more,
+});
+
 /** A request whose letter waits. */
 export const draft = (name: string, more: Partial<UpstreamRequest> = {}): UpstreamRequest => ({
   ref: ref(name),

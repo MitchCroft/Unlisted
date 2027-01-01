@@ -1,13 +1,27 @@
 import { asPersonId } from '@unlisted/core';
 import { EVERY_BROKER, FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { onlyWriting, withoutReadingMail } from './writing-gateway.js';
+import { onlyForServer, onlyReading, onlyWriting, withoutReadingMail } from './writing-gateway.js';
 
 /** All data is synthetic. */
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
 
 describe('[job-cycle] what the server can use of upstream', () => {
-  it('has no way to look into a mailbox, whatever its type says', () => {
+  it('has a way to look into a mailbox only for the look for replies, which cannot send', () => {
+    const upstream = new FakeUpstreamGateway();
+    const all: object = onlyForServer(upstream);
+    expect(Object.keys(all).sort()).toEqual([
+      ...['markSent', 'prepare', 'readRecord', 'readReplies'],
+      ...['sendQueued', 'setAside', 'setProfile'],
+    ]);
+    const reading: object = onlyReading(upstream);
+    expect(Object.keys(reading).sort()).toEqual(['readRecord', 'readReplies']);
+    for (const gateway of [all, reading]) {
+      expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);
+    }
+  });
+
+  it('has no way to look into a mailbox for the jobs that send, whatever its type says', () => {
     const gateway: object = withoutReadingMail(new FakeUpstreamGateway());
     expect(Object.keys(gateway).sort()).toEqual([
       'markSent',

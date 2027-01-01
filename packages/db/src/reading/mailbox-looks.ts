@@ -1,6 +1,6 @@
-import { asJobFailure, asJobId, type LastLook } from '@unlisted/core';
-import type { MailboxLookRepository, PersonId } from '@unlisted/core';
-import { and, eq, isNull, not, sql, type Column, type SQL } from 'drizzle-orm';
+import { asJobFailure, asJobId, mustRemindersWait, type LastLook } from '@unlisted/core';
+import type { JobId, MailboxLookRepository, PersonId } from '@unlisted/core';
+import { eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type { PostgresDatabase } from '../postgres.js';
 import { isTime } from '../replies/reply-row.js';
@@ -11,25 +11,23 @@ type NewLook = Omit<LastLook, 'lookedMyselfAt'>;
 
 /** SQLite stores any type of value in any column, so the columns are read as they are. */
 const asStored = (column: Column): SQL => sql<unknown>`${column}`;
+const STORED = {
+  jobId: asStored(sqliteSchema.mailboxLook.jobId),
+  startedAt: asStored(sqliteSchema.mailboxLook.startedAt),
+  gotToEnd: asStored(sqliteSchema.mailboxLook.gotToEnd),
+  whyNot: asStored(sqliteSchema.mailboxLook.whyNot),
+  newReplies: asStored(sqliteSchema.mailboxLook.newReplies),
+  unclearMail: asStored(sqliteSchema.mailboxLook.unclearMail),
+  hadMore: asStored(sqliteSchema.mailboxLook.hadMore),
+  lookedMyselfAt: asStored(sqliteSchema.mailboxLook.lookedMyselfAt),
+};
 
 export class SqliteMailboxLookRepository implements MailboxLookRepository {
   constructor(private readonly db: BetterSQLite3Database<typeof sqliteSchema>) {}
 
   async find(personId: PersonId): Promise<LastLook | undefined> {
     const { mailboxLook: look } = sqliteSchema;
-    const [row] = await this.db
-      .select({
-        jobId: asStored(look.jobId),
-        startedAt: asStored(look.startedAt),
-        gotToEnd: asStored(look.gotToEnd),
-        whyNot: asStored(look.whyNot),
-        newReplies: asStored(look.newReplies),
-        unclearMail: asStored(look.unclearMail),
-        hadMore: asStored(look.hadMore),
-        lookedMyselfAt: asStored(look.lookedMyselfAt),
-      })
-      .from(look)
-      .where(eq(look.personId, personId));
+    const [row] = await this.db.select(STORED).from(look).where(eq(look.personId, personId));
     return row === undefined ? undefined : toLook(row);
   }
 
@@ -54,16 +52,20 @@ export class SqliteMailboxLookRepository implements MailboxLookRepository {
     );
   }
 
-  async lookedMyself(personId: PersonId, at: Date): Promise<boolean> {
+  async lookedMyself(personId: PersonId, jobId: JobId, at: Date): Promise<boolean> {
     const { mailboxLook: look } = sqliteSchema;
-    // Whatever is damaged there counts as a look that failed.
-    const waits = and(
-      eq(look.personId, personId),
-      sql`${look.gotToEnd} is not 1`,
-      sql`typeof(${look.lookedMyselfAt}) <> 'integer'`,
+    const its = eq(look.personId, personId);
+    // As in `save`.
+    return Promise.resolve().then(() =>
+      this.db.transaction(
+        (tx) => {
+          const row = tx.select(STORED).from(look).where(its).get();
+          if (!isWaitingFor(jobId, row)) return false;
+          return tx.update(look).set({ lookedMyselfAt: at }).where(its).run().changes > 0;
+        },
+        { behavior: 'immediate' },
+      ),
     );
-    const { changes } = await this.db.update(look).set({ lookedMyselfAt: at }).where(waits);
-    return changes > 0;
   }
 }
 
@@ -95,14 +97,19 @@ export class PostgresMailboxLookRepository implements MailboxLookRepository {
     );
   }
 
-  async lookedMyself(personId: PersonId, at: Date): Promise<boolean> {
+  async lookedMyself(personId: PersonId, jobId: JobId, at: Date): Promise<boolean> {
     const { mailboxLook: look } = postgresSchema;
-    const rows = await this.db
-      .update(look)
-      .set({ lookedMyselfAt: at })
-      .where(and(eq(look.personId, personId), not(look.gotToEnd), isNull(look.lookedMyselfAt)))
-      .returning({ personId: look.personId });
-    return rows.length > 0;
+    const its = eq(look.personId, personId);
+    return this.db.transaction(
+      async (tx) => {
+        // No look begins or ends until this has ended.
+        const [row] = await tx.select().from(look).where(its).for('update');
+        if (!isWaitingFor(jobId, row)) return false;
+        await tx.update(look).set({ lookedMyselfAt: at }).where(its);
+        return true;
+      },
+      { isolationLevel: 'read committed' },
+    );
   }
 }
 
@@ -117,11 +124,19 @@ const columnsOf = (look: NewLook) => ({
   lookedMyselfAt: null,
 });
 
+type StoredLook = Readonly<Record<keyof LastLook, unknown>>;
+
+/** Goes by what `find` says of it, so that whatever is damaged there can be answered too. */
+const isWaitingFor = (jobId: JobId, row: StoredLook | undefined): boolean => {
+  const look = row && toLook(row);
+  return look?.jobId === jobId && mustRemindersWait(look);
+};
+
 /** What cannot be read becomes what is safe: a look that failed, and nobody who looked themselves. */
-function toLook(row: Readonly<Record<keyof LastLook, unknown>>): LastLook {
+function toLook(row: StoredLook): LastLook {
   const { jobId, whyNot } = row;
   return {
-    jobId: asJobId(typeof jobId === 'string' ? jobId : ''),
+    jobId: asJobId(typeof jobId === 'string' ? jobId : 'damaged'),
     startedAt: toTime(row.startedAt) ?? new Date(0),
     gotToEnd: isTrue(row.gotToEnd),
     whyNot: whyNot === null ? undefined : asJobFailure(whyNot),

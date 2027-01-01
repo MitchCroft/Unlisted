@@ -1,5 +1,16 @@
-import { asReplyId, asRequestRef, type PersonAnswer } from '@unlisted/core';
-import { describe, expect, it } from 'vitest';
+import {
+  UnclearMail,
+  asJobId,
+  asReplyId,
+  asRequestRef,
+  whyJobFailed,
+  type PersonAnswer,
+  type RepliesAnswer,
+  type ReplyAnswer,
+  type RunAnswer,
+} from '@unlisted/core';
+import { connect } from '../letters/letters-world.test-helper.js';
+import { describe, expect, it, vi } from 'vitest';
 import {
   ZOE,
   admin,
@@ -107,4 +118,228 @@ describe('[reply-text] the three ways for the texts of replies', () => {
       expect(await chosen(it)).toBe('read-by-the-app');
     },
   );
+});
+
+const REPLIES = `/api/people/${ZOE}/replies`;
+const AT = '2026-12-30T12:00:00.000Z';
+const body = async <T>(it: World, who = owner, path = ''): Promise<T> => {
+  const response = await it.ask(who, 'GET', `${REPLIES}${path}`);
+  expect(response.statusCode, response.body).toBe(200);
+  return response.json<T>();
+};
+
+describe('[replies] the list of replies', () => {
+  it('has the newest first, what each is about, and no text', async () => {
+    const it = await withReplies();
+    const answer = await body<RepliesAnswer>(it);
+    expect(answer).toEqual({
+      replies: ['r2', 'r1'].map((id) => ({
+        ...{ id, ref: 'req-00000001', company: 'req-00000001', kind: 'unclear', text: 'kept' },
+        ...{ receivedAt: AT, isRead: false, waitsToBeRead: true },
+      })),
+      damagedReplies: 0,
+      unclearMail: { count: 0 },
+      choiceIsDamaged: false,
+    });
+    expect(JSON.stringify(answer)).not.toContain(MARKER);
+  });
+
+  it('has only those that wait to be read when that is asked', async () => {
+    const it = await withReplies();
+    expect((await it.ask(manager, 'POST', `${REPLIES}/r1/read`)).statusCode).toBe(204);
+    const idsOf = async (path: string) =>
+      (await body<RepliesAnswer>(it, viewer, path)).replies.map(({ id }) => id);
+    expect(await idsOf('?show=to-read')).toEqual(['r2']);
+    expect(await idsOf('')).toEqual(['r2', 'r1']);
+    expect((await it.ask(owner, 'GET', `${REPLIES}?show=all`)).statusCode).toBe(400);
+  });
+
+  it('says how many cannot be read, and what the last look brought', async () => {
+    const it = await withReplies();
+    it.replies.damage(asReplyId('r1'));
+    const jobId = asJobId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9b01');
+    const at = new Date(AT);
+    await it.jobRepository.add({
+      ...{ id: jobId, personId: ZOE, kind: 'read_replies', arguments: {} },
+      ...{ requestedBy: owner.accountId, createdAt: at },
+    });
+    await it.jobRepository.claimNext({ mark: 'mark', startedAt: at, except: [] });
+    const end = { state: 'done', exitCode: 0, finishedAt: at } as const;
+    await it.jobRepository.finish({ id: jobId, mark: 'mark' }, end);
+    for (const [look, newReplies, outcome] of [
+      [jobId, 0, 'There is no new reply.'],
+      [jobId, 1, 'There is 1 new reply.'],
+      [jobId, 2, 'There are 2 new replies.'],
+      [asJobId('another'), 2, 'Unlisted has looked for replies.'],
+    ] as const) {
+      await it.looks.save(ZOE, {
+        ...{ jobId: look, startedAt: at, gotToEnd: true, whyNot: undefined },
+        ...{ newReplies, unclearMail: 0, hadMore: false },
+      });
+      const answer = await body<RepliesAnswer>(it);
+      expect(answer).toMatchObject({ damagedReplies: 1, look: { outcome } });
+      expect(answer.replies.map(({ id }) => id)).toEqual(['r2']);
+    }
+  });
+
+  it('says when nobody can tell which way the texts get in', async () => {
+    const it = await withReplies();
+    it.replies.damageChoice(ZOE);
+    expect(await body<RepliesAnswer>(it)).toMatchObject({ choiceIsDamaged: true });
+  });
+
+  it('[isolation-rule-6] has the subjects of other mail for the owner only, and their number for all', async () => {
+    const subjects = vi.spyOn(UnclearMail.prototype, 'of').mockReturnValue([MARKER]);
+    try {
+      const it = await withReplies();
+      await it.looks.save(ZOE, {
+        ...{ jobId: asJobId('look-1'), startedAt: new Date(AT), gotToEnd: true },
+        ...{ whyNot: undefined, newReplies: 2, unclearMail: 3, hadMore: false },
+      });
+      expect((await body<RepliesAnswer>(it)).unclearMail).toEqual({ count: 3, subjects: [MARKER] });
+      expect(subjects).toHaveBeenCalledWith(ZOE, 'look-1');
+      for (const who of [manager, viewer]) {
+        const answer = await body<RepliesAnswer>(it, who);
+        expect(answer.unclearMail).toEqual({ count: 3 });
+        expect(JSON.stringify(answer)).not.toContain(MARKER);
+      }
+      expect(it.logger.contains(MARKER)).toBe(false);
+    } finally {
+      subjects.mockRestore();
+    }
+  });
+});
+
+describe('[replies] one reply', () => {
+  it('has its text for whoever may see the person', async () => {
+    const it = await withReplies();
+    for (const who of [owner, manager, viewer]) {
+      expect(await body<ReplyAnswer>(it, who, '/r1')).toMatchObject({
+        ...{ id: 'r1', text: 'kept', isRead: false },
+        content: { text: MARKER, subject: MARKER },
+      });
+    }
+  });
+
+  it('[isolation-rule-6] has no text for a helper when it can be about anything', async () => {
+    const it = await withReplies();
+    it.replies.makeForOwnerOnly(asReplyId('r1'));
+    expect(await body<ReplyAnswer>(it, owner, '/r1')).toMatchObject({ content: { text: MARKER } });
+    const request = `/api/people/${ZOE}/requests/req-00000001`;
+    for (const who of [manager, viewer]) {
+      const answers = [
+        await body(it, who, '/r1'),
+        (await body<RepliesAnswer>(it, who)).replies.find(({ id }) => id === 'r1'),
+      ];
+      for (const answer of answers) expect(answer).toMatchObject({ text: 'for-owner-only' });
+      expect(JSON.stringify(answers)).not.toContain(MARKER);
+      expect((await it.ask(who, 'GET', request)).body).not.toContain(MARKER);
+    }
+  });
+
+  it('is not found under another id, or for somebody else', async () => {
+    const it = await withReplies();
+    for (const [who, id, method, path] of [
+      [owner, 'r9', 'GET', ''],
+      [owner, 'r9', 'POST', '/read'],
+      [stranger, 'r1', 'GET', ''],
+      [stranger, 'r1', 'POST', '/read'],
+      [admin, 'r1', 'GET', ''],
+    ] as const) {
+      const response = await it.ask(who, method, `${REPLIES}/${id}${path}`);
+      expect(response.statusCode).toBe(404);
+      expect(response.body).not.toContain(MARKER);
+    }
+    expect((await it.ask(viewer, 'POST', `${REPLIES}/r1/read`)).statusCode).toBe(403);
+    it.replies.damage(asReplyId('r1'));
+    const response = await it.ask(owner, 'GET', `${REPLIES}/r1`);
+    expect([response.statusCode, response.json()]).toMatchObject([409, { reason: 'unreadable' }]);
+  });
+});
+
+describe('[replies] "Check now"', () => {
+  const look = (it: World, who = owner) => it.ask(who, 'POST', `${REPLIES}/look`);
+  async function ready(): Promise<World> {
+    const it = await withReplies();
+    await it.people.noteSetUpFinished(ZOE);
+    await connect(it);
+    return it;
+  }
+
+  it('puts one look into the queue, also when it is pressed twice at once', async () => {
+    const it = await ready();
+    const answers = await Promise.all([look(it), look(it, manager), look(it)]);
+    expect(answers.map(({ statusCode }) => statusCode)).toEqual([202, 202, 202]);
+    expect(new Set(answers.map((each) => each.json<RunAnswer>().id)).size).toBe(1);
+    expect(it.jobRepository.queued).toMatchObject([{ kind: 'read_replies', arguments: {} }]);
+    expect(answers[0].json()).toMatchObject({ kind: 'read_replies', state: 'queued' });
+    expect((await body<RepliesAnswer>(it)).look).toEqual(answers[0].json());
+  });
+
+  it('gives back the one that is on, and starts another one after it', async () => {
+    const it = await ready();
+    const { id } = (await look(it)).json<RunAnswer>();
+    await it.jobRepository.claimNext({ mark: 'mark', startedAt: new Date(AT), except: [] });
+    expect((await look(it)).json()).toMatchObject({ id, state: 'running' });
+    await it.jobRepository.finish(
+      { id: asJobId(id), mark: 'mark' },
+      {
+        ...{ state: 'failed', failure: 'mailbox-stops-reading', exitCode: undefined },
+        finishedAt: new Date(AT),
+      },
+    );
+    expect((await body<RepliesAnswer>(it)).look).toMatchObject({
+      ...{ id, state: 'failed', problemCode: 'RECORD-01' },
+      outcome: whyJobFailed('mailbox-stops-reading'),
+    });
+    expect((await look(it)).json<RunAnswer>().id).not.toBe(id);
+    expect(it.jobRepository.queued).toHaveLength(2);
+  });
+
+  it('[abuse-limits] says how long to wait after too many', async () => {
+    const it = await ready();
+    for (let count = 0; count < 3; count += 1) {
+      expect((await look(it)).statusCode).toBe(202);
+      const [job] = it.jobRepository.queued.slice(-1);
+      await it.jobRepository.claimNext({ mark: 'mark', startedAt: new Date(AT), except: [] });
+      await it.jobRepository.finish(
+        { id: job?.id ?? asJobId(''), mark: 'mark' },
+        { state: 'done', exitCode: 0, finishedAt: new Date(AT) },
+      );
+    }
+    const response = await look(it);
+    expect([response.statusCode, response.headers['retry-after']]).toEqual([429, '1200']);
+    expect(response.json()).toMatchObject({ reason: 'wait', details: { seconds: 1200 } });
+  });
+
+  it('is refused before the set-up is finished, and without a mailbox that passed its test', async () => {
+    const it = await withReplies();
+    await connect(it);
+    expect((await look(it)).json()).toMatchObject({ reason: 'set-up-not-finished' });
+    await it.people.noteSetUpFinished(ZOE);
+    await it.credentialRepository.removeMailConnection(ZOE, 'mailbox-1');
+    expect((await look(it)).json()).toMatchObject({ reason: 'mailbox-not-ready' });
+    await connect(it, { lastTest: undefined });
+    const response = await look(it);
+    expect([response.statusCode, response.json()]).toMatchObject([
+      409,
+      { reason: 'mailbox-not-ready' },
+    ]);
+    it.people.makeUnreadable(ZOE);
+    expect((await look(it)).json()).toMatchObject({ reason: 'unreadable' });
+    expect(it.jobRepository.queued).toEqual([]);
+  });
+
+  it('[isolation-rule-2] is for whoever may manage the person', async () => {
+    const it = await ready();
+    for (const [who, status] of [
+      [viewer, 403],
+      [stranger, 404],
+      [admin, 404],
+    ] as const) {
+      expect((await look(it, who)).statusCode).toBe(status);
+    }
+    expect(it.jobRepository.queued).toEqual([]);
+    expect((await look(it, manager)).statusCode).toBe(202);
+  });
 });

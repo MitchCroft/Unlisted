@@ -3,6 +3,7 @@ import {
   connectionFingerprint,
   consentFingerprint,
   isAbout,
+  isLookOn,
   isMailProblem,
   letterName,
   lettersToday,
@@ -65,7 +66,7 @@ export interface LetterAnswersParts {
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
-  readonly remindersWait: Pick<RemindersWait, 'of'>;
+  readonly remindersWait: Pick<RemindersWait, 'lookOf'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly daily: DailyLimit;
@@ -134,6 +135,8 @@ export class LetterAnswers {
     const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
     const { consent } = person;
     const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
+    const look = await this.parts.remindersWait.lookOf(personId);
+    const isOn = look !== undefined && (await isLookOn(this.parts.jobs, personId, look));
     const answer: LettersToCheck = {
       listVersion: listVersionShown(stored.lettersVersion, undone, hash),
       detailsVersion: person.profileVersion,
@@ -152,7 +155,8 @@ export class LetterAnswers {
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
       today: { limit, left, isOneMoreUsed },
       whyNotSend: await this.whyNotSend({ decision, person, mailbox, stored }, holdOf),
-      remindersWait: await this.parts.remindersWait.of(personId),
+      remindersWait: look !== undefined,
+      failedLook: isOn ? undefined : look,
       damaged: damaged.length,
     };
     return { ok: true, answer };

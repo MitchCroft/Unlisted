@@ -536,6 +536,8 @@ describe.each([
         const repository = createReplyRepository(database);
         const text = { sender: 'privacy@broker.example.org', subject: 'Re: Request', text: 'Text' };
         expect(await repository.find(ann, id('r1'))).toEqual({
+          origin: 'mailbox',
+          forOwnerOnly: false,
           ...{ id: 'r1', ref: 'alpha', kind: 'wants_id', receivedAt: START, readAt: undefined },
           content: { ...text, isCut: false, hasAttachments: false },
         });

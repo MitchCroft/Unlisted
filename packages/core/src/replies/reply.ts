@@ -31,7 +31,9 @@ export type ReplyOrigin = 'mailbox' | 'pasted';
 
 /** Why there is no content. The mail may still be in the mailbox. */
 export type NoContentBecause =
-  /** The mail could not be read again after upstream had read it, although its content was wanted. */
+  /** The text was not fetched yet. The same look does it, or the next one. */
+  | 'not-yet'
+  /** The mail could not be read again after upstream had read it, or nobody can tell which one it was. */
   | 'not-fetched'
   /** The person wants no text of replies to be kept. */
   | 'switched-off'
@@ -48,11 +50,25 @@ export interface ReplySummary {
   readonly kind: string;
   /** When somebody first said that it is read. Undefined until then. */
   readonly readAt: Date | undefined;
+  readonly origin: ReplyOrigin;
+  /** What it says can be about anything, so nobody gets the content but the owner of the person (#474). */
+  readonly forOwnerOnly: boolean;
   readonly content: 'kept' | NoContentBecause;
 }
 
 export interface Reply extends Omit<ReplySummary, 'content'> {
   readonly content: ReplyContent | NoContentBecause;
+}
+
+/** In place of a content that only the owner of the person gets. */
+export type ForOwnerOnly = 'for-owner-only';
+
+/** As whoever asked may see it (`Replies`). */
+export interface ShownSummary extends Omit<ReplySummary, 'content'> {
+  readonly content: ReplySummary['content'] | ForOwnerOnly;
+}
+export interface ShownReply extends Omit<Reply, 'content'> {
+  readonly content: Reply['content'] | ForOwnerOnly;
 }
 
 /** What upstream acts on, or what needs nothing. A person has to read any other reply. */
@@ -69,9 +85,16 @@ const UNDERSTOOD: ReadonlySet<string> = new Set([
   'wants_id',
 ]);
 
+/** The company wants a link opened. Upstream opens none, and nor does the app. */
+const WANTS_LINK = 'click_link';
+
+/** What a reply of this kind needs from the person, by what upstream took it to mean. */
+export const whatReplyNeeds = (kind: string): 'nothing' | 'link' | 'reading' =>
+  kind === WANTS_LINK ? 'link' : UNDERSTOOD.has(kind) ? 'nothing' : 'reading';
+
 /**
  * Whether the reply waits for somebody to read it, because the app cannot tell what it asks for: it is
  * `unclear`, wants a link opened, or is of a kind that a later upstream version brought.
  */
 export const waitsToBeRead = ({ kind, readAt }: Pick<ReplySummary, 'kind' | 'readAt'>): boolean =>
-  readAt === undefined && !UNDERSTOOD.has(kind);
+  readAt === undefined && whatReplyNeeds(kind) !== 'nothing';

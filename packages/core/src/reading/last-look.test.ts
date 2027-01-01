@@ -2,6 +2,7 @@ import {
   FakeAccessRepository,
   FakeClock,
   FakeCredentialRepository,
+  FakeJobRepository,
   FakeMailboxLookRepository,
   sendingWorld,
 } from '@unlisted/testing';
@@ -70,17 +71,45 @@ describe('[isolation-rule-2] "I looked myself, there is no answer"', () => {
       .grant(ann, viewer.accountId, 'view')
       .grant(ann, manager.accountId, 'manage');
     await repository.save(ann, { ...LOOK, gotToEnd: false });
+    const jobs = new FakeJobRepository();
     const looks = new MailboxLooks({
-      ...{ repository, access: new AccessService(access), clock: new FakeClock(NOW) },
+      ...{ repository, jobs, access: new AccessService(access), clock: new FakeClock(NOW) },
     });
-    return { looks, repository };
+    return { jobs, looks, repository };
   }
+  const SEEN = LOOK.jobId;
+  const ANOTHER = { ok: false, reason: 'another-look' };
 
   it('ends the waiting when the owner says it, also twice', async () => {
     const { looks, repository } = await world();
-    expect(await looks.lookedMyself(olive, ann)).toEqual({ ok: true });
+    expect(await looks.lookedMyself(olive, ann, SEEN)).toEqual({ ok: true });
     expect(await repository.find(ann)).toMatchObject({ gotToEnd: false, lookedMyselfAt: NOW });
-    expect(await looks.lookedMyself(olive, ann)).toEqual({ ok: true });
+    expect(await looks.lookedMyself(olive, ann, SEEN)).toEqual({ ok: true });
+  });
+
+  it('does not count, and says so, when another look has begun since', async () => {
+    const { looks, repository } = await world();
+    const jobId = asJobId('another-look');
+    for (const gotToEnd of [false, true]) {
+      await repository.save(ann, { ...LOOK, jobId, gotToEnd });
+      expect(await looks.lookedMyself(olive, ann, SEEN)).toEqual(ANOTHER);
+      expect(await repository.find(ann)).toMatchObject({ lookedMyselfAt: undefined });
+    }
+  });
+
+  it('does not count for a look that is still on, because that one can fail later', async () => {
+    const { jobs, looks, repository } = await world();
+    await jobs.add({
+      ...{ id: SEEN, personId: ann, kind: 'read_replies', arguments: {} },
+      ...{ requestedBy: olive.accountId, createdAt: NOW },
+    });
+    await jobs.claimNext({ mark: 'mark', startedAt: NOW, except: [] });
+    expect(await looks.lookedMyself(olive, ann, SEEN)).toEqual(ANOTHER);
+    expect(await repository.find(ann)).toMatchObject({ lookedMyselfAt: undefined });
+
+    const end = { state: 'failed', failure: 'cut-off', exitCode: undefined } as const;
+    await jobs.finish({ id: SEEN, mark: 'mark' }, { ...end, finishedAt: NOW });
+    expect(await looks.lookedMyself(olive, ann, SEEN)).toEqual({ ok: true });
   });
 
   it('changes nothing when anybody else says it', async () => {
@@ -92,7 +121,7 @@ describe('[isolation-rule-2] "I looked myself, there is no answer"', () => {
       [{ ...stranger, role: 'admin' }, ann, 'no_access'],
       [olive, nobody, 'no_such_person'],
     ] as const) {
-      expect(await looks.lookedMyself(who, person)).toEqual({ ok: false, reason });
+      expect(await looks.lookedMyself(who, person, SEEN)).toEqual({ ok: false, reason });
     }
     expect(await repository.find(ann)).toMatchObject({ lookedMyselfAt: undefined });
   });

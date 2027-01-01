@@ -30,6 +30,15 @@ describe('[job-cycle] why a job failed', () => {
       'wrong-password':
         'The mailbox did not accept the password. Connect the mailbox again, and then start this ' +
         `again. ${ONE_LETTER}`,
+      'no-mailbox':
+        'Unlisted did not look for replies, because no mailbox is connected that has passed its test. ' +
+        'Connect the mailbox, or test it again.',
+      'mailbox-not-read':
+        'Unlisted could not read the mailbox to the end, so there may be replies that it does not know ' +
+        'of. Look again later. If this stays so, let Unlisted read fewer folders of the mailbox.',
+      'mailbox-stops-reading':
+        'Some mail in the mailbox stops the look for replies, so Unlisted does not know of new replies. ' +
+        'Ask whoever runs Unlisted. Until then, look into the mailbox yourself.',
       'nothing-sent':
         'No letter was sent. The page with the letters says why. Look at them there, and approve them ' +
         'again.',
@@ -63,6 +72,10 @@ describe('[job-cycle] why a job failed', () => {
             'no-details',
             'letters-in-doubt',
             'letters-changed',
+            // A look for replies sends nothing.
+            'no-mailbox',
+            'mailbox-not-read',
+            'mailbox-stops-reading',
             // The page with the letters says it of each one.
             'nothing-sent',
             'sending-stopped',

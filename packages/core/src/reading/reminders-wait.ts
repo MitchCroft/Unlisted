@@ -1,4 +1,4 @@
-import type { PersonId } from '../ids.js';
+import type { JobId, PersonId } from '../ids.js';
 import type { MailboxLookRepository } from '../ports/mailbox-look-repository.js';
 import { mustRemindersWait } from './last-look.js';
 
@@ -18,8 +18,14 @@ export class RemindersWait {
   constructor(private readonly parts: RemindersWaitParts) {}
 
   async of(personId: PersonId): Promise<boolean> {
+    return (await this.lookOf(personId)) !== undefined;
+  }
+
+  /** The look that they wait for. It failed, or it is still on. */
+  async lookOf(personId: PersonId): Promise<JobId | undefined> {
     const { looks, mailboxes } = this.parts;
-    if (!mustRemindersWait(await looks.find(personId))) return false;
-    return (await mailboxes.listMailConnections(personId)).length > 0;
+    const look = await looks.find(personId);
+    if (look === undefined || !mustRemindersWait(look)) return undefined;
+    return (await mailboxes.listMailConnections(personId)).length > 0 ? look.jobId : undefined;
   }
 }

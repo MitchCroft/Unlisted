@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { UpstreamRecord, UpstreamRequest } from '@unlisted/core';
+import type { AnswersFrom, UpstreamRecord, UpstreamRequest } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
-import { followUpReader, wentLines, type FollowUps } from './follow-ups.js';
+import { answersFromReader } from './answers-from.js';
+import { followUpReader, replyLines, wentLines, type FollowUps } from './follow-ups.js';
 import { decode, isRecord, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
@@ -40,12 +41,19 @@ export function parseUpstreamRecord(text: string): Omit<UpstreamRecord, 'fingerp
   if (!isStrings(mailRead)) throw new DamagedStateError('its list of read mail is not one');
   const waiting = waitingLetters(state, view);
   const followUpsOf = followUpReader(state, view, waiting);
+  const answersFrom = answersFromReader(state);
   return {
-    requests: view.requests.map((request) => toUpstreamRequest(request, followUpsOf(request))),
+    requests: view.requests.map((request) => ({
+      ...toUpstreamRequest(request, followUpsOf(request)),
+      ...given(answersFrom(request.brokerKey)),
+    })),
     waiting,
     mailRead,
   };
 }
+
+const given = (answersFrom: AnswersFrom | undefined): Pick<UpstreamRequest, 'answersFrom'> =>
+  answersFrom === undefined ? {} : { answersFrom };
 
 /** Upstream always writes a number, 0 for "not yet". An odd one must not make a letter look unsent. */
 function checkSentAt(state: JsonRecord, { ref, sentAt }: RequestView): void {
@@ -64,6 +72,7 @@ function toUpstreamRequest(request: RequestView, { answer, reminder }: FollowUps
   const letter = sentLetter(request);
   const reminderAfterDays = daysBetween(sentAt, dueAt);
   const went = wentLines(log);
+  const replies = replyLines(log);
   return {
     ...{ ref, brokerKey, brokerName, state, via, log, sendRefused, answer, reminder },
     ownPhoneCompany: brokerKey.startsWith('tel-'),
@@ -78,6 +87,7 @@ function toUpstreamRequest(request: RequestView, { answer, reminder }: FollowUps
     ...(letter === undefined ? {} : { sentLetter: letter }),
     ...(request.sentIds.length === 0 ? {} : { letterIds: request.sentIds }),
     ...(went.length === 0 ? {} : { wentLines: went }),
+    ...(replies.length === 0 ? {} : { replyLines: replies }),
     ...(via === 'form' && request.body !== undefined
       ? { formText: asUpstreamUses(request.body) }
       : {}),

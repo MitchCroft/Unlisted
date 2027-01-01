@@ -55,6 +55,11 @@ export interface MailboxLook {
     readonly reason: string;
     /** The number of a system error, or the name of an error. */
     readonly code?: number | string;
+    /**
+     * The mails that it was looking for when the connection ended, so that one of them may have ended it.
+     * Mostly one. Left out when it was at no mail, or when that is not known.
+     */
+    readonly at?: readonly string[];
   };
 }
 
@@ -80,6 +85,11 @@ export type FoundMail = {
       readonly ref: RequestRef;
       /** When the mail server got it. */
       readonly receivedAt: Date | undefined;
+      /**
+       * Where it is: which folder, and its number there. Upstream reads the folders and the mails in this
+       * order. Left out when that is not known.
+       */
+      readonly place?: readonly [folder: number, number: number];
       /** The address in the line of the sender, in small letters. Anybody can write anything there. */
       readonly senderAddress: string;
       readonly content: ReplyContent;

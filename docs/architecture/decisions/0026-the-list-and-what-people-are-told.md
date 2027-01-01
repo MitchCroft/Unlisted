@@ -25,9 +25,9 @@
 
 - `saveFirst`: what has to be saved before the list, such as what came of a send (`SendingRepository.end`). If it fails, the list waits.
 - `stopped`: why sending or reading mail ended early.
-- `happened`: what only the job knows, such as what a reply was about.
+- `happened`: what only the job knows.
 
-**What is told.** `letters_ready` for letters to look at, `action_needed` for forms, for answers about an identity or details, for letters that came back and for answers that did not go, `request_overdue` for a reminder, `final_notice_due` for a second refusal, and `batch_sent` for what went. An event holds references of requests and nothing else. The database code refuses anything else before it gets into `untold_news`, as `Events` does.
+**What is told.** `letters_ready` for letters to look at, `action_needed` for forms, for answers about an identity or details, for letters that came back, for answers that did not go and for replies that somebody has to read or that want a link opened, `reply_received` for a request with a new reply of which nothing else is told ([0029](0029-reading-what-companies-answer.md)), `request_overdue` for a reminder, `final_notice_due` for a second refusal, and `batch_sent` for what went. An event holds references of requests and nothing else. The database code refuses anything else before it gets into `untold_news`, as `Events` does.
 
 **A letter went only when the record says that it was mailed.** That it no longer waits says nothing: it can have been refused or set aside, or the company answered before it went again. Upstream notes the `Message-ID` of each letter that it mailed, and none for a letter that a person marked as sent or that a reply took for sent. So the app stores the newest one with each request. If there is a newer one after the job, the new lines in the history say which letters went. For a letter that goes when another one of its request came back just before, upstream writes no line. Then it is the one that waited last. All of this is in the record, so it is right also after a restart, when nobody knows which job it was.
 
