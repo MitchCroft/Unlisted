@@ -155,6 +155,8 @@ export interface FirstAdminRequest extends SignInRequest {
   /** From the log, or the one that the operator has chosen. */
   readonly code: string;
   readonly displayName: string;
+  /** After `will-be-second-account`. */
+  readonly evenIfSecond?: boolean;
 }
 
 export interface PasswordChangeRequest {
@@ -174,6 +176,14 @@ export type SignInRefusal =
   /** This account has no password, so there is none to change. */
   | { readonly reason: 'no-password'; readonly details: Readonly<Record<string, never>> }
   | { readonly reason: 'wrong-code'; readonly details: Readonly<Record<string, never>> }
+  /**
+   * With the right code only, which is not used up by it: an account from the sign-in service has this
+   * address. Ask, and then send the same again with `evenIfSecond`.
+   */
+  | {
+      readonly reason: 'will-be-second-account';
+      readonly details: Readonly<Record<string, never>>;
+    }
   /** An admin has a password already, or nobody signs in with one. */
   | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> }
   /** Nobody signs in through a service here. */

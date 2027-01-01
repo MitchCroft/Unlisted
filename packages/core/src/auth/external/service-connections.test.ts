@@ -374,7 +374,10 @@ describe('connecting a password account with the service', () => {
 
     it('never takes the password of another account that has the same address', async () => {
       const bea = await comesFromService('person-8', 'bea@example.org');
-      const other = await app.addAccount('bea@example.org');
+      // Only the one-time code still makes a second account for it.
+      const made = await app.accounts.addFirstAdmin(app.typed('bea@example.org'), undefined, true);
+      if (!made.ok) throw new Error(made.reason);
+      const other = made.accountId;
       expect(await connect(await waitsAfter(bea), { accountId: bea })).toEqual(no('refused'));
       expect(app.data.identities).toMatchObject([{ accountId: bea, subject: 'person-8' }]);
       expect(await connections.connectionOf(other)).toMatchObject({ connectedWith: undefined });

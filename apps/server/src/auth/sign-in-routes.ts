@@ -52,6 +52,12 @@ const WRONG_CODE = {
   reason: 'wrong-code',
   details: NO_DETAILS,
 } as const;
+const SECOND_ACCOUNT = {
+  statusCode: 409,
+  message: 'This will be a second account for this address. Send evenIfSecond if that is right',
+  reason: 'will-be-second-account',
+  details: NO_DETAILS,
+} as const;
 const NOTHING_TO_SET_UP = {
   statusCode: 409,
   message: 'There is nothing to set up. Go to the page to sign in',
@@ -136,19 +142,22 @@ export function installSignInRoutes(
   app.route<{ Body: FirstAdminRequest }>({
     ...optionsOf(ROUTES.makeFirstAdmin),
     handler: async (request, reply) => {
-      const { code, displayName, email, password } = request.body;
+      const { code, displayName, email, password, evenIfSecond } = request.body;
       const result = await firstAdmin.setUp({
         code: new Secret(code),
         displayName,
         email,
         password: new Secret(password),
         from: request.visitorAddress,
+        evenIfSecond,
       });
       // Without a session: the page signs in with the same words, as everybody does.
       if (result.ok) return reply.code(204).send();
       switch (result.reason) {
         case 'closed':
           return refuse(reply, NOTHING_TO_SET_UP);
+        case 'will-be-second-account':
+          return refuse(reply, SECOND_ACCOUNT);
         case 'wrong-code':
           return refuse(reply, WRONG_CODE);
         case 'wait':

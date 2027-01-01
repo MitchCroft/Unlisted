@@ -166,6 +166,11 @@ export const texts = {
   make: 'Make my account',
   making: 'Making it...',
   backToCode: 'Back to the code',
+  secondAccount: 'This will be a second account',
+  secondAccountText:
+    'An account from the sign-in service has this address already. It stays as it is, and only the service leads into it. The new one is an admin and begins empty, without the people and requests of the other one.',
+  secondAccountWhen: 'If you can sign in with the service, you do not need it.',
+  makeSecond: 'Make a second account',
 
   // One's own account
   account: 'Your account',

@@ -22,6 +22,7 @@ import {
   addedLogin,
   isActiveWithoutWay,
   isOnlyOfOtherServices,
+  isTaken,
   toAccount,
   toLogin,
 } from './account-row.js';
@@ -93,6 +94,7 @@ export class SqliteAccountRepository implements AccountRepository {
     added: NewLocalAccount,
     entry: NewAuditEntry,
     before?: AdminsBefore,
+    evenIfSecond = false,
   ): Promise<AccountAdded> {
     return alone(this.db, (tx) => {
       if (hasLocalAdmin(tx)) return 'has-admin';
@@ -100,7 +102,7 @@ export class SqliteAccountRepository implements AccountRepository {
         const now = adminsWhoCanSignIn(tx, { password: false, service: before.service });
         if (hasNewAdmin(before, now)) return 'has-admin';
       }
-      return this.insert(tx, added, entry);
+      return this.insert(tx, added, entry, evenIfSecond);
     });
   }
 
@@ -169,13 +171,22 @@ export class SqliteAccountRepository implements AccountRepository {
     });
   }
 
-  private insert(tx: Transaction, added: NewLocalAccount, entry: NewAuditEntry): AccountAdded {
+  private insert(
+    tx: Transaction,
+    added: NewLocalAccount,
+    entry: NewAuditEntry,
+    evenIfSecond = false,
+  ): AccountAdded {
     const taken = tx
       .select({ accountId: localLogin.accountId })
       .from(localLogin)
       .where(eq(localLogin.loginName, added.loginName))
       .all();
     if (taken.length > 0) return 'login-name-taken';
+    if (!evenIfSecond) {
+      const all = tx.select({ id: account.id, email: account.email }).from(account).all();
+      if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
+    }
     tx.insert(account).values(addedAccount(added, this.clock.now())).run();
     tx.insert(localLogin).values(addedLogin(added)).run();
     record(tx, entry, this.clock.now());

@@ -33,6 +33,7 @@ type NotSaid = Known<
   | 'account-has-service'
   | 'not-let-in'
   | 'loses-admin-right'
+  | 'will-be-second-account'
   | 'no-other-way'
   // People, their details and settings
   | 'changed-since'
