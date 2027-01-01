@@ -45,7 +45,8 @@ export class DailyLook {
 
   /**
    * Starts nothing more. What runs at the moment may find the database closed. Each clean-up deletes in one
-   * step, so nothing is left half done, and the next start does it again.
+   * step, so nothing is left half done, and the next start does it again. On Postgres, one that hangs still
+   * holds up the closing of the database, until its time limit.
    */
   stop(): void {
     this.isStopped = true;
