@@ -59,6 +59,9 @@ type ReturnQuery = Readonly<Partial<Record<(typeof FIELDS)[number], string>>>;
  *
  * The return address sends the browser only to the few pages that are written here. Nothing that comes in
  * says where to, so nobody can use the address of the app to lead somebody elsewhere.
+ *
+ * Both are limited by how often a visitor can begin (`LOGINS` in core). A return that no login here belongs
+ * to is over before anything is asked, and each one that does uses its login up.
  */
 export function installServiceSignInRoutes(
   app: FastifyInstance,
@@ -75,7 +78,7 @@ export function installServiceSignInRoutes(
         return begun.reason === 'wait' ? askToWait(reply, begun.seconds) : refuse(reply, NOT_READY);
       }
       // One that had begun here before is over: only the last one can be finished.
-      signInCookies.keepLogin(reply, begun.login);
+      signInCookies.keepBegun(reply, begun.login);
       return { goTo: begun.redirectUrl };
     },
   });
@@ -100,7 +103,7 @@ export function installServiceSignInRoutes(
       const before = signInCookies.sessionOf(request);
       const finish = async (): Promise<ServiceSignInResult> => {
         const result = await serviceSignIn.finish({
-          login: signInCookies.loginOf(request),
+          login: signInCookies.begunOf(request),
           returned: { ...request.query },
           from: request.visitorAddress,
           session: before,
@@ -117,7 +120,7 @@ export function installServiceSignInRoutes(
         );
         return { ok: false, outcome: 'not-possible' };
       });
-      signInCookies.dropLogin(reply);
+      signInCookies.dropBegun(reply);
       if (result.ok) {
         signInCookies.keepSession(reply, result.token);
         return reply.redirect(result.isNewAdmin ? PAGE_OF_NEW_ADMIN : FIRST_PAGE, 303);

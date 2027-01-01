@@ -367,6 +367,18 @@ describe('[oidc-login] beginning a login', () => {
     expect((await press(other)).statusCode).toBe(503);
   });
 
+  it('[abuse-limits] is the limit for coming back too, because without it nothing is looked up', async () => {
+    const { browser, service, setup } = await world();
+    const accounts = vi.spyOn(setup.serviceAccountRepository, 'signIn');
+    for (let index = 0; index < 40; index += 1) {
+      browser.cookies.set(LOGIN_COOKIE, { value: `made-up-${String(index)}`, attributes: '' });
+      const back = await comeBack(browser, { code: 'made-up', state: 'made-up' });
+      expect(sentTo(back)).toEqual([303, '/?service=again']);
+    }
+    expect(service.asked).toEqual([]);
+    expect(accounts).not.toHaveBeenCalled();
+  });
+
   it('is refused without a service, and there is nothing to come back to', async () => {
     const { app } = fakeApp();
     onTestFinished(() => app.close());

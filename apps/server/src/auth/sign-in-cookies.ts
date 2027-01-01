@@ -67,7 +67,7 @@ export class SignInCookies {
   }
 
   /** Of a login at the service that has begun in this browser, see `StartedLogin`. */
-  loginOf(request: CookieRequest): Secret | undefined {
+  begunOf(request: CookieRequest): Secret | undefined {
     return readCookie(request, this.login);
   }
 
@@ -75,11 +75,11 @@ export class SignInCookies {
    * In the place of one that is there. `Lax` lets the browser bring it along when the service sends it back,
    * because that is a step to another page.
    */
-  keepLogin(reply: FastifyReply, login: Secret): void {
+  keepBegun(reply: FastifyReply, login: Secret): void {
     reply.header('set-cookie', this.cookie(this.login, login.reveal(), seconds(SERVICE_LOGIN_MS)));
   }
 
-  dropLogin(reply: FastifyReply): void {
+  dropBegun(reply: FastifyReply): void {
     reply.header('set-cookie', this.cookie(this.login, '', 0));
   }
 
