@@ -61,6 +61,52 @@ describe
         onFullDisk.remove();
       });
 
+      it.for([1, 2, 3])(
+        '[isolation-rule-1] what upstream leaves when it is killed while it saves is gone after the next job (%i)',
+        async (move, test) => {
+          const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO);
+          const [letter] = await zoe.writeLetters({ limit: '1' });
+          if (letter === undefined) throw new Error('Expected a letter');
+          const leftOver = (): string[] =>
+            readdirSync(zoe.home, { recursive: true })
+              .map(String)
+              .filter((name) => /(^|\/)tmp/.test(name));
+          // Each file is written beside its place and then moved there.
+          const killed = installUpstream(
+            upstreamDirectory ?? '',
+            `
+import os
+really_move, moves = os.replace, []
+
+def move(*args, **more):
+    moves.append(1)
+    if len(moves) == ${String(move)}:
+        os._exit(9)
+    return really_move(*args, **more)
+
+os.replace = move
+`,
+          );
+          test.onTestFinished(killed.remove);
+          await expect(
+            gatewayFor({ [person]: zoe.home }, undefined, killed).setProfile(
+              person,
+              PROFILE,
+              NEVER_STOPS,
+            ),
+          ).rejects.toMatchObject({ problem: 'not-finished' });
+          expect(leftOver()).not.toEqual([]);
+          const before = zoe.savedState;
+
+          const gateway = gatewayFor({ [person]: zoe.home });
+          await gateway.listForms(person, NEVER_STOPS);
+          expect(leftOver()).toEqual([]);
+          expect(JSON.parse(zoe.savedState)).toEqual(JSON.parse(before));
+          await gateway.setProfile(person, PROFILE, NEVER_STOPS);
+          expect((await gateway.readRecord(person)).waiting).toHaveLength(1);
+        },
+      );
+
       it('[state-contract] what is read is what the mail server gets, in the same order', async (test) => {
         const zoe = await personWith(test.onTestFinished, ALPHA, BRAVO, CHARLIE, DELTA, ECHO);
         const [alpha, bravo, charlie, delta, echo] = await zoe.writeLetters();

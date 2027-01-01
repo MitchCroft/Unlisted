@@ -64,6 +64,10 @@ export class UpstreamMcpClient {
   private readonly stopGraceMs: number;
   /** The folders of people for whom the log says already that a folder in there was left as it is. */
   private readonly saidLeft = new Set<string>();
+  /** The same for files of an earlier job. */
+  private readonly saidStillThere = new Set<string>();
+  /** The same for an error that ended the look for them. */
+  private readonly saidFailed = new Set<string>();
 
   constructor(private readonly options: UpstreamMcpClientOptions) {
     this.timeoutMs = options.timeoutMs ?? 120_000;
@@ -160,19 +164,47 @@ export class UpstreamMcpClient {
     } finally {
       await server.close();
       stop.removeEventListener('abort', cancel);
-      this.sayIfLeft(job.home, server.leftAFolder);
+      const { removed, stillThere, failed } = server.leftOver;
+      if (removed > 0) {
+        logger.info("Removed files that an earlier job had left in a person's folder", {
+          files: removed,
+        });
+      }
+      this.sayOnce(
+        this.saidStillThere,
+        job.home,
+        stillThere > 0,
+        "Files that an earlier job left in a person's folder are still there, because they cannot be removed or another run may still use them. Jobs go on, because they do not use them",
+        { files: stillThere },
+      );
+      this.sayOnce(
+        this.saidFailed,
+        job.home,
+        failed,
+        "An error ended the look for files that an earlier job may have left in a person's folder, so some can still be there. Jobs go on, because they do not use them",
+      );
+      this.sayOnce(
+        this.saidLeft,
+        job.home,
+        server.leftAFolder,
+        "The app may not change a folder inside a person's folder, so it was left as it is. Jobs go on, because they do not use it",
+      );
     }
   }
 
-  /** Once for each person, until a job finds nothing like that any more. */
-  private sayIfLeft(home: string, left: boolean): void {
-    if (!left) {
-      this.saidLeft.delete(home);
-    } else if (!this.saidLeft.has(home)) {
-      this.saidLeft.add(home);
-      this.options.logger.warn(
-        "The app may not change a folder inside a person's folder, so it was left as it is. Jobs go on, because they do not use it",
-      );
+  /** Warns once for each person, until a job finds nothing like that any more. */
+  private sayOnce(
+    said: Set<string>,
+    home: string,
+    isSo: boolean,
+    message: string,
+    fields: Readonly<Record<string, unknown>> = {},
+  ): void {
+    if (!isSo) {
+      said.delete(home);
+    } else if (!said.has(home)) {
+      said.add(home);
+      this.options.logger.warn(message, fields);
     }
   }
 }
