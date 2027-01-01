@@ -94,6 +94,50 @@ describe('[start-check] the check after the first start', () => {
     expect(screen.getByRole('button', { name: 'Look again' })).toBeEnabled();
   });
 
+  it('shows the removal tool only when something is wrong with it', async () => {
+    await openApp(PAGE, checking({ tool: ['wrong', 'JOB-05'] }));
+    expect(title()).toHaveTextContent('One thing is not right yet');
+    expect(rows()).toHaveLength(4);
+    expect(rows()[3]).toContain('missing, damaged or of another version (JOB-05)');
+  });
+
+  it.each([
+    ['data', 'The place for the data could not be looked at (APP-01)'],
+    ['key', 'The key for passwords could not be looked at (APP-01)'],
+    ['limits', 'The limits for the work in the background could not be looked at (APP-01)'],
+    ['tool', 'The program that writes the letters could not be looked at (APP-01)'],
+  ] as const)('does not say that everything is ready without a look at: %s', async (what, says) => {
+    await openApp(PAGE, checking({ [what]: ['not-known', 'APP-01'] }, {}));
+    expect(title()).toHaveTextContent('Not everything could be looked at');
+    expect(main()).not.toHaveTextContent(/ready/);
+    expect(rows().filter((row) => row?.includes(says))).toHaveLength(1);
+    expect(screen.getByRole('link', { name: 'Go to the requests' })).toBeInTheDocument();
+    await press('Look again');
+    expect(title()).toHaveTextContent('Everything is ready');
+  });
+
+  it('counts only what is wrong, where something else could not be looked at', async () => {
+    await openApp(PAGE, checking({ data: ['not-known', 'APP-01'], key: ['wrong', 'KEY-01'] }));
+    expect(title()).toHaveTextContent('One thing is not right yet');
+    expect(rows()[1]).toContain('could not be looked at');
+  });
+
+  it.each<[string, Parameters<PretendServer['behave']>[0]]>([
+    ['while it waits', { kind: 'slow', ms: 60_000 }],
+    ['without a connection', { kind: 'no-connection' }],
+    ['after a proxy gave up', { kind: 'answers', status: 504, body: 'made up' }],
+    ['after an answer', { kind: 'works' }],
+  ])('lets somebody go on %s', async (_when, behaviour) => {
+    // Nobody waits for the slow answer, so that no timer is left.
+    const pretend = new PretendServer(() => new Promise(() => undefined));
+    pretend.world.people.clear();
+    pretend.behave(behaviour, 'startCheck');
+    await openApp(PAGE, pretend);
+    fireEvent.click(screen.getByRole('link', { name: 'Set up my requests' }));
+    await settled();
+    expect(title()).toHaveTextContent('Set up your requests');
+  });
+
   it('says so when it could not look again, and that the rest is from before', async () => {
     const { pretend } = await openApp(PAGE, checking({ data: ['wrong', 'DISK-02'] }));
     pretend.behave({ kind: 'no-connection' }, 'startCheck');

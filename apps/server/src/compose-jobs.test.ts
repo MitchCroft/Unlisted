@@ -127,6 +127,14 @@ describe('[isolation-rule-5] what the jobs are started with', () => {
     ]);
   });
 
+  it('[start-check] is where an admin gets to know that the program is missing', async () => {
+    const folder = '/made-up-folder-that-is-not-there';
+    const { checkUpstream } = jobAdaptersFor(configFor({ UPSTREAM_FOLDER: folder }));
+    const error: unknown = await checkUpstream().catch((reason: unknown) => reason);
+    expect(error).toMatchObject({ problemCode: 'JOB-05' });
+    expect(String(error)).not.toContain(folder);
+  });
+
   it('is what the check of the limits uses too', async () => {
     adapter.checkSandbox.mockResolvedValue({ outcome: 'failed', reason: 'made-up' });
     await findJobLimitsHere(configFor({ JOB_PYTHON: '/made-up/python' }));

@@ -2,6 +2,7 @@ import {
   CredentialStore,
   PROBLEM_CODES,
   PersonFolderError,
+  UpstreamError,
   asAccountId,
   asPersonId,
   Secret,
@@ -42,9 +43,10 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
     actorSource: signedInByHeader([admin, owner]),
   });
   const findJobLimits = vi.fn((): Promise<JobLimits> => Promise.resolve({ kind: 'full' }));
+  const checkUpstream = vi.fn((): Promise<void> => Promise.resolve());
   const worker = { hasSetUp: true };
   const startCheck = composeStartCheck(container, {
-    ...{ folders, findJobLimits, worker },
+    ...{ checkUpstream, folders, findJobLimits, worker },
     repositories: { people, credentialRepository },
   });
   const app = buildApp(container, { startCheck });
@@ -59,17 +61,32 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
       secret: new Secret(PASSWORD),
     });
   };
-  const { logger } = adapters;
-  return { ask, findJobLimits, folders, logger, look, people, saveMailbox, startCheck, worker };
+  const { logger, timers } = adapters;
+  return {
+    ...{
+      ask,
+      checkUpstream,
+      findJobLimits,
+      folders,
+      logger,
+      look,
+      people,
+      saveMailbox,
+      startCheck,
+    },
+    ...{ credentialRepository, timers, worker },
+  };
 }
 
 /** What is not right, by what it is about. */
 const wrong = ({ points }: StartCheckAnswer) =>
   points.flatMap((point) =>
-    point.state === 'right' ? [] : [[point.what, point.state, point.problem.code]],
+    point.state === 'right'
+      ? []
+      : [[point.what, point.state, point.state === 'not-known' ? point.code : point.problem.code]],
   );
 const detailOf = ({ points }: StartCheckAnswer): string =>
-  points.map((point) => (point.state === 'right' ? '' : point.problem.detail)).join('');
+  points.map((point) => ('problem' in point ? point.problem.detail : '')).join('');
 
 describe('[start-check] what an admin sees after the first start', () => {
   it('names each thing that the app has looked at, and the address in the settings', async () => {
@@ -82,12 +99,13 @@ describe('[start-check] what an admin sees after the first start', () => {
         { what: 'data', state: 'right' },
         { what: 'key', state: 'right' },
         { what: 'limits', state: 'right' },
+        { what: 'tool', state: 'right' },
       ],
     });
   });
 
   it('is for admins only, and looks at nothing for anybody else', async () => {
-    const { ask, findJobLimits, folders, startCheck } = await world();
+    const { ask, checkUpstream, findJobLimits, folders, startCheck } = await world();
     const check = vi.spyOn(folders, 'check');
     const { statusCode, body } = await ask(owner);
     expect(statusCode).toBe(403);
@@ -96,6 +114,7 @@ describe('[start-check] what an admin sees after the first start', () => {
     // Also if the route forgot to ask.
     expect(await startCheck.look(owner, origin)).toBeUndefined();
     expect(findJobLimits).not.toHaveBeenCalled();
+    expect(checkUpstream).not.toHaveBeenCalled();
   });
 
   it('has the code of a problem, with its sentence', async () => {
@@ -150,11 +169,70 @@ describe('[start-check] looking again', () => {
   });
 
   it('looks anew after a look that failed', async () => {
-    const { ask, findJobLimits } = await world();
+    const { look, findJobLimits } = await world();
     findJobLimits.mockRejectedValueOnce(new Error('made up'));
-    expect((await ask()).statusCode).toBe(500);
-    expect((await ask()).statusCode).toBe(200);
+    expect(wrong(await look())).toEqual([['limits', 'not-known', 'APP-01']]);
+    expect(wrong(await look())).toEqual([]);
   });
+
+  it('looks at the removal tool anew each time', async () => {
+    const { look, checkUpstream } = await world();
+    checkUpstream.mockRejectedValueOnce(
+      new UpstreamError('not-finished', 'No job was started: made up', 'JOB-05'),
+    );
+    const first = await look();
+    expect(wrong(first)).toEqual([['tool', 'wrong', 'JOB-05']]);
+    expect(detailOf(first)).toMatch(/no letter is written or sent.*made up\.$/);
+    expect(wrong(await look())).toEqual([]);
+  });
+});
+
+describe('[start-check] a look that fails unexpectedly', () => {
+  type World = Awaited<ReturnType<typeof world>>;
+  const LOOKS: readonly [
+    string,
+    (from: World) => { mockReturnValue: (it: Promise<never>) => unknown },
+  ][] = [
+    ['data', ({ folders }) => vi.spyOn(folders, 'check')],
+    ['key', ({ people }) => vi.spyOn(people, 'listWithFolder')],
+    ['limits', ({ findJobLimits }) => findJobLimits],
+    ['tool', ({ checkUpstream }) => checkUpstream],
+  ];
+
+  it.each(LOOKS)('is never right, and leaves the others as they are: %s', async (what, lookOf) => {
+    const its = await world({ BASE_URL: 'http://192.168.1.5:3000', ALLOW_HTTP_SIGN_IN: 'true' });
+    lookOf(its).mockReturnValue(Promise.reject(new Error('/made-up/path')));
+    const answer = await its.look();
+    expect(wrong(answer)).toEqual([
+      ['address', 'weaker', 'START-26'],
+      [what, 'not-known', 'APP-01'],
+    ]);
+    expect(answer.points).toHaveLength(5);
+    expect(its.logger.entries).toMatchObject([
+      { level: 'warn', fields: { what, error: 'Error', problemCode: 'APP-01' } },
+    ]);
+    expect(JSON.stringify([answer, its.logger.entries])).not.toContain('made-up');
+  });
+
+  it.each(LOOKS)(
+    'has a limit, and does not begin a second time beside it: %s',
+    async (what, lookOf) => {
+      const its = await world();
+      const { logger, startCheck, timers } = its;
+      const before = timers.count;
+      const looked = lookOf(its);
+      looked.mockReturnValue(new Promise<never>(() => undefined));
+      for (let time = 0; time < 2; time += 1) {
+        const looking = startCheck.look(admin, origin);
+        await timers.advance(50_000);
+        const answer = await looking;
+        expect(answer && wrong(answer)).toEqual([[what, 'not-known', 'APP-01']]);
+      }
+      expect(looked).toHaveBeenCalledTimes(1);
+      expect(logger.entries).toHaveLength(2);
+      expect(timers.count).toBe(before);
+    },
+  );
 });
 
 describe('[start-check] the address', () => {
