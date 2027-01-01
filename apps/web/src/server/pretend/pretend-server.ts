@@ -34,6 +34,7 @@ const BEGIN_OR_SAY_WHO: ReadonlySet<Route> = new Set([
   ROUTES.signIn,
   ROUTES.connectAndSignIn,
   ROUTES.disconnectOwn,
+  ROUTES.chooseFirstPassword,
 ]);
 
 interface Found {

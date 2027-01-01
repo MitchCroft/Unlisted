@@ -13,6 +13,8 @@ import type {
   ConnectStep,
   Disconnect,
   Disconnected,
+  FirstPasswordAdded,
+  FirstPasswordToAdd,
   FoundForAnswer,
   FoundForConnection,
   FoundForService,
@@ -501,6 +503,41 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       }
       if (session !== undefined) this.data.addSession(session);
       return 'disconnected';
+    });
+  }
+
+  accountOf({ issuer, subject }: FirstPasswordToAdd['person']): Promise<AccountId | undefined> {
+    return later(
+      () =>
+        this.data.identities.find((each) => each.issuer === issuer && each.subject === subject)
+          ?.accountId,
+    );
+  }
+
+  addFirstPassword(first: FirstPasswordToAdd): Promise<FirstPasswordAdded> {
+    return later(() => {
+      const { accountId, person, passwordHash, entry, session } = first;
+      const { accounts, identities, logins } = this.data;
+      const account = accounts.get(accountId);
+      const isTheirs = identities.some(
+        (each) =>
+          each.accountId === accountId &&
+          each.issuer === person.issuer &&
+          each.subject === person.subject,
+      );
+      if (!isTheirs || account?.status !== 'active') return 'not-theirs';
+      if (this.data.hasPassword(accountId)) return 'has-password';
+      const loginName = loginNameOf(account.email);
+      if (loginName === undefined) throw new Error('Nobody can sign in with this address');
+      if (logins.has(loginName)) return 'login-name-taken';
+      // Both are looked at before the first one is kept.
+      checkAuditEntry(entry);
+      checkAuditEntry(session.entry);
+      this.data.record(entry);
+      logins.set(loginName, { accountId, passwordHash });
+      this.data.endSessions(accountId);
+      this.data.addSession(session);
+      return 'added';
     });
   }
 }

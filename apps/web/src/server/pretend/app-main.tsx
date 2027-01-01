@@ -39,7 +39,7 @@ import {
  * With `waits`, whoever is there is to be connected with an account, and with `waits=unconfirmed` the service does
  * not vouch for the address. `loses` takes the right of an admin from that account, `connected` has one that is
  * connected, and with `connected=only` there is no other way to sign in to it. `others=3` has so many accounts of
- * another service.
+ * another service. With `anew` beside `connected=only`, they have just signed in there to choose a first password.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
@@ -86,6 +86,7 @@ if (connected !== null) {
     canDisconnect: connected !== 'only',
   });
 }
+if (asked.has('anew')) pretend.world.hasSignedInAnew = true;
 if (asked.has('others')) {
   pretend.world.signInSettings = {
     takesPasswords: pretend.world.takesPasswords,
@@ -296,7 +297,9 @@ const draw = (time: number): void => {
         tabs={NO_OTHER_TABS}
         leaveTo={() => {
           // There is no page of a service here, so this is already the way back.
-          Object.assign(pretend.world, { signedIn: true, signedInWith: 'service' });
+          Object.assign(pretend.world, {
+            ...{ signedIn: true, signedInWith: 'service', hasSignedInAnew: true },
+          });
           draw(time + 1);
         }}
       />

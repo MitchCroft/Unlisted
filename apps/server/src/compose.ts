@@ -18,6 +18,7 @@ import {
   FailedSignIns,
   ForAWhile,
   FirstAdmin,
+  FirstPassword,
   HoldMessages,
   ListWaitingForms,
   MailServerCheck,
@@ -90,6 +91,7 @@ import {
   type TokenGenerator,
   type UpstreamRuns,
   type WaitingFormRepository,
+  type SignedInAnew,
   type WaitingPerson,
   type WaysToSignIn,
 } from '@unlisted/core';
@@ -186,11 +188,13 @@ export interface Container {
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   readonly ownPassword: OwnPassword;
-  /** The next four are undefined when nobody signs in through a service. This one only asks it. */
+  /** The next five are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
   /** Connects an account that has a password with somebody from the service. */
   readonly serviceConnections: ServiceConnections | undefined;
+  /** Lets somebody choose one whose account came from the service. */
+  readonly firstPassword: FirstPassword | undefined;
   /** Asks the service again about those who came through it. */
   readonly serviceSessions: ServiceSessions | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
@@ -340,18 +344,26 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const passwordSignIn = ways.password ? new PasswordSignIn(forPasswords) : undefined;
   const ownPassword = new OwnPassword({ ...forPasswords, ids, ways });
   const waiting = new ForAWhile<WaitingPerson>(timers);
+  const signedInAnew = new ForAWhile<SignedInAnew>(timers);
   const serviceSignIn =
     fromService &&
     new ServiceSignIn({
       ...{ provider: fromService.signInService, sessions, tokens, waiting, logger, timers },
       ...{ accounts: fromService.accounts, refreshTokens: fromService.refreshTokens },
+      signedInAnew,
     });
   const serviceConnections =
     fromService &&
     serviceSignIn &&
     new ServiceConnections({
-      ...{ ...forPasswords, waiting, ways, signIn: serviceSignIn },
+      ...{ ...forPasswords, waiting, tokens, ways, signIn: serviceSignIn },
       ...{ service: fromService.accounts, refreshTokens: fromService.refreshTokens },
+    });
+  const firstPassword =
+    fromService &&
+    new FirstPassword({
+      ...{ service: fromService.accounts, signedInAnew },
+      ...{ sessions, hasher, timers, tokens, ways },
     });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
@@ -434,6 +446,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     signInService: fromService?.signInService,
     serviceSignIn,
     serviceConnections,
+    firstPassword,
     serviceSessions: fromService?.serviceSessions,
     failedSignIns,
     signInCookies,

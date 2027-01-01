@@ -103,6 +103,13 @@ function saysOf(
       const note = { kind: 'stopped', sentence, code: 'SIGNIN-06' } as const;
       return { title, lead, note: { ...note, text: texts.noAccountText } };
     }
+    case 'time-unknown':
+    case 'not-anew':
+    case 'another-person': {
+      const [sentence, text] = texts.notChosen[outcome](service);
+      const note = { kind: 'stopped', sentence, code: 'SIGNIN-17', text } as const;
+      return { title: texts.noneSaved, note };
+    }
     case 'not-possible': {
       // What is wrong is only in the log, so this is the code that the server gives strangers too.
       const [sentence, text] = [texts.notReady(service), texts.notPossibleText];

@@ -33,6 +33,7 @@ describe('[service-sessions] a session from the sign-in service', () => {
       ...{ provider, refreshTokens, tokens, logger, timers, sessions },
       accounts: app.serviceAccountsWith(RULES),
       waiting: new ForAWhile(timers),
+      signedInAnew: new ForAWhile(timers),
     });
   });
 

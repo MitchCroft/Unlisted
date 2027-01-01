@@ -9,6 +9,7 @@ import {
   type FirstAdminRequest,
   type OwnPassword,
   type PasswordAuthProvider,
+  type ServiceSignIn,
   type Sessions,
   type SignInMethod,
   type SignInRequest,
@@ -27,6 +28,8 @@ export interface SignInRoutesDependencies {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
+  /** Undefined when nobody signs in through a service. */
+  readonly serviceSignIn: Pick<ServiceSignIn, 'forgetWaiting'> | undefined;
   readonly ownPassword: Pick<OwnPassword, 'canChange'>;
   readonly signInCookies: SignInCookies;
   readonly config: Pick<AppConfig, 'baseUrl' | 'service'>;
@@ -74,7 +77,8 @@ export function installSignInRoutes(
   app: FastifyInstance,
   dependencies: SignInRoutesDependencies,
 ): void {
-  const { accounts, sessions, firstAdmin, passwordSignIn, ownPassword } = dependencies;
+  const { accounts, sessions, firstAdmin, passwordSignIn, serviceSignIn, ownPassword } =
+    dependencies;
   const { signInCookies, sessionActors, config } = dependencies;
 
   app.route({
@@ -134,6 +138,9 @@ export function installSignInRoutes(
     handler: async (request, reply) => {
       const token = signInCookies.sessionOf(request);
       if (token !== undefined) await sessions.end(token);
+      // Whoever signs in here next must not go on with it, and neither must a copy of the cookie.
+      serviceSignIn?.forgetWaiting(signInCookies.waitingOf(request));
+      signInCookies.dropWaiting(reply);
       signInCookies.dropSession(reply);
       return reply.code(204).send();
     },
