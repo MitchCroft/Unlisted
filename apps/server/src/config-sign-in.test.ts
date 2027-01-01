@@ -32,11 +32,9 @@ function refusal(settings: Environment, readFile?: FileReader): ProblemError {
 
 describe('[auth-config] the settings of the sign-in service', () => {
   it('are all off unless they are set, and people sign in with a password', () => {
-    for (const settings of [{}, { OIDC_ISSUER: '', OIDC_NAME: ' ', PASSWORD_SIGN_IN: '' }]) {
-      const { service, waysToSignIn } = load(settings);
-      expect(service).toBeUndefined();
-      expect(waysToSignIn).toEqual({ password: true, service: undefined });
-    }
+    const { service, waysToSignIn } = load();
+    expect(service).toBeUndefined();
+    expect(waysToSignIn).toEqual({ password: true, service: undefined });
   });
 
   it('need the address, the client id and the secret, and nothing else', () => {
@@ -187,7 +185,74 @@ describe('[auth-config] a fault in the settings of the service stops the start',
     expect(problemCode).toBe('START-33');
     expect(message).toContain('OIDC_USERS_GROUP');
     expect(message).not.toContain('marker');
-    expect(load({ ...connected, OIDC_USERS_GROUP: '' }).service).toBeDefined();
+    for (const name of ['OIDC_USERS_GROUP', 'oidc_user_group']) {
+      expect(refusal({ ...connected, [name]: '' }).message).toContain(`${name} is no setting`);
+    }
+  });
+
+  const EVERY_NAME = [
+    'OIDC_ISSUER',
+    'OIDC_CLIENT_ID',
+    'OIDC_CLIENT_SECRET',
+    'OIDC_CLIENT_SECRET_FILE',
+    'OIDC_NAME',
+    'OIDC_SCOPES',
+    'OIDC_EMAIL_CLAIM',
+    'OIDC_EMAIL_VERIFIED_CLAIM',
+    'OIDC_NAME_CLAIM',
+    'OIDC_GROUPS_CLAIM',
+    'OIDC_SECRET_IN',
+    'OIDC_ALLOW_HTTP',
+    'OIDC_ALLOW_PRIVATE_ADDRESS',
+    'OIDC_ADMIN_GROUP',
+    'OIDC_USER_GROUP',
+    'OIDC_AUTO_ACCOUNTS',
+    'OIDC_ALLOWED_DOMAINS',
+    'PASSWORD_SIGN_IN',
+  ];
+  // A compose file passes a variable on that has no value, and a group that is lost so lets everybody in.
+  it.each(EVERY_NAME)('does not take %s without a value for one that is not there', (name) => {
+    for (const settings of [{}, connected, serviceOnly]) {
+      for (const empty of ['', ' ', '\n\t ']) {
+        const { problemCode, message } = refusal({ ...settings, [name]: empty });
+        expect(problemCode).toBe('START-33');
+        expect(message).toMatch(new RegExp(`^${name} .*no value.*take .* out`));
+      }
+      // As in a test or a program that starts this one. No environment of the system has that.
+      expect(() => load({ ...settings, OIDC_NAME: undefined })).not.toThrow();
+    }
+  });
+
+  it.each([
+    'OIDC_CLIENT_ID',
+    'OIDC_CLIENT_SECRET',
+    'OIDC_ADMIN_GROUP',
+    'OIDC_USER_GROUP',
+    'OIDC_EMAIL_CLAIM',
+    'OIDC_EMAIL_VERIFIED_CLAIM',
+    'OIDC_NAME_CLAIM',
+    'OIDC_GROUPS_CLAIM',
+  ])('notices quotes around %s, and does not repeat what is in them', (name) => {
+    const settings = { ...connected, OIDC_USER_GROUP: 'users' };
+    for (const value of ['"marker"', "'marker'", ' "marker" ']) {
+      const { problemCode, message } = refusal({ ...settings, [name]: value });
+      expect(problemCode).toBe('START-33');
+      expect(message).toMatch(new RegExp(`\\b${name}\\b.*quotes`));
+      expect(message).not.toContain('marker');
+    }
+    // One alone, or some inside, can belong to the value.
+    for (const value of ['"marker', 'mar"ker', '"', 'the "marker" one']) {
+      expect(() => load({ ...settings, [name]: value })).not.toThrow();
+    }
+  });
+
+  it('notices quotes around the secret in a file too', () => {
+    const { OIDC_CLIENT_SECRET: _, ...rest } = connected;
+    const settings = { ...rest, OIDC_CLIENT_SECRET_FILE: '/run/secrets/oidc' };
+    const { problemCode, message } = refusal(settings, () => `"${SECRET}"\n`);
+    expect(problemCode).toBe('START-33');
+    expect(message).toMatch(/OIDC_CLIENT_SECRET_FILE.*quotes/);
+    expect(message).not.toContain('marker');
   });
 });
 
@@ -202,7 +267,7 @@ describe('[auth-config] switching passwords off', () => {
 
   it.each([
     [{ PASSWORD_SIGN_IN: 'false' }, ['OIDC_ISSUER', 'OIDC_ADMIN_GROUP']],
-    [{ ...serviceOnly, OIDC_ADMIN_GROUP: '' }, ['OIDC_ADMIN_GROUP']],
+    [{ ...serviceOnly, OIDC_ADMIN_GROUP: undefined }, ['OIDC_ADMIN_GROUP']],
     [{ ...serviceOnly, OIDC_ADMIN_GROUP: undefined, OIDC_USER_GROUP: 'a' }, ['OIDC_ADMIN_GROUP']],
     [{ ...serviceOnly, OIDC_AUTO_ACCOUNTS: 'false' }, ['OIDC_AUTO_ACCOUNTS']],
   ] as const)('is refused when nobody could get in or be an admin (%#)', (settings, names) => {
@@ -217,6 +282,29 @@ describe('[auth-config] switching passwords off', () => {
     expect(problemCode).toBe('START-34');
     expect(message).toContain('PASSWORD_SIGN_IN');
     expect(message).not.toContain('marker');
+  });
+
+  it.each([
+    'PASSWORD_SIGNIN',
+    'PASSWORDS_SIGN_IN',
+    'PASSWORD_SIGN_ON',
+    'PASWORD_SIGN_IN',
+    'PASSWORD-SIGN-IN',
+    'password_sign_in',
+  ])('does not pass over %s, with which they would stay on', (name) => {
+    for (const settings of [{}, serviceOnly]) {
+      const { problemCode, message } = refusal({ ...settings, [name]: 'marker' });
+      expect(problemCode).toBe('START-33');
+      expect(message).toMatch(/PASSWORD_SIGN_IN/);
+      expect(message).not.toContain('marker');
+    }
+    expect(refusal({ PASSWORD_SIGNIN: '' }).message).toContain('PASSWORD_SIGNIN is no setting');
+  });
+
+  it('takes no other setting for a misspelled one', () => {
+    for (const name of ['ALLOW_HTTP_SIGN_IN', 'PASSWORD', 'POSTGRES_PASSWORD', 'SIGN_IN', 'PWD']) {
+      expect(load({ [name]: 'true' }).waysToSignIn.password).toBe(true);
+    }
   });
 
   it('does not switch them off when it says true', () => {

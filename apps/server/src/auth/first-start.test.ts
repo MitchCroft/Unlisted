@@ -7,7 +7,7 @@ import { DOOR_ADDRESS, ROUTES, type Secret } from '@unlisted/core';
 import { FakeClock, FakeTimers, RecordingLogger, type FakeOidcService } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { RandomUuidGenerator, jobAdaptersFor, openRepositories } from '../compose.js';
-import { loadConfig } from '../config.js';
+import { loadConfig, type Environment } from '../config.js';
 import { startServer, type RunningServer } from '../start-server.js';
 import { origin } from '../test-support.js';
 import { LOGIN_COOKIE, namesHere, settingsFor, startService } from './service-world.test-helper.js';
@@ -38,7 +38,7 @@ afterEach(async () => {
   await rm(folder, { recursive: true, force: true });
 });
 
-async function start(settings: Readonly<Record<string, string>>, port = 0): Promise<void> {
+async function start(settings: Environment, port = 0): Promise<void> {
   await running?.stop();
   running = undefined;
   logger = new RecordingLogger();
@@ -108,6 +108,16 @@ class Visitor {
     expect(back.origin).toBe(origin);
     const answer = await this.ask('GET', `${back.pathname}${back.search}`);
     return answer.headers.get('location');
+  }
+
+  signIn(): Promise<Response> {
+    return this.ask('POST', ROUTES.signIn.url, {
+      ...{ email: 'dia@example.org', password: 'a long password' },
+    });
+  }
+
+  async status(): Promise<number> {
+    return (await this.ask('GET', ROUTES.whoIsSignedIn.url)).status;
   }
 
   async who(): Promise<unknown> {
@@ -219,6 +229,70 @@ describe('[auth-config] settings with which nobody could get in', () => {
     await once(probe, 'close');
     await expect(start(settings, port)).rejects.toThrow(/START-3[34]|OIDC_/);
     await expect(fetch(`http://127.0.0.1:${String(port)}/healthz`)).rejects.toThrow();
+  });
+});
+
+describe('[auth-config] switching a way to sign in off', { timeout: 30_000 }, () => {
+  /** What the log says about accounts that nobody can sign in to. */
+  const stranded = () =>
+    logger.entries.filter(({ fields }) => fields['problemCode'] === 'START-36');
+  const passwordsOn = { ...ADMINS, ...WITH_ACCOUNTS };
+  const passwordsOff = { ...ADMINS, ...NO_PASSWORDS };
+  const noService = {
+    OIDC_ISSUER: undefined,
+    OIDC_CLIENT_ID: undefined,
+    OIDC_CLIENT_SECRET: undefined,
+    OIDC_NAME: undefined,
+    OIDC_ALLOW_HTTP: undefined,
+    OIDC_ALLOW_PRIVATE_ADDRESS: undefined,
+  };
+
+  /** Dia is the admin with a password, and Ada comes through the service. */
+  async function withBoth(): Promise<{ readonly dia: Visitor; readonly ada: Visitor }> {
+    await start(passwordsOn);
+    const [dia, ada] = [new Visitor(), new Visitor()];
+    expect((await dia.useCode(codes[0] ?? '')).status).toBe(204);
+    expect((await dia.signIn()).status).toBe(200);
+    comes('ada', ['staff']);
+    expect(await ada.comeFromService()).toBe('/');
+    expect([await dia.status(), await ada.status()]).toEqual([200, 200]);
+    return { dia, ada };
+  }
+
+  it('ends the sessions that began with a password, and the way back is to switch it on', async () => {
+    const { dia, ada } = await withBoth();
+    expect(stranded()).toEqual([]);
+    await start(passwordsOff);
+    expect([await dia.status(), await ada.status()]).toEqual([401, 200]);
+    expect(stranded()).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringContaining('PASSWORD_SIGN_IN') as unknown,
+        fields: { problemCode: 'START-36', accounts: 1 },
+      },
+    ]);
+    // Her address has an account, so the service does not help her either, and no code is made.
+    comes('dia', IN_GROUP);
+    expect(await dia.comeFromService()).toBe('/?service=address-taken');
+    expect(codes).toHaveLength(1);
+
+    await start(passwordsOn);
+    expect(stranded()).toEqual([]);
+    // The old session does not come back, and the account is as it was.
+    expect([await dia.status(), await ada.status()]).toEqual([401, 200]);
+    expect((await dia.signIn()).status).toBe(200);
+    expect(await dia.who()).toMatchObject({ email: 'dia@example.org', role: 'admin' });
+  });
+
+  it('ends the sessions from the service when it is taken out of the settings', async () => {
+    const { dia, ada } = await withBoth();
+    await start(noService);
+    expect([await dia.status(), await ada.status()]).toEqual([200, 401]);
+    expect(stranded()).toEqual([]);
+    await start(passwordsOn);
+    expect([await dia.status(), await ada.status()]).toEqual([200, 401]);
+    comes('ada', ['staff']);
+    expect(await ada.comeFromService()).toBe('/');
   });
 });
 

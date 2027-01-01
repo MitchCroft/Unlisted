@@ -76,6 +76,7 @@ const KNOWN = [
   'START-33: A setting of the sign-in service is missing or cannot be used',
   'START-34: With these settings, nobody could sign in or become an admin',
   'START-35: The sign-in service is asked without encryption',
+  'START-36: Passwords are switched off, and some accounts have no other way to sign in',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',

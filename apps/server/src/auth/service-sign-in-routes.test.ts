@@ -288,6 +288,17 @@ describe('[oidc-login] what somebody gets to know who does not get in', () => {
     ]);
   });
 
+  it('is the same page when the service sends the groups as one text', async () => {
+    const its = await world({ OIDC_USER_GROUP: 'users' });
+    its.service.person = { ...its.service.person, groups: 'users' };
+    expect(sentTo(await signInAtService(its.service, its.browser))).toEqual([
+      303,
+      '/?service=no-access',
+    ]);
+    expect(problemsIn(its)).toEqual(['groups-missing']);
+    expect(its.setup.data.accounts.size).toBe(0);
+  });
+
   it('is that there is no account, or that their address has one', async () => {
     const { browser, service, setup } = await world({ OIDC_AUTO_ACCOUNTS: 'false' });
     expect(sentTo(await signInAtService(service, browser))).toEqual([303, '/?service=no-account']);
