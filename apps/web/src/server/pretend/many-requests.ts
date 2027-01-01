@@ -246,6 +246,7 @@ export function giveRequests(of: PersonWorld, count: number): void {
           : [],
       damagedLetters: 0,
       damagedReplies: 0,
+      damagedToRead: [],
       form: undefined,
       expert: { state: 'made_up', law: 'uk_gdpr', theirRef: undefined, bouncedTo: undefined },
     };

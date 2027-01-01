@@ -92,8 +92,8 @@ describe('[dashboard] one request', () => {
     expect(inPane().getByRole('button', { name: 'I sent it' })).toBeEnabled();
   });
 
-  it.each([2, 3, 5])('says so where a step is not there yet: request %s', async (at) => {
-    await openApp(address(at));
+  it('says so where a step is not there yet: a form', async () => {
+    await openApp(address(2));
     expect(pane()).toHaveTextContent('You cannot do this here yet.');
   });
 
@@ -337,5 +337,178 @@ describe('[accessibility] a request on a phone', () => {
     await openApp(address(5));
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Test Address Book');
     expect(inPane().getByRole('link', { name: 'Back to Companies' })).toBeInTheDocument();
+  });
+});
+
+describe('[untrusted-text] what a company wrote', () => {
+  it('shows where its links lead, opens none, and says what nobody has checked', async () => {
+    await openApp(address(5));
+    expect(pane()).toHaveTextContent('See http://example.org/made-up for more.');
+    expect(pane()).toHaveTextContent('Links in it lead to: example.org.');
+    expect(pane()).toHaveTextContent('Nobody has checked who wrote this.');
+    expect(pane()).toHaveTextContent('It can look different in the mailbox.');
+    expect(pane()).toHaveTextContent('There was an attachment. It is only in the mailbox.');
+    for (const link of inPane().queryAllByRole('link')) {
+      expect(link.getAttribute('href')).toMatch(/^\//);
+    }
+  });
+
+  it('says nothing of links where there are none', async () => {
+    const content = {
+      sender: 'a',
+      subject: 'b',
+      text: 'Hello',
+      isCut: false,
+      hasAttachments: false,
+    };
+    await openApp(address(5), changed(5, {}, { content }));
+    expect(pane()).not.toHaveTextContent('lead to');
+    expect(pane()).not.toHaveTextContent('attachment');
+  });
+
+  it('[isolation-rule-2] tells a helper that only the owner gets the text, and asks nothing of them', async () => {
+    const pretend = changed(5, {}, { text: 'for-owner-only', content: undefined });
+    pretend.world.of(ZOE).person.mayDo = 'manage';
+    const { asked } = await openApp(address(5), pretend);
+    expect(pane()).toHaveTextContent('Only whoever added this person can read what it says.');
+    expect(inPane().queryByRole('button', { name: /Mark as read|I have looked/ })).toBeNull();
+    expect(asked.some(({ url }) => url.includes('/replies/'))).toBe(false);
+  });
+});
+
+describe('[reply-read] saying that somebody has read it', () => {
+  it('takes a reply off the things to do, and keeps its text', async () => {
+    const { changes } = await openApp(address(5));
+    expect(inPane().getByRole('heading', { name: 'Read what they wrote' })).toBeVisible();
+    fireEvent.click(inPane().getByRole('button', { name: 'Mark as read' }));
+    await settled();
+    expect(changes()).toEqual([
+      expect.objectContaining({ method: 'POST', url: `/api/people/${ZOE}/replies/reply-1/read` }),
+    ]);
+    expect(inPane().queryByRole('button', { name: 'Mark as read' })).toBeNull();
+    expect(pane()).toHaveTextContent('Sent and waiting');
+    expect(pane()).toHaveTextContent('They wrote something that Unlisted cannot place');
+    expect(screen.getByText('Marked as read').closest('[role="status"]')).not.toBeNull();
+    expect(pane()).toContainElement(document.activeElement as HTMLElement);
+  });
+
+  it('asks to look in the mailbox where the text is missing', async () => {
+    await openApp(address(5), changed(5, {}, { text: 'not-fetched', content: undefined }));
+    expect(pane()).toHaveTextContent('Its text could not be read when it came.');
+    fireEvent.click(inPane().getByRole('button', { name: 'I have looked at it in my mailbox' }));
+    await settled();
+    expect(pane()).toHaveTextContent('Sent and waiting');
+  });
+
+  it('shows the one that waits above, also when a later one needs nobody', async () => {
+    const pretend = changed(5, {});
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((one) => {
+      const reply = one.timeline.find((entry) => entry.kind === 'reply');
+      if (one.ref !== refOf(5) || reply === undefined) return one;
+      const later = { ...reply.reply, id: 'later', kind: 'received', waitsToBeRead: false };
+      return { ...one, timeline: [...one.timeline, { ...reply, at: day(22), reply: later }] };
+    });
+    await openApp(address(5), pretend);
+    expect(inPane().getByRole('heading', { name: 'What they wrote on 20 December' })).toBeVisible();
+    expect(pane()).toHaveTextContent('We have looked at your request.');
+  });
+
+  it('explains a link that they want opened', async () => {
+    await openApp(address(5), changed(5, {}, { kind: 'click_link' }));
+    expect(inPane().getByRole('heading', { name: 'They want a link opened' })).toBeVisible();
+    expect(pane()).toHaveTextContent('Unlisted opens no link.');
+  });
+
+  it('shows what went wrong, and lets somebody try again', async () => {
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'markReplyRead');
+    await openApp(address(5), pretend);
+    fireEvent.click(inPane().getByRole('button', { name: 'Mark as read' }));
+    await settled();
+    expect(inPane().getByRole('alert')).toHaveTextContent('DATABASE-02');
+    expect(inPane().getByRole('button', { name: 'Mark as read' })).toBeEnabled();
+  });
+
+  const damaged = (damagedToRead: readonly string[], damagedReplies = damagedToRead.length) =>
+    changed(10, { toDo: 'reply-damaged', damagedReplies, damagedToRead });
+
+  it('[failure-contract] does so for damaged ones, although they cannot be given back', async () => {
+    const { changes } = await openApp(address(10), damaged(['broken-1', 'broken-2']));
+    fireEvent.click(inPane().getByRole('button', { name: 'I have looked at them in my mailbox' }));
+    await settled();
+    expect(changes().map(({ url }) => url)).toEqual(
+      ['broken-1', 'broken-2'].map((id) => `/api/people/${ZOE}/replies/${id}/read`),
+    );
+    expect(inPane().queryByRole('alert')).toBeNull();
+    expect(inPane().queryByRole('button', { name: /I have looked/ })).toBeNull();
+    expect(pane()).toHaveTextContent('2 replies are there and cannot be read');
+  });
+
+  it('has no button for a damaged one that nobody can name, or for somebody who may only look', async () => {
+    const { unmount } = await openApp(address(10), damaged([], 1));
+    expect(pane()).toHaveTextContent('1 reply is there and cannot be read');
+    expect(inPane().queryByRole('button', { name: /I have looked/ })).toBeNull();
+    unmount();
+    const pretend = damaged(['broken-1']);
+    pretend.world.of(ZOE).person.mayDo = 'view';
+    await openApp(address(10), pretend);
+    expect(inPane().queryByRole('button', { name: /I have looked/ })).toBeNull();
+  });
+});
+
+describe('[action-cards] what each answer means for the person', () => {
+  const like = (state: string, bouncedTo?: string): Partial<RequestAnswer> => ({
+    expert: { state, law: undefined, theirRef: undefined, bouncedTo },
+  });
+
+  it('says that nobody has to send an identity document', async () => {
+    await openApp(address(3));
+    expect(
+      inPane().getByRole('heading', { name: 'They ask for an identity document' }),
+    ).toBeVisible();
+    expect(pane()).toHaveTextContent('You do not have to send one.');
+    expect(pane()).not.toHaveTextContent('still being built');
+  });
+
+  it('says so too where an answer to that is written', async () => {
+    const waiting = [waitingLetter(0, { kind: 'answer', followUp: 'answer-wants_id' })];
+    await openApp(address(0), changed(0, { waiting }));
+    expect(
+      inPane().getByRole('heading', { name: 'They ask for an identity document' }),
+    ).toBeVisible();
+    expect(pane()).toHaveTextContent('An answer that says no is written.');
+    expect(inPane().getByRole('link', { name: 'Check it and send' })).toBeVisible();
+  });
+
+  it('never says by itself that something is gone', async () => {
+    await openApp(address(7), changed(7, like('done')));
+    expect(inPane().getByRole('heading', { name: 'They say it is settled' })).toBeVisible();
+    expect(pane()).toHaveTextContent('Unlisted cannot look into their records.');
+  });
+
+  it('says what can be done where they say that they hold nothing', async () => {
+    await openApp(address(12), changed(12, like('no_record')));
+    expect(inPane().getByRole('heading', { name: 'They say they hold nothing' })).toBeVisible();
+    expect(pane()).toHaveTextContent('Unlisted cannot check that.');
+  });
+
+  it('says where a letter did not arrive, to somebody who may only look too', async () => {
+    const pretend = changed(8, like('bounced', 'old@example.org'));
+    pretend.world.of(ZOE).person.mayDo = 'view';
+    await openApp(address(8), pretend);
+    expect(inPane().getByRole('heading', { name: 'The letter did not arrive' })).toBeVisible();
+    expect(inPane().getAllByText('old@example.org')[0]).toBeVisible();
+  });
+
+  it('shows no such card while something else is to do', async () => {
+    await openApp(address(0), changed(0, like('done')));
+    expect(inPane().queryByRole('heading', { name: 'They say it is settled' })).toBeNull();
+  });
+
+  it('leaves an answer that nobody gave yet to the mailbox', async () => {
+    await openApp(address(5), changed(5, { toDo: 'answer-missing' }));
+    expect(inPane().getByRole('heading', { name: 'They asked for something' })).toBeVisible();
+    expect(pane()).toHaveTextContent('answer them from your mailbox');
   });
 });

@@ -14,6 +14,7 @@ import type {
   PlacesAnswer,
   ProblemCode,
   RefusedLetter,
+  RepliesAnswer,
   ReplyAnswer,
   RequestAnswer,
   RequestLine,
@@ -74,6 +75,12 @@ export interface PersonWorld {
   folderBehind?: boolean;
   /** The last look for replies failed, and the owner has not said since that they looked themselves. */
   remindersWait?: boolean;
+  /** How the looks for replies end from now on. They find nothing new unless something is here. */
+  lookEnds?: Pick<RunAnswer, 'state' | 'outcome' | 'problemCode'>;
+  /** Left out, the last look found one mail that belongs to no request. */
+  unclearMail?: RepliesAnswer['unclearMail'];
+  /** What is stored of the choice about the texts cannot be read. */
+  choiceIsDamaged?: boolean;
   sending: Sending;
   /** What somebody said about letters of the last send. */
   answers?: readonly SaidToHaveGone[];
@@ -234,6 +241,7 @@ function requestAt(at: number): RequestAnswer {
     waiting,
     damagedLetters: 0,
     damagedReplies: 0,
+    damagedToRead: [],
     form:
       at === 2
         ? {
@@ -304,6 +312,10 @@ const zoe = (): PersonWorld => ({
   requests: COMPANIES.map((_, at) => requestAt(at)),
   replies: REPLIES,
   runs: [
+    {
+      ...run('run-4', 'read_replies', '2026-12-30T18:00:00.000Z'),
+      outcome: 'There is no new reply.',
+    },
     {
       ...run('run-3', 'read_replies', day(30)),
       state: 'failed',
