@@ -1,5 +1,5 @@
 {
-  "upstreamVersion": "1.0.0.post202612301158",
+  "upstreamVersion": "1.0.0.post202612311641",
   "asOf": "2026-12-31",
   "datesCheckedUntil": "2029-12-30",
   "places": [
@@ -24,8 +24,8 @@
       },
       "companies": {
         "peopleSearch": 53,
-        "all": 739,
-        "allWithWorkContacts": 743
+        "all": 746,
+        "allWithWorkContacts": 750
       }
     },
     {
@@ -49,8 +49,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 733,
-        "allWithWorkContacts": 737
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -74,8 +74,8 @@
       },
       "companies": {
         "peopleSearch": 52,
-        "all": 733,
-        "allWithWorkContacts": 737
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -99,8 +99,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 731,
-        "allWithWorkContacts": 735
+        "all": 738,
+        "allWithWorkContacts": 742
       }
     },
     {
@@ -124,8 +124,8 @@
       },
       "companies": {
         "peopleSearch": 53,
-        "all": 734,
-        "allWithWorkContacts": 738
+        "all": 741,
+        "allWithWorkContacts": 745
       }
     },
     {
@@ -149,8 +149,8 @@
       },
       "companies": {
         "peopleSearch": 52,
-        "all": 733,
-        "allWithWorkContacts": 737
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -174,8 +174,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 732,
-        "allWithWorkContacts": 736
+        "all": 739,
+        "allWithWorkContacts": 743
       }
     },
     {
@@ -199,8 +199,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 732,
-        "allWithWorkContacts": 736
+        "all": 739,
+        "allWithWorkContacts": 743
       }
     },
     {
@@ -224,8 +224,8 @@
       },
       "companies": {
         "peopleSearch": 53,
-        "all": 734,
-        "allWithWorkContacts": 738
+        "all": 741,
+        "allWithWorkContacts": 745
       }
     },
     {
@@ -249,8 +249,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 732,
-        "allWithWorkContacts": 736
+        "all": 739,
+        "allWithWorkContacts": 743
       }
     },
     {
@@ -274,8 +274,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 732,
-        "allWithWorkContacts": 736
+        "all": 739,
+        "allWithWorkContacts": 743
       }
     },
     {
@@ -299,8 +299,8 @@
       },
       "companies": {
         "peopleSearch": 52,
-        "all": 733,
-        "allWithWorkContacts": 737
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -324,8 +324,8 @@
       },
       "companies": {
         "peopleSearch": 53,
-        "all": 734,
-        "allWithWorkContacts": 738
+        "all": 741,
+        "allWithWorkContacts": 745
       }
     },
     {
@@ -349,8 +349,8 @@
       },
       "companies": {
         "peopleSearch": 52,
-        "all": 733,
-        "allWithWorkContacts": 737
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -374,8 +374,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 731,
-        "allWithWorkContacts": 735
+        "all": 738,
+        "allWithWorkContacts": 742
       }
     },
     {
@@ -399,8 +399,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 732,
-        "allWithWorkContacts": 736
+        "all": 739,
+        "allWithWorkContacts": 743
       }
     },
     {
@@ -424,8 +424,8 @@
       },
       "companies": {
         "peopleSearch": 52,
-        "all": 734,
-        "allWithWorkContacts": 738
+        "all": 741,
+        "allWithWorkContacts": 745
       }
     },
     {
@@ -449,8 +449,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 733,
-        "allWithWorkContacts": 737
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -474,8 +474,8 @@
       },
       "companies": {
         "peopleSearch": 53,
-        "all": 735,
-        "allWithWorkContacts": 739
+        "all": 742,
+        "allWithWorkContacts": 746
       }
     },
     {
@@ -499,8 +499,8 @@
       },
       "companies": {
         "peopleSearch": 51,
-        "all": 731,
-        "allWithWorkContacts": 735
+        "all": 738,
+        "allWithWorkContacts": 742
       }
     },
     {
@@ -524,8 +524,8 @@
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 711,
-        "allWithWorkContacts": 717
+        "all": 718,
+        "allWithWorkContacts": 724
       }
     },
     {
@@ -549,8 +549,8 @@
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 711,
-        "allWithWorkContacts": 717
+        "all": 718,
+        "allWithWorkContacts": 724
       }
     },
     {
@@ -599,14 +599,14 @@
         "SK"
       ],
       "localBrokers": {
-        "email": 81,
+        "email": 92,
         "form": 9,
-        "workContacts": 15
+        "workContacts": 14
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 796,
-        "allWithWorkContacts": 815
+        "all": 814,
+        "allWithWorkContacts": 832
       }
     },
     {
@@ -624,14 +624,14 @@
       "letterChangesOn": [],
       "countries": ["ES"],
       "localBrokers": {
-        "email": 82,
+        "email": 93,
         "form": 9,
-        "workContacts": 15
+        "workContacts": 14
       },
       "companies": {
         "peopleSearch": 44,
-        "all": 801,
-        "allWithWorkContacts": 821
+        "all": 819,
+        "allWithWorkContacts": 838
       }
     },
     {
@@ -649,14 +649,39 @@
       "letterChangesOn": [],
       "countries": ["AT"],
       "localBrokers": {
-        "email": 81,
+        "email": 92,
         "form": 9,
         "workContacts": 15
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 796,
-        "allWithWorkContacts": 816
+        "all": 814,
+        "allWithWorkContacts": 834
+      }
+    },
+    {
+      "key": "germany",
+      "name": "Germany",
+      "law": "de_gdpr",
+      "lawName": "GDPR Article 17 erasure and Article 21 objection",
+      "lawInEffect": "de_gdpr",
+      "deadlineDays": 30,
+      "regulator": "the competent German state data protection authority (Landesdatenschutzbehörde)",
+      "regulatorRoute": "Under GDPR Article 77, you can complain to a data protection authority where you live, work or where the breach happened. In Germany, private companies such as data brokers and address traders are supervised by the state data protection authorities under section 40(1) of the BDSG (https://www.gesetze-im-internet.de/bdsg_2018/__40.html ). The federal commissioner (BfDI) supervises federal public bodies, and telecommunications and postal providers only for those services. The BfDI explains who is responsible and links every state authority: https://www.bfdi.bund.de/DE/Buerger/Inhalte/Allgemein/Datenschutz/BeschwerdeBeiDatenschutzbehoereden.html . An authority that is not responsible passes your complaint on (section 19(2) of the BDSG). Attach your request (your letter) and any reply.",
+      "letter": "written",
+      "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["DE"],
+      "localBrokers": {
+        "email": 94,
+        "form": 9,
+        "workContacts": 15
+      },
+      "companies": {
+        "peopleSearch": 44,
+        "all": 819,
+        "allWithWorkContacts": 839
       }
     },
     {
@@ -674,14 +699,14 @@
       "letterChangesOn": [],
       "countries": ["NL"],
       "localBrokers": {
-        "email": 81,
+        "email": 92,
         "form": 9,
-        "workContacts": 15
+        "workContacts": 14
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 797,
-        "allWithWorkContacts": 817
+        "all": 815,
+        "allWithWorkContacts": 834
       }
     },
     {
@@ -699,14 +724,14 @@
       "letterChangesOn": [],
       "countries": ["SE"],
       "localBrokers": {
-        "email": 81,
+        "email": 92,
         "form": 9,
-        "workContacts": 15
+        "workContacts": 14
       },
       "companies": {
         "peopleSearch": 43,
-        "all": 799,
-        "allWithWorkContacts": 819
+        "all": 817,
+        "allWithWorkContacts": 836
       }
     },
     {
@@ -724,14 +749,64 @@
       "letterChangesOn": [],
       "countries": ["FR"],
       "localBrokers": {
-        "email": 82,
+        "email": 93,
         "form": 9,
-        "workContacts": 15
+        "workContacts": 14
       },
       "companies": {
         "peopleSearch": 44,
-        "all": 801,
-        "allWithWorkContacts": 821
+        "all": 819,
+        "allWithWorkContacts": 838
+      }
+    },
+    {
+      "key": "belgium",
+      "name": "Belgium",
+      "law": "be_gdpr",
+      "lawName": "GDPR Article 17 erasure and Article 21 objection",
+      "lawInEffect": "be_gdpr",
+      "deadlineDays": 30,
+      "regulator": "the Autorité de protection des données / Gegevensbeschermingsautoriteit (APD/GBA)",
+      "regulatorRoute": "Under GDPR Article 77 you can complain to the APD. Exercise your rights with the company first (your letter did), and wait one month for its answer before you complain. The complaint must be written, dated and signed, in French, Dutch or German. Give your name and contact details, explain the facts and identify the company. Attach all your exchanges with the company: emails in full, with the sender, recipient and date visible, as EML or MSG files. Send the APD complaint form through its online portal, which creates a citizen account, or post it signed to: Autorité de protection des données, rue de la Presse 35, 1000 Bruxelles. Your identity is in principle passed on to the company, and the APD says it can take several months before it handles a complaint. See https://www.autoriteprotectiondonnees.be/citoyen/agir/introduire-une-plainte .",
+      "letter": "written",
+      "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["BE"],
+      "localBrokers": {
+        "email": 92,
+        "form": 9,
+        "workContacts": 14
+      },
+      "companies": {
+        "peopleSearch": 43,
+        "all": 815,
+        "allWithWorkContacts": 834
+      }
+    },
+    {
+      "key": "portugal",
+      "name": "Portugal",
+      "law": "pt_gdpr",
+      "lawName": "GDPR Article 17 erasure and Article 21 objection",
+      "lawInEffect": "pt_gdpr",
+      "deadlineDays": 30,
+      "regulator": "the Comissão Nacional de Proteção de Dados (CNPD)",
+      "regulatorRoute": "Under GDPR Article 77 you can complain to the CNPD about your own personal data. Exercise your rights with the company first (your letter did) and attach your request and any reply. The CNPD has separate online forms for general complaints and for unsolicited marketing (spam), in Portuguese: https://www.cnpd.pt/cidadaos/participacoes/ . The general form says the CNPD may in some cases share what you submit with the company you complain about, and the spam form says it sends that company the personal data needed to verify the facts. Write to CNPD, Av. D. Carlos I, 134, 1º, 1200-651 Lisboa. Article 32 of Lei n.º 58/2019 only preserves the right to complain; the route is Article 77 of the GDPR.",
+      "letter": "written",
+      "letterSha256": "0125721bf3ed57de774b0358babc807edeedd0438c92892a47914a8b4b2e1761",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["PT"],
+      "localBrokers": {
+        "email": 92,
+        "form": 9,
+        "workContacts": 14
+      },
+      "companies": {
+        "peopleSearch": 43,
+        "all": 815,
+        "allWithWorkContacts": 834
       }
     },
     {
@@ -755,8 +830,8 @@
       },
       "companies": {
         "peopleSearch": 44,
-        "all": 751,
-        "allWithWorkContacts": 759
+        "all": 758,
+        "allWithWorkContacts": 766
       }
     },
     {
@@ -780,8 +855,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 713,
-        "allWithWorkContacts": 718
+        "all": 720,
+        "allWithWorkContacts": 725
       }
     },
     {
@@ -805,8 +880,8 @@
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 719,
-        "allWithWorkContacts": 725
+        "all": 726,
+        "allWithWorkContacts": 732
       }
     },
     {
@@ -830,8 +905,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 710,
-        "allWithWorkContacts": 715
+        "all": 717,
+        "allWithWorkContacts": 722
       }
     },
     {
@@ -855,8 +930,8 @@
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 716,
-        "allWithWorkContacts": 725
+        "all": 723,
+        "allWithWorkContacts": 732
       }
     },
     {
@@ -880,8 +955,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 708,
-        "allWithWorkContacts": 713
+        "all": 715,
+        "allWithWorkContacts": 720
       }
     },
     {
@@ -905,8 +980,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 709,
-        "allWithWorkContacts": 713
+        "all": 716,
+        "allWithWorkContacts": 720
       }
     },
     {
@@ -930,8 +1005,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 708,
-        "allWithWorkContacts": 713
+        "all": 715,
+        "allWithWorkContacts": 720
       }
     },
     {
@@ -955,8 +1030,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 707,
-        "allWithWorkContacts": 711
+        "all": 714,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -980,8 +1055,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 709,
-        "allWithWorkContacts": 714
+        "all": 716,
+        "allWithWorkContacts": 721
       }
     },
     {
@@ -1005,8 +1080,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 707,
-        "allWithWorkContacts": 711
+        "all": 714,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1030,8 +1105,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 710
+        "all": 713,
+        "allWithWorkContacts": 717
       }
     },
     {
@@ -1055,8 +1130,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 710
+        "all": 713,
+        "allWithWorkContacts": 717
       }
     },
     {
@@ -1080,8 +1155,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1105,8 +1180,8 @@
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 708,
-        "allWithWorkContacts": 712
+        "all": 715,
+        "allWithWorkContacts": 719
       }
     },
     {
@@ -1130,8 +1205,8 @@
       },
       "companies": {
         "peopleSearch": 41,
-        "all": 711,
-        "allWithWorkContacts": 720
+        "all": 718,
+        "allWithWorkContacts": 727
       }
     },
     {
@@ -1155,8 +1230,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 707,
-        "allWithWorkContacts": 712
+        "all": 714,
+        "allWithWorkContacts": 719
       }
     },
     {
@@ -1180,8 +1255,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 708,
-        "allWithWorkContacts": 713
+        "all": 715,
+        "allWithWorkContacts": 720
       }
     },
     {
@@ -1205,8 +1280,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1230,8 +1305,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 712
+        "all": 713,
+        "allWithWorkContacts": 719
       }
     },
     {
@@ -1255,8 +1330,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 707,
-        "allWithWorkContacts": 714
+        "all": 714,
+        "allWithWorkContacts": 721
       }
     },
     {
@@ -1330,8 +1405,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 709,
-        "allWithWorkContacts": 717
+        "all": 716,
+        "allWithWorkContacts": 724
       }
     },
     {
@@ -1355,8 +1430,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 709,
-        "allWithWorkContacts": 715
+        "all": 716,
+        "allWithWorkContacts": 722
       }
     },
     {
@@ -1380,8 +1455,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1405,8 +1480,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 710
+        "all": 713,
+        "allWithWorkContacts": 717
       }
     },
     {
@@ -1430,8 +1505,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1455,8 +1530,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1480,8 +1555,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1505,8 +1580,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1530,8 +1605,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1555,8 +1630,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 710
+        "all": 713,
+        "allWithWorkContacts": 717
       }
     },
     {
@@ -1580,8 +1655,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1605,8 +1680,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1630,8 +1705,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1655,8 +1730,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1680,8 +1755,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 712
+        "all": 713,
+        "allWithWorkContacts": 719
       }
     },
     {
@@ -1705,8 +1780,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1730,8 +1805,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1755,8 +1830,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1780,8 +1855,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1805,8 +1880,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 707,
-        "allWithWorkContacts": 712
+        "all": 714,
+        "allWithWorkContacts": 719
       }
     },
     {
@@ -1830,8 +1905,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1855,8 +1930,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1880,8 +1955,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1905,8 +1980,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 711
+        "all": 713,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1930,8 +2005,8 @@
       },
       "companies": {
         "peopleSearch": 40,
-        "all": 707,
-        "allWithWorkContacts": 711
+        "all": 714,
+        "allWithWorkContacts": 718
       }
     },
     {
@@ -1955,8 +2030,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 707,
-        "allWithWorkContacts": 712
+        "all": 714,
+        "allWithWorkContacts": 719
       }
     },
     {
@@ -2030,8 +2105,8 @@
       },
       "companies": {
         "peopleSearch": 39,
-        "all": 706,
-        "allWithWorkContacts": 709
+        "all": 713,
+        "allWithWorkContacts": 716
       }
     }
   ],
@@ -2134,7 +2209,7 @@
     {
       "code": "BE",
       "name": "Belgium",
-      "otherNames": []
+      "otherNames": ["belgique", "belgie"]
     },
     {
       "code": "BF",

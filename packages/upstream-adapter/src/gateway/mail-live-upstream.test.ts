@@ -58,28 +58,21 @@ describe
         return ids;
       }
 
-      it('[failure-contract] counts a letter as sent that the mail server took after it had refused another one to the same address', async (test) => {
+      it('[failure-contract] counts a reminder as bounced, and not as sent, when the address of the answer before it was refused', async (test) => {
         const zoes = await personWith(test, [ALPHA, BRAVO]);
         const [answer, reminder, letter] = await answerAndReminder(zoes);
         await zoes.zoe.replaceSmtp({
           recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
         });
-        const marks = async () => {
-          const { requests } = await zoes.gateway.readRecord(person);
-          const { letterIds = [], wentLines = [] } =
-            requests.find(({ ref }) => ref === answer?.ref) ?? {};
-          return { ids: letterIds.length, lines: wentLines.length };
-        };
-        const before = await marks();
         expect(await zoes.sendAllTheSame()).toEqual({
           ...NOTHING_WENT,
-          sent: [reminder, letter],
-          bounced: [answer],
+          sent: [letter],
+          bounced: [answer, reminder],
           mayHaveGone: 'none',
         });
-        // One of the two went, and only its id says so.
-        expect(await marks()).toEqual({ ids: before.ids + 1, lines: before.lines });
-        expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+        // Upstream passed over it: the mail server was asked about the other company next.
+        expect(zoes.zoe.delivered).toEqual([BRAVO.email]);
+        expect((await zoes.gateway.readRecord(person)).waiting).toEqual([]);
       });
 
       it('[failure-contract] names an answer as bounced that was refused for its text, when the address is refused for the reminder after it', async (test) => {
@@ -106,39 +99,39 @@ describe
       ] as const)(
         '[failure-contract] does the same with a first letter, to a broker with %s',
         async ([, alpha], test) => {
-          const { zoe, letters, sendAllTheSame } = await personWith(test, [alpha]);
-          const ref = letters[0]?.ref ?? '';
+          const { zoe, letters, sendAllTheSame } = await personWith(test, [alpha, BRAVO, CHARLIE]);
+          const [ref = '', bravo, charlie = ''] = letters.map((letter) => letter.ref);
+          // An answer that goes, so that one refusal is not all that the mail server said.
+          await zoe.receiveIdDemand({ ref: charlie, to: CHARLIE.email });
           await zoe.receiveIdDemand({ ref, to: alpha.email });
           letterWaitsAgain(zoe, ref);
           await zoe.replaceSmtp({
-            recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
+            recipientAnswer: (_address, number) => (number === 2 ? '550 5.1.1 marker' : undefined),
           });
           expect(await sendAllTheSame()).toEqual({
             ...NOTHING_WENT,
-            sent: [{ ref }],
-            bounced: [{ ref, followUp: 'answer-wants_id' }],
+            sent: [{ ref: charlie, followUp: 'answer-wants_id' }, { ref: bravo }],
+            bounced: [{ ref, followUp: 'answer-wants_id' }, { ref }],
             mayHaveGone: 'none',
           });
-          expect(zoe.delivered).toEqual([alpha.email]);
+          expect(zoe.delivered).toEqual([CHARLIE.email, BRAVO.email]);
         },
       );
 
-      it('[failure-contract] says that more than one may have gone when it is cut off after another one had bounced', async (test) => {
+      it('[failure-contract] has only the next letter in doubt when it is cut off after another one had bounced', async (test) => {
         const zoes = await personWith(test, [ALPHA, BRAVO]);
-        const [answer, reminder] = await answerAndReminder(zoes);
+        const [answer, reminder, letter] = await answerAndReminder(zoes);
         await zoes.zoe.replaceSmtp({
           recipientAnswer: (_address, number) => (number === 1 ? '550 5.1.1 marker' : undefined),
         });
-        const result = await zoes.sendAllTheSame(await hangingUpAt(test, zoes.zoe, 2));
-        expect(result).toMatchObject({
+        expect(await zoes.sendAllTheSame(await hangingUpAt(test, zoes.zoe, 1))).toMatchObject({
           sent: [],
-          // Upstream has no line about the reminder, although it went.
           bounced: [answer, reminder],
           stopped: 'server-unreachable',
-          mayHaveGone: 'any',
+          mayHaveGone: 'one',
+          stoppedAt: letter,
         });
-        expect(result).not.toHaveProperty('stoppedAt');
-        expect(zoes.zoe.delivered).toEqual([ALPHA.email, BRAVO.email]);
+        expect(zoes.zoe.delivered).toEqual([BRAVO.email]);
       });
 
       it('[failure-contract] stops after three refusals in a row, and names those as refused', async (test) => {

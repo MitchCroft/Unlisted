@@ -20,6 +20,7 @@ import {
   type PersonId,
   type Refused,
   type Replies,
+  type RepliesResult,
   type RequestRef,
   type RequestRepository,
   type ROUTES,
@@ -97,8 +98,9 @@ const MOST_RUNS = 100;
 
 /**
  * What the pages get to know about the requests of a person. Each method asks who may see the person first,
- * and says nothing else to those who may not. Whoever may see them gets the same as the owner. What a
- * company wrote is in none of the answers, only that it did.
+ * and says nothing else to those who may not. Whoever may see them gets the same as the owner, except for the
+ * number that a company gave (`showsTheirNumber`). What a company wrote is in none of the answers, only that
+ * it did.
  */
 export class RequestAnswers {
   private readonly damage: DamageReports;
@@ -162,10 +164,14 @@ export class RequestAnswers {
     if (found === undefined) return NO_SUCH_REQUEST;
     const { request, waiting, sent, damaged } = found;
     const { replies } = received;
-    const { state, law, theirRef, bouncedTo } = request;
+    const { state, law, bouncedTo } = request;
+    const showsNumber = showsTheirNumber(received);
+    const theirRef = showsNumber ? request.theirRef : undefined;
     const undone = await this.parts.sendings.listUndone(personId);
     const putAway = await this.parts.requests.listPutAway(personId);
-    const history = request.log.map(this.parts.readHistoryLine);
+    const history = request.log
+      .map(this.parts.readHistoryLine)
+      .filter(({ hasTheirNumber }) => showsNumber || !hasTheirNumber);
     return {
       ok: true,
       answer: {
@@ -297,6 +303,18 @@ export class RequestAnswers {
     return look?.whyNot === 'mailbox-stops-reading' ? look.whyNot : undefined;
   }
 }
+
+/**
+ * The number that the company gave for the request can be from a mail whose text only the owner of the person
+ * gets (#474), and the record does not say from which one it is. So helpers do not get it when there is such a
+ * reply to the request, or one that is damaged and can be such a reply.
+ */
+const showsTheirNumber = ({
+  isOwner,
+  replies,
+  damaged,
+}: Extract<RepliesResult, { readonly ok: true }>): boolean =>
+  isOwner || (damaged.length === 0 && !replies.some(({ forOwnerOnly }) => forOwnerOnly));
 
 const NO_SUCH_REQUEST = { ok: false, reason: 'no-such-request' } as const;
 /** Not how upstream writes one, only what a database can look for. */

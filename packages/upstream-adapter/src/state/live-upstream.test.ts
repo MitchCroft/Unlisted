@@ -229,6 +229,9 @@ describe
       it.for([
         ['eu', 'Sweden', 'sweden', 'se_gdpr'],
         ['eu', 'France', 'france', 'fr_gdpr'],
+        ['eu', 'Germany', 'germany', 'de_gdpr'],
+        ['eu', 'Belgium', 'belgium', 'be_gdpr'],
+        ['eu', 'Portugal', 'portugal', 'pt_gdpr'],
         ['other', 'Vietnam', 'vietnam', 'policy'],
       ] as const)(
         'keeps what went under "%s" for somebody in %s who takes the own choice of that country, and writes what waits again',

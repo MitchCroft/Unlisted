@@ -3,7 +3,7 @@ import { isSupportedUpstreamVersion } from './supported-versions.js';
 
 describe('[upstream-pinning] isSupportedUpstreamVersion', () => {
   it('accepts the version the research verified', () => {
-    expect(isSupportedUpstreamVersion('1.0.0.post202612301158')).toBe(true);
+    expect(isSupportedUpstreamVersion('1.0.0.post202612311641')).toBe(true);
   });
 
   it('refuses an unknown post-release rather than guessing', () => {

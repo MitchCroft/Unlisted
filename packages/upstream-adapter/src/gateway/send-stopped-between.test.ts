@@ -204,6 +204,19 @@ describe('[failure-contract] a mail server that begins to refuse everyone while 
     expect(scripted.isInterrupted).toBe(false);
   });
 
+  it('is left alone when all that is left waited beside a letter that it refused', async () => {
+    const { scripted } = await reminders(3, (at) => (at > 2 ? 'no such address' : 'taken'));
+    // An answer waits for the request of the one first letter, and it is the fourth to go.
+    const first = (await recordOf(scripted)).waiting.find(({ followUp }) => followUp === undefined);
+    scripted.edit((state) => {
+      state.mail.push({ ...state.mail[2], ref: first?.ref, label: 'answer-other' });
+    });
+    const result = await send(scripted, { sendAllTheSame: true });
+    expect(result).toMatchObject({ stopped: 'addresses-refused', mayHaveGone: 'none' });
+    expect(result.bounced).toHaveLength(3);
+    expect(scripted.isInterrupted).toBe(false);
+  });
+
   it('leaves none in doubt of what was taken off the queue with a letter that it refused', async () => {
     const { scripted, letters, tried } = await reminders(10, (at) =>
       at > 1 ? 'no such address' : 'taken',
