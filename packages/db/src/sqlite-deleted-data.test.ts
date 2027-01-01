@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { cp, readFile, readdir, readlink } from 'node:fs/promises';
 import { join, relative } from 'node:path';
-import { lookAt, type ReplyContent } from '@unlisted/core';
+import type { ReplyContent } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq } from 'drizzle-orm';
@@ -277,11 +277,12 @@ describe('[retention] deleted texts while the app goes on', () => {
           .set({ storedAt: daysLater(200) })
           .where(eq(replies.personId, ben))
           .run();
+        await repository.chooseKeptFor(ann, 100, daysLater(0), 0);
         // The first look only notes that they are old.
-        expect(await repository.removeOld(lookAt(daysLater(200), 100))).toBe(0);
-        return repository.removeOld(lookAt(daysLater(210), 100));
+        expect(await repository.removeOld(daysLater(200))).toMatchObject({ replies: 0 });
+        return repository.removeOld(daysLater(210));
       },
-      40,
+      { replies: 40, damaged: [] },
     ],
   ])(
     'are in no file any more as soon as they are deleted because %s',
@@ -399,7 +400,10 @@ describe('[retention] deleted texts while the app goes on', () => {
           chosen: false,
           replies: 40,
         });
-        expect(await repository.removeOld(lookAt(daysLater(1), 100))).toBe(0);
+        expect(await repository.chooseKeptFor(ann, 7, daysLater(40), 1)).toEqual({
+          ...{ chosen: false, replies: 40 },
+        });
+        expect(await repository.removeOld(daysLater(1))).toMatchObject({ replies: 0 });
         expect(pragma).not.toHaveBeenCalled();
       });
     });

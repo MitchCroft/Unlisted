@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactElement } from 'react';
 import {
   MAIL_FIELD_NAMES,
+  type KeptFor,
   type MailSettings,
   type PersonAnswer,
   type ReplyTexts,
@@ -18,6 +19,7 @@ import {
 } from '../../ui/index.js';
 import { WhenLoaded } from '../../server/when-loaded.js';
 import { ReplyTextsChoice } from '../../replies/reply-texts.js';
+import { TextsKeptFor } from '../../replies/texts-kept-for.js';
 import { ConnectForm } from './connect-form.js';
 import { NotUsable } from './not-usable.js';
 import { mailboxTexts, texts } from './texts.js';
@@ -37,6 +39,7 @@ export function YourMailbox(props: {
   /** Undefined for somebody who is not saved yet. */
   readonly person: PersonAnswer | undefined;
   readonly onTextsSaved: (replyTexts: ReplyTexts) => void;
+  readonly onKeptForSaved: (keptFor: KeptFor) => void;
 }): ReactElement {
   const { id, number, part, forOther, isThere } = props;
   const words = forOther ? mailboxTexts.them : mailboxTexts.you;
@@ -144,11 +147,18 @@ export function YourMailbox(props: {
               onSaved={props.onTextsSaved}
             />
           )}
+          {props.isFinished && mailbox !== undefined && keepsTexts(props.person) ? (
+            <TextsKeptFor person={props.person} onSaved={props.onKeptForSaved} />
+          ) : null}
         </div>
       )}
     </StepPart>
   );
 }
+
+/** With "nothing" there is no text that could be kept for some time. */
+const keepsTexts = (person: PersonAnswer | undefined): person is PersonAnswer =>
+  person !== undefined && person.replyTexts !== 'nothing';
 
 function Saved({ settings }: { readonly settings: MailSettings }): ReactElement {
   const { username, sending, reading } = settings;

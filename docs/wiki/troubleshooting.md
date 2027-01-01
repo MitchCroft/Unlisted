@@ -45,6 +45,7 @@ Some of the fixes below end with a backup. Before you restore one:
 - Stop the app, and make a copy of what is there now. For SQLite, copy the whole folder: the last changes can be in the files beside `unlisted.db`. For Postgres, use `pg_dump`.
 - Take the database and the folders of the people from the same backup.
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
+- Texts of replies that were deleted since the backup are there again. So is the time for which each person wanted to keep them then, and whether they wanted to keep any.
 - A consent that somebody took back since the backup counts again too, and the choice of brokers is the one from then, which can be more companies than now. So look at each person before letters go out.
 
 **Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.
@@ -569,8 +570,6 @@ If you have to stay with the older version, whoever looks after the person can c
 
 If somebody looked for replies with a version that does not have this message yet, after another place was chosen: the answers to the earlier requests count as read, and the newer version does not note them afterwards. Look into the mailbox, and add those answers by hand once the newer version runs.
 
-## Mailboxes
-
 ### JOB-10: Unlisted cannot tell which reminders somebody set aside
 
 **What it means.** When somebody sets a reminder aside, Unlisted remembers that, and no reminder goes to that company until they undo it. What is stored about that for this person is damaged. To be safe, no reminder goes to any company for them. All other letters go as before, and nobody else is affected.
@@ -578,6 +577,18 @@ If somebody looked for replies with a version that does not have this message ye
 **How to check.** The log names the person by their id, and says it once until it is repaired. The page of each company that would get a reminder says that Unlisted cannot tell whether it was set aside.
 
 **How to fix it.** Look for the reason first: a full or failing disk, or somebody who changed the database by hand. If you have a backup of the database and of the folders from before, you can put both back. Otherwise, whoever added the person opens the page of a company that should get its reminder, and presses "Let the reminder go". Do that for each such company. Unlisted writes the reminder the next time it looks for what is due, and it waits for a check before it goes.
+
+### JOB-11: Unlisted cannot tell for how long it keeps the texts of replies
+
+**What it means.** Each person chooses for how long the texts of replies are kept. For one person, that choice is damaged in the database, so nobody can tell what it was. To be safe, Unlisted deletes none of their texts because of their age. New replies are still kept, and everybody else goes on as before.
+
+**How to check.** The log has the id of the person, and `person.reply_texts_kept_for` as the place. It does not say what stands there. The part "How long the texts are kept" on the page of that person's mailbox says that the choice cannot be read any more.
+
+**How to fix it.** The owner of that person chooses again there. Unlisted asks first if texts would go because of it, and says how many.
+
+If it comes back, or more than one person has it, something else changed the database, or the disk fails. Put back a backup from before that.
+
+## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 

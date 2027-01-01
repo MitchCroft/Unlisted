@@ -120,6 +120,109 @@ describe('[reply-text] the three ways for the texts of replies', () => {
   );
 });
 
+describe('[retention] how long the texts of replies are kept', () => {
+  const KEPT_FOR = `${URL}/kept-for`;
+  const keptFor = async (it: World): Promise<unknown> =>
+    (await it.ask(owner, 'GET', `/api/people/${ZOE}`)).json<PersonAnswer>().textsKeptFor;
+  /** Zoe, whose two texts came 31 days ago. */
+  async function withOld(): Promise<World> {
+    const it = await withReplies();
+    const now = it.clock.now().getTime();
+    it.clock.advanceMs(Date.parse('2026-12-30T12:00:00Z') - now + 31 * 24 * 60 * 60 * 1000);
+    return it;
+  }
+
+  it('is saved, and the page of the person has it', async () => {
+    const it = await withReplies();
+    expect(await keptFor(it)).toBe(365);
+    const longer = await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'until-deleted' });
+    expect([longer.statusCode, longer.json()]).toEqual([
+      200,
+      { textsKeptFor: 'until-deleted', older: 0 },
+    ]);
+    expect(await keptFor(it)).toBe('until-deleted');
+    const days = await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 730 });
+    expect([days.statusCode, days.json()]).toEqual([200, { textsKeptFor: 730, older: 0 }]);
+    expect(await kept(it)).toEqual(['kept', 'kept']);
+  });
+
+  it('is shorter only after a yes to how many texts go', async () => {
+    const it = await withOld();
+    const body = { keep: 'for-days', days: 30 };
+    for (const more of [{}, { deletes: 1 }]) {
+      const response = await it.ask(owner, 'PUT', KEPT_FOR, { ...body, ...more });
+      expect([response.statusCode, response.json()]).toMatchObject([
+        409,
+        { reason: 'confirm-delete-replies', details: { texts: 2 } },
+      ]);
+    }
+    expect(await keptFor(it)).toBe(365);
+    const yes = await it.ask(owner, 'PUT', KEPT_FOR, { ...body, deletes: 2 });
+    expect(yes.json()).toEqual({
+      ...{ textsKeptFor: 30, older: 2, stayUntil: '2027-02-02T12:00:00.000Z' },
+    });
+    expect(it.written()).toMatchObject([
+      { action: 'reply-texts-time-chosen', details: { keep: 'for-days', days: 30, texts: 2 } },
+    ]);
+    expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  it('asks again for a longer one when a text that is there is older than that too', async () => {
+    const it = await withOld();
+    it.clock.advanceMs(169 * 24 * 60 * 60 * 1000);
+    await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 30, deletes: 2 });
+    const response = await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 91 });
+    expect([response.statusCode, response.json()]).toMatchObject([
+      409,
+      { reason: 'confirm-delete-replies', details: { texts: 2 } },
+    ]);
+    expect(await keptFor(it)).toBe(30);
+  });
+
+  it('[isolation-rule-2] is only for the owner', async () => {
+    const it = await withOld();
+    for (const [who, status] of [
+      [manager, 403],
+      [viewer, 403],
+      [stranger, 404],
+      [admin, 404],
+    ] as const) {
+      const body = { keep: 'for-days', days: 30, deletes: 2 };
+      expect((await it.ask(who, 'PUT', KEPT_FOR, body)).statusCode).toBe(status);
+    }
+    expect(await keptFor(it)).toBe(365);
+  });
+
+  it('[failure-contract] is not there while it is damaged, until somebody chooses again', async () => {
+    const it = await withReplies();
+    it.replies.damageKeptFor(ZOE);
+    expect(await keptFor(it)).toBeUndefined();
+    expect(it.logger.entries).toMatchObject([
+      { level: 'error', fields: { personId: ZOE, problemCode: 'JOB-11' } },
+    ]);
+    await it.ask(owner, 'PUT', KEPT_FOR, { keep: 'for-days', days: 365 });
+    expect(await keptFor(it)).toBe(365);
+  });
+
+  it.each([
+    {},
+    { days: 30 },
+    { keep: 'for-days' },
+    { keep: 'for-days', days: 6 },
+    { keep: 'for-days', days: 0 },
+    { keep: 'for-days', days: 36_501 },
+    { keep: 'for-days', days: 30.5 },
+    { keep: 'for-days', days: '30 days' },
+    { keep: 'for-days', days: null },
+    { keep: 'until-deleted', days: 30 },
+    { keep: 'for-days', days: 30, deletes: -1 },
+  ])('is not changed by %j', async (body) => {
+    const it = await withOld();
+    expect((await it.ask(owner, 'PUT', KEPT_FOR, body)).statusCode).toBe(400);
+    expect(await keptFor(it)).toBe(365);
+  });
+});
+
 const REPLIES = `/api/people/${ZOE}/replies`;
 const AT = '2026-12-30T12:00:00.000Z';
 const body = async <T>(it: World, who = owner, path = ''): Promise<T> => {

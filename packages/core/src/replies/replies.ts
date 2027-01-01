@@ -1,5 +1,5 @@
 import type { AccessService, Actor, PersonAction } from '../access/authorise.js';
-import { asAuditEntryId } from '../audit/audit-entry.js';
+import { asAuditEntryId, type DetailsOf } from '../audit/audit-entry.js';
 import { describeError } from '../errors/describe-error.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { Refused, Unreadable } from '../people/people.js';
@@ -14,7 +14,7 @@ import {
   type ReplyRepository,
 } from '../ports/reply-repository.js';
 import type { ProblemCode } from '../problems/problems.js';
-import { toStorable } from './reply-keeper.js';
+import { TIME_DAMAGED, toStorable } from './reply-keeper.js';
 import type {
   Reply,
   ReplyId,
@@ -23,6 +23,7 @@ import type {
   ShownReply,
   ShownSummary,
 } from './reply.js';
+import { isKeptFor, stayUntil, type KeptFor } from './retention.js';
 import { withoutPageBreaks, wordsOf } from './same-text.js';
 
 export interface RepliesParts {
@@ -57,13 +58,25 @@ export type ReplyResult =
 export type ReplyTextsResult =
   { readonly ok: true; readonly replyTexts: ReplyTexts } | Refused | Unreadable;
 
-export type ChooseTextsResult =
-  | { readonly ok: true; readonly replyTexts: ReplyTexts }
+export type KeptForResult = { readonly ok: true; readonly keptFor: KeptFor } | Refused | Unreadable;
+
+export type ChooseTextsResult = { readonly ok: true; readonly replyTexts: ReplyTexts } | NotChosen;
+export type ChooseKeptForResult =
+  | {
+      readonly ok: true;
+      readonly keptFor: KeptFor;
+      /** So many texts are older than that, and go with one of the next looks. */
+      readonly older: number;
+      /** Those are still there until then at least. Undefined when there are none, or they can go before. */
+      readonly stayUntil: Date | undefined;
+    }
+  | NotChosen;
+type NotChosen =
   | Refused
   /** The texts are what companies wrote to the person, so nobody else decides about them. */
   | { readonly ok: false; readonly reason: 'only-the-owner' }
   /**
-   * Nothing was changed: the content of so many replies would be deleted. Say so, and send the same again
+   * Nothing was changed: the content of so many replies would go. Say so, and send the same again
    * with this number after a yes.
    */
   | {
@@ -95,6 +108,17 @@ const shownTo = <Its extends Pick<ReplySummary, 'forOwnerOnly'> & { readonly con
   reply: Its,
 ): Its | (Omit<Its, 'content'> & { readonly content: 'for-owner-only' }) =>
   reply.forOwnerOnly && !isOwner ? { ...reply, content: 'for-owner-only' } : reply;
+
+/** Anything that is no number of texts counts as no yes. */
+const yesTo = (confirmed: { readonly replies: number } | undefined): number =>
+  Number.isSafeInteger(confirmed?.replies) ? (confirmed?.replies ?? 0) : 0;
+
+type Noted = {
+  readonly [Action in 'reply-storing-switched' | 'reply-texts-time-chosen']: {
+    readonly action: Action;
+    readonly details: DetailsOf<Action>;
+  };
+}['reply-storing-switched' | 'reply-texts-time-chosen'];
 
 /** The choice about the texts is damaged. Choosing again repairs it. */
 const CHOICE_DAMAGED: ProblemCode = 'JOB-08';
@@ -206,15 +230,12 @@ export class Replies {
     replyTexts: ReplyTexts,
     confirmed?: { readonly replies: number },
   ): Promise<ChooseTextsResult> {
-    const { access, repository } = this.parts;
-    const decision = await access.authorise(actor, personId, 'manage');
-    if (!decision.allowed) return { ok: false, reason: decision.reason };
-    if (decision.via !== 'owner') return { ok: false, reason: 'only-the-owner' };
-    const yesTo = confirmed?.replies ?? 0;
-    const result = await repository.chooseReplyTexts(
+    const no = await this.unlessOwner(actor, personId);
+    if (no !== undefined) return no;
+    const result = await this.parts.repository.chooseReplyTexts(
       personId,
       replyTexts,
-      Number.isSafeInteger(yesTo) ? yesTo : 0,
+      yesTo(confirmed),
     );
     if (result === undefined) return NO_SUCH_PERSON;
     if (!result.chosen) {
@@ -222,9 +243,69 @@ export class Replies {
     }
     const { before, deleted } = result;
     if (before !== replyTexts || deleted > 0) {
-      await this.note(actor, personId, { texts: replyTexts, deleted });
+      const details = { texts: replyTexts, deleted };
+      await this.note(actor, personId, { action: 'reply-storing-switched', details });
     }
     return { ok: true, replyTexts };
+  }
+
+  /** For how long the texts of this person are kept. */
+  async keptFor(actor: Actor, personId: PersonId): Promise<KeptForResult> {
+    return this.ifAllowed(actor, personId, 'view', () =>
+      this.unlessDamaged(
+        personId,
+        `the time for the texts of ${personId}`,
+        async () => {
+          const keptFor = await this.parts.repository.keptFor(personId);
+          return keptFor === undefined ? NO_SUCH_PERSON : { ok: true, keptFor };
+        },
+        TIME_DAMAGED,
+      ),
+    );
+  }
+
+  /**
+   * It counts for all texts that are there. Those that are older than it go, and that needs a yes to how many
+   * they are, as with `chooseReplyTexts`, whatever the time before was. They go with a later look, in 3 days at
+   * the earliest: until then a time that is long enough keeps them (docs/architecture/decisions, 0013).
+   */
+  async chooseKeptFor(
+    actor: Actor,
+    personId: PersonId,
+    keptFor: KeptFor,
+    confirmed?: { readonly replies: number },
+  ): Promise<ChooseKeptForResult> {
+    if (!isKeptFor(keptFor)) throw new RangeError('No text is kept for this number of days');
+    const no = await this.unlessOwner(actor, personId);
+    if (no !== undefined) return no;
+    const { clock, repository } = this.parts;
+    const now = clock.now();
+    const result = await repository.chooseKeptFor(personId, keptFor, now, yesTo(confirmed));
+    if (result === undefined) return NO_SUCH_PERSON;
+    if (!result.chosen) {
+      return { ok: false, reason: 'confirm-delete-replies', replies: result.replies };
+    }
+    const { before, old } = result;
+    if (before !== keptFor) {
+      const time =
+        keptFor === 'until-deleted'
+          ? ({ keep: 'until-deleted', days: 0 } as const)
+          : ({ keep: 'for-days', days: keptFor } as const);
+      const details = { ...time, texts: old };
+      await this.note(actor, personId, { action: 'reply-texts-time-chosen', details });
+    }
+    // With the same time as before, what was noted for it counts from then.
+    const isFromNow = old > 0 && before !== keptFor;
+    return { ok: true, keptFor, older: old, stayUntil: isFromNow ? stayUntil(now) : undefined };
+  }
+
+  private async unlessOwner(
+    actor: Actor,
+    personId: PersonId,
+  ): Promise<Refused | { readonly ok: false; readonly reason: 'only-the-owner' } | undefined> {
+    const decision = await this.parts.access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    return decision.via === 'owner' ? undefined : { ok: false, reason: 'only-the-owner' };
   }
 
   /**
@@ -267,18 +348,13 @@ export class Replies {
   }
 
   /** What was saved is saved all the same when this fails. The log then has what the entry would have. */
-  private async note(
-    { accountId }: Actor,
-    personId: PersonId,
-    details: { readonly texts: ReplyTexts; readonly deleted: number },
-  ): Promise<void> {
+  private async note({ accountId }: Actor, personId: PersonId, what: Noted): Promise<void> {
     const { audit, ids, logger } = this.parts;
-    const action = 'reply-storing-switched';
     try {
-      await audit.add({ id: asAuditEntryId(ids.newId()), personId, accountId, action, details });
+      await audit.add({ id: asAuditEntryId(ids.newId()), personId, accountId, ...what });
     } catch (error) {
       logger.error('A change was saved, and the audit trail has no entry about it', {
-        ...{ ...describeError(error), action, accountId, personId, ...details },
+        ...{ ...describeError(error), action: what.action, accountId, personId, ...what.details },
       });
     }
   }

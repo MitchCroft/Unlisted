@@ -63,7 +63,8 @@ import {
  * `kept=90` says that they go after so many days.
  * `look=failed` has a look for replies that did not work, so reminders wait, and with `look=on` a look that
  * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
- * what is stored of the choice about the texts cannot be read.
+ * what is stored of the choice about the texts cannot be read. With `old-texts`, her replies came in November,
+ * and the first one in May, so a time for the texts asks first when it is not long enough.
  * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
  * any more whether she did, and with `left-out=over` the time after it is over too.
  * Loading the page again leads to the real app, because the address is that of a page then.
@@ -268,6 +269,12 @@ if (asked.has('link') && zoe !== undefined) {
         ? { ...entry, reply: { ...entry.reply, ...wantsLink } }
         : entry,
     ),
+  }));
+}
+if (asked.has('old-texts') && zoe !== undefined) {
+  zoe.replies = zoe.replies.map((reply, at) => ({
+    ...reply,
+    receivedAt: at === 0 ? '2026-05-20T08:00:00.000Z' : '2026-11-20T08:00:00.000Z',
   }));
 }
 if (asked.has('damaged-choice') && zoe !== undefined) {
