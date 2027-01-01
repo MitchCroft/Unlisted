@@ -18,6 +18,11 @@ export interface FakeImapServerOptions {
   readonly spamFolder?: string;
   /** When set, any other login is refused. By default every login is accepted. */
   readonly login?: MailLogin;
+  /**
+   * Whether a client can make folders and move messages, as with most providers. For tests which show that
+   * nobody does. Then it says that it has MOVE (RFC 6851).
+   */
+  readonly takesChanges?: boolean;
 }
 
 /**
@@ -25,7 +30,8 @@ export interface FakeImapServerOptions {
  *
  * Written from RFC 3501, not from observed behaviour: the research had no IMAP server, so nothing
  * here records how upstream reads mail. It covers reading only (LIST, STATUS, SELECT, EXAMINE,
- * SEARCH, FETCH and their UID forms) and answers BAD to everything else.
+ * SEARCH, FETCH and their UID forms) and answers BAD to everything else. With `takesChanges` it knows
+ * CREATE, SUBSCRIBE and UID MOVE too.
  */
 export class FakeImapServer {
   /** The address the server is really bound to. */
@@ -57,9 +63,11 @@ export class FakeImapServer {
     const account = { login: options.login };
     const { certificatePem, privateKeyPem } = createSelfSignedCertificate();
     const server = createServer({ cert: certificatePem, key: privateKeyPem }, (socket) => {
-      new ImapSession(socket, folders, account.login, heard).run().catch(() => {
-        socket.destroy();
-      });
+      new ImapSession(socket, folders, account.login, heard, options.takesChanges === true)
+        .run()
+        .catch(() => {
+          socket.destroy();
+        });
     });
     return new FakeImapServer(
       await LoopbackListener.listen(server),
@@ -122,9 +130,10 @@ class ImapSession {
 
   constructor(
     socket: Socket,
-    private readonly folders: readonly ImapFolder[],
+    private readonly folders: ImapFolder[],
     private readonly login: MailLogin | undefined,
     private readonly heard: string[],
+    private readonly takesChanges: boolean,
   ) {
     this.connection = new LineConnection(socket);
   }
@@ -169,7 +178,7 @@ class ImapSession {
   private handle(command: string, tokens: readonly ImapToken[]): string {
     switch (command) {
       case 'CAPABILITY':
-        this.send('* CAPABILITY IMAP4rev1');
+        this.send(`* CAPABILITY IMAP4rev1${this.takesChanges ? ' MOVE' : ''}`);
         return 'OK CAPABILITY completed';
       case 'NOOP':
       case 'CHECK':
@@ -203,11 +212,16 @@ class ImapSession {
         const [subcommand, ...rest] = tokens;
         if (word(subcommand).toUpperCase() === 'SEARCH') return this.search(rest, true);
         if (word(subcommand).toUpperCase() === 'FETCH') return this.fetch(rest, true);
+        if (word(subcommand).toUpperCase() === 'MOVE' && this.takesChanges) return this.move(rest);
         throw new ImapSyntaxError('Unsupported UID command');
       }
-      default:
-        throw new ImapSyntaxError('Unsupported command');
+      case 'CREATE':
+      case 'SUBSCRIBE':
+        if (!this.takesChanges) break;
+        if (command === 'CREATE') this.folders.push(new ImapFolder(word(tokens[0]), ''));
+        return `OK ${command} completed`;
     }
+    throw new ImapSyntaxError('Unsupported command');
   }
 
   private logIn(username: string, password: string): string {
@@ -303,6 +317,18 @@ class ImapSession {
       this.send(`* ${String(message.sequence)} FETCH (${answers.join(' ')})`);
     }
     return 'OK FETCH completed';
+  }
+
+  private move([numbers, name]: readonly ImapToken[]): string {
+    const { folder, readOnly } = this.openFolder();
+    if (readOnly) return 'NO [READ-ONLY] Nothing was moved';
+    const target = findFolder(this.folders, word(name));
+    if (target === undefined) return 'NO [TRYCREATE] No such folder';
+    const inSet = parseNumberSet(word(numbers), folder.largestUid);
+    for (const place of folder.moveTo(target, ({ uid }) => inSet(uid))) {
+      this.send(`* ${String(place)} EXPUNGE`);
+    }
+    return 'OK MOVE completed';
   }
 
   private openFolder(): { readonly folder: ImapFolder; readonly readOnly: boolean } {
