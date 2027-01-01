@@ -247,6 +247,33 @@ describe('[mail-contract] FakeImapServer', () => {
     expect(server.contents).not.toEqual(before);
   });
 
+  it('lets a client make folders and move letters only when it is told to', async () => {
+    const closed = await connect({ inbox });
+    expect(await closed.client.command('CAPABILITY')).toContain('* CAPABILITY IMAP4rev1');
+    await closed.client.command('SELECT INBOX');
+    for (const command of ['CREATE Filed', 'SUBSCRIBE Filed', 'UID MOVE 101 INBOX']) {
+      expect((await closed.client.command(command)).at(-1), command).toMatch(/^BAD/);
+    }
+
+    const { client, server } = await connect({ inbox, takesChanges: true });
+    expect(await client.command('CAPABILITY')).toContain('* CAPABILITY IMAP4rev1 MOVE');
+    expect((await client.command('CREATE Filed')).at(-1)).toMatch(/^OK/);
+    expect((await client.command('SUBSCRIBE Filed')).at(-1)).toMatch(/^OK/);
+    await client.command('EXAMINE INBOX');
+    const before = server.contents;
+    expect((await client.command('UID MOVE 101 Filed')).at(-1)).toMatch(/^NO \[READ-ONLY\]/);
+    expect(server.contents).toEqual(before);
+    await client.command('SELECT INBOX');
+    expect((await client.command('UID MOVE 101 Elsewhere')).at(-1)).toMatch(/^NO \[TRYCREATE\]/);
+    expect(await client.command('UID MOVE 101 Filed')).toEqual([
+      '* 1 EXPUNGE',
+      'OK MOVE completed',
+    ]);
+    expect(await client.command('SEARCH ALL')).toContain('* SEARCH 1');
+    expect(await client.command('EXAMINE Filed')).toContain('* 1 EXISTS');
+    expect(await client.command('SEARCH SUBJECT req-1')).toContain('* SEARCH 1');
+  });
+
   it('logs out, and stops while a client is still connected', async () => {
     const { client, server } = await connect({});
     const other = await ImapTestClient.connectAndLogIn(server);

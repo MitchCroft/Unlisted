@@ -479,9 +479,9 @@ export interface SendResult {
   readonly sent: readonly LetterId[];
   /**
    * The mail server refused the address. Upstream takes it for one that does not exist, unless the mail
-   * server says that it is about the sender or its own rules: those are in `refused`. This also names what else waited for the same request. None of
-   * it waits any more, but some of it can have gone when `mayHaveGone` says so. If there is a page of the
-   * company on record, the request goes on as a form, although that page often is none.
+   * server says that it is about the sender or its own rules: those are in `refused`. This also names what else waited for the same request:
+   * upstream takes that off its queue and does not try it. If there is a page of the company on record,
+   * the request goes on as a form, although that page often is none.
    */
   readonly bounced: readonly LetterId[];
   /**

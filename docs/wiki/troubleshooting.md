@@ -47,6 +47,8 @@ Some of the fixes below end with a backup. Before you restore one:
 - The app then does not know what it has done since the backup, so it can write to a broker a second time.
 - A consent that somebody took back since the backup counts again too, and the choice of brokers is the one from then, which can be more companies than now. So look at each person before letters go out.
 
+**Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.
+
 Never delete the database to make a message go away.
 
 ## Any part of the app

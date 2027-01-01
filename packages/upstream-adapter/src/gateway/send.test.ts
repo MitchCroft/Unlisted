@@ -355,10 +355,10 @@ describe('[consent-send-queue] what became of each letter', () => {
   });
 
   it.each([
-    ['sent', 'https://broker.example.org'],
+    ['form', 'https://broker.example.org'],
     ['bounced', undefined],
   ])(
-    'counts what the mail server took after it had refused another letter of the same request as sent, with a request that then is %s',
+    'counts nothing as sent that waited beside a letter that bounced, with a request that then is %s',
     async (state, website) => {
       const ref = asRequestRef('req-c6348835');
       const scripted = withFirstLetters(1, {
@@ -374,11 +374,12 @@ describe('[consent-send-queue] what became of each letter', () => {
       });
       const result = await send(scripted);
       expect(result).toMatchObject({
-        bounced: [{ ref, followUp: 'answer-other' }],
+        bounced: [{ ref, followUp: 'answer-other' }, { ref, followUp: 'reminder' }, { ref }],
         doubtfulBounces: [],
         mayHaveGone: 'none',
       });
-      expect(result.sent.slice(3)).toEqual([{ ref, followUp: 'reminder' }, { ref }]);
+      expect(result.sent).toHaveLength(3);
+      expect(result.sent).not.toContainEqual(expect.objectContaining({ ref }));
       const { requests } = await recordOf(scripted);
       expect(requests.find((each) => each.ref === ref)?.state).toBe(state);
     },
@@ -1247,8 +1248,8 @@ describe('[failure-contract] a send that fails or is cut off', () => {
 
   it('names the letter that still waits, not one that a bounce took off the queue', async () => {
     const ref = 'req-55598c7a';
-    /** An answer and a reminder to one broker, and then two first letters. */
-    const cutOffAt = async (letter: 3 | 4): Promise<SendResult> => {
+    /** An answer and a reminder to one broker, a reminder to another, and then two first letters. */
+    const cutOffAt = async (letter: 2 | 3): Promise<SendResult> => {
       const scripted = withFirstLetters(4, {
         fdb_send: nth((at) => (at === 1 ? 'no such address' : at < letter ? 'taken' : cutOff())),
       });
@@ -1262,52 +1263,101 @@ describe('[failure-contract] a send that fails or is cut off', () => {
       });
       return send(scripted);
     };
-    const bounced = { ref, followUp: 'answer-wants_id' };
-    const reminder = { ref, followUp: 'reminder' };
+    const bounced = [
+      { ref, followUp: 'answer-wants_id' },
+      { ref, followUp: 'reminder' },
+    ];
     const other = { ref: 'req-3c050abf', followUp: 'reminder' };
-    // Upstream leaves no line about the reminder, so that may have gone, and the next one too.
-    const both = await cutOffAt(3);
-    expect(both).toMatchObject({ sent: [], bounced: [bounced, reminder], mayHaveGone: 'any' });
-    expect(both).not.toHaveProperty('stoppedAt');
-    // By now it has been through it.
-    const result = await cutOffAt(4);
+    // Upstream passed over the reminder of the first broker, so that one is in no doubt.
+    expect(await cutOffAt(2)).toMatchObject({
+      sent: [],
+      bounced,
+      mayHaveGone: 'one',
+      stoppedAt: other,
+    });
+    const result = await cutOffAt(3);
     expect(result).toMatchObject({
-      sent: [reminder, other],
-      bounced: [bounced],
+      sent: [other],
+      bounced,
       mayHaveGone: 'one',
       stoppedAt: { ref: 'req-c6348835' },
     });
     expect(result.stoppedAt).not.toHaveProperty('followUp');
   });
 
-  it('says that more than one may have gone when upstream may have tried several without a line', async () => {
-    const one = 'req-55598c7a';
-    const last = asRequestRef('req-c6348835');
-    // Upstream counts the first letter, and not the reminder. The record has a line for neither.
-    const scripted = withFirstLetters(1, {
+  it('goes on when the last of a batch is a reminder that waited beside a bounce', async () => {
+    const ref = asRequestRef('req-55598c7a');
+    const scripted = withFirstLetters(4, {
       fdb_send: sending(
-        ({ followUp }) => (followUp?.startsWith('answer') === true ? 'no such address' : 'taken'),
+        ({ followUp }) => (followUp === undefined ? 'taken' : 'no such address'),
         "That did not work: (451, b'4.3.0 marker')",
       ),
     });
-    scripted.edit(({ brokers, requests, mail }) => {
-      delete brokers[String(requests[last]?.['broker'])]?.['website'];
-      const [each] = mail;
-      mail.splice(0, mail.length);
-      for (const [ref, label] of [
-        [one, 'answer-wants_id'],
-        [last, 'answer-other'],
-        [one, 'reminder'],
-      ]) {
-        mail.push({ ...each, ref, label });
-      }
+    scripted.edit((state) => {
+      state.mail = ['answer-wants_id', 'reminder'].map((label) => ({
+        ...state.mail[0],
+        ref,
+        label,
+      }));
+      // So both go after the first letter of the first batch.
+      Object.assign(state.requests[ref] ?? {}, { send_refused: true });
     });
     const result = await send(scripted);
-    expect(result).toMatchObject({ sent: [], stopped: 'interrupted', mayHaveGone: 'any' });
-    expect(result.bounced).toHaveLength(4);
-    expect(result).not.toHaveProperty('stoppedAt');
-    expect(scripted.logger.contains('could not save')).toBe(false);
+    expect(result).toMatchObject({
+      bounced: [
+        { ref, followUp: 'answer-wants_id' },
+        { ref, followUp: 'reminder' },
+      ],
+      mayHaveGone: 'none',
+    });
+    expect(result.sent).toHaveLength(4);
+    expect(result).not.toHaveProperty('stopped');
   });
+
+  it('counts an answer as sent that went before another letter of its request bounced', async () => {
+    const ref = asRequestRef('req-55598c7a');
+    const scripted = withFirstLetters(1, {
+      fdb_send: sending(({ followUp }) => (followUp === 'reminder' ? 'no such address' : 'taken')),
+    });
+    scripted.edit((state) => {
+      state.mail = ['answer-wants_id', 'reminder'].map((label) => ({
+        ...state.mail[0],
+        ref,
+        label,
+      }));
+    });
+    expect(await send(scripted)).toMatchObject({
+      sent: [{ ref, followUp: 'answer-wants_id' }, { ref: 'req-c6348835' }],
+      bounced: [{ ref, followUp: 'reminder' }],
+      mayHaveGone: 'none',
+    });
+  });
+
+  it.each([
+    ['goes on to the next batch', 4],
+    ['is done', 1],
+  ])(
+    'puts nothing in doubt when all that is left of the batch waited beside a bounce, and %s',
+    async (_what, firstLetters) => {
+      const last = asRequestRef('req-c6348835');
+      const scripted = withFirstLetters(firstLetters, {
+        fdb_send: sending(
+          ({ followUp }) => (followUp === 'answer-other' ? 'no such address' : 'taken'),
+          "That did not work: (451, b'4.3.0 marker')",
+        ),
+      });
+      // The first letter of this request is the only one of the first batch, and its answer bounces.
+      scripted.edit(({ mail }) => mail.push({ ...mail[0], ref: last, label: 'answer-other' }));
+      const result = await send(scripted);
+      expect(result).toMatchObject({
+        bounced: [{ ref: last, followUp: 'answer-other' }, { ref: last }],
+        mayHaveGone: 'none',
+      });
+      expect(result).not.toHaveProperty('stopped');
+      expect(result.sent).toHaveLength(2 + firstLetters);
+      expect((await recordOf(scripted)).waiting).toEqual([]);
+    },
+  );
 
   it('knows that upstream did not come to a letter after the one that it was at', async () => {
     const [ref, other] = ['req-55598c7a', 'req-3c050abf'];
@@ -1330,33 +1380,39 @@ describe('[failure-contract] a send that fails or is cut off', () => {
     expect(await cutOffAtSecond()).toMatchObject({ mayHaveGone: 'one', stoppedAt });
     // It can have passed over that one.
     const result = await cutOffAtSecond('outside current regional coverage, no further requests');
-    expect(result).toMatchObject({ mayHaveGone: 'any' });
+    expect(result).toMatchObject({ mayHaveGone: 'one' });
     expect(result).not.toHaveProperty('stoppedAt');
   });
 
-  it('names no letter when the one that may have gone no longer waits', async () => {
+  it('has no letter in doubt when a limit ends the send after a bounce, and names the next one that waits', async () => {
     const ref = 'req-55598c7a';
-    const limit = { ok: false, reason: 'Your email provider stopped sending: marker' } as const;
-    for (const [letters, end, stopped] of [
-      [1, cutOff, 'interrupted'],
-      // It can be at the reminder, or at the first letter after the reminder went.
-      [2, () => limit, 'sending-limit'],
-    ] as const) {
-      const scripted = withFirstLetters(letters, {
-        fdb_send: nth((at) => (at === 1 ? 'no such address' : at === letters ? 'taken' : end())),
-      });
-      scripted.edit((state) => {
-        state.mail = ['answer-wants_id', 'reminder'].map((label) => ({
-          ...state.mail[0],
-          ref,
-          label,
-        }));
-        if (letters === 1) delete state.requests['req-c6348835'];
-      });
-      const result = await send(scripted);
-      expect(result).toMatchObject({ stopped, mayHaveGone: 'one' });
-      expect(result).not.toHaveProperty('stoppedAt');
-    }
+    const scripted = withFirstLetters(2, {
+      fdb_send: nth((at) =>
+        at === 1
+          ? 'no such address'
+          : { ok: false, reason: 'Your email provider stopped sending: marker' },
+      ),
+    });
+    scripted.edit((state) => {
+      state.mail = ['answer-wants_id', 'reminder'].map((label) => ({
+        ...state.mail[0],
+        ref,
+        label,
+      }));
+    });
+    const [next] = (await recordOf(scripted)).waiting.filter(
+      ({ followUp }) => followUp === undefined,
+    );
+    expect(await send(scripted)).toMatchObject({
+      sent: [],
+      bounced: [
+        { ref, followUp: 'answer-wants_id' },
+        { ref, followUp: 'reminder' },
+      ],
+      stopped: 'sending-limit',
+      stoppedAt: { ref: next?.ref },
+      mayHaveGone: 'none',
+    });
   });
 
   it('names the letter whose address the mail server cannot take, wherever it is in the queue', async () => {

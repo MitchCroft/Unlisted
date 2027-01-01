@@ -27,6 +27,12 @@ export type MailEnvironment = Readonly<
 /** The only variables that a job gets from the app's own environment. */
 const INHERITED = ['PATH', 'LANG', 'LC_ALL', 'TZ'] as const;
 
+/**
+ * Upstream can move mail into folders that it makes in the mailbox. People agreed to an app that only reads
+ * there, so every job says no, whatever upstream itself would do and whatever is saved in the folder.
+ */
+const LEAVES_MAIL_ALONE = { FDB_SORT: 'off' } as const;
+
 export interface JobEnvironmentInput {
   /** Absolute path of the person's own folder. Becomes FDB_HOME. */
   readonly home: string;
@@ -50,7 +56,7 @@ export function buildJobEnvironment(input: JobEnvironmentInput): Record<string, 
   if (!isAbsolute(home)) {
     throw new Error('FDB_HOME must be an absolute path');
   }
-  const env: Record<string, string> = { FDB_HOME: home };
+  const env: Record<string, string> = { FDB_HOME: home, ...LEAVES_MAIL_ALONE };
   for (const name of INHERITED) {
     const value = input.inherited[name];
     if (value !== undefined) env[name] = checkValue(name, value, ANY_TEXT);

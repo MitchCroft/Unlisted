@@ -2,6 +2,9 @@ import { inspect } from 'node:util';
 import { describe, expect, it, vi } from 'vitest';
 import { buildJobEnvironment, type MailEnvironment, type MailVariable } from './job-environment.js';
 
+/** What every job gets, whatever it is for. */
+const EVERY_JOB = { FDB_HOME: '/data/people/p1', FDB_SORT: 'off' };
+
 const build = (mail: MailEnvironment): Record<string, string> =>
   buildJobEnvironment({ home: '/data/people/p1', mail, inherited: {} });
 
@@ -49,14 +52,14 @@ const HIDDEN_CHARACTERS = [
 ];
 
 describe('[isolation-rule-5] buildJobEnvironment', () => {
-  it('contains only FDB_HOME, the allowed inherited variables and the mail variables', () => {
+  it('contains only what every job gets, the allowed inherited variables and the mail variables', () => {
     const env = buildJobEnvironment({
       home: '/data/people/p1',
       mail: { FDB_SMTP_HOST: 'smtp.example.org', FDB_SMTP_PASS: 'pw' },
       inherited: { PATH: '/usr/bin', LANG: 'en_AU.UTF-8' },
     });
     expect(env).toEqual({
-      FDB_HOME: '/data/people/p1',
+      ...EVERY_JOB,
       PATH: '/usr/bin',
       LANG: 'en_AU.UTF-8',
       FDB_SMTP_HOST: 'smtp.example.org',
@@ -69,7 +72,7 @@ describe('[isolation-rule-5] buildJobEnvironment', () => {
     expect(buildJobEnvironment(job)).not.toHaveProperty('UNLISTED_MAIL_ADDRESSES');
     const mailAddresses = { sending: ['192.0.2.1', '2001:db8::1'] };
     expect(buildJobEnvironment({ ...job, mailAddresses })).toEqual({
-      FDB_HOME: '/data/people/p1',
+      ...EVERY_JOB,
       UNLISTED_MAIL_ADDRESSES: '{"sending":["192.0.2.1","2001:db8::1"]}',
     });
   });
@@ -77,8 +80,17 @@ describe('[isolation-rule-5] buildJobEnvironment', () => {
   it('never inherits anything else from the process environment', () => {
     process.env['APP_MASTER_KEY'] = 'super-secret';
     const env = buildJobEnvironment({ home: '/data/people/p1', mail: {}, inherited: {} });
-    expect(Object.keys(env)).toEqual(['FDB_HOME']);
+    expect(env).toEqual(EVERY_JOB);
     delete process.env['APP_MASTER_KEY'];
+  });
+
+  // Upstream can move mail into folders of its own. The app promises that it only reads.
+  it('always says that upstream leaves the mailbox alone, whatever the job is given', () => {
+    const on = { FDB_SORT: 'on', FDB_SORT_FOLDER: 'Filed' };
+    expect(build({})).toEqual(EVERY_JOB);
+    const env = buildJobEnvironment({ home: '/data/people/p1', mail: {}, inherited: on as object });
+    expect(env).toEqual(EVERY_JOB);
+    expect(() => build(on as object)).toThrow('FDB_SORT is not a mail setting that a job may get');
   });
 
   it('rejects a relative home folder, as upstream does', () => {
@@ -99,7 +111,7 @@ describe("[isolation-rule-5] variables from the app's own environment", () => {
   };
 
   it('passes on the four listed ones exactly as they are', () => {
-    expect(buildWith(LISTED)).toEqual({ FDB_HOME: '/data/people/p1', ...LISTED });
+    expect(buildWith(LISTED)).toEqual({ ...EVERY_JOB, ...LISTED });
   });
 
   it.each([
@@ -121,6 +133,8 @@ describe("[isolation-rule-5] variables from the app's own environment", () => {
     'FDB_SMTP_SSL',
     'FDB_GMAIL_ACCESS_TOKEN',
     'FDB_SIMPLELOGIN_API_KEY',
+    'FDB_SORT',
+    'FDB_SORT_FOLDER',
     'HTTP_PROXY',
     'HTTPS_PROXY',
     'https_proxy',
@@ -142,7 +156,7 @@ describe("[isolation-rule-5] variables from the app's own environment", () => {
     // JSON.parse makes __proto__ a name like any other.
     const other = JSON.parse(`{${JSON.stringify(name)}:"synthetic\\u0000"}`) as NodeJS.ProcessEnv;
     const env = buildWith({ ...LISTED, ...other });
-    expect(env).toEqual({ FDB_HOME: '/data/people/p1', ...LISTED });
+    expect(env).toEqual({ ...EVERY_JOB, ...LISTED });
     expect(Object.getPrototypeOf(env)).toBe(Object.prototype);
   });
 
@@ -154,7 +168,7 @@ describe("[isolation-rule-5] variables from the app's own environment", () => {
       const env = buildWith(process.env);
       expect(env).toMatchObject({ PATH: process.env['PATH'], TZ: 'Australia/Sydney' });
       expect(env).not.toHaveProperty('LC_ALL');
-      const allowed = ['FDB_HOME', 'PATH', 'LANG', 'LC_ALL', 'TZ'];
+      const allowed = ['FDB_HOME', 'FDB_SORT', 'PATH', 'LANG', 'LC_ALL', 'TZ'];
       expect(Object.keys(env).filter((name) => !allowed.includes(name))).toEqual([]);
     } finally {
       vi.unstubAllEnvs();
@@ -171,7 +185,7 @@ describe("[isolation-rule-5] variables from the app's own environment", () => {
       mail: { FDB_SMTP_HOST: 'smtp.example.org' },
       inherited: { FDB_HOME: '/data/people/p2', FDB_SMTP_HOST: 'other.example.org' } as object,
     });
-    expect(env).toEqual({ FDB_HOME: '/data/people/p1', FDB_SMTP_HOST: 'smtp.example.org' });
+    expect(env).toEqual({ ...EVERY_JOB, FDB_SMTP_HOST: 'smtp.example.org' });
   });
 
   describe.each(Object.keys(LISTED))('%s', (name) => {
@@ -219,12 +233,12 @@ describe('[isolation-rule-5] the ports and security modes', () => {
       FDB_IMAP_PORT: '1143',
       FDB_IMAP_SECURITY: security,
     };
-    expect(build(mail)).toEqual({ FDB_HOME: '/data/people/p1', ...mail });
+    expect(build(mail)).toEqual({ ...EVERY_JOB, ...mail });
   });
 
   it('leaves them out when they are not given, so upstream uses its own', () => {
     const hosts = { FDB_SMTP_HOST: 'smtp.example.org', FDB_IMAP_HOST: 'imap.example.org' };
-    expect(build(hosts)).toEqual({ FDB_HOME: '/data/people/p1', ...hosts });
+    expect(build(hosts)).toEqual({ ...EVERY_JOB, ...hosts });
   });
 
   it.each(['1', '993', '65535'])('accepts port %s', (port) => {
@@ -312,7 +326,7 @@ describe('[isolation-rule-5] every mail setting', () => {
   const NAMES = Object.keys(VALID) as MailVariable[];
 
   it('is passed on exactly as it is', () => {
-    expect(build(VALID)).toEqual({ FDB_HOME: '/data/people/p1', ...VALID });
+    expect(build(VALID)).toEqual({ ...EVERY_JOB, ...VALID });
   });
 
   describe.each(NAMES)('%s', (name) => {
@@ -355,14 +369,19 @@ describe('[isolation-rule-5] every mail setting', () => {
     },
   );
 
-  it.each(['FDB_HOME', 'FDB_IMAP_PASS', 'FDB_IMAP_SSL', 'FDB_SMTP_SSL', 'FDB_GMAIL_ACCESS_TOKEN'])(
-    'refuses %s, which is not on the list',
-    (name) => {
-      const error = errorOf(buildUnchecked(name, PARTS[0]));
-      expect(error.message).toBe(`${name} is not a mail setting that a job may get`);
-      expectNothingRepeated(error);
-    },
-  );
+  it.each([
+    'FDB_HOME',
+    'FDB_IMAP_PASS',
+    'FDB_IMAP_SSL',
+    'FDB_SMTP_SSL',
+    'FDB_GMAIL_ACCESS_TOKEN',
+    'FDB_SORT',
+    'FDB_SORT_FOLDER',
+  ])('refuses %s, which is not on the list', (name) => {
+    const error = errorOf(buildUnchecked(name, PARTS[0]));
+    expect(error.message).toBe(`${name} is not a mail setting that a job may get`);
+    expectNothingRepeated(error);
+  });
 
   it.each([
     'PATH',

@@ -601,18 +601,18 @@ describe('[consent] more companies', () => {
     reason: 'confirm-more-companies',
     details: { settings, companies, basedOn },
   });
-  const yes = { settings: ['startingSet'], companies: 707, basedOn: 1 };
+  const yes = { settings: ['startingSet'], companies: 714, basedOn: 1 };
 
   it('need a yes to the number that the server has counted, which is written down', async () => {
     const it = await world();
     await it.addPerson(ZOE, { consent: consentBy(owner) });
     const asked = await choose(it, { startingSet: 'all' });
-    expect(asked.json()).toMatchObject(question(['startingSet'], 707));
+    expect(asked.json()).toMatchObject(question(['startingSet'], 714));
     // Another number than the one here is no yes to this one.
-    const other = { startingSet: 'all', moreCompanies: { ...yes, companies: 706 } };
-    expect((await choose(it, other)).json()).toMatchObject(question(['startingSet'], 707));
+    const other = { startingSet: 'all', moreCompanies: { ...yes, companies: 713 } };
+    expect((await choose(it, other)).json()).toMatchObject(question(['startingSet'], 714));
     const part = { startingSet: 'all', moreCompanies: { ...yes, settings: ['workContacts'] } };
-    expect((await choose(it, part)).json()).toMatchObject(question(['startingSet'], 707));
+    expect((await choose(it, part)).json()).toMatchObject(question(['startingSet'], 714));
     expect(await it.people.find(ZOE)).toMatchObject({ startingSet: 'people-search' });
     expect(it.written()).toEqual([]);
 
@@ -626,7 +626,7 @@ describe('[consent] more companies', () => {
       {
         action: 'more-companies-agreed',
         accountId: owner.accountId,
-        details: { startingSet: 'all', workContacts: false, companies: 707 },
+        details: { startingSet: 'all', workContacts: false, companies: 714 },
       },
     ]);
   });
@@ -635,9 +635,9 @@ describe('[consent] more companies', () => {
     const it = await world();
     await it.addPerson(ZOE, { workContacts: true });
     const both = await choose(it, { startingSet: 'all' });
-    expect(both.json()).toMatchObject(question(['startingSet'], 715));
+    expect(both.json()).toMatchObject(question(['startingSet'], 722));
     const one = { startingSet: 'all', workContacts: false };
-    expect((await choose(it, one)).json()).toMatchObject(question(['startingSet'], 707));
+    expect((await choose(it, one)).json()).toMatchObject(question(['startingSet'], 714));
   });
 
   it('need a yes also when there are none for now', async () => {
@@ -695,7 +695,7 @@ describe('[consent] more companies', () => {
       ...both,
       moreCompanies: { ...yes, settings: ['workContacts'], companies: 8 },
     });
-    expect(asked.json()).toMatchObject(question(['startingSet', 'workContacts'], 715));
+    expect(asked.json()).toMatchObject(question(['startingSet', 'workContacts'], 722));
     expect(await it.people.find(ZOE)).toMatchObject({
       startingSet: 'people-search',
       workContacts: false,
@@ -810,7 +810,7 @@ describe('[onboarding] the places', () => {
       countries: unknown[];
       regions: unknown[];
     }>();
-    expect(places).toHaveLength(80);
+    expect(places).toHaveLength(83);
     expect(countries.length).toBeGreaterThan(150);
     expect(regions.length).toBeGreaterThan(50);
     expect(places.find(({ place }) => place === 'uk')).toEqual({
@@ -825,7 +825,7 @@ describe('[onboarding] the places', () => {
       },
       reminderAfterDays: 30,
       localCompanies: { byEmail: 38, byForm: 3 },
-      companies: { peopleSearch: 44, all: 751, allWithWorkContacts: 759 },
+      companies: { peopleSearch: 44, all: 758, allWithWorkContacts: 766 },
     });
     // Its law has not started, so nobody is told of it.
     expect(places.find(({ place }) => place === 'paraguay')).not.toHaveProperty('law');
