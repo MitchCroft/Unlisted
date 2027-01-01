@@ -30,7 +30,10 @@ const notLooked = () => {
 const main = () => screen.getByRole('main');
 const checkNow = () => screen.queryByRole('button', { name: 'Check now' });
 const press = async (name: string) => {
-  fireEvent.click(screen.getByRole('button', { name }));
+  const button = screen.getByRole('button', { name });
+  // As a browser does.
+  button.focus();
+  fireEvent.click(button);
   await settled();
 };
 const later = async () => {
@@ -72,6 +75,7 @@ describe('[check-now] [dashboard] looking for replies', () => {
     expect(checkNow()).toBeNull();
     // The button that had the keys is gone, and they stay at its place.
     expect(document.activeElement).not.toBe(document.body);
+    expect(main()).toContainElement(document.activeElement as HTMLElement);
     await later();
     expect(screen.getByText('Unlisted is looking for replies')).toBeVisible();
 

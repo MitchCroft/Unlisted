@@ -30,7 +30,10 @@ const open = (pretend: PretendServer) => openApp(`/people/${ZOE}/letters`, prete
 const main = () => screen.getByRole('main');
 const button = (name: string) => screen.queryByRole('button', { name });
 const press = async (name: string) => {
-  fireEvent.click(screen.getByRole('button', { name }));
+  const button = screen.getByRole('button', { name });
+  // As a browser does.
+  button.focus();
+  fireEvent.click(button);
   await settled();
 };
 const later = async () => {
@@ -92,6 +95,20 @@ describe('[reminders-wait] [review-approve] reminders after a look that failed',
     of.finishWork?.();
     await later();
     expect(main()).toHaveTextContent('The reminders do not wait any more.');
+  });
+
+  it('marks a letter that came while the look was on', async () => {
+    const { pretend, of } = waiting((it) => (it.takesLong = true));
+    const [first, ...others] = of.letters;
+    if (first === undefined) throw new Error('There is no letter');
+    of.letters = others;
+    await open(pretend);
+    await press('Check now');
+    expect(main()).not.toHaveTextContent('New since you looked');
+    of.letters = [first, ...others];
+    of.finishWork?.();
+    await later();
+    expect(screen.getAllByText('New since you looked')).toHaveLength(1);
   });
 
   it('says it again when the next look fails too', async () => {
