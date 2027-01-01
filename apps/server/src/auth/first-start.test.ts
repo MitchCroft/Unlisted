@@ -165,32 +165,64 @@ describe('[first-start] with a sign-in service', { timeout: 30_000 }, () => {
     expect(await door()).toEqual(closed);
   });
 
-  it('and a group for admins, and passwords: the same, or with the code until there is one', async () => {
+  /** Whether the log says how the first admin can come through the service. */
+  const saysHow = (): boolean =>
+    logger.entries.some(({ message }) => /OIDC_ADMIN_GROUP.*OIDC_AUTO_ACCOUNTS/.test(message));
+
+  it.each([
+    ['as it is when nothing is set', {}],
+    ['switched off', { OIDC_AUTO_ACCOUNTS: 'false' }],
+  ])(
+    'and a group for admins, and passwords: the same, or with the code until there is one (accounts %s)',
+    async (_, accounts) => {
+      const settings = { ...ADMINS, ...accounts };
+      await start(settings);
+      expect(codes).toHaveLength(1);
+      expect(saysHow()).toBe(true);
+      const open = {
+        ...{ needsFirstAdmin: true, takesCode: true, takesPasswords: true, needsHttps: false },
+        service: SERVICE,
+      };
+      expect(await door()).toEqual(open);
+      // Nobody else gets an account by it.
+      comes('bea', ['staff']);
+      expect(await new Visitor().comeFromService()).toBe('/?service=no-account');
+
+      comes('ada', IN_GROUP);
+      const ada = new Visitor();
+      expect(await ada.comeFromService()).toBe(START_CHECK);
+      expect(await ada.who()).toMatchObject({ role: 'admin' });
+      const settled = { ...open, needsFirstAdmin: false, takesCode: false };
+      expect(await door()).toEqual(settled);
+      expect((await new Visitor().useCode(codes[0] ?? '')).status).toBe(409);
+
+      // From now on the setting decides, also about the group for admins.
+      comes('cleo', IN_GROUP);
+      expect(await new Visitor().comeFromService()).toBe('/?service=no-account');
+
+      // After a restart the code is a way back in, and nobody is told that an admin is missing.
+      await start(settings);
+      expect(codes).toHaveLength(2);
+      expect(saysHow()).toBe(false);
+      expect(await new Visitor().comeFromService()).toBe('/?service=no-account');
+      expect(await door()).toEqual({ ...settled, takesCode: true });
+      expect((await new Visitor().useCode(codes[1] ?? '')).status).toBe(204);
+      expect(await door()).toEqual(settled);
+    },
+  );
+
+  it('and the code was used first: then nobody of the group gets an account by it', async () => {
     await start(ADMINS);
-    expect(codes).toHaveLength(1);
-    const open = {
-      ...{ needsFirstAdmin: true, takesCode: true, takesPasswords: true, needsHttps: false },
-      service: SERVICE,
-    };
-    expect(await door()).toEqual(open);
+    expect((await new Visitor().useCode(codes[0] ?? '')).status).toBe(204);
     comes('ada', IN_GROUP);
-    // Accounts are not made by themselves, and the group for admins does not change that.
     expect(await new Visitor().comeFromService()).toBe('/?service=no-account');
+  });
 
-    await start({ ...ADMINS, ...WITH_ACCOUNTS });
-    const ada = new Visitor();
-    expect(await ada.comeFromService()).toBe(START_CHECK);
-    expect(await ada.who()).toMatchObject({ role: 'admin' });
-    const settled = { ...open, needsFirstAdmin: false, takesCode: false };
-    expect(await door()).toEqual(settled);
-    expect((await new Visitor().useCode(codes[1] ?? '')).status).toBe(409);
-
-    // After a restart the code is a way back in, and nobody is told that an admin is missing.
-    await start({ ...ADMINS, ...WITH_ACCOUNTS });
-    expect(codes).toHaveLength(3);
-    expect(await door()).toEqual({ ...settled, takesCode: true });
-    expect((await new Visitor().useCode(codes[2] ?? '')).status).toBe(204);
-    expect(await door()).toEqual(settled);
+  it('and accounts for everybody, or no group for admins: the log says nothing about it', async () => {
+    for (const settings of [{ ...ADMINS, ...WITH_ACCOUNTS }, {}, { ...ADMINS, ...NO_PASSWORDS }]) {
+      await start(settings);
+      expect(saysHow()).toBe(false);
+    }
   });
 
   it('and no group for admins, and passwords: only whoever has the code', async () => {
