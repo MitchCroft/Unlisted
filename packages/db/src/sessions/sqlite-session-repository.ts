@@ -105,11 +105,9 @@ export class SqliteSessionRepository implements SessionRepository {
     const found = await this.db
       .select({ tokenHash: session.tokenHash })
       .from(session)
-      .innerJoin(account, eq(account.id, session.accountId))
       .where(
         and(
           inArray(session.tokenHash, [...tokenHashes]),
-          eq(account.status, 'active'),
           gt(session.startedAt, over.startedBefore),
           gt(session.lastSeenAt, over.seenBefore),
           over.ways && not(beganInAnotherWay(over.ways)),

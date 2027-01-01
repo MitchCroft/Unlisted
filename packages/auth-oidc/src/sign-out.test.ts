@@ -102,12 +102,12 @@ describe('[oidc-sign-out] where a browser signs out at the service', () => {
   });
 
   it('learns from it what everybody else uses then', async () => {
-    const { service, provider, begin } = await start();
+    const { service, provider } = await start();
     const proof = await proofOfLogin();
     service.metadata = { authorization_endpoint: `${service.addressOf('/authorize')}?brand=home` };
     await provider.signOutAddress(proof);
     const asked = service.asked.length;
-    await begin();
+    await its.begin();
     expect((await provider.startLogin()).redirectUrl).toContain('brand=home');
     expect(service.asked).toHaveLength(asked);
   });
@@ -129,19 +129,19 @@ describe('[oidc-sign-out] the proof for it', () => {
     ['an address as the id', (service) => (service.idToken = { sub: 'ada@example.org' })],
     ['a user name as the id', (service) => (service.idToken = { sub: 'ada' })],
   ])('does not leave the login when it has %s in it', async (_what, change) => {
-    const { service, provider, begin } = await start();
+    const { service, provider } = await start();
     change(service);
     service.userInfo = { email: 'ada@example.org' };
-    const { proof, who } = await provider.completeLogin(await begin());
+    const { proof, who } = await provider.completeLogin(await its.begin());
     expect(proof).toBeUndefined();
     // Signing in works all the same.
     expect(who.email).toBe('ada@example.org');
   });
 
   it('is there when the service says the rest only to the app', async () => {
-    const { provider, begin } = await start({ settings: { claims: { groups: 'groups' } } });
+    const { provider } = await start({ settings: { claims: { groups: 'groups' } } });
     its.service.person = { ...its.service.person, groups: ['staff'] };
-    const { proof, who } = await provider.completeLogin(await begin());
+    const { proof, who } = await provider.completeLogin(await its.begin());
     expect(proof).toBeDefined();
     expect(who).toMatchObject({
       ...{ email: 'ada@example.org', displayName: 'Ada Example', groups: ['staff'] },

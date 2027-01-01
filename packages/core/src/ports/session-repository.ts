@@ -121,8 +121,8 @@ export interface SessionRepository {
    */
   cameWithoutRefreshToken(): Promise<boolean>;
   /**
-   * Which of these somebody can still get in with: they are there, their account is active, and they are not
-   * `over`. Is no use of them, and removes none.
+   * Which of these are there and not `over`. An account that is disabled has none any more. Is no use of them, and
+   * removes none.
    */
   whichGoOn(tokenHashes: readonly string[], over: SessionsOver): Promise<ReadonlySet<string>>;
   /** Writes down that it is in use now. Does nothing when it has ended. */

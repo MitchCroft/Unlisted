@@ -38,12 +38,15 @@ export type ServicePath =
   | '/goodbye';
 /** What only the browser asks for. */
 const FOR_BROWSERS: readonly ServicePath[] = ['/authorize', '/end-session', '/goodbye'];
-/** The same for everybody: what the browser came with is still in its address. */
+/**
+ * The same for everybody: what the browser came with is still in its address. It goes on only after the page is there,
+ * because a browser would not remember the address otherwise.
+ */
 const GOODBYE = `<!doctype html><title>Signed out</title><h1>Signed out here</h1><script>
 const asked = new URLSearchParams(location.search);
 const back = new URL(asked.get('post_logout_redirect_uri'));
 if (asked.has('state')) back.searchParams.set('state', asked.get('state'));
-location.assign(back);
+addEventListener('load', () => setTimeout(() => location.assign(back), 50));
 </script>`;
 
 type Fields = Readonly<Record<string, unknown>>;
