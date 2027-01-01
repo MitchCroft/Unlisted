@@ -421,6 +421,10 @@
 .ui-door .ui-buttons {
   margin-block: 18px;
 }
+.ui-door .ui-note,
+.ui-door .ui-outcome:not(:empty) {
+  margin-bottom: 12px;
+}
 .ui-or {
   display: flex;
   align-items: center;

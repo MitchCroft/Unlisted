@@ -19,6 +19,7 @@ import {
   PASSWORD_ONLY,
   ann,
   entry,
+  firstPassword,
   local,
   passwordChange,
   serviceAccountsOn,
@@ -498,6 +499,86 @@ describe
           });
           expect(await count(two)).toBe(0);
         }
+      });
+    });
+
+    describe('[own-password] a first password', () => {
+      /** Somebody whose account the service made, with the name that they have there. */
+      const withServiceAccount = async (app: App, name: string) => {
+        const came = await app.service.accountFor(fromService(name, 'users'));
+        if (!came.ok) throw new Error(came.reason);
+        return came.accountId;
+      };
+      const add = (app: App, accountId: AccountId, subject: string, hash: string) =>
+        createServiceAccountRepository(app.database, APP.clock).addFirstPassword(
+          firstPassword(accountId, subject, hash),
+        );
+
+      it('is given once, and leaves one session', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withServiceAccount(one, round);
+            await one.sessions.add(
+              { ...session(`${round}-s`, account), method: 'service' },
+              entry(),
+            );
+            const both = await Promise.all([
+              add(one, account, round, `${round}-one`),
+              add(two, account, round, `${round}-two`),
+            ]);
+            expect([...both].sort()).toEqual(['added', 'has-password']);
+            const winner = `${round}-${both[0] === 'added' ? 'one' : 'two'}`;
+            expect(await two.accounts.findLogin(`${round}@example.org`)).toEqual({
+              ...{ accountId: account, passwordHash: winner },
+            });
+            expect(await count(two)).toBe(1);
+            expect(await two.sessions.find(winner)).toMatchObject({ accountId: account });
+            await one.database.db.execute('delete from session');
+          }
+        });
+      });
+
+      it('leaves no session of an account that somebody disables at the same moment', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          // Somebody else is an admin all the time.
+          await one.accounts.addLocal(named('admin', 'admin'), entry());
+          for (const round of rounds) {
+            const account = await withServiceAccount(one, round);
+            const [added, disabled] = await Promise.all([
+              add(one, account, round, `${round}-new`),
+              two.accounts.disable(account, BOTH_WAYS, entry()),
+            ]);
+            expect(disabled).toBe('changed');
+            const login = await one.accounts.findLogin(`${round}@example.org`);
+            expect(added).toBe(login === undefined ? 'not-theirs' : 'added');
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
+      it('leaves no session from before of somebody who comes in at the same moment', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withServiceAccount(one, 'ann');
+          for (const round of rounds) {
+            await one.sessions.add(
+              { ...session(`${round}-s`, account), method: 'service' },
+              entry(),
+            );
+            const [added, came] = await Promise.all([
+              add(one, account, 'ann', `${round}-new`),
+              two.service.accountFor(fromService('ann', 'users'), (accountId) => ({
+                session: { tokenHash: `${round}-t`, accountId, method: 'service' },
+                entry: entry(),
+                over: undefined,
+              })),
+            ]);
+            expect([added, came.ok]).toEqual(['added', true]);
+            expect(await two.sessions.find(`${round}-new`)).toMatchObject({ method: 'local' });
+            expect(await two.sessions.find(`${round}-s`)).toBeUndefined();
+            await one.database.db.execute('delete from session');
+            await one.database.db.execute('delete from local_login');
+          }
+        });
       });
     });
 

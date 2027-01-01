@@ -90,6 +90,12 @@ export const SERVICE_OUTCOMES = [
   'address-taken',
   /** They have disconnected their account from the service. With its password it can be connected again. */
   'disconnected',
+  /** They wanted to choose a first password, and the service does not say when they signed in there. */
+  'time-unknown',
+  /** The same, and the service let them through without signing in again. A minute later it can work. */
+  'not-anew',
+  /** The same, and somebody else signed in there than the one whose account this is. */
+  'another-person',
   /** Something is wrong that they cannot change. The log says what. */
   'not-possible',
 ] as const;

@@ -54,6 +54,11 @@ export interface OidcSignInParts extends ServiceConnectionParts {
 export const DESCRIPTION_LIMIT_MS = 60 * 60_000;
 /** How far the clocks of the two may be apart. */
 const CLOCKS_APART_SECONDS = 30;
+/**
+ * How old a sign-in at the service may be that is to be a fresh one. Above 0, because some services take that
+ * for another word. Short, so that somebody who was let through with an older one is soon asked again.
+ */
+const FRESH_SECONDS = 60;
 /** As the standard says (OpenID Connect Core 1.0, section 2). */
 const LONGEST_SUBJECT = 255;
 
@@ -123,8 +128,9 @@ export class OidcSignIn implements ServiceAuthProvider {
         nonce: login.nonce.reveal(),
         code_challenge: await calculatePKCECodeChallenge(login.verifier.reveal()),
         code_challenge_method: 'S256',
-        // OpenID Connect Core 1.0, section 3.1.2.1. A service that does not know it goes on without.
-        ...(fresh ? { prompt: 'login' } : {}),
+        // OpenID Connect Core 1.0, section 3.1.2.1. A service that does not know one of them goes on without.
+        // With the second, it also has to say when they signed in.
+        ...(fresh ? { prompt: 'login', max_age: String(FRESH_SECONDS) } : {}),
       }),
     );
     return { redirectUrl: address.href, login: this.logins.add(login) };
@@ -157,6 +163,7 @@ export class OidcSignIn implements ServiceAuthProvider {
     return {
       who: await this.whoIsIn(given, subject, service),
       refreshToken: given.refreshToken,
+      signedInAgoMs: signedInAgoMs(given.proof),
     };
   }
 
@@ -288,6 +295,17 @@ const givenIn = (answer: TokenEndpointResponse & TokenEndpointResponseHelpers): 
   accessToken: answer.access_token,
   refreshToken: answer.refresh_token === undefined ? undefined : new Secret(answer.refresh_token),
 });
+
+/**
+ * Only from the proof, which is signed and for this one login. Both times are of the service, so it does not matter
+ * whether its clock is right.
+ */
+function signedInAgoMs({ iat, auth_time: signedIn }: Claims = {}): number | undefined {
+  if (typeof iat !== 'number' || typeof signedIn !== 'number') return undefined;
+  const ago = iat - signedIn;
+  // A service can have several clocks. What is later than that is no time in seconds.
+  return ago < -CLOCKS_APART_SECONDS ? undefined : Math.max(0, ago) * 1000;
+}
 
 /** Only recommended, so a service that says nothing about it may still do it (Discovery 1.0, section 3). */
 function givesRefreshTokens(service: Configuration): boolean {

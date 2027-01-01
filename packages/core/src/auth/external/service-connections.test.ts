@@ -21,6 +21,8 @@ const SERVICE_ONLY = { password: false, service: SERVICE } as const;
 const GROUPS = { adminGroup: 'admins', userGroup: 'users' } as const;
 const waitingOf = (result: ServiceSignInResult): Secret | undefined =>
   'waiting' in result ? result.waiting : undefined;
+const SESSION = new Secret('of-this-browser');
+const inSession = (accountId: AccountId) => ({ accountId, session: SESSION });
 const no = (reason: string): object => ({ ok: false, reason });
 
 describe('connecting a password account with the service', () => {
@@ -45,11 +47,11 @@ describe('connecting a password account with the service', () => {
   };
   /** Somebody goes to the service and comes back. */
   const visit = async (connects?: AccountId) => {
-    const begun = await signIn.begin(HERE, connects);
+    const begun = await signIn.begin(HERE, connects && inSession(connects));
     if (!begun.ok) throw new Error(begun.reason);
     const { login, redirectUrl } = begun;
     const returned = provider.visit(redirectUrl);
-    return signIn.finish({ login, returned, from: HERE, session: undefined });
+    return signIn.finish({ login, returned, from: HERE, session: connects && SESSION });
   };
   /** The same, when they are not signed in by it. What waits then is for a cookie of this browser. */
   const waitsAfter = async (connects?: AccountId): Promise<Secret> => {
@@ -173,8 +175,8 @@ describe('connecting a password account with the service', () => {
       expect(await connect(undefined)).toEqual(no('nothing-waits'));
       expect(await connect(new Secret('made-up'))).toEqual(no('nothing-waits'));
       // Not for an account that somebody is signed in to: it would be another step.
-      expect(await connect(waiting, { accountId: ann })).toEqual(no('nothing-waits'));
-      expect(connections.waitingFor(waiting, ann)).toBeUndefined();
+      expect(await connect(waiting, inSession(ann))).toEqual(no('nothing-waits'));
+      expect(connections.waitingFor(waiting, inSession(ann))).toBeUndefined();
       await app.timers.advance(SERVICE_LOGIN_MS - 1);
       expect(connections.waitingFor(waiting, undefined)).toBeDefined();
       await app.timers.advance(1);
@@ -298,7 +300,7 @@ describe('connecting a password account with the service', () => {
         person({ groups });
         // Somebody who is signed in, because nobody else gets so far.
         const before = stored();
-        expect(await connect(await waitsAfter(ann), { accountId: ann })).toEqual(no(why));
+        expect(await connect(await waitsAfter(ann), inSession(ann))).toEqual(no(why));
         expect(stored()).toEqual(before);
         expect(app.data.identities).toEqual([]);
       },
@@ -311,10 +313,10 @@ describe('connecting a password account with the service', () => {
       const waiting = await waitsAfter(ann);
       // Before that, nothing has happened: no account was made and nobody signed in.
       expect([app.data.accounts.size, app.data.sessions.size]).toEqual([1, 0]);
-      expect(connections.waitingFor(waiting, ann)).toMatchObject({
+      expect(connections.waitingFor(waiting, inSession(ann))).toMatchObject({
         email: 'ada@elsewhere.example',
       });
-      expect(await connect(waiting, { accountId: ann })).toEqual({ ok: true });
+      expect(await connect(waiting, inSession(ann))).toEqual({ ok: true });
       expect(stored()?.email).toBe('ada@example.org');
       expect(await app.signIn('ada@example.org')).toMatchObject({ ok: true });
       expect(await connections.connectionOf(ann)).toEqual({
@@ -338,13 +340,15 @@ describe('connecting a password account with the service', () => {
       expect(starts.mock.calls).toEqual([[], [{ fresh: true, withoutRefresh: true }]]);
     });
 
-    it('is only for the account that it began with', async () => {
+    it('is only for the account that it began with, and for that session', async () => {
       const ben = await app.addAccount('ben@example.org');
       const waiting = await waitsAfter(ann);
-      for (const accountId of [ben, undefined]) {
-        expect(connections.waitingFor(waiting, accountId)).toBeUndefined();
-        expect(await connect(waiting, { accountId })).toEqual(no('nothing-waits'));
+      const elsewhere = { accountId: ann, session: new Secret('of-another-browser') };
+      for (const asks of [inSession(ben), elsewhere, undefined]) {
+        expect(connections.waitingFor(waiting, asks)).toBeUndefined();
+        expect(await connect(waiting, asks)).toEqual(no('nothing-waits'));
       }
+      expect(await connect(waiting, { accountId: ann })).toEqual(no('nothing-waits'));
       expect(app.data.identities).toEqual([]);
     });
 
@@ -352,9 +356,9 @@ describe('connecting a password account with the service', () => {
       const ben = await app.addAccount('ben@example.org');
       await app.accounts.setPassword(ben, new Secret('another long password'), ben);
       const waiting = await waitsAfter(ben);
-      expect(await connect(waiting, { accountId: ben })).toEqual(no('refused'));
+      expect(await connect(waiting, inSession(ben))).toEqual(no('refused'));
       const password = new Secret('another long password');
-      expect(await connect(waiting, { accountId: ben, password })).toEqual({ ok: true });
+      expect(await connect(waiting, { ...inSession(ben), password })).toEqual({ ok: true });
       expect(app.data.identities).toMatchObject([{ accountId: ben, subject: 'person-7' }]);
     });
 
@@ -378,7 +382,7 @@ describe('connecting a password account with the service', () => {
       const made = await app.accounts.addFirstAdmin(app.typed('bea@example.org'), undefined, true);
       if (!made.ok) throw new Error(made.reason);
       const other = made.accountId;
-      expect(await connect(await waitsAfter(bea), { accountId: bea })).toEqual(no('refused'));
+      expect(await connect(await waitsAfter(bea), inSession(bea))).toEqual(no('refused'));
       expect(app.data.identities).toMatchObject([{ accountId: bea, subject: 'person-8' }]);
       expect(await connections.connectionOf(other)).toMatchObject({ connectedWith: undefined });
     });
@@ -573,7 +577,12 @@ describe('connecting a password account with the service', () => {
         if (!result.ok && result.outcome === 'begin-again') {
           const { login, redirectUrl } = result.begun;
           const returned = provider.visit(redirectUrl);
-          result = await signIn.finish({ login, returned, from: HERE, session: undefined });
+          result = await signIn.finish({
+            login,
+            returned,
+            from: HERE,
+            session: undefined,
+          });
         }
         await pass(10 * MINUTE);
         const token = await connected(waitingOf(result));
@@ -589,7 +598,7 @@ describe('connecting a password account with the service', () => {
     it('does not follow the service when it began with the password', async () => {
       const typed = await app.signIn('ada@example.org');
       if (!typed.ok) throw new Error('refused');
-      await connect(await waitsAfter(ann), { accountId: ann });
+      await connect(await waitsAfter(ann), inSession(ann));
       person({ groups: ['staff'] });
       await pass(60 * MINUTE);
       expect(await roleOf(typed.token)).toBe('admin');
@@ -634,7 +643,7 @@ describe('connecting a password account with the service', () => {
 
   it('[audit-trail] writes both down, with who did it and without what was typed', async () => {
     person({ email: 'ada@elsewhere.example', displayName: 'Made-up Name' });
-    await connect(await waitsAfter(ann), { accountId: ann });
+    await connect(await waitsAfter(ann), inSession(ann));
     await disconnect();
     const written = app.data.entries.filter(({ action }) => action.startsWith('service-'));
     expect(written).toMatchObject([

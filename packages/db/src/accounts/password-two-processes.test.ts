@@ -2,12 +2,20 @@ import { fork } from 'node:child_process';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { FakeServiceAuthProvider, SERVICE } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { createSessionRepository } from '../sessions/index.js';
 import { openSqlite } from '../sqlite.js';
 import { APP, withTempFolder } from '../test-support.js';
-import { createAccountRepository } from './index.js';
-import { ann, entry, local, passwordChange } from './test-support.js';
+import { createAccountRepository, createServiceAccountRepository } from './index.js';
+import {
+  ann,
+  entry,
+  firstPassword,
+  local,
+  passwordChange,
+  serviceAccountsOn,
+} from './test-support.js';
 
 const ROUNDS = 60;
 
@@ -44,6 +52,51 @@ describe('two processes on one SQLite file', { timeout: 60_000 }, () => {
           });
           expect(await database.db.$count(database.schema.session)).toBe(1);
           expect(await sessions.find(`${old}-${winner}`)).toMatchObject({ accountId: ann });
+        }
+      } finally {
+        child.kill();
+        await database.close();
+      }
+    });
+  });
+
+  it('[own-password] give an account one first password, and leave one session', async () => {
+    await withTempFolder(async (folder) => {
+      const path = join(folder, 'unlisted.db');
+      const database = await openSqlite({ ...APP, path });
+      const repository = createServiceAccountRepository(database, APP.clock);
+      const ways = { password: true, service: SERVICE } as const;
+      const came = await serviceAccountsOn(repository, {}, ways).accountFor(
+        new FakeServiceAuthProvider().person,
+      );
+      if (!came.ok) throw new Error(came.reason);
+      const child = fork(
+        fileURLToPath(new URL('./password-in-own-process.ts', import.meta.url)),
+        [path, came.accountId],
+        { execArgv: ['--import', 'tsx'], stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+      );
+      try {
+        expect(await once(child, 'message')).toEqual(['ready', undefined]);
+        const { db, schema } = database;
+        for (let round = 0; round < ROUNDS; round += 1) {
+          const name = `hash-${String(round)}`;
+          const answered = once(child, 'message');
+          child.send(name);
+          const until = performance.now() + (round % 12) / 4;
+          while (performance.now() < until) await new Promise((resolve) => setImmediate(resolve));
+          const here = await repository.addFirstPassword(
+            firstPassword(came.accountId, 'person-7', `${name}-here`),
+          );
+          const [there] = (await answered) as [unknown];
+          expect([here, there].sort()).toEqual(['added', 'has-password']);
+          const winner = `${name}-${here === 'added' ? 'here' : 'there'}`;
+          const [login] = await db.select().from(schema.localLogin);
+          expect(login).toMatchObject({ passwordHash: winner });
+          expect((await db.select().from(schema.session)).map((each) => each.tokenHash)).toEqual([
+            winner,
+          ]);
+          // So that the next round begins without one.
+          await db.delete(schema.localLogin);
         }
       } finally {
         child.kill();
