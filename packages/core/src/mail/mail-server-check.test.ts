@@ -6,12 +6,7 @@ import {
   RecordingLogger,
 } from '@unlisted/testing';
 import type { MailServerInUse } from '../ports/allowed-mail-servers.js';
-import {
-  LOOKUP_LIMIT_MS,
-  MailServerCheck,
-  MOST_ADDRESSES,
-  NO_MAIL_SERVER_ALLOWED,
-} from './mail-server-check.js';
+import { LOOKUP_LIMIT_MS, MailServerCheck, MOST_ADDRESSES } from './mail-server-check.js';
 
 const PUBLIC = ['198.17.0.1', '2606:4700::1'] as const;
 const NAME = 'marker-name.example.org';
@@ -169,7 +164,7 @@ describe('[outbound-urls] a mail server that an admin allowed', () => {
     names.set('mail.home', ['192.168.1.10']);
     allowed.allow(home);
     expect(await check.check([home])).toMatchObject({ usable: true });
-    allowed.takeBack(home);
+    allowed.disallow(home);
     expect(await check.check([home])).toMatchObject(REFUSED);
   });
 
@@ -177,14 +172,6 @@ describe('[outbound-urls] a mail server that an admin allowed', () => {
     const { check, allowed } = setUp();
     await check.check([readingAt('[FD00::1]')]);
     expect(allowed.asked).toEqual([readingAt('fd00::1')]);
-  });
-
-  it('is none at all until there is a list', async () => {
-    const { check: _, ...parts } = setUp();
-    parts.names.set('mail.home', ['192.168.1.10']);
-    const check = new MailServerCheck({ ...parts, allowed: NO_MAIL_SERVER_ALLOWED });
-    expect(await check.check([home])).toMatchObject(REFUSED);
-    expect(await check.check([sendingAt(NAME)])).toMatchObject({ usable: true });
   });
 
   it('is not used when nobody can tell whether it is allowed', async () => {

@@ -27,6 +27,7 @@ import type {
   News,
   LetterPart,
   LetterState,
+  MailUse,
   NoContentBecause,
   PersonRight,
   ReminderProgress,
@@ -254,6 +255,17 @@ export const mailConnection = pgTable(
     lastTestResult: text('last_test_result'),
   },
   (table) => [index('mail_connection_person_idx').on(table.personId)],
+);
+
+export const allowedMailServer = pgTable(
+  'allowed_mail_server',
+  {
+    id: integer('id').primaryKey().generatedAlwaysAsIdentity(),
+    host: text('host').notNull(),
+    port: integer('port').notNull(),
+    use: text('use').$type<MailUse>().notNull(),
+  },
+  (table) => [uniqueIndex('allowed_mail_server_idx').on(table.host, table.port, table.use)],
 );
 
 export const notificationChannel = pgTable(

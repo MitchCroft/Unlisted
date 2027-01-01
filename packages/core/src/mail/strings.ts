@@ -38,6 +38,14 @@ export const PROBLEMS = {
 export const OWN_PORT =
   'Unlisted or its database uses this port itself, so no mail server can be used there. Look at the page of your mail provider for the right one.';
 
+/** For an admin who allows a server. */
+export const LIST_PROBLEMS = {
+  website:
+    'Ports 80 and 443 are for websites, and not for mail. A mail server at 443 would also keep Unlisted from loading its lists of companies. Enter the port for mail, such as 465, 587 or 993.',
+  own: 'Unlisted or its database uses this port itself, so no mail server can be used there.',
+  alreadyThere: 'This server is allowed already, with this port and for this use.',
+} as const;
+
 /** The same for a server that nobody knows and for one that is not allowed. Approved in #346. */
 export const SERVER_NOT_USABLE =
   'Unlisted cannot use this server. Check the name. If it is in your own network, your admin has to allow it.';

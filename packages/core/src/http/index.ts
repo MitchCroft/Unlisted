@@ -1,5 +1,6 @@
 import { letterRoutes } from './letters.js';
 import { mailboxRoutes } from './mailbox.js';
+import { mailServerRoutes } from './mail-servers.js';
 import { messageRoutes } from './messages.js';
 import { onHoldRoutes } from './on-hold.js';
 import { peopleRoutes } from './people.js';
@@ -12,6 +13,7 @@ import { startCheckRoutes } from './start-check.js';
 export * from './errors.js';
 export type * from './letters.js';
 export type * from './mailbox.js';
+export type * from './mail-servers.js';
 export type * from './messages.js';
 export type * from './on-hold.js';
 export type * from './people.js';
@@ -44,6 +46,7 @@ export const ROUTES = {
   ...replyRoutes,
   ...messageRoutes,
   ...onHoldRoutes,
+  ...mailServerRoutes,
   ...startCheckRoutes,
 } as const;
 export type RouteName = keyof typeof ROUTES;

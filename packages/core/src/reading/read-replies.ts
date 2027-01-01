@@ -343,7 +343,8 @@ function hadTheirTurn(
 function whyStopped(problem: MailProblem): JobFailure {
   switch (problem) {
     case 'wrong-password':
-      return 'wrong-password';
+    case 'server-not-usable':
+      return problem;
     case 'record-put-back':
       return 'mailbox-stops-reading';
     case 'disk-full':
