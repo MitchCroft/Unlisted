@@ -1,4 +1,4 @@
-import { FakeServiceAuthProvider, SignInSetup } from '@unlisted/testing';
+import { SignInSetup, type FakeServiceAuthProvider } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Secret } from '../../credentials/secret.js';
 import {
@@ -27,15 +27,15 @@ describe('signing in through the service', () => {
   let signIn: ServiceSignIn;
 
   const withRules = (rules: Partial<ServiceRules>): ServiceSignIn => {
-    const { sessions, logger, timers } = app;
+    const { sessions, refreshTokens, logger, timers } = app;
     return new ServiceSignIn({
-      ...{ provider, sessions, logger, timers },
+      ...{ provider, sessions, refreshTokens, logger, timers },
       accounts: app.serviceAccountsWith(rules),
     });
   };
   beforeEach(() => {
     app = new SignInSetup();
-    provider = new FakeServiceAuthProvider();
+    provider = app.service;
     signIn = withRules({});
   });
 
@@ -141,7 +141,8 @@ describe('signing in through the service', () => {
       denied: 'denied',
     };
 
-    it.each(SERVICE_SIGN_IN_PROBLEMS)(
+    // The one that is left out is no failure: another login begins at once, see below.
+    it.each(SERVICE_SIGN_IN_PROBLEMS.filter((problem) => problem !== 'refresh-not-given'))(
       'is in the log with a code, and the page gets to know little: %s',
       async (problem) => {
         provider.failsWith = problem;
@@ -197,6 +198,36 @@ describe('signing in through the service', () => {
       await expect(
         signIn.finish({ login, returned, from: HERE, session: undefined }),
       ).rejects.toThrow('made-up');
+    });
+  });
+
+  describe('[oidc-login] a service that refuses a login with a refresh token', () => {
+    it('is asked without one at once, and the person comes in', async () => {
+      provider.refusesRefresh = true;
+      const refused = await comeIn();
+      if (refused.ok || refused.outcome !== 'begin-again') throw new Error('It did not begin');
+      const { login, redirectUrl } = refused.begun;
+      const returned = provider.visit(redirectUrl);
+      const result = await signIn.finish({ login, returned, from: HERE, session: undefined });
+      expect(result).toMatchObject({ ok: true });
+      expect([...app.data.sessions.values()]).toEqual([
+        expect.not.objectContaining({ refreshToken: expect.anything() as unknown }),
+      ]);
+      expect(app.logger.entries.map(({ fields }) => fields)).toEqual([
+        { problemCode: 'SIGNIN-14' },
+      ]);
+    });
+
+    it('can be at fault for the second one too', async () => {
+      provider.refusesRefresh = true;
+      const { redirectUrl, login } = began(await signIn.begin(HERE));
+      const returned = provider.visit(redirectUrl);
+      vi.spyOn(provider, 'startLogin').mockRejectedValue(new ServiceSignInError('not-reached'));
+      expect(await signIn.finish({ login, returned, from: HERE, session: undefined })).toEqual({
+        ok: false,
+        outcome: 'not-possible',
+      });
+      expect(app.logger.entries).toMatchObject([{ fields: { problemCode: 'SIGNIN-07' } }]);
     });
   });
 

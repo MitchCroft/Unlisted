@@ -9,7 +9,12 @@ import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
-import type { SessionRepository, SessionsOver, SessionToAdd } from '../ports/session-repository.js';
+import type {
+  SessionRepository,
+  SessionsOver,
+  SessionToAdd,
+  StoredSession,
+} from '../ports/session-repository.js';
 import type { TokenGenerator } from '../ports/token-generator.js';
 import { problemCodeOf } from '../problems/problems.js';
 
@@ -25,7 +30,7 @@ const DAY = 24 * 60 * MINUTE;
 export const DEFAULT_SESSION_LIMITS: SessionLimits = { idleMs: 7 * DAY, absoluteMs: 30 * DAY };
 
 /** How far ahead of the clock a session may have begun. Two computers never agree to the second. */
-const CLOCKS_DIFFER_BY = 5 * MINUTE;
+export const CLOCKS_DIFFER_BY = 5 * MINUTE;
 
 /** Who asks, and how they signed in. */
 export interface SignedIn extends Actor {
@@ -40,6 +45,18 @@ export interface PreparedSession {
   readonly of: (accountId: AccountId) => SessionToAdd;
 }
 
+/** Whether somebody from the sign-in service may still come in, see `ServiceSessions`. */
+export interface VouchesForSessions {
+  /**
+   * The session as it is now. That can be another role than before. Undefined when nobody gets in with it at
+   * this moment. `readAgain` reads it anew. It can ask the service and wait for it.
+   */
+  stillVouchedFor(
+    session: StoredSession,
+    readAgain: () => Promise<StoredSession | undefined>,
+  ): Promise<StoredSession | undefined>;
+}
+
 export interface SessionsParts {
   readonly repository: SessionRepository;
   readonly tokens: TokenGenerator;
@@ -49,6 +66,8 @@ export interface SessionsParts {
   readonly limits: SessionLimits;
   /** A session counts only while the way in which it began is one of these. */
   readonly ways: WaysToSignIn;
+  /** For those that began at the sign-in service. Without it, nobody gets in with one of them. */
+  readonly service: VouchesForSessions | undefined;
 }
 
 /**
@@ -56,7 +75,10 @@ export interface SessionsParts {
  * sign in with what is in a copy of the database. Every way to sign in starts its sessions here.
  *
  * Whether the account is active and what it may do is looked up each time, so a change of either counts at
- * once.
+ * once. What changes at the sign-in service counts as soon as that is asked again (`ServiceSessions`).
+ *
+ * Whatever goes on for longer than one request, such as a connection that stays open, has to call `find` again
+ * and again.
  */
 export class Sessions {
   constructor(private readonly parts: SessionsParts) {
@@ -131,9 +153,14 @@ export class Sessions {
     // The clock was wrong then, or is now, so nobody can tell how old it is. It is not removed, because it
     // counts again when the clock is right.
     if (Math.min(age, idle) < -CLOCKS_DIFFER_BY) return undefined;
+    const vouchedFor =
+      session.method === 'service'
+        ? await this.parts.service?.stillVouchedFor(session, () => this.read(tokenHash))
+        : session;
+    if (vouchedFor === undefined) return undefined;
     // Not with each request, because each would then write to the disk.
     if (idle >= Math.min(10 * MINUTE, limits.idleMs / 10)) await repository.touch(tokenHash);
-    const { accountId, role, method } = session;
+    const { accountId, role, method } = vouchedFor;
     return { accountId, role, method };
   }
 
