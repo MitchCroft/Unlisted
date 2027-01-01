@@ -18,6 +18,7 @@ import {
   type CredentialStore,
   type DailyLimit,
   type FolderDetails,
+  type Job,
   type JobRepository,
   type KeptBackReminders,
   type LetterId,
@@ -213,11 +214,7 @@ export class LetterAnswers {
     const keptBack = await this.parts.keptBackReminders.of(personId);
     const stillWaits = new Set(withoutKeptBack(waiting, keptBack).map(letterName));
     const answer = {
-      ...endedAnswer(
-        { ...sending, letters: sending.letters.map(asKnown(known)) },
-        stillWaits,
-        job?.finishedAt,
-      ),
+      ...endedAnswer({ ...sending, letters: sending.letters.map(asKnown(known)) }, stillWaits, job),
       canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
     };
     return { ok: true, answer };
@@ -500,14 +497,14 @@ const withoutTurn = ({ ended, letters }: StoredSending): readonly SendingLetter[
 function endedAnswer(
   sending: StoredSending,
   stillWaits: ReadonlySet<string>,
-  /** When its job was over. */
-  jobEnded: Date | undefined,
+  job: Job | undefined,
 ): Omit<SendingEnded, 'canCloseAnyway'> {
   const { approvedAt, beganAt, ended, id, letters } = sending;
   // Its job is over, and has not said how it ended. The next approval or answer notes the same.
   const { at, mayHaveGone, stopped, stoppedAt }: NonNullable<StoredSending['ended']> = ended ?? {
-    at: jobEnded ?? approvedAt,
-    stopped: 'cut-off',
+    at: job?.finishedAt ?? approvedAt,
+    // That one never began, because whoever approved may not send any more.
+    stopped: job?.failure === 'not-allowed' ? 'not-allowed' : 'cut-off',
     mayHaveGone: beganAt === undefined ? 'none' : 'any',
   };
   const those = (...states: readonly SendingLetter['state'][]): readonly SendingLetter[] =>

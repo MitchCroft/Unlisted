@@ -934,7 +934,7 @@ describe('[job-cycle] a database call that is never answered', () => {
     },
   );
 
-  it.each<Method>(['findOwner', 'findGrant'])(
+  it.each<Method>(['findOwner', 'findGrant', 'isActive'])(
     'costs no job when it was the check of the right, in %s',
     async (method) => {
       const world = new World();
@@ -942,7 +942,7 @@ describe('[job-cycle] a database call that is never answered', () => {
       await world.queue('job-1', ann, { requestedBy: helper });
       await world.queue('job-2', ann);
       world.startApp({ prepare: (app) => (app.interference = swallowOne(method, false)) });
-      await world.pass(25 * SECOND);
+      await world.pass(35 * SECOND);
       expect(world.handler.started).toEqual(['job-1']);
       expect(world.logger.entries).toEqual([
         {
@@ -957,7 +957,7 @@ describe('[job-cycle] a database call that is never answered', () => {
 });
 
 describe('[isolation-rule-2] the check of the right on a slow database', () => {
-  it('waits for both of its answers, also when each of them takes nearly 10 seconds', async () => {
+  it('waits for all of its answers, also when each of them takes nearly 10 seconds', async () => {
     const world = new World();
     world.rights = everybodyManagedBy(owner).grant(ann, helper, 'manage');
     await world.queue('job-1', ann, { requestedBy: helper });
@@ -992,7 +992,7 @@ describe('[isolation-rule-2] the check of the right on a slow database', () => {
         };
       },
     });
-    await world.pass(39 * SECOND);
+    await world.pass(59 * SECOND);
     expect(await world.state('job-1')).toBe('running');
     // Each holds one of the three calls, and a job that runs needs one for its signs of life.
     expect(checks).toBe(2);
@@ -1119,7 +1119,7 @@ describe('[job-cycle] a database that does not answer for long', () => {
 
   /** It answers what only reads, and holds up every change. So does Postgres without its standby. */
   function holdUpChanges(): { interference: Interference; release: () => void } {
-    const reads: readonly Method[] = ['find', 'listRunning', 'findOwner', 'findGrant'];
+    const reads: readonly Method[] = ['find', 'listRunning', 'findOwner', 'findGrant', 'isActive'];
     let release: () => void = () => undefined;
     const released = new Promise<void>((resolve) => (release = resolve));
     const interference: Interference = async (method, call) => {
@@ -1663,6 +1663,7 @@ describe('[isolation-rule-4] a job that was cut off', () => {
             return new Promise(() => person);
           },
           findGrant: () => Promise.resolve(undefined),
+          isActive: () => Promise.resolve(true),
         };
       },
       0,
@@ -1892,6 +1893,7 @@ describe('[isolation-rule-2] the right to manage the person is checked when a jo
     world.rights = {
       findOwner: () => Promise.reject(new Error('marker-text')),
       findGrant: () => Promise.resolve({ right: 'manage', permissions: [] }),
+      isActive: () => Promise.resolve(true),
     };
     world.startApp();
     await world.pass(3 * SECOND);

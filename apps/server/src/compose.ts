@@ -737,7 +737,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, folders, ids, lettersSoFar, logger, mailServers, repositories, timers } =
     needs;
   const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
-  const { accountRepository: accounts, requests, sendings } = repositories;
+  const { requests, sendings } = repositories;
   const runs = new RunRecords();
   const holds = new HoldMessages({
     repository: repositories.events,
@@ -819,7 +819,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
           gateway: onlyWriting(gateway),
         }),
         send_approved: new SendApproved({
-          ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
+          ...{ access, clock, folderDetails, gateway: sending, hash, ids, logger },
           ...{ keptBackReminders, people, remindersWait, requests, sendings },
           mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
           daily: needs.daily,

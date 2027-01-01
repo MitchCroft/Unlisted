@@ -117,6 +117,7 @@ export function messagesSetup(): MessagesSetup {
   const accounts = new FakeAccountData(clock);
   const setStatus = ({ accountId: id, role }: Actor, status: AccountStatus): void => {
     accounts.accounts.set(id, { id, displayName: id, email: `${id}@example.org`, role, status });
+    accessRepository.setActive(id, status === 'active');
   };
   for (const who of [olive, manager, viewer, stranger, admin]) setStatus(who, 'active');
   const box = {

@@ -421,8 +421,8 @@ export class JobRunner {
     check: () => Promise<AccessDecision>,
     held: HeldJob,
   ): Promise<AccessDecision> {
-    // Whose the person is, and what the person who asked may do.
-    const questions = 2;
+    // Whose the person is, what the account that asked may do, and whether it is active.
+    const questions = 3;
     try {
       return await this.answers.ask(check, questions);
     } catch (error) {
