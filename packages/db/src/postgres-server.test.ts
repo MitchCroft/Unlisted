@@ -1706,7 +1706,11 @@ describe.skipIf(serverUrl === undefined)('[logging] [error-codes] a start that h
         const waitingForLock = db
           .select({ pid: sql`pid` })
           .from(sql`pg_locks`)
-          .where(sql`locktype = 'advisory' and not granted`);
+          // Only of this database: other test files use the same server at the same time.
+          .where(
+            sql`locktype = 'advisory' and not granted and database =
+              (select oid from pg_database where datname = current_database())`,
+          );
         try {
           await expect.poll(async () => (await waitingForLock).length, { timeout: 20_000 }).toBe(1);
           await timers.advance(LONG);
