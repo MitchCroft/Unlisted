@@ -25,7 +25,7 @@ How each fact was established is in [method-and-lab.md](method-and-lab.md). Anyt
 
 ## 2. Command line and MCP surface
 
-CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`, `optout-all`, `control`, `find`, `types`, `list`, `skip`, `fix`, `business`, `registered`, `noid`, `formproblem`, `checkform`, `send`, `forms`, `update-list`, `sent`, `reply`, `chase`, `share`, `teach`, `auto`, `inbox`, `update`, `password`, `status`, `more`, `mcp`.
+CLI commands: `optout`, `setup`, `brokers`, `add`, `letters`, `apps`, `telecom`, `optout-all`, `control`, `find`, `types`, `list`, `skip`, `fix`, `business`, `registered`, `noid`, `formproblem`, `checkform`, `send`, `forms`, `update-list`, `sent`, `reply`, `chase`, `share`, `teach`, `auto`, `inbox`, `sort` (since the release of 31 December), `update`, `password`, `status`, `more`, `mcp`.
 
 - Only `status` and the MCP tools print JSON. `list`, `find` and the rest print text. A bad reply reference gives exit code 1. Exit codes seen are 0 and 1.
 - The MCP server has 25 `fdb_*` tools, including `fdb_optout`, `fdb_optout_all` and `fdb_telecom`. A `limit` outside 1 to 500 is refused, and nothing is done.
@@ -257,10 +257,11 @@ Tested with the fake mail servers in `packages/upstream-adapter/src/mailbox/live
 
 New with the release of 31 December. Tested in `packages/upstream-adapter/src/mailbox/untouched-live-upstream.test.ts`.
 
-- **Upstream can move the replies it has read into a folder of their own.** It makes that folder if it is missing, subscribes to it, and moves mail there. It does that only when `FDB_SORT` or `FDB_SORT_FOLDER` is set, or `sort` is saved in upstream's own `mail.json`.
-- **The app promises only to read, so every job gets `FDB_SORT=off`.** That wins over a saved `mail.json`. A folder in `FDB_SORT_FOLDER` does not switch it on again (read), and a job does not get that variable. With it, a check sends the mail server the same commands as before, and the record gets no new key.
+- **Upstream can move the replies it has read into a folder of their own.** It makes that folder if it is missing, subscribes to it, and moves mail there. It does that only when `FDB_SORT` is `on`, `1`, `true` or `yes`, or when its command `sort on` saved that in upstream's own `mail.json`. `FDB_SORT_FOLDER` only names the folder: alone, it does not switch filing on.
+- **The app promises only to read, so every job gets `FDB_SORT=off`.** That wins over a saved `mail.json`. A job does not get `FDB_SORT_FOLDER`. With it, a check sends the mail server the same commands as before, and the record gets no new key.
 - The test looks at each command that reached the fake mail server and at the mailbox afterwards, and a third test shows that the same server does see a folder made and mail moved without the setting. So the first two cannot pass because the server would not notice.
 - With filing on, the answer of `fdb_check_inbox` also has `filed`, `filed_into` and `filing_problems`, and the record has `sort_seen` (read). The app uses none of them.
+- Also with filing off, a reply can carry the mark `leave` (it would stay where it is), and `fdb_status` has `auto_sort` (read). The app ignores both.
 
 ### A reply that names only the company's own number
 
@@ -458,7 +459,7 @@ What follows from it:
 
 ## 13. What changed with the release of 31 December
 
-`1.0.0.post202612311641` against `1.0.0.post202612301158`, read in full ([#510](https://github.com/MitchCroft/Unlisted/issues/510)). `install/cli.ts classify` says `code`. It starts no program, needs no new folder or package, asks no other server and has no new command, and it signs in and sends as before.
+`1.0.0.post202612311641` against `1.0.0.post202612301158`, read in full ([#510](https://github.com/MitchCroft/Unlisted/issues/510)). `install/cli.ts classify` says `code`. It starts no program, needs no new folder or package, asks no other server, and it signs in and sends as before. It has one new command, `sort`, which the app never calls, and no new MCP tool.
 
 | What                                                                          | For the app                                                                                                                                 |
 | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -476,8 +477,10 @@ What follows from it:
 
 **What somebody with a record of the older release notices.** Tried by hand on 1 January 2027 with both releases, for California, the UK, Australia, and Germany under the EU choice:
 
-- **Nobody gets a second letter.** With all 698 to 774 letters marked as sent, the first call after the upgrade wrote nothing again and took nothing away. The next writing made 7 new ones, and 18 in the EU, each to a company that had none. A few belong to the same group as a company that was written to before, with an address of their own.
-- **A company that changed its number in the register keeps its request.** Upstream recognises it by `same_as`, and writes no second letter.
+- **No request goes out again, but one company gets a second letter.** With all 698 to 774 letters marked as sent, the first call after the upgrade wrote nothing again and took nothing away. The next writing made 7 new ones, and 18 in the EU. One of them, `ca-1975` (American Spirit Data Solutions), is a company that the list already had as `or-data-00273`, with another address. Like every letter, it waits for approval.
+- **Some new companies belong to a group that was written to before,** each with an address of its own: AutoHook and Channelvantage to Urban Science, and in the EU also Dun & Bradstreet Austria to Dun & Bradstreet, which has several companies on the list.
+- **Acxiom Deutschland has an email address now,** so a form that waits for it becomes a letter.
+- **A company that changed its number in the register keeps its request.** Upstream recognises it by `same_as`, and writes no second letter. One that somebody left out stays left out (read).
 - **What waits is brought up to date.** 27 letters that waited now have another address, with the same text. One was dropped, to a company that is in the list under another number. The app compares what a person was shown with the record before it sends, as after each update of the lists.
 - **Going back works, except for the three new places.** The older release opens a record of the newer one, and writes and sends as before. But for somebody who chose Germany, Belgium or Portugal it writes no letters ("It failed: 'germany'") and cannot read replies, and a send stops after the first letter without recording it ("It failed: 'de_gdpr'"). That letter went and still waits, so **it can go twice**. With the newer release all works again. **So before going back, each of them has to choose the European Union, while the newer release still runs.** That also changes the requests that went. Chosen only afterwards, letters go again, but replies to the earlier requests stay unread.
 
