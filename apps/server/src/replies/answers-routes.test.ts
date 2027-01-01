@@ -403,6 +403,95 @@ describe('[reply-text] words pasted beside a reply, over HTTP', () => {
     expect(it.logger.contains(MARKER)).toBe(false);
   });
 
+  const NEWER = 'marker-of-the-better-words';
+  /** With words that somebody pasted, and what the page knows of them. */
+  const withWords = async () => {
+    const it = await withReply();
+    await it.ask(owner, 'PUT', `${REPLY}/text`, { text: MARKER });
+    it.written();
+    const shown = await it.ask(manager, 'GET', REPLY);
+    return { it, insteadOf: shown.json<ReplyAnswer>().textMark };
+  };
+  const wordsIn = async (it: World) =>
+    (await it.ask(owner, 'GET', REPLY)).json<ReplyAnswer>().content?.text;
+
+  it('can be changed, which changes nothing else and is nowhere in the log', async () => {
+    const { it, insteadOf } = await withWords();
+    const body = { text: `${NEWER}\n護照`, insteadOf };
+    const response = await it.ask(manager, 'PUT', `${REPLY}/text`, body);
+    expect(response.statusCode, response.body).toBe(200);
+    const answer = response.json<ReplyAnswer>();
+    expect(answer).toMatchObject({
+      ...{ kind: 'wants_id', text: 'pasted', isRead: false, content: { text: body.text } },
+    });
+    expect(answer.textMark).not.toBe(insteadOf);
+    expect(await wordsIn(it)).toBe(body.text);
+    expect([await jobsOf(it), it.pastedAnswers.texts, it.written()]).toEqual([[], [], []]);
+    for (const words of [MARKER, NEWER]) expect(it.logger.contains(words)).toBe(false);
+  });
+
+  it('are changed by one of two at the same time, and the other one is told', async () => {
+    const { it, insteadOf } = await withWords();
+    const both = ['One', 'Two'].map((text) =>
+      it.ask(owner, 'PUT', `${REPLY}/text`, { text: `${NEWER} ${text}`, insteadOf }),
+    );
+    const answers = await Promise.all(both);
+    expect(answers.map(({ statusCode }) => statusCode).sort()).toEqual([200, 409]);
+    const no = answers.find(({ statusCode }) => statusCode === 409);
+    expect(no?.json()).toMatchObject({ reason: 'text-changed', details: {} });
+    expect(no?.body).not.toContain(NEWER);
+    const kept = answers.find(({ statusCode }) => statusCode === 200);
+    expect(await wordsIn(it)).toBe(kept?.json<ReplyAnswer>().content?.text);
+    expect(it.logger.contains(NEWER)).toBe(false);
+  });
+
+  it('are not written over by somebody whose page showed none', async () => {
+    const { it } = await withWords();
+    const response = await it.ask(owner, 'PUT', `${REPLY}/text`, { text: NEWER });
+    expect(response.json()).toMatchObject({ statusCode: 409, reason: 'text-changed' });
+    expect(await wordsIn(it)).toBe(MARKER);
+  });
+
+  it('[isolation-rule-2] are changed only by whoever may paste them', async () => {
+    const { it, insteadOf } = await withWords();
+    for (const [who, status] of [
+      [viewer, 403],
+      [stranger, 404],
+      [admin, 404],
+    ] as const) {
+      const response = await it.ask(who, 'PUT', `${REPLY}/text`, { text: NEWER, insteadOf });
+      expect(response.statusCode).toBe(status);
+      expect(response.body).not.toContain(MARKER);
+    }
+    expect(await wordsIn(it)).toBe(MARKER);
+  });
+
+  it('stay when the new ones are empty or too long', async () => {
+    const { it, insteadOf } = await withWords();
+    for (const text of ['', ' \n', 'x'.repeat(100_001)]) {
+      const response = await it.ask(owner, 'PUT', `${REPLY}/text`, { text, insteadOf });
+      expect(response.statusCode).toBe(400);
+    }
+    expect(await wordsIn(it)).toBe(MARKER);
+    expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  it('are refused over a text from the mailbox, which has nothing to send back', async () => {
+    const it = await withReply();
+    const content = { sender: 'Made Up', subject: 'Re', text: MARKER };
+    const its = { ...content, isCut: false, hasAttachments: false };
+    const reply = { id: asReplyId('r2'), ref: asRequestRef(ref('3')), kind: 'done', content: its };
+    await it.replies.add(ZOE, [
+      { mailId: '<2@example.org>', reply: { ...reply, receivedAt: at(3), storedAt: at(3) } },
+    ]);
+    const mail = `/api/people/${ZOE}/replies/r2`;
+    expect((await it.ask(owner, 'GET', mail)).json()).not.toHaveProperty('textMark');
+    const insteadOf = new NodeTextHash().sha256(MARKER);
+    const response = await it.ask(owner, 'PUT', `${mail}/text`, { text: NEWER, insteadOf });
+    expect(response.json()).toMatchObject({ statusCode: 409, reason: 'has-text' });
+    expect((await it.ask(owner, 'GET', mail)).json()).toMatchObject({ content: its });
+  });
+
   it('have line breaks where a scan had page breaks', async () => {
     const it = await withReply();
     const response = await it.ask(owner, 'PUT', `${REPLY}/text`, { text: 'Page 1\f\fPage 2' });
