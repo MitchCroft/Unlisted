@@ -1,6 +1,7 @@
 import { appendFileSync } from 'node:fs';
 import {
   AccessService,
+  LargeRecords,
   MailServerCheck,
   UnclearMail,
   type MailServerInUse,
@@ -23,6 +24,7 @@ import { LettersSoFar } from '../../../../apps/server/src/worker/letters-so-far.
 import { NodeTimers } from '../../../jobs/src/index.js';
 import { FakeAllowedMailServers } from '../fake-allowed-mail-servers.js';
 import { FakeNameLookup } from '../fake-name-lookup.js';
+import { FakeRecordSizes } from '../fake-record-sizes.js';
 import { stepsAround } from '../kill-steps.js';
 import { textsOnDisk, ToolOnDisk } from './tool-on-disk.test-helper.js';
 
@@ -135,6 +137,10 @@ async function main(): Promise<void> {
     ...{ clock, timers, logger },
     ids: new RandomUuidGenerator(),
     access: new AccessService(database.accessRepository),
+    largeRecords: new LargeRecords({
+      ...{ people: database.people, timers, logger },
+      sizes: new FakeRecordSizes(),
+    }),
     mailServers: new MailServerCheck({
       names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
       allowed: new FakeAllowedMailServers().allow(...mailServers),

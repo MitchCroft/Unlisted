@@ -84,6 +84,7 @@ const KNOWN = [
   'START-38: AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it',
+  'RECORD-03: The record of the requests of somebody is very large, or grew a lot at once',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
   'PROXY-01: A reverse proxy is not named in TRUSTED_PROXIES',
   'PROXY-02: A reverse proxy does not say who the visitor is',

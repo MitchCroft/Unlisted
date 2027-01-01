@@ -151,6 +151,7 @@ describe('[review-approve] which letters have gone so far', () => {
     const { wentSoFar } = composeWorker({
       ...{ repositories, daily: config.daily, createGateway: () => gateway },
       ...{ access: container.access, lettersSoFar: container.lettersSoFar },
+      largeRecords: container.largeRecords,
       ...{ mailServers: container.mailServers, secretBox: container.secretBox },
       ...{ unclearMail: container.unclearMail, ids: adapters.ids },
       ...{ notifyChannels: container.notifyChannels, baseUrl: config.baseUrl },

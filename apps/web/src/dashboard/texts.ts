@@ -101,6 +101,10 @@ export const texts = {
       ? 'What is stored of it is damaged. It may still be in the mailbox. Ask your admin.'
       : 'What is stored of them is damaged. They may still be in the mailbox. Ask your admin.',
 
+  historyLarge: 'The history of these requests is getting very large',
+  historyLargeText:
+    'Nothing has stopped because of it, but one day it can. Tell your admin soon, and give them the code.',
+
   // Beside the overview
   noneGone: 'Nothing goes until you have checked them.',
   onlyOwnerSends: (name: string) => `Only whoever added ${name} can send them.`,

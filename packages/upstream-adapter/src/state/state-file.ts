@@ -125,7 +125,7 @@ function notCrowded(bytes: Buffer): Buffer {
 }
 
 /** Undefined when there is no such file. */
-async function unlessMissing<T>(found: Promise<T>): Promise<T | undefined> {
+export async function unlessMissing<T>(found: Promise<T>): Promise<T | undefined> {
   try {
     return await found;
   } catch (error) {

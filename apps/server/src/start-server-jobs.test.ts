@@ -34,6 +34,7 @@ import {
   FakeNtfyServer,
   FakePersonFolders,
   FakeReplyTextReader,
+  FakeRecordSizes,
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
@@ -132,6 +133,7 @@ async function world(settings: Environment = {}) {
     new RecordingLogger(),
   ];
   const folders = new FakePersonFolders(database.knownPeople);
+  const recordSizes = new FakeRecordSizes();
   const [mailCheck, reader] = [new FakeMailCheck(), new FakeReplyTextReader()];
   const config: AppConfig = {
     ...loadConfig({
@@ -159,6 +161,8 @@ async function world(settings: Environment = {}) {
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
     checkUpstream: () => Promise.resolve(),
     createFolders: () => folders,
+    // The real one asks the disk, and these timers do not wait for that.
+    recordSizes,
     createGateway: ({ runs }) => {
       /** Tells of each call, as the real one does, so that the check of the records knows what is left. */
       const telling = async <T>(personId: PersonId, call: () => Promise<T>): Promise<T> => {
@@ -233,6 +237,7 @@ async function world(settings: Environment = {}) {
     parts,
     pastedAnswers,
     queue,
+    recordSizes,
     setOwner,
     start,
     steps,
@@ -287,6 +292,30 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
       expect.arrayContaining(['setProfile', 'prepare']),
     );
     await expect(folders.open(ann)).resolves.toContain(ann);
+  });
+
+  it('[record-size-warning] says that a record gets very large right after the job that left it, and at the next start', async () => {
+    const { logger, parts, queue, recordSizes, start, timers, upstream } = await world();
+    const warnings = () =>
+      logger.entries.filter(({ fields }) => fields['problemCode'] === 'RECORD-03');
+    upstream.whileRunning = () => {
+      recordSizes.set(ann, 20 * 1024 * 1024);
+      return Promise.resolve();
+    };
+    const first = await start();
+    await timers.advance(0);
+    expect(warnings()).toEqual([]);
+    const stateOf = await queue('prepare');
+    await timers.advance(60_000);
+    expect(await stateOf()).toBe('done');
+    expect(warnings()).toMatchObject([{ level: 'warn', fields: { personId: ann } }]);
+    expect(first.container.largeRecords.isLarge(ann)).toBe(true);
+    await first.stop();
+
+    const second = await start({ ...parts, timers: new FakeTimers() });
+    await timers.advance(0);
+    expect(second.container.largeRecords.isLarge(ann)).toBe(true);
+    expect(warnings()).toHaveLength(2);
   });
 
   it('[dashboard] knows how many letters are written until the list has them, and not any longer', async () => {

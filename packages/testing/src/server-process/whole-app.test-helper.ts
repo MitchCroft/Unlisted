@@ -60,14 +60,14 @@ export async function wholeApp(
     ...(listInDatabase ? {} : { allowedMailServers: allowed }),
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
-  const { access, lettersSoFar, mailServers, secretBox, unclearMail } = container;
+  const { access, largeRecords, lettersSoFar, mailServers, secretBox, unclearMail } = container;
   const { notifyChannels } = container;
   const newWorker = () =>
     composeWorker({
       ...parts,
       ...forWorker,
       ...{ access, mailServers, secretBox, repositories, unclearMail },
-      ...{ daily: config.daily, lettersSoFar },
+      ...{ daily: config.daily, largeRecords, lettersSoFar },
       ...{ notifyChannels, baseUrl: config.baseUrl },
     });
   const { worker: first, outside: _outside, ...fromJobs } = newWorker();
