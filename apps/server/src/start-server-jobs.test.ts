@@ -30,6 +30,7 @@ import {
   FakeEventRepository,
   FakeMailCheck,
   FakeNameLookup,
+  FakeNtfyServer,
   FakePersonFolders,
   FakeReplyTextReader,
   FakeTimers,
@@ -948,5 +949,117 @@ describe('[job-cycle] a stop with a job that runs', () => {
       expect.stringMatching(/^A job has not ended in time/),
     );
     held.end();
+  });
+});
+
+describe('[notify-ntfy] a message outside the app', () => {
+  const topic = 'made-up-topic';
+  const token = 'marker-of-a-token';
+
+  /** Ann's owner has a channel to a fake server, and a job of theirs is about to fail. */
+  async function withChannel() {
+    const ntfy = await FakeNtfyServer.start();
+    undo.push(() => ntfy.stop());
+    const its = await world({ OUTBOUND_ALLOW: ntfy.address });
+    const names = new FakeNameLookup().set('localhost', ['127.0.0.1']);
+    const start = () => its.start({ ...its.parts, names });
+    const server = await start();
+    const { channels } = server.container;
+    const typed = { server: ntfy.address, topic, token };
+    const added = await channels.add(owner.accountId, 'ntfy', typed);
+    if (!added.ok) throw new Error(`Refused: ${added.reason}`);
+    const failureOf = async () => {
+      const [channel] = (await its.database.channels.list(owner.accountId)).channels;
+      return channel?.failure;
+    };
+    /** A job fails, and the server has been asked to pass on that it did. */
+    const failJob = async (): Promise<void> => {
+      const isAsked = ntfy.isAsked();
+      await its.queue('chase');
+      for (let tries = 0; tries < 30 && (await its.messages()).length === 0; tries += 1) {
+        await its.timers.advance(POLL_MS);
+      }
+      await isAsked;
+    };
+    return { ...its, failJob, failureOf, ntfy, server };
+  }
+
+  it('goes from a job through the channel that is stored, with the kind and a link alone', async () => {
+    const { database, failJob, failureOf, logger, ntfy } = await withChannel();
+    await failJob();
+    await vi.waitFor(() => {
+      expect(ntfy.messages).toHaveLength(1);
+    });
+    const page = await database.events.list(owner.accountId, [ann], {
+      ...{ onlyUnread: false, after: undefined, atMost: 10 },
+    });
+    expect(page?.messages.map(({ kind }) => kind)).toEqual(['job_failed']);
+    expect(ntfy.messages).toEqual([
+      {
+        topic,
+        title: 'Unlisted',
+        message: 'Unlisted could not finish its work.',
+        priority: 4,
+        click: `http://localhost:3000/messages/${String(page?.messages[0]?.id)}`,
+      },
+    ]);
+    expect(ntfy.requests[0]?.headers.authorization).toBe(`Bearer ${token}`);
+    expect(await failureOf()).toBeUndefined();
+    const stored = await database.channels.list(owner.accountId);
+    const written = JSON.stringify([stored, logger.entries]);
+    for (const secret of [topic, token]) expect(written).not.toContain(secret);
+  });
+
+  it('leaves a note on a channel that refuses it, and a code in the log, and disturbs no job', async () => {
+    const { failJob, failureOf, logger, ntfy, timers } = await withChannel();
+    const whenIdle = timers.count;
+    ntfy.refuses(403);
+    await failJob();
+    for (const wait of [5_000, 15_000]) {
+      // A try has two limits for its time, and the wait for the next one is one timer.
+      await vi.waitFor(() => {
+        expect(timers.count).toBe(whenIdle + 1);
+      });
+      const isAsked = ntfy.isAsked();
+      await timers.advance(wait);
+      await isAsked;
+    }
+    await vi.waitFor(async () => {
+      expect(await failureOf()).toMatchObject({ problem: 'sign-in-refused' });
+    });
+    expect(ntfy.requests).toHaveLength(3);
+    const entry = logger.entries.find(({ fields }) => fields['problemCode'] === 'MESSAGES-01');
+    expect(entry).toMatchObject({
+      level: 'warn',
+      fields: { channel: 'ntfy', problem: 'sign-in-refused', code: 'HTTP_403' },
+    });
+    const written = JSON.stringify([logger.entries, await failureOf()]);
+    for (const secret of [topic, token, ntfy.address]) expect(written).not.toContain(secret);
+  });
+
+  it('[job-cycle] is given up when the app stops, before the database closes', async () => {
+    const { failJob, failureOf, logger, ntfy, server, steps } = await withChannel();
+    ntfy.hangs();
+    await failJob();
+    logger.warn = (
+      (write) =>
+      (...given) => {
+        if (given[1]?.['messages'] === 1) steps.push('the message is given up');
+        write.apply(logger, given);
+      }
+    )(logger.warn.bind(logger));
+    await server.stop();
+    expect(steps).toEqual(['the message is given up', 'the database is closed']);
+    // It says nothing about the channel, which may well work.
+    expect(await failureOf()).toBeUndefined();
+  });
+
+  it('[outbound-urls] says at each start that it may go without encryption, and only then', async () => {
+    const codes = ({ logger }: { readonly logger: RecordingLogger }) =>
+      logger.entries.map(({ fields }) => fields['problemCode']);
+    expect(codes(await withChannel())).toContain('MESSAGES-03');
+    const encrypted = await world({ OUTBOUND_ALLOW: 'https://ntfy.home.example' });
+    await encrypted.start();
+    expect(codes(encrypted)).not.toContain('MESSAGES-03');
   });
 });

@@ -281,6 +281,20 @@ describe('[outbound-urls] where messages go', () => {
     expect(other.requests).toEqual([]);
   });
 
+  it('is no other server at the same address either, when one was allowed', async () => {
+    const [allowed, other] = [
+      await startServer({ https: true }),
+      await startServer({ https: true }),
+    ];
+    const { channel } = channelFor(other, { allowed: [allowed.address] });
+    for (const host of ['localhost', 'ntfy.localhost', '127.0.0.1']) {
+      const address = `https://${host}:${String(other.port)}`;
+      const failure = await failureOf(channel, stored(address));
+      expect(describeError(failure).code).toBe('ADDRESS_NOT_ALLOWED');
+    }
+    expect(other.requests).toEqual([]);
+  });
+
   it('is the address that was looked at, also if the name leads elsewhere a moment later', async () => {
     const answers = [['127.0.0.1'], ['127.0.0.2']];
     const addressesOf = (): Promise<readonly string[]> => Promise.resolve(answers.shift() ?? []);

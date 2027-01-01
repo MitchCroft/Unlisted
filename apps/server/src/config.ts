@@ -12,6 +12,7 @@ import {
   type WaysToSignIn,
 } from '@unlisted/core';
 import { coverEverybody, parseRange, type AddressRange } from './config-addresses.js';
+import { readMessageSettings, type MessageSettings } from './config-messages.js';
 import { readSignInSettings, type ServiceSettings } from './config-sign-in.js';
 
 /** The environment variables from docs/design.md, Deployment and packaging, Configuration. */
@@ -41,6 +42,7 @@ export interface AppConfig {
   readonly waysToSignIn: WaysToSignIn;
   /** Undefined when nobody signs in through a service. */
   readonly service: ServiceSettings | undefined;
+  readonly messages: MessageSettings;
   readonly daily: DailyLimit;
   /** The full path of the system's own Python, which runs the jobs and the check of their limits. */
   readonly jobPython: string;
@@ -111,6 +113,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
       clientSecret: () => optionalSecret(sources, 'OIDC_CLIENT_SECRET'),
       baseUrl,
     }),
+    messages: readMessageSettings((name) => optional(env, name)),
     daily: { letters: parseLettersADay(optional(env, 'LETTERS_A_DAY')), timeZone: timeZoneOf(env) },
     jobPython,
     upstreamFolder: fullPath(env, 'UPSTREAM_FOLDER', 'folder', '/opt/unlisted/upstream'),

@@ -61,14 +61,16 @@ export async function wholeApp(
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
   const { access, lettersSoFar, mailServers, secretBox, unclearMail } = container;
+  const { notifyChannels } = container;
   const newWorker = () =>
     composeWorker({
       ...parts,
       ...forWorker,
       ...{ access, mailServers, secretBox, repositories, unclearMail },
       ...{ daily: config.daily, lettersSoFar },
+      ...{ notifyChannels, baseUrl: config.baseUrl },
     });
-  const { worker: first, ...fromJobs } = newWorker();
+  const { worker: first, outside: _outside, ...fromJobs } = newWorker();
   let worker = first;
   await worker.setUp();
   const app = buildApp(container, fromJobs);

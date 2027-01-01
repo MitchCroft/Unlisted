@@ -129,6 +129,9 @@ async function main(): Promise<void> {
     createReplyReader:
       deliverTo === undefined ? adapters.createReplyReader : () => textsOnDisk(deliverTo, step),
     unclearMail: new UnclearMail(clock),
+    // Nobody has a channel outside the app.
+    notifyChannels: [],
+    baseUrl: config.baseUrl,
     ...{ clock, timers, logger },
     ids: new RandomUuidGenerator(),
     access: new AccessService(database.accessRepository),

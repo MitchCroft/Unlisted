@@ -211,6 +211,8 @@ async function openServer(
     // No job runs, and nobody has anything in their folder.
     createGateway: () => new FakeUpstreamGateway(),
     unclearMail: container.unclearMail,
+    notifyChannels: container.notifyChannels,
+    baseUrl: config.baseUrl,
     createReplyReader: () => new FakeReplyTextReader(),
     createMailboxTester: () => ({
       mailCheck: new FakeMailCheck(),
