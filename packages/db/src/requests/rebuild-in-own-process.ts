@@ -1,5 +1,5 @@
 import { RequestReadModel, asPersonId } from '@unlisted/core';
-import { RecordingLogger, nothingInDoubt } from '@unlisted/testing';
+import { RecordingLogger, nothingInDoubt, noJobsKnown } from '@unlisted/testing';
 import { openSqlite } from '../sqlite.js';
 import { APP, START } from '../test-support.js';
 import { createRequestRepository } from './index.js';
@@ -15,6 +15,7 @@ const REFS = Array.from({ length: 500 }, (_, index) => `req-${String(index).padS
 async function rebuildWithoutEnd(): Promise<void> {
   let round = Math.floor(process.pid * 1_000);
   const model = new RequestReadModel({
+    jobs: noJobsKnown,
     sendings: nothingInDoubt,
     gateway: {
       readRecord: () => {

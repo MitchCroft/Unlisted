@@ -149,7 +149,7 @@ export class LetterAnswers {
     const mayApprove = decision.via === 'owner';
     const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
     const { consent } = person;
-    const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
+    const requestOf = new Map(stored.requests.map((request) => [request.ref, request]));
     const unclear = await this.unclearAnswers(actor, personId, stored.waiting);
     const look = await this.parts.remindersWait.lookOf(personId);
     const isOn = look !== undefined && (await isLookOn(this.parts.jobs, personId, look));
@@ -163,7 +163,7 @@ export class LetterAnswers {
         waitingLetterAnswer(
           this.parts,
           letter,
-          laws.get(letter.ref),
+          requestOf.get(letter.ref),
           stored.sent.filter(({ ref }) => ref === letter.ref),
           undone,
           unclear,

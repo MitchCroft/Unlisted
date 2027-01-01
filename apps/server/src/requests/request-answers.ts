@@ -189,7 +189,10 @@ export class RequestAnswers {
     const undone = await this.parts.sendings.listUndone(personId);
     const unclear = unclearAnswers(replies);
     const putAway = await this.parts.requests.listPutAway(personId);
+    const { notSent } = request;
     const history = request.log
+      // The line that says that it went is not true.
+      .filter((_line, index) => index !== notSent?.line)
       .map(this.parts.readHistoryLine)
       .filter(({ hasTheirNumber }) => showsNumber || !hasTheirNumber);
     const line = lineOf(request, waiting, replies, context, received.damaged, putAway);
@@ -206,8 +209,16 @@ export class RequestAnswers {
         }),
         ...(keptBack === undefined ? {} : { reminderKeptBack: keptBack.reason }),
         waiting: waiting.map((letter) =>
-          waitingLetterAnswer(this.parts, letter, law, sent, undone, unclear),
+          waitingLetterAnswer(this.parts, letter, request, sent, undone, unclear),
         ),
+        ...(notSent === undefined
+          ? {}
+          : {
+              notSent: {
+                at: notSent.at.toISOString(),
+                ...(notSent.letter && { letter: notSent.letter }),
+              },
+            }),
         damagedLetters: damaged.length,
         damagedReplies: received.damaged.length,
         damagedToRead: received.damaged.flatMap(({ id, isRead }) =>

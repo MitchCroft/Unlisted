@@ -3,7 +3,7 @@ import type { LettersToCheck, PersonAnswer } from '@unlisted/core';
 import { placeOf } from '../letters/letters.js';
 import { longDay } from '../time/dates.js';
 import { Before, Question } from '../ui/index.js';
-import { kindsInWords, type Plan } from './plan.js';
+import { canBeLeftOut, kindsInWords, type Plan } from './plan.js';
 import { texts } from './texts.js';
 
 /** So many are named one by one. */
@@ -25,7 +25,8 @@ export function SendQuestion(props: {
   const { plan, reworded, today, person, allTheSame, busy, onYes, onClose } = props;
   const { aside, companies, firstTime, goes, kinds, stay } = plan;
   const { displayName, details } = person;
-  const again = stay.filter(({ wentAlready }) => wentAlready !== undefined);
+  const toNewAddress = stay.filter((letter) => !canBeLeftOut(letter));
+  const again = stay.filter((letter) => canBeLeftOut(letter) && letter.wentAlready !== undefined);
   const answered = stay.flatMap(({ answeredUnclearly, company }) =>
     answeredUnclearly === undefined
       ? []
@@ -135,6 +136,24 @@ export function SendQuestion(props: {
                       </b>{' '}
                       {texts.stillFits(answered.length)}
                     </>
+                  ),
+                },
+              ]),
+          ...(toNewAddress.length === 0
+            ? []
+            : [
+                {
+                  name: texts.goesAgain,
+                  value: (
+                    <b>
+                      {toNewAddress
+                        .slice(0, NAMED)
+                        .map(({ company, to }) => texts.toNewAddress(company, to))
+                        .join(' ')}
+                      {toNewAddress.length > NAMED
+                        ? ` ${texts.moreNewAddresses(toNewAddress.length - NAMED)}`
+                        : null}
+                    </b>
                   ),
                 },
               ]),

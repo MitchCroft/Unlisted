@@ -24,9 +24,18 @@ export const toCheck = (letters: LettersToCheck['letters']): readonly WaitingLet
 /** What somebody set aside on this page: the name of each letter, and the words that it had then. */
 export type Aside = ReadonlyMap<string, string>;
 
-/** One that says something else by now stays set aside, because nobody has said that it may go. */
+/** Whether somebody can decide that it does not go. */
+export const canBeLeftOut = ({ goesAgain }: Pick<WaitingLetterAnswer, 'goesAgain'>): boolean =>
+  goesAgain === undefined;
+
+/**
+ * One that says something else by now stays set aside, because nobody has said that it may go. One that goes
+ * again by now does not, because the server would refuse that.
+ */
 export const asideIn = (aside: Aside, letters: LettersToCheck['letters']): ReadonlySet<string> =>
-  new Set(letters.filter((letter) => aside.has(partOf(letter))).map(identityOf));
+  new Set(
+    letters.filter((letter) => aside.has(partOf(letter)) && canBeLeftOut(letter)).map(identityOf),
+  );
 
 /** Those that somebody set aside with other words. */
 export const rewordedIn = (aside: Aside, letters: LettersToCheck['letters']): ReadonlySet<string> =>
@@ -34,7 +43,7 @@ export const rewordedIn = (aside: Aside, letters: LettersToCheck['letters']): Re
     letters
       .filter((letter) => {
         const words = aside.get(partOf(letter));
-        return words !== undefined && words !== letter.fingerprint;
+        return words !== undefined && words !== letter.fingerprint && canBeLeftOut(letter);
       })
       .map(identityOf),
   );
@@ -76,7 +85,10 @@ export function planOf(list: LettersToCheck, isAside: ReadonlySet<string>): Plan
       first.length,
       stay.filter(
         (letter) =>
-          isFirst(letter) && letter.wentAlready === undefined && letter.didNotWork !== 'mark-sent',
+          isFirst(letter) &&
+          letter.goesAgain === undefined &&
+          letter.wentAlready === undefined &&
+          letter.didNotWork !== 'mark-sent',
       ).length,
     ),
     today,

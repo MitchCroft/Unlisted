@@ -27,6 +27,7 @@ import {
   fingerprintOf,
   isFingerprint,
 } from './fingerprints.js';
+import { canBeSetAside } from './goes-again.js';
 import { idOf } from './end-of-send.js';
 import { letterName, type ApprovedLetter, type LetterPart } from './sending.js';
 import { isAbout, listVersionShown } from './undone-decisions.js';
@@ -151,7 +152,9 @@ export class Sendings {
       damaged.waiting.length === 0 &&
       listVersionShown(lettersVersion, undone, hash) === shown.listVersion &&
       person.profileVersion === shown.profileVersion;
-    if (letters === undefined || !isSame) return { ok: false, reason: 'look-again' };
+    // Upstream would send that one all the same, and no page offers it.
+    const isPossible = canBeSetAside(shown.setAside, stored.requests);
+    if (letters === undefined || !isSame || !isPossible) return { ok: false, reason: 'look-again' };
     // One that was given again since is another one. The person has not seen what it is about.
     const consent = consentFingerprint(person.consent, hash);
     const isKnown = isFingerprint(shown.mailbox) && shown.consent === consent;

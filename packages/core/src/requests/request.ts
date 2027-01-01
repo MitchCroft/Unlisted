@@ -33,6 +33,21 @@ export interface KnownRequest
   extends RequestSummary, Pick<UpstreamRequest, 'log' | 'theirRef' | 'bouncedTo' | 'formText'> {
   /** The newest of `letterIds`. A later one says that another letter was mailed. */
   readonly lastLetterId?: string;
+  readonly notSent?: LetterNotSent;
+}
+
+/**
+ * A letter that was to go again and that upstream counts as sent although nothing sent it, because the company
+ * wrote again first. Upstream's record does not say so. `RequestReadModel` finds it where it is certain which
+ * job made the change, and keeps it until the letter waits once more or goes.
+ */
+export interface LetterNotSent {
+  /** The line of `log` that says that it went. */
+  readonly line: number;
+  /** When the look for replies began that led to it. */
+  readonly at: Date;
+  /** Left out when upstream had it no more. */
+  readonly letter?: Pick<WaitingLetter, 'to' | 'subject' | 'text'>;
 }
 
 /** A letter that went. */

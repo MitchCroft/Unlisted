@@ -36,6 +36,14 @@
 - Upstream records neither the address that a letter went to nor when the second letter of a request went, and no answers and reminders that went. `addSent` keeps those when the app sends them (#178). It has to come before the rebuild: in the other order the first letters are there twice. For letters from before that, the address is empty.
 - A letter that went and is damaged stays where it is. The page can say that there was one. If upstream still has the text, it is kept again.
 
+**A letter that was only taken for sent** (`request_view.not_sent`, #266). When a company writes again while its letter waits to go to a new address, upstream writes "Sent." and the reply, and nothing went. The record looks the same as when a person had marked the letter as sent and the reply came later, so the record alone does not tell. The app decides it in the rebuild, in the same step that saves the other rows:
+
+- The adapter says which line can be such a one (`perhapsNotSent`): the newest "Sent." after another one that went, with a reply right behind it.
+- It counts only when the line is new since the last read, and one look for replies is all that lies between. The mark of decision 0012 says which job it was. After a crash, all jobs since the last read have to be of kinds that send and mark nothing. The day of the line has to fit the job, so that an older database that was put back says nothing wrong.
+- It is not said of a letter that somebody was asked about, because then it may have gone.
+- It stays for as long as that line is the last one of the letter, and the letter does not wait again.
+- In all other cases nothing is said. The same counts for letters from before this was built, and when the row is damaged and written again. Then the letter is missing from the list of those that went, and nobody is told why.
+
 **Damaged rows.** As for people ([decision 0010](0010-people-and-consent.md)), one damaged row hides no other. The next rebuild writes damaged requests and waiting letters again, with a warning in the log that names the table and the column. A list of waiting letters that lacks one is refused, because nobody could approve what is not shown.
 
 A damaged value can also look right: another reference, another time, another letter in a line of the history. Compared with the record, that would look the same as an older copy, and the list would stand still although the folder is fine. So each row has a checksum of these three values. If it does not fit, the row is damaged and is written again like the others.

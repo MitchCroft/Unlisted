@@ -448,6 +448,7 @@ function toSummary({
   theirRef: _theirRef,
   bouncedTo: _bouncedTo,
   formText: _formText,
+  notSent: _notSent,
   ...summary
 }: KnownRequest): RequestSummary {
   return summary;

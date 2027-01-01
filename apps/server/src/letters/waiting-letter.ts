@@ -3,7 +3,9 @@ import {
   goneBefore,
   isAbout,
   isNotClear,
+  wentBeforeAt,
   type KeptLetter,
+  type KnownRequest,
   type ReplySummary,
   type RequestRef,
   type TextHash,
@@ -28,8 +30,8 @@ export const unclearAnswers = (
 export function waitingLetterAnswer(
   { hash, places }: WaitingLetterParts,
   letter: WaitingLetter,
-  /** Of its request. */
-  law: string | undefined,
+  /** Undefined when it is not known. */
+  request: Pick<KnownRequest, 'ref' | 'law' | 'sentAt'> | undefined,
   /** What went for its request, oldest first. */
   sent: readonly (KeptLetter | 'unreadable')[],
   /** From `SendingRepository.listUndone`. */
@@ -38,6 +40,8 @@ export function waitingLetterAnswer(
   unclear: ReadonlyMap<RequestRef, Date>,
 ): WaitingLetterAnswer {
   const { ref, followUp, kind, brokerName: company, to, subject, text, byHandOnly } = letter;
+  const law = request?.law;
+  const wentAt = request && wentBeforeAt(letter, [request]);
   const before = sent.findLast(
     (one) => one !== 'unreadable' && goneBefore([letter], [one]).length > 0,
   );
@@ -60,6 +64,7 @@ export function waitingLetterAnswer(
       before === undefined || before === 'unreadable'
         ? undefined
         : { at: before.sentAt?.toISOString() },
+    ...(wentAt === undefined ? {} : { goesAgain: { at: wentAt.toISOString() } }),
     ...(didNotWork === undefined ? {} : { didNotWork }),
     ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
   };

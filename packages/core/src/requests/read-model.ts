@@ -2,6 +2,7 @@ import { whatHappened } from '../changes/what-happened.js';
 import { describeError } from '../errors/describe-error.js';
 import type { PersonId } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
+import type { JobRepository } from '../ports/job-repository.js';
 import type { Logger } from '../ports/logger.js';
 import { PersonFolderError } from '../ports/person-folders.js';
 import type {
@@ -18,11 +19,14 @@ import { isAsLeft } from '../record-check/run-records.js';
 import { settledBy } from '../sending/changes.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
+import { isAnyTaken, readingSince, withNotSent } from './not-sent.js';
 
 export interface RequestReadModelParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
   readonly repository: Pick<RequestRepository, 'load' | 'save' | 'listKeptBack'>;
   readonly sendings: Pick<SendingRepository, 'listInDoubt' | 'settle'>;
+  /** Tells which job made the changes. */
+  readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -147,12 +151,18 @@ export class RequestReadModel {
           ? this.failed(personId, 'other')
           : AT_WORK;
       }
-      const read = fromRecord(record);
-      const problem = whyNotNewest(stored, record, read);
+      const found = fromRecord(record);
+      const problem = whyNotNewest(stored, record, found);
       if (problem !== undefined && !acceptOlder) return this.failed(personId, problem);
       // First what the record tells about letters in doubt: only the app knows their address. What was
       // read before that is out of date then.
       if (await this.settle(personId, record)) continue;
+      const reading =
+        problem === undefined && isAnyTaken(stored, found)
+          ? await readingSince(this.parts.jobs, personId, stored, record)
+          : undefined;
+      const inDoubt = reading === undefined ? [] : await this.parts.sendings.listInDoubt(personId);
+      const read = withNotSent(stored, found, reading, inDoubt);
       // When only the time was damaged, the rest says all the same what the app knew.
       const isFirst = stored.readAt === undefined && stored.damaged.record.length === 0;
       const before = isFirst ? undefined : stored;

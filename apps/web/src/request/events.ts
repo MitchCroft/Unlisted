@@ -46,7 +46,7 @@ export function happenedIn(
     ...waiting.map((letter, at) => ({
       key: `waits ${String(at)}`,
       at: undefined,
-      title: texts.letterWaits[letter.kind],
+      title: letter.goesAgain === undefined ? texts.letterWaits[letter.kind] : texts.againWaits,
       small: texts.waits,
       sign: 'waits' as const,
       text: letter.text,
@@ -70,6 +70,15 @@ function happened(entry: TimelineEntry, isOwner: boolean): Omit<Happened, 'key'>
         reply: undefined,
       };
     }
+    case 'letter-not-sent':
+      return {
+        at: entry.at,
+        title: texts.againNotSent,
+        small: entry.to === undefined ? undefined : texts.to(entry.to),
+        sign: 'app',
+        text: undefined,
+        reply: undefined,
+      };
     case 'reminder-left-out':
       return {
         at: entry.at,

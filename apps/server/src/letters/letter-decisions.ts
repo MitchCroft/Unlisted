@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
+  canBeSetAside,
   Allowance,
   OneAtATime,
   asSendId,
@@ -242,7 +243,7 @@ export class LetterDecisions {
     const inOrder = [...shown].sort((a, b) => (letterName(a) < letterName(b) ? -1 : 1));
     const about = whatToAct(action, inOrder);
     // The job compares them once more with what the removal tool has then. What is odd does not get there.
-    return this.once(actor, personId, about, () => this.areWaiting(personId, inOrder));
+    return this.once(actor, personId, about, () => this.areWaiting(personId, inOrder, action));
   }
 
   /** What the person says about a form, as it was on their screen. */
@@ -333,18 +334,21 @@ export class LetterDecisions {
   }
 
   /** Whether each of these waits exactly as it was shown, and is there once. */
-  private async areWaiting(personId: PersonId, shown: readonly ShownOnPage[]): Promise<boolean> {
+  private async areWaiting(
+    personId: PersonId,
+    shown: readonly ShownOnPage[],
+    action: 'set-aside' | 'mark-sent',
+  ): Promise<boolean> {
     const { hash, requests } = this.parts;
+    const stored = await requests.load(personId);
     const waiting = new Map(
-      (await requests.load(personId))?.waiting.map((letter) => [
-        letterName(letter),
-        fingerprintOf(letter, hash),
-      ]),
+      stored?.waiting.map((letter) => [letterName(letter), fingerprintOf(letter, hash)]),
     );
     const names = new Set(shown.map(letterName));
     return (
       names.size > 0 &&
       names.size === shown.length &&
+      (action === 'mark-sent' || canBeSetAside(shown, stored?.requests ?? [])) &&
       shown.every((letter) => waiting.get(letterName(letter)) === letter.fingerprint)
     );
   }

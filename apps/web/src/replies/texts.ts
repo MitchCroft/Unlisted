@@ -109,6 +109,8 @@ export const texts = {
   didYouForm: 'Did you send this text through their form yourself?',
   didYouText:
     'They can only answer something that they got, and Unlisted did not send this. If you did, it is noted as sent, together with their answer.',
+  didYouAgain:
+    'The request went to them before. This letter goes to their new address, and it still waits. Until it has gone, no answer can be added here. If you sent it yourself, it is noted as sent, together with their answer.',
   yesLetter: 'Yes, I sent this letter',
   yesForm: 'Yes, I sent it',
   noneSent: 'No, I did not',
@@ -119,6 +121,9 @@ export const texts = {
   nothingNoted: 'Nothing is noted',
   nothingNotedText:
     'Without a letter they had nothing to answer here. It may answer another company, so look for the right one and add it there. Copy the text first.',
+
+  againNotNoted:
+    'The letter to their new address still waits, and until it has gone, no answer can be added here. Keep the text, and add it then. An answer that is in the mailbox is found without you.',
 
   // The text of a reply whose text is not here
   addTheText: 'Add the text',

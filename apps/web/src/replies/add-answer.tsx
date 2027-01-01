@@ -17,6 +17,8 @@ interface Waits {
   readonly text: string;
   /** Undefined for the text of a form. */
   readonly letter: { readonly to: string; readonly subject: string } | undefined;
+  /** The request went before, so an answer to that is possible. */
+  readonly isAgain: boolean;
 }
 
 const repliesIn = ({ timeline }: RequestAnswer) =>
@@ -32,11 +34,11 @@ const addedAfter = (known: ReadonlySet<string>, request: RequestAnswer) =>
 function waitsIn({ waiting, form }: RequestAnswer): Waits | undefined {
   const letter = waiting.find(({ followUp }) => followUp === undefined);
   if (letter !== undefined) {
-    const { fingerprint, text, to, subject } = letter;
-    return { fingerprint, text, letter: { to, subject } };
+    const { fingerprint, goesAgain, text, to, subject } = letter;
+    return { fingerprint, text, letter: { to, subject }, isAgain: goesAgain !== undefined };
   }
   if (form?.text === undefined) return undefined;
-  return { fingerprint: form.fingerprint, text: form.text, letter: undefined };
+  return { fingerprint: form.fingerprint, text: form.text, letter: undefined, isAgain: false };
 }
 
 interface InTheWay {
@@ -195,10 +197,17 @@ export function AddAnswer(props: {
           }}
           onClose={() => {
             setAsking(undefined);
-            if (!saving) setProblem(<NotSent personId={person.id} />);
+            if (saving) return;
+            setProblem(
+              asking.isAgain ? (
+                <Problem title={texts.nothingNoted} text={texts.againNotNoted} />
+              ) : (
+                <NotSent personId={person.id} />
+              ),
+            );
           }}
         >
-          <p>{texts.didYouText}</p>
+          <p>{asking.isAgain ? texts.didYouAgain : texts.didYouText}</p>
           {asking.letter === undefined ? (
             <PlainText text={asking.text} />
           ) : (

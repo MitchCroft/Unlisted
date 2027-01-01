@@ -1,0 +1,1 @@
+ALTER TABLE "request_view" ADD COLUMN "not_sent" jsonb;

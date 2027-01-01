@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { AnswersFrom, UpstreamRecord, UpstreamRequest } from '@unlisted/core';
+import type { AnswersFrom, PerhapsNotSent, UpstreamRecord, UpstreamRequest } from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
 import { answersFromReader } from './answers-from.js';
 import { followUpReader, replyLines, wentLines, type FollowUps } from './follow-ups.js';
@@ -7,7 +7,7 @@ import { readHistoryLine } from './history-line.js';
 import { decode, isRecord, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
-import { sentLetter } from './sent-letter.js';
+import { perhapsNotSent, sentLetter } from './sent-letter.js';
 import { readRecordFile, readStateFile } from './state-file.js';
 import type { RequestView } from './state-view.js';
 import { asUpstreamUses } from './upstream-text.js';
@@ -56,7 +56,7 @@ export function parseUpstreamRecord(text: string): Omit<UpstreamRecord, 'fingerp
   const brokers = own(state, 'brokers');
   return {
     requests: view.requests.map((request) => ({
-      ...toUpstreamRequest(request, followUpsOf(request), hasAddress(brokers, request)),
+      ...toUpstreamRequest(request, followUpsOf(request), addressOf(brokers, request)),
       ...given(answersFrom(request.brokerKey)),
     })),
     waiting,
@@ -77,25 +77,26 @@ function checkSentAt(state: JsonRecord, { ref, sentAt }: RequestView): void {
   }
 }
 
-/** Whether upstream writes to this company, as it asks itself: with any text that is not empty. */
-function hasAddress(brokers: unknown, { brokerKey }: RequestView): boolean {
+/** Where upstream writes to this company, as it asks itself: to any text that is not empty. */
+function addressOf(brokers: unknown, { brokerKey }: RequestView): string | undefined {
   const broker = isRecord(brokers) ? own(brokers, brokerKey) : undefined;
   const email = isRecord(broker) ? own(broker, 'email') : undefined;
-  return typeof email === 'string' && email !== '';
+  return typeof email === 'string' && email !== '' ? email : undefined;
 }
 
 /** Names each field, so that nothing else leaves the adapter, such as a path of a person's folder. */
 function toUpstreamRequest(
   request: RequestView,
   { answer, reminder }: FollowUps,
-  canBeWrittenTo: boolean,
+  address: string | undefined,
 ): UpstreamRequest {
   const { ref, brokerKey, brokerName, state, via, log, sendRefused } = request;
   const { law, sentAt, dueAt, remindedAt, noticeDueAt, theirRef, bouncedTo } = request;
   const letter = sentLetter(request);
   const reminderAfterDays = daysBetween(sentAt, dueAt);
   const went = wentLines(log);
-  const replies = replyLines(log, canBeWrittenTo);
+  const notSent = perhapsNotSent(request, address);
+  const replies = replyLines(log, address !== undefined);
   return {
     ...{ ref, brokerKey, brokerName, state, via, log, sendRefused, answer, reminder },
     ownPhoneCompany: brokerKey.startsWith('tel-'),
@@ -111,12 +112,25 @@ function toUpstreamRequest(
     ...(request.sentIds.length === 0 ? {} : { letterIds: request.sentIds }),
     ...(went.length === 0 ? {} : { wentLines: went }),
     ...(replies.length === 0 ? {} : { replyLines: replies }),
+    ...(notSent === undefined ? {} : { perhapsNotSent: toShown(notSent) }),
     ...(log.some((line) => readHistoryLine(line).isIdDemandOfForm) ? { formDemandsId: true } : {}),
     ...(via === 'form' && request.body !== undefined
       ? { formText: asUpstreamUses(request.body) }
       : {}),
   };
 }
+
+/** With the texts as upstream sends them, like those of the letters that wait. */
+const toShown = ({ letter, ...rest }: PerhapsNotSent): PerhapsNotSent => ({
+  ...rest,
+  ...(letter && {
+    letter: {
+      to: letter.to,
+      subject: asUpstreamUses(letter.subject),
+      text: asUpstreamUses(letter.text),
+    },
+  }),
+});
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 

@@ -394,6 +394,7 @@ export const requestAnswers: Answers<
       body.consent === consentOf(of) &&
       body.mailbox === mailboxOf(of) &&
       shownLetters(of, named).every(({ byHandOnly }) => !byHandOnly) &&
+      shownLetters(of, body.setAside).every(({ goesAgain }) => goesAgain === undefined) &&
       named.length === list.length;
     if (!isSame) throw refuse('letters-changed');
     if (why === 'mailbox-not-ready' || why === 'open-question' || why === 'still-telling')
@@ -552,6 +553,7 @@ export const requestAnswers: Answers<
 
   setAsideLetters: ({ world, of, asks: { body } }) => {
     const letters = shownLetters(of, body.letters);
+    if (letters.some(({ goesAgain }) => goesAgain !== undefined)) throw refuse('letters-changed');
     return work(world, of, 'act', {
       done: () => {
         keepRemindersBack(of, letters);

@@ -1,6 +1,7 @@
 import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type PersonAnswer, type WaitingLetterAnswer } from '@unlisted/core';
 import { DidAnswer } from '../letters/did-answer.js';
+import { GoesAgain } from '../letters/goes-again.js';
 import { MarkSwitch, WholeLetter } from '../letters/letter-sheet.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { useIsOwn } from '../navigation/account.js';
@@ -29,7 +30,7 @@ export function LetterPane(props: {
   readonly children?: ReactNode;
 }): ReactElement {
   const { letter, person, at, count, onStep, marks, onMarks, isAside, isReworded, onAside } = props;
-  const { company, kind, wentAlready } = letter;
+  const { company, kind, goesAgain, wentAlready } = letter;
   const isOwn = useIsOwn(person.id);
   return (
     <>
@@ -50,7 +51,8 @@ export function LetterPane(props: {
       ) : null}
       {props.children}
       <DidAnswer personId={person.id} letter={letter} />
-      {wentAlready === undefined ? null : (
+      <GoesAgain letter={letter} />
+      {wentAlready === undefined || goesAgain !== undefined ? null : (
         <Note kind="warning">
           {wentAlready.at === undefined
             ? letterTexts.wentBeforeNoDay

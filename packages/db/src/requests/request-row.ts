@@ -6,6 +6,7 @@ import type {
   DamagedRequest,
   KeptLetter,
   KnownRequest,
+  LetterNotSent,
   PersonId,
   RecordMark,
   ReminderProgress,
@@ -19,13 +20,15 @@ import type {
   WaitingNote,
 } from '@unlisted/core';
 import type * as schema from '../schema/sqlite.js';
+import type { StoredNotSent } from '../schema/types.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
 type RequestRow = typeof schema.requestView.$inferSelect;
 type LetterRow = typeof schema.letter.$inferSelect;
 
 /** What a list does not read. */
-type Details = 'log' | 'lastLetterId' | 'theirRef' | 'bouncedTo' | 'formText' | 'checksum';
+type Details =
+  'log' | 'lastLetterId' | 'theirRef' | 'bouncedTo' | 'formText' | 'notSent' | 'checksum';
 export type SummaryRow = Omit<RequestRow, Details | 'personId' | 'nextAction'>;
 export type DetailRow = SummaryRow & Pick<RequestRow, Details>;
 export type StoredLetterRow = Omit<LetterRow, 'personId' | 'number'>;
@@ -213,11 +216,38 @@ function toSummary(row: SummaryRow): RequestSummary {
 }
 
 function toRequest(row: DetailRow): KnownRequest {
-  const { log, lastLetterId, theirRef, bouncedTo, formText } = row;
+  const { log, lastLetterId, theirRef, bouncedTo, formText, notSent } = row;
   // Both databases take any JSON here.
   if (!isListOfTexts(log)) throw new DamagedValue('request_view.log');
-  return { ...toSummary(row), log, ...present({ lastLetterId, theirRef, bouncedTo, formText }) };
+  return {
+    ...toSummary(row),
+    log,
+    ...present({ lastLetterId, theirRef, bouncedTo, formText, notSent: toNotSent(notSent) }),
+  };
 }
+
+function toNotSent(stored: StoredNotSent | null): LetterNotSent | null {
+  if (stored === null) return null;
+  const isWhole =
+    typeof stored === 'object' &&
+    Number.isInteger(stored.line) &&
+    typeof stored.at === 'string' &&
+    !Number.isNaN(Date.parse(stored.at)) &&
+    (stored.letter === undefined || isLetterToCopy(stored.letter));
+  if (!isWhole) throw new DamagedValue('request_view.not_sent');
+  const { at, letter, line } = stored;
+  return {
+    ...{ line, at: new Date(at) },
+    ...(letter && { letter: { to: letter.to, subject: letter.subject, text: letter.text } }),
+  };
+}
+
+const isLetterToCopy = (value: unknown): boolean =>
+  typeof value === 'object' &&
+  value !== null &&
+  ['to', 'subject', 'text'].every(
+    (name) => typeof (value as Readonly<Record<string, unknown>>)[name] === 'string',
+  );
 
 /**
  * **Changing what comes out of this lets older copies through.** Every row that is there would have
@@ -377,6 +407,7 @@ export const requestRow = (
   formText: request.formText ?? null,
   log: request.log,
   lastLetterId: request.lastLetterId ?? null,
+  notSent: request.notSent ? { ...request.notSent, at: request.notSent.at.toISOString() } : null,
   checksum: checksumOf({
     requestRef: request.ref,
     sentAt: request.sentAt ?? null,
