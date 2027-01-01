@@ -1,4 +1,4 @@
-import { PAGE_HEADER, SESSION_ADDRESS, type AccountId } from '@unlisted/core';
+import { PAGE_HEADER, type AccountId } from '@unlisted/core';
 import type { SignInSetup } from '@unlisted/testing';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
@@ -48,6 +48,10 @@ describe('changing the own password', () => {
     const copied = browser.copy();
     const token = browser.pageToken;
     const changed = await change(browser);
+    // The page has at once what it has to bring along with the next change.
+    expect(changed.headers[PAGE_HEADER]).toEqual(expect.any(String));
+    expect(changed.headers[PAGE_HEADER]).not.toBe(token);
+    expect((await change(browser, { oldPassword: NEW })).statusCode).toBe(204);
     expect([await browser.status(), await other.status(), await copied.status()]).toEqual([
       200, 401, 401,
     ]);
@@ -55,9 +59,6 @@ describe('changing the own password', () => {
     expect(changed.headers['set-cookie']).toMatch(
       /^unlisted-session=[\w-]+; Max-Age=2592000; Path=\/; HttpOnly; SameSite=Lax$/,
     );
-    // The page has what it has to bring along with the next change.
-    expect(changed.headers[PAGE_HEADER]).not.toBe(token);
-    expect((await browser.ask('DELETE', SESSION_ADDRESS)).statusCode).toBe(204);
   });
 
   it('[own-password] does nothing for an open browser whose owner has gone', async () => {
