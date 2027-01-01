@@ -34,6 +34,7 @@ const ENTITIES = [
   'complaint_put_away',
   'consent',
   'consent_taken_back',
+  'disconnected_identity',
   'event',
   'identity',
   'job',

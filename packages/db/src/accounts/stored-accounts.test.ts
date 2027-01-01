@@ -12,8 +12,14 @@ import {
   DEFAULT_SESSION_LIMITS,
   asPersonId,
 } from '@unlisted/core';
-import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
-import { eq } from 'drizzle-orm';
+import {
+  FakeClock,
+  FakeServiceAuthProvider,
+  FakeTimers,
+  RecordingLogger,
+  SERVICE,
+} from '@unlisted/testing';
+import { eq, getTableName } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 // By path, not by name: this package does not depend on it, only this test does.
 import {
@@ -38,8 +44,16 @@ import {
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
-import { createAccountRepository } from './index.js';
-import { PASSWORD_ONLY, ann, ben, entry, local, session } from './test-support.js';
+import { createAccountRepository, createServiceAccountRepository } from './index.js';
+import {
+  PASSWORD_ONLY,
+  ann,
+  ben,
+  entry,
+  local,
+  serviceAccountsOn,
+  session,
+} from './test-support.js';
 
 /** What is really stored, and what happens to it. */
 
@@ -341,6 +355,99 @@ describe.each(testDatabases())(
     });
   },
 );
+
+describe.each(['sqlite', 'postgres'] as const)('[account-link] on %s', (dialect) => {
+  const open = async (): Promise<TestDatabase> =>
+    dialect === 'sqlite'
+      ? openTestSqlite()
+      : ((await preparePostgres(
+          connectPglite(await emptyPostgres()),
+          APP,
+        )) as unknown as TestDatabase);
+  const [at, yes] = dialect === 'sqlite' ? ['1798506002345', '1'] : [`'2026-12-29'`, 'true'];
+  const proven = { accountId: ann, passwordHash: 'hash-of-ann' };
+  const { person } = new FakeServiceAuthProvider();
+
+  it('requests, people, mailboxes and sharing stay as they are when an account is connected and disconnected', async () => {
+    await withDatabase(open, async (database) => {
+      const accounts = createAccountRepository(database, APP.clock);
+      await accounts.addLocal(local(ann, { role: 'admin' }), entry());
+      await accounts.addLocal(local(ben), entry());
+      for (const statement of [
+        ...(['p', 'q'] as const).map(
+          (id, index) => `insert into person
+            (id, owner_account_id, display_name, review_mode, status, city)
+            values ('${id}', '${[ann, ben][index] ?? ''}', 'Pat Example', 'every_batch', 'active', 'Oslo')`,
+        ),
+        // One of them is shared with somebody, and the other one by somebody.
+        `insert into person_access (person_id, account_id, rights) values
+          ('p', '${ben}', 'manage'), ('q', '${ann}', 'view')`,
+        `insert into person_permission (person_id, account_id, permission) values
+          ('q', '${ann}', 'read_replies')`,
+        `insert into mail_connection (id, person_id, kind, settings, encrypted_secret)
+          values ('m', 'p', 'smtp', '{"host":"mail.example.org"}', 'sealed')`,
+        `insert into notification_channel
+          (id, account_id, kind, settings, enabled, event_filters)
+          values ('c', '${ann}', 'ntfy', '{}', ${yes}, '[]')`,
+        `insert into request_view (person_id, request_ref, broker_name, state, sent_at)
+          values ('p', 'req-00000001', 'Synthetic Broker', 'sent', ${at})`,
+      ]) {
+        await run(database, statement);
+      }
+      const names = Object.values(database.schema).map((table) => getTableName(table));
+      const everything = async (): Promise<Record<string, unknown>> => {
+        const tables: Record<string, unknown> = {};
+        for (const name of names) tables[name] = await run(database, `select * from ${name}`);
+        return tables;
+      };
+      const before = await everything();
+      expect(before).toMatchObject({ request_view: [{}], mail_connection: [{}], person: [{}, {}] });
+
+      const service = serviceAccountsOn(
+        createServiceAccountRepository(database, APP.clock),
+        {},
+        { password: true, service: SERVICE },
+      );
+      const connected = await service.connect(person, proven, { withoutAdminRight: false });
+      expect(connected).toEqual({ ok: true });
+      const between = await everything();
+      expect(await service.accountFor(person)).toEqual({ ok: true, accountId: ann });
+      expect(await service.disconnect(proven)).toBe('disconnected');
+      const after = await everything();
+
+      const without = (tables: Record<string, unknown>, ...changed: readonly string[]) =>
+        Object.fromEntries(Object.entries(tables).filter(([name]) => !changed.includes(name)));
+      expect(without(between, 'identity', 'audit_event')).toEqual(
+        without(before, 'identity', 'audit_event'),
+      );
+      expect(without(after, 'disconnected_identity', 'audit_event')).toEqual(
+        without(before, 'disconnected_identity', 'audit_event'),
+      );
+      // What is kept about it is who it was there, and no address.
+      expect(after['disconnected_identity']).toEqual([
+        { issuer: SERVICE, subject: person.subject, account_id: ann },
+      ]);
+      expect(after['audit_event']).toHaveLength(4);
+      expect(JSON.stringify(after)).not.toContain(person.email);
+    });
+  });
+
+  it('whom somebody has disconnected is forgotten together with the account', async () => {
+    await withDatabase(open, async (database) => {
+      await createAccountRepository(database, APP.clock).addLocal(local(ann), entry());
+      const service = serviceAccountsOn(
+        createServiceAccountRepository(database, APP.clock),
+        {},
+        { password: true, service: SERVICE },
+      );
+      await service.connect(person, proven, { withoutAdminRight: false });
+      await service.disconnect(proven);
+      expect(await service.accountFor(person)).toMatchObject({ reason: 'was-disconnected' });
+      await run(database, `delete from account where id = '${ann}'`);
+      expect(await service.accountFor(person)).toMatchObject({ ok: true });
+    });
+  });
+});
 
 const { entries: shipped } = await readJournal(migrationsFolderFor('sqlite'));
 

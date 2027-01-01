@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { asAccountId } from '@unlisted/core';
 import type {
   AccountId,
@@ -210,6 +211,141 @@ describe
           expect((admins as pg.QueryResult).rows).toEqual([{ id: left }]);
           await one.database.db.execute(`update account set role = 'user'`);
         }
+      });
+    });
+
+    describe('[account-link] two at the same moment', () => {
+      /** An account with the password that `named` gives all of them. */
+      const withAccount = async (app: App, name: string) => {
+        // As the app makes them, because the audit trail takes no other id.
+        const added = { ...named(name), id: asAccountId(randomUUID()) };
+        await app.accounts.addLocal(added, entry());
+        return { accountId: added.id, passwordHash: added.passwordHash };
+      };
+      const NO_RIGHT = { withoutAdminRight: true };
+      const identities = async ({ database: { db, schema } }: App): Promise<number> =>
+        db.$count(schema.identity);
+
+      it('connect once', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withAccount(one, round);
+            const answers = await Promise.all(
+              [one, two, one].map((app) =>
+                app.service.connect(fromService(round, 'users'), account, NO_RIGHT),
+              ),
+            );
+            expect(answers).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+            expect(await identities(one)).toBe(Number(round) + 1);
+          }
+          const { db, schema } = one.database;
+          // Two entries for each: one for the account, and one for connecting it.
+          expect(await db.$count(schema.auditEvent)).toBe(2 * rounds.length);
+        });
+      });
+
+      it('never connect one person with two accounts, or one account with two people', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const [first, second] = [
+              await withAccount(one, `${round}-a`),
+              await withAccount(one, `${round}-b`),
+            ];
+            const who = fromService(round, 'users');
+            const ofTwo = await Promise.all([
+              one.service.connect(who, first, NO_RIGHT),
+              two.service.connect(who, second, NO_RIGHT),
+            ]);
+            expect(ofTwo.filter(({ ok }) => ok)).toHaveLength(1);
+            expect(ofTwo).toContainEqual({ ok: false, reason: 'person-has-account' });
+            const free = ofTwo[0].ok ? second : first;
+            const withTwo = await Promise.all([
+              one.service.connect(fromService(`${round}-x`, 'users'), free, NO_RIGHT),
+              two.service.connect(fromService(`${round}-y`, 'users'), free, NO_RIGHT),
+            ]);
+            expect(withTwo.filter(({ ok }) => ok)).toHaveLength(1);
+            expect(withTwo).toContainEqual({ ok: false, reason: 'account-has-service' });
+            expect(await identities(one)).toBe(2 * (Number(round) + 1));
+          }
+        });
+      });
+
+      it('give somebody one account who connects it and comes from the service', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withAccount(one, `${round}-a`);
+            const who = fromService(round, 'users');
+            const [connected, came] = await Promise.all([
+              one.service.connect(who, account, NO_RIGHT),
+              two.service.accountFor(who),
+            ]);
+            if (!came.ok) throw new Error(came.reason);
+            expect(connected).toEqual(
+              came.accountId === account.accountId
+                ? { ok: true }
+                : { ok: false, reason: 'person-has-account' },
+            );
+            expect(await identities(one)).toBe(Number(round) + 1);
+          }
+        });
+      });
+
+      it('take nothing with a password that is replaced', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withAccount(one, round);
+            const [answer] = await Promise.all([
+              one.service.connect(fromService(round, 'users'), account, NO_RIGHT),
+              two.accounts.setPassword(account.accountId, 'hash-of-another', entry()),
+            ]);
+            // It came first, or it was not its password any more.
+            expect(answer).toEqual(
+              (await identities(two)) === 1 ? { ok: true } : { ok: false, reason: 'not-proven' },
+            );
+            await one.database.db.execute('delete from identity');
+          }
+        });
+      });
+
+      it('leave no session from the service at an account that is disconnected', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withAccount(one, 'ann');
+          const who = fromService('ann', 'users');
+          for (const round of rounds) {
+            await one.service.connect(who, account, NO_RIGHT);
+            const [came, disconnected] = await Promise.all([
+              two.service.accountFor(who, (accountId) => ({
+                session: { tokenHash: round, accountId, method: 'service' },
+                entry: entry(),
+                over: undefined,
+              })),
+              one.service.disconnect(account),
+            ]);
+            expect(disconnected).toBe('disconnected');
+            expect(came.ok || came.reason).toBeOneOf([true, 'was-disconnected']);
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
+      it('keep an admin when one is connected and the other one loses the right', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const [a, b] = [`${round}-a`, `${round}-b`];
+            const account = await withAccount(one, a);
+            await one.accounts.setRole(account.accountId, 'admin', BOTH_WAYS, entry());
+            await one.accounts.addLocal(named(b, 'admin'), entry());
+            await Promise.all([
+              one.service.connect(fromService(round, 'users'), account, NO_RIGHT),
+              two.accounts.disable(idOf(b), BOTH_WAYS, entry()),
+            ]);
+            const admins = await one.database.db.execute(
+              `select id from account where role = 'admin' and status = 'active'`,
+            );
+            expect((admins as pg.QueryResult).rows).toHaveLength(1);
+            await one.database.db.execute(`update account set role = 'user'`);
+          }
+        });
       });
     });
 
