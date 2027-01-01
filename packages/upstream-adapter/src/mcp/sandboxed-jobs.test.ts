@@ -303,6 +303,55 @@ describe.skipIf(landlock === 0)('[failure-contract] a job without limits', SLOW,
     expect(left()).toHaveLength(3);
   });
 
+  const leave = (name: string, file: string): void => {
+    writeFileSync(join(homeOf(name), 'state.lock'), '');
+    writeFileSync(join(homeOf(name), file), 'left of zoe');
+  };
+  const LISTS = "[name for name in os.listdir('.') if name.startswith('tmp')]";
+
+  it('[logging] begins without the files that an earlier job left, and the log has only their number', async () => {
+    leave('zoe', 'tmpzoe_0000');
+    leave('zoe', 'tmpzoe_0001');
+    const { jobFor } = oneClient();
+    const removed = () =>
+      logger.entries.filter(({ message }) => message.startsWith('Removed files'));
+    for (let job = 1; job <= 2; job += 1) {
+      expect(await jobFor('zoe', (session) => attempt(session, LISTS))).toEqual({ done: [] });
+      expect(removed()).toEqual([
+        {
+          level: 'info',
+          message: "Removed files that an earlier job had left in a person's folder",
+          fields: { files: 2 },
+        },
+      ]);
+    }
+    expect(logger.contains('zoe')).toBe(false);
+  });
+
+  it('[logging] goes on when they cannot be removed, and the log says so once for each person', async () => {
+    const refuse = `
+import fcntl
+def refuse(*_):
+    raise BlockingIOError('zoe')
+fcntl.flock = refuse`;
+    const { jobFor } = oneClient((environment) =>
+      startAfter(refuse)(upstreamMcpCommand(upstream)(environment)),
+    );
+    for (const name of ['zoe', 'bea']) leave(name, 'tmpzoe_0000');
+    for (const name of ['zoe', 'zoe', 'bea', 'zoe']) {
+      const work = (session: McpSession) => attempt(session, LISTS);
+      expect(await jobFor(name, work)).toEqual({ done: ['tmpzoe_0000'] });
+    }
+    const entry = {
+      level: 'warn',
+      message:
+        "Files that an earlier job left in a person's folder are still there, because they cannot be removed or another run may still use them. Jobs go on, because they do not use them",
+      fields: { files: 1 },
+    };
+    expect(logger.entries.filter(({ level }) => level === 'warn')).toEqual([entry, entry]);
+    expect(logger.contains('zoe')).toBe(false);
+  });
+
   it.each([
     [
       'the launcher is missing',

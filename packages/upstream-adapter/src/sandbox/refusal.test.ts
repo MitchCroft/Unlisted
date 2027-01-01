@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { leftAFolder, sandboxRefusal } from './refusal.js';
+import { leftAFolder, leftOver, sandboxRefusal } from './refusal.js';
 
 const NO_SUPPORT = 100;
 const NOT_SAFE = 101;
@@ -47,6 +47,16 @@ describe('[failure-contract] why the launcher did not start a job', () => {
     [1, "/usr/bin/python3: can't open file '/made-up/launcher.py': [Errno 2] No such file\n"],
   ])('does not take another end for that: %i, %j', (code, text) => {
     expect(sandboxRefusal(code, text)).toBeUndefined();
+  });
+
+  it('reads how many files of an earlier job were removed or are still there, and nothing else', () => {
+    const removed = said('files that an earlier job left were removed: 3');
+    const left = said('files that an earlier job left are still there: 20');
+    expect(leftOver(removed + left)).toEqual({ removed: 3, stillThere: 20 });
+    expect(leftOver(said('Zoë'))).toEqual({ removed: 0, stillThere: 0 });
+    // A job could print this too.
+    const wrong = removed.replace('3', '3 of Zoë') + left.replace('20', '9'.repeat(400));
+    expect(leftOver(wrong)).toEqual({ removed: 0, stillThere: 0 });
   });
 
   it('says whether a folder was left as it is, which is no reason for a job not to start', () => {
@@ -128,6 +138,14 @@ describe('[failure-contract] the sentences of the launcher', () => {
       outcome: 'failed',
       reason: sentence,
     });
+  });
+
+  it('are known when they say how many files of an earlier job there were', () => {
+    const counts = textsOf('say').filter((text) => text.includes(': {'));
+    expect(counts.map((text) => leftOver(said(text.replace(/\{[^}]*\}/, '12'))))).toEqual([
+      { removed: 12, stillThere: 0 },
+      { removed: 0, stillThere: 12 },
+    ]);
   });
 
   it('are known when they do not come from the launcher itself or do not stop the job', () => {
