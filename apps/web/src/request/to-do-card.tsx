@@ -1,31 +1,46 @@
 import type { ReactElement, ReactNode } from 'react';
-import type { PersonLine, RequestAnswer } from '@unlisted/core';
+import {
+  whatReplyNeeds,
+  type PersonLine,
+  type ReplyLine,
+  type RequestAnswer,
+} from '@unlisted/core';
 import { ByHandSteps } from '../letters/by-hand-steps.js';
 import { didNotWorkText } from '../letters/letters.js';
+import { useIsOwn } from '../navigation/account.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
+import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import { Card, Facts, Section, SmallText } from '../ui/index.js';
 import { texts } from './texts.js';
 
 /**
- * What the request asks somebody to do, and the way there. #186 puts the steps for a form, a reply, an
- * identity document and a complaint in here. Until then the card says that they are missing.
+ * What the request asks somebody to do, and the way there. The second part of #186 puts the steps for a form in
+ * here. Until they and those for a complaint are there, the card says so.
  */
 export function ToDoCard(props: {
   readonly person: PersonLine;
   readonly request: RequestAnswer;
+  /** The reply whose words stand above, which the card is about. */
+  readonly reply: ReplyLine | undefined;
+  /** Where somebody can read it. Undefined while nobody knows yet. */
+  readonly readIn: 'app' | 'mailbox' | undefined;
   /** Something about the request is different now. */
   readonly onChanged: (says?: string) => void;
 }): ReactElement | null {
-  const { person, request, onChanged } = props;
+  const { person, request, reply, readIn, onChanged } = props;
+  const isOwn = useIsOwn(person.id);
+  const mailbox = isOwn ? texts.yourMailbox : texts.theMailbox;
   const { toDo, waiting, form } = request;
-  if (toDo === undefined || person.mayDo === 'view') return null;
   const card = (title: string, text: string, more: ReactNode) => (
     <Card look="soft" title={title}>
       <p>{text}</p>
       {more}
     </Card>
   );
+  if (toDo === undefined) return <WhatTheySay request={request} mailbox={mailbox} />;
+  if (person.mayDo === 'view') return null;
+  const wantsLink = whatReplyNeeds(reply?.kind ?? '') === 'link';
   const notHere = <SmallText>{texts.notHere}</SmallText>;
   const send = (label: string, page: (id: string) => string) =>
     isOwner(person) ? (
@@ -36,6 +51,13 @@ export function ToDoCard(props: {
   switch (toDo) {
     case 'check-letter': {
       const [letter] = waiting;
+      if (letter?.followUp === 'answer-wants_id') {
+        const isAgain = letter.wentAlready !== undefined;
+        const text =
+          didNotWorkText(letter)?.text(letter.company) ??
+          (isAgain ? `${texts.identityAnswer} ${texts.wentAlready}` : texts.identityAnswer);
+        return card(texts.identityTitle, text, send(texts.checkIt, pageOf.letters));
+      }
       return card(
         texts.letterReady[letter?.kind ?? 'other'],
         (letter && didNotWorkText(letter)?.text(letter.company)) ??
@@ -82,17 +104,55 @@ export function ToDoCard(props: {
         </>,
       );
     case 'read-reply':
-      return card(texts.readTitle, texts.readText, notHere);
+      if (reply?.text === 'for-owner-only') {
+        return card(texts.othersReadTitle, texts.othersReadText(person.displayName), null);
+      }
+      return card(
+        wantsLink ? texts.linkTitle : texts.readTitle,
+        wantsLink ? texts.linkText(mailbox) : texts.readText(mailbox),
+        reply === undefined || readIn === undefined || !canMarkRead(person, reply) ? null : (
+          <MarkRead personId={person.id} replies={[reply.id]} readIn={readIn} onRead={onChanged} />
+        ),
+      );
     case 'answer-missing':
-      return card(texts.answerTitle, texts.answerText, notHere);
+      return card(
+        texts.answerTitle,
+        reply?.text === 'for-owner-only'
+          ? texts.othersReadText(person.displayName)
+          : texts.answerText(mailbox),
+        null,
+      );
     case 'reply-damaged':
       // The timeline says it, also to somebody who may only look.
       return null;
     case 'identity':
-      return card(texts.identityTitle, texts.identityText, notHere);
+      return card(texts.identityTitle, texts.identityText, null);
     case 'complain':
       return card(texts.complainTitle, texts.complainText, notHere);
     case 'look':
       return card(texts.lookTitle, texts.lookText, null);
   }
+}
+
+/** What an answer comes to where nothing is to do. It is their word, and the app has nothing to check it with. */
+function WhatTheySay(props: {
+  readonly request: RequestAnswer;
+  readonly mailbox: string;
+}): ReactElement | null {
+  const { request, mailbox } = props;
+  const { state } = request.expert;
+  const [title, text] =
+    state === 'done'
+      ? [texts.settledTitle, texts.settledText]
+      : state === 'no_record'
+        ? [texts.nothingTitle, texts.nothingText(mailbox)]
+        : state === 'bounced'
+          ? [texts.bouncedTitle, texts.bouncedText]
+          : [];
+  if (title === undefined) return null;
+  return (
+    <Card look="soft" title={title}>
+      <p>{text}</p>
+    </Card>
+  );
 }

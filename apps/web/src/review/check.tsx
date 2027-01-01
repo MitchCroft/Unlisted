@@ -19,6 +19,7 @@ import { useSentByHand } from '../letters/use-sent-by-hand.js';
 import { useAccount, useAskAbout } from '../navigation/account.js';
 import { WHAT_HAPPENED, isOwner, pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
+import { RemindersWait } from '../replies/reminders-wait.js';
 import { RequestPane } from '../request/request-pane.js';
 import { versionOnPage } from '../server/based-on.js';
 import { useFollow } from '../server/use-follow.js';
@@ -260,6 +261,10 @@ function Whole(props: {
 
   const isTelling = ended !== undefined && ended.toTell.length > 0 && !ended.canCloseAnyway;
   const hasNoConnection = useLookAgain(isOn || isTelling, again.sending, EACH_SECOND);
+
+  // A look for replies can write letters, or take some out. Then the list shows which are new.
+  const isLooking = list.remindersWait && list.failedLook === undefined;
+  if (isLooking && seen === undefined) setSeen(new Set(list.letters.map(identityOf)));
 
   // What waits is something else after a send has ended, or once somebody has said what became of a letter.
   const stand =
@@ -661,6 +666,7 @@ function Whole(props: {
             </PageTitle>
             {lastTime}
             {failed}
+            <RemindersWait person={line} list={list} again={again.letters} />
             <DamagedLetters count={list.damaged} />
             <LetterRows
               personId={personId}

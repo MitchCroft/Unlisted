@@ -139,8 +139,8 @@ export function Numbered({ steps }: { readonly steps: readonly ReactNode[] }): R
 export function PlainList({ points }: { readonly points: readonly string[] }): ReactElement {
   return (
     <ul className="ui-plain-list">
-      {points.map((point) => (
-        <li key={point}>{point}</li>
+      {points.map((point, at) => (
+        <li key={at}>{point}</li>
       ))}
     </ul>
   );

@@ -159,6 +159,9 @@ export class RequestAnswers {
         ),
         damagedLetters: damaged.length,
         damagedReplies: received.damaged.length,
+        damagedToRead: received.damaged.flatMap(({ id, isRead }) =>
+          id === undefined || isRead === true ? [] : [id],
+        ),
         form: formAnswer(this.parts, request, await this.parts.forms.find(personId, request.ref)),
         formOnHold: isFormOnHold(request)
           ? formFingerprint({ ref: request.ref, formText: request.formText ?? '' }, this.parts.hash)

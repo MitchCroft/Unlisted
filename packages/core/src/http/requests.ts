@@ -150,6 +150,11 @@ export interface RequestAnswer extends RequestLine {
   /** Letters that are there and cannot be read. */
   readonly damagedLetters: number;
   readonly damagedReplies: number;
+  /**
+   * The ids of those damaged replies that nobody has marked as read, for `markReplyRead`. One whose id is
+   * damaged too is only in the number.
+   */
+  readonly damagedToRead: readonly string[];
   readonly form: FormAnswer | undefined;
   /**
    * The person said that the form does not work or asks for too much, so it waits no more. The fingerprint is

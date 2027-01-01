@@ -236,6 +236,7 @@ export const peopleAnswers: Answers<
       );
     }
     of.person.replyTexts = body.replyTexts;
+    of.choiceIsDamaged = false;
     return { replyTexts: body.replyTexts };
   },
 };
