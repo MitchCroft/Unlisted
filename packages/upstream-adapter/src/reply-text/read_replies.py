@@ -440,7 +440,7 @@ def take_apart(raw, requests):
 # Text ---------------------------------------------------------------------------------------------
 
 # Letters that look like nothing. Beside them go all control and format characters, which nobody sees, or
-# which turn around the ones after them. The app has the same rule in answer.ts.
+# which turn around the ones after them. The app has the same rule in seen-text.ts.
 BLANK = frozenset('\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u3164\uffa0')
 # Of those characters, a new line, a tab, the two that join letters in some scripts, and signs that are seen.
 STAY = frozenset(
@@ -642,13 +642,21 @@ class Search:
         # Mails that can be there although they were not found, because there was too much to look through.
         self.unsure = set()
         self.length = 0
+        # The folder that is open, counted in the order in which they are read.
+        self.folder = -1
+        # The mails that it is looking for. When the connection ends, one of them can be the reason.
+        self.at = []
 
     def look_into_folder(self):
+        self.folder += 1
         for place, name in enumerate(self.mails):
             if place not in self.by_hash.values():
+                self.at = [place]
                 self.look_for(place, name)
         if self.by_hash and self.first_letter is not None:
+            self.at = list(self.by_hash.values())
             self.look_for_mail_without_id()
+        self.at = []
 
     def look_for(self, place, name):
         if len(name) > MOST_ID or not re.fullmatch('[ -~]+', name):
@@ -710,7 +718,8 @@ class Search:
             with self.alarm.at_most(self.each):
                 if not is_right(parsed(raw), raw):
                     return None
-                return {**take_apart(raw, self.requests), 'arrived': arrival(said)}
+                at = [self.folder, int(number)]
+                return {**take_apart(raw, self.requests), 'arrived': arrival(said), 'at': at}
         except (Exception, TooHard):
             return {'is': 'unreadable'}
 
@@ -807,7 +816,8 @@ def main():
     sys.stdout.reconfigure(encoding='utf-8')
     for line in told['search'].lines() if told['search'] else ():
         print(json.dumps(line, ensure_ascii=False))
-    print(json.dumps({'step': told['step'], 'missing': told['missing'], 'failure': failure}), flush=True)
+    at = told['search'].at if told['search'] else []
+    print(json.dumps({'step': told['step'], 'missing': told['missing'], 'failure': failure, 'at': at}), flush=True)
     if told['box'] is not None and failure is None:
         leave(told['box'])
 

@@ -36,6 +36,7 @@ export class FakeImapServer {
     private readonly listener: LoopbackListener,
     private readonly folders: readonly ImapFolder[],
     private readonly heard: readonly string[],
+    private readonly account: { login: MailLogin | undefined },
     /** The self-signed certificate a client has to trust. */
     readonly certificatePem: string,
     readonly spamFolder: string,
@@ -53,9 +54,10 @@ export class FakeImapServer {
 
     const folders = [inbox, spam];
     const heard: string[] = [];
+    const account = { login: options.login };
     const { certificatePem, privateKeyPem } = createSelfSignedCertificate();
     const server = createServer({ cert: certificatePem, key: privateKeyPem }, (socket) => {
-      new ImapSession(socket, folders, options.login, heard).run().catch(() => {
+      new ImapSession(socket, folders, account.login, heard).run().catch(() => {
         socket.destroy();
       });
     });
@@ -63,6 +65,7 @@ export class FakeImapServer {
       await LoopbackListener.listen(server),
       folders,
       heard,
+      account,
       certificatePem,
       spamFolder,
     );
@@ -71,6 +74,13 @@ export class FakeImapServer {
   /** Adds a message, as if a reply had just arrived. */
   deliver(folderName: string, message: ImapMessage): void {
     this.folder(folderName).add(message);
+  }
+
+  /** Whoever signs in from now on needs this one, as if somebody had changed it at their mail provider. */
+  changePassword(password: string): void {
+    const { login } = this.account;
+    if (login === undefined) throw new Error('This server takes every login');
+    this.account.login = { ...login, password };
   }
 
   /** Takes out every message, as if somebody had moved them. */

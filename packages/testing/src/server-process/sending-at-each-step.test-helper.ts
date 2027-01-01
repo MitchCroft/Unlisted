@@ -11,7 +11,7 @@ export const MAIL: MailSettings = {
   reading: { host: 'localhost', port: 2, security: 'ssl' },
 };
 
-interface Place {
+export interface Place {
   readonly folderFor: () => string;
   readonly databaseFor: (folder: string) => Promise<string>;
   readonly start: Needs['start'];

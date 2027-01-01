@@ -22,6 +22,7 @@ export * from './never-stops.js';
 export * from './nobody-is-told.js';
 export * from './nothing-in-doubt.js';
 export * from './people-who-agreed.js';
+export * as readingWorld from './reading-world.js';
 export * from './recording-logger.js';
 export * from './recording-runs.js';
 export * as sendJobWorld from './send-job-world.js';

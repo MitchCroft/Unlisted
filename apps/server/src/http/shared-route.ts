@@ -43,6 +43,7 @@ type Of<R, Part extends 'body' | 'query'> =
 interface Params {
   readonly personId?: string;
   readonly ref?: string;
+  readonly replyId?: string;
 }
 
 /** What somebody who is signed in sent to a route. */

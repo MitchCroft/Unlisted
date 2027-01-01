@@ -1,4 +1,4 @@
-import type { PersonId } from '../ids.js';
+import type { JobId, PersonId } from '../ids.js';
 import type { LastLook } from '../reading/last-look.js';
 
 /**
@@ -16,6 +16,9 @@ export interface MailboxLookRepository {
    * end before the mailbox is opened. False when there is no such person.
    */
   save(personId: PersonId, look: Omit<LastLook, 'lookedMyselfAt'>): Promise<boolean>;
-  /** The owner looked themselves. False, and nothing changes, when reminders do not wait for a look. */
-  lookedMyself(personId: PersonId, at: Date): Promise<boolean>;
+  /**
+   * The owner looked themselves after this look had failed. False, and nothing changes, when the last look is
+   * another one, or when reminders do not wait for it. A time that is damaged is replaced.
+   */
+  lookedMyself(personId: PersonId, look: JobId, at: Date): Promise<boolean>;
 }

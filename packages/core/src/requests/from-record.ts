@@ -1,5 +1,5 @@
 import type { RequestRef } from '../ids.js';
-import type { UpstreamRecord, UpstreamRequest } from '../ports/upstream.js';
+import type { ReplyLogLine, UpstreamRecord, UpstreamRequest } from '../ports/upstream.js';
 import type { KeptLetter, KnownRequest } from './request.js';
 import { storable, storedLetter } from './stored-text.js';
 
@@ -11,6 +11,8 @@ export interface ReadRequests {
   readonly sent: readonly KeptLetter[];
   /** What tells which letters went. It is only compared, and not stored. */
   readonly went: ReadonlyMap<RequestRef, WhatWent>;
+  /** What tells which replies came. It is only compared, and not stored here. */
+  readonly replied: ReadonlyMap<RequestRef, readonly ReplyLogLine[]>;
 }
 
 export type WhatWent = Required<Pick<UpstreamRequest, 'letterIds' | 'wentLines'>>;
@@ -45,6 +47,7 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
         { letterIds: letterIds.map((id) => storable(id)), wentLines },
       ]),
     ),
+    replied: new Map(requests.map(({ ref, replyLines = [] }) => [ref, replyLines])),
   };
 }
 

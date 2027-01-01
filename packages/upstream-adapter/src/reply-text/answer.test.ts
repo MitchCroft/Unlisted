@@ -138,6 +138,15 @@ describe('[untrusted-content] the answer of the program that takes mail apart', 
     }
   });
 
+  it('names the mails at which it stopped, if they are some that were asked for', () => {
+    const failure = { kind: 'lost', number: null };
+    const atOf = (at: unknown): unknown => told({ ...END, failure, at }).look.stopped?.at;
+    expect(atOf([1])).toEqual(['<2@example.net>']);
+    expect(atOf([7, 'length', 0])).toEqual(['<1@example.net>']);
+    for (const odd of [[], [2], 1, 'marker', null, undefined]) expect(atOf(odd)).toBeUndefined();
+    expect(told({ ...END, at: [1] }).look).toEqual({ foldersNotFound: [] });
+  });
+
   it('can be no JSON at all', () => {
     expect(toldBy('marker {\n[]\nnull', asked)).toMatchObject({
       look: { stopped: { problem: 'mailbox-not-read' } },
