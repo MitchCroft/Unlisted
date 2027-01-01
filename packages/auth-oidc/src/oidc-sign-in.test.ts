@@ -455,6 +455,24 @@ describe('[oidc-login] the description of the service', () => {
     });
   });
 
+  it('is fetched anew for a check, which fails as a login does', async () => {
+    const { service, provider } = await start();
+    await provider.check();
+    const own = service.issuer;
+    service.metadata = { issuer: own.slice(0, -1) };
+    expect(await refusalOf(provider.check())).toMatchObject({
+      problem: 'another-issuer',
+      namedIssuer: own.slice(0, -1),
+    });
+    // So that somebody who signs in now gets no answer that a check has found wrong.
+    expect(await problemOf(provider.startLogin())).toBe('another-issuer');
+    service.metadata = {};
+    await provider.check();
+    const asked = service.asked.length;
+    expect(await its.signIn()).toMatchObject({ subject: 'person-7' });
+    expect(service.asked.slice(asked)).not.toContain('/.well-known/openid-configuration');
+  });
+
   describe('at an address without a path', () => {
     const startAt = async (
       inSettings: (origin: string) => string,

@@ -226,6 +226,92 @@ describe.each(accountHarnesses())(
       expect(await harness.entries()).toEqual(before);
     });
 
+    describe('[sessions] the session that begins with it', () => {
+      const begun = (tokenHash: string, accountId: AccountId, replaces?: string) => ({
+        session: { tokenHash, accountId, method: 'service', replaces } as const,
+        entry: entry(tokenHash, { accountId }),
+        over: { startedBefore: new Date(0), seenBefore: new Date(0) },
+      });
+
+      it('is there together with a new account, and with one that is known', async () => {
+        const account = { id: ann, identityId: randomUUID(), displayName: 'Ann Example' };
+        const address = { email: 'ann@example.org', isVerified: true };
+        await signIn(who('ann'), {
+          add: { ...account, role: 'admin', address },
+          session: begun('first', ann),
+        });
+        const now = harness.clock.now();
+        expect(await harness.sessions.find('first')).toMatchObject({
+          ...{ accountId: ann, method: 'service', role: 'admin' },
+          ...{ startedAt: now, lastSeenAt: now },
+        });
+        harness.clock.advanceMs(1000);
+        await signIn(who('ann'), { session: begun('second', ann) });
+        expect([await isSignedIn('first'), await isSignedIn('second')]).toEqual([true, true]);
+        expect(await harness.entries()).toMatchObject([
+          { id: idOf('first'), accountId: ann, action: 'login' },
+          { id: idOf('second'), accountId: ann, action: 'login' },
+        ]);
+      });
+
+      it('takes the place of the one that the browser had, and of nobody else', async () => {
+        await add(ann, who('ann'));
+        await add(ben, who('ben'));
+        await harness.sessions.add(session('of-ann', ann), entry());
+        await harness.sessions.add(session('of-ben', ben), entry());
+        await signIn(who('ann'), { session: begun('new', ann, 'of-ben') });
+        expect(await isSignedIn('of-ben')).toBe(true);
+        await signIn(who('ann'), { session: begun('newer', ann, 'of-ann') });
+        expect(await Promise.all(['of-ann', 'new', 'newer'].map(isSignedIn))).toEqual([
+          false,
+          true,
+          true,
+        ]);
+      });
+
+      it('ends the one that was not used for the longest time when there are too many', async () => {
+        await add(ann, who('ann'));
+        for (let index = 0; index < 21; index += 1) {
+          await signIn(who('ann'), { session: begun(`s${String(index)}`, ann) });
+          harness.clock.advanceMs(1000);
+        }
+        expect([await isSignedIn('s0'), await isSignedIn('s1')]).toEqual([false, true]);
+      });
+
+      it('is not there when anything else of the step fails, and then nothing else is', async () => {
+        await add(ann, who('ann'));
+        const wrong = { ...begun('one', ann), entry: refusedEntry() };
+        await expect(signIn(who('ann'), { role: 'admin', session: wrong })).rejects.toThrow();
+        await expect(
+          signIn(who('ann'), { session: begun('two', ann), entries: [refusedEntry()] }),
+        ).rejects.toThrow();
+        expect([await isSignedIn('one'), await isSignedIn('two')]).toEqual([false, false]);
+        expect(await harness.accounts.find(ann)).toMatchObject({ role: 'user' });
+      });
+
+      it('never outlasts an account that is disabled at the same moment', async () => {
+        const service = harness.withRules({}, BOTH);
+        const { person } = new FakeServiceAuthProvider();
+        await service.accountFor(person);
+        const [id] = (await harness.entries()).map(({ details }) => details['account']);
+        const known = id as AccountId;
+        for (let round = 0; round < 5; round += 1) {
+          const name = `round-${String(round)}`;
+          const [answer] = await Promise.all([
+            service.accountFor(person, (accountId) => begun(name, accountId)),
+            harness.accounts.disable(known, BOTH, entry()),
+          ]);
+          expect(await isSignedIn(name)).toBe(false);
+          // It began before that, or it did not begin.
+          const began = (await harness.entries()).some((each) => each.id === idOf(name));
+          expect(answer.ok).toBe(began);
+          await harness.accounts.enable(known, entry());
+          // Nothing of it comes back with the account.
+          expect(await isSignedIn(name)).toBe(false);
+        }
+      });
+    });
+
     describe('with the rules of the app', () => {
       const ada: ExternalIdentity = {
         ...new FakeServiceAuthProvider().person,

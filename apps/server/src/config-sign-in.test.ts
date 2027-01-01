@@ -1,0 +1,225 @@
+import { inspect } from 'node:util';
+import { ProblemError } from '@unlisted/core';
+import { describe, expect, it } from 'vitest';
+import { loadConfig, type AppConfig, type Environment, type FileReader } from './config.js';
+
+/** All data is synthetic. */
+const ISSUER = 'https://id.example.org/application/o/unlisted/';
+const SECRET = 'marker-client-secret';
+const base = {
+  BASE_URL: 'https://unlisted.example.org',
+  DATA_ROOT: '/data',
+  SECRET_KEY: Buffer.alloc(32, 7).toString('base64'),
+};
+const connected = {
+  OIDC_ISSUER: ISSUER,
+  OIDC_CLIENT_ID: 'unlisted-client',
+  OIDC_CLIENT_SECRET: SECRET,
+};
+const serviceOnly = { ...connected, PASSWORD_SIGN_IN: 'false', OIDC_ADMIN_GROUP: 'admins' };
+
+const load = (settings: Environment = {}, readFile?: FileReader): AppConfig =>
+  loadConfig({ ...base, ...settings }, readFile);
+function refusal(settings: Environment, readFile?: FileReader): ProblemError {
+  try {
+    load(settings, readFile);
+  } catch (error) {
+    if (error instanceof ProblemError) return error;
+    throw error;
+  }
+  throw new Error('The start was not refused');
+}
+
+describe('[auth-config] the settings of the sign-in service', () => {
+  it('are all off unless they are set, and people sign in with a password', () => {
+    for (const settings of [{}, { OIDC_ISSUER: '', OIDC_NAME: ' ', PASSWORD_SIGN_IN: '' }]) {
+      const { service, waysToSignIn } = load(settings);
+      expect(service).toBeUndefined();
+      expect(waysToSignIn).toEqual({ password: true, service: undefined });
+    }
+  });
+
+  it('need the address, the client id and the secret, and nothing else', () => {
+    const { service, waysToSignIn } = load(connected);
+    expect(service).toEqual({
+      name: undefined,
+      connection: {
+        issuer: ISSUER,
+        clientId: 'unlisted-client',
+        clientSecret: expect.anything() as unknown,
+        redirectUri: 'https://unlisted.example.org/api/oidc/callback',
+        allowHttp: false,
+        claims: {},
+      },
+      allowsPrivateAddress: false,
+      rules: { automaticAccounts: false },
+    });
+    expect(service?.connection.clientSecret.reveal()).toBe(SECRET);
+    // Letter by letter, because it is stored with each person.
+    expect(waysToSignIn).toEqual({ password: true, service: ISSUER });
+  });
+
+  it('can say everything else as well', () => {
+    const { service } = load({
+      ...connected,
+      OIDC_NAME: 'Our home',
+      OIDC_SCOPES: ' openid  email groups',
+      OIDC_EMAIL_CLAIM: 'mail',
+      OIDC_EMAIL_VERIFIED_CLAIM: 'mail_checked',
+      OIDC_NAME_CLAIM: 'nickname',
+      OIDC_GROUPS_CLAIM: 'roles',
+      OIDC_SECRET_IN: 'form',
+      OIDC_ALLOW_PRIVATE_ADDRESS: 'true',
+      OIDC_ADMIN_GROUP: 'unlisted admins',
+      OIDC_USER_GROUP: 'unlisted-users',
+      OIDC_AUTO_ACCOUNTS: 'true',
+      OIDC_ALLOWED_DOMAINS: 'example.org, Club.example',
+    });
+    expect(service).toMatchObject({
+      name: 'Our home',
+      connection: {
+        scopes: ['openid', 'email', 'groups'],
+        claims: {
+          email: 'mail',
+          emailVerified: 'mail_checked',
+          name: 'nickname',
+          groups: 'roles',
+        },
+        secretIn: 'form',
+      },
+      allowsPrivateAddress: true,
+      rules: {
+        adminGroup: 'unlisted admins',
+        userGroup: 'unlisted-users',
+        automaticAccounts: true,
+        allowedDomains: ['example.org', 'club.example'],
+      },
+    });
+  });
+
+  it.each(['OIDC_ADMIN_GROUP', 'OIDC_USER_GROUP'])(
+    'look for groups only when %s is set, in the usual field',
+    (name) => {
+      expect(load(connected).service?.connection.claims).not.toHaveProperty('groups');
+      expect(load({ ...connected, [name]: 'a' }).service?.connection.claims).toEqual({
+        groups: 'groups',
+      });
+    },
+  );
+
+  it('take the secret from a file too, without the line break at the end', () => {
+    const { OIDC_CLIENT_SECRET: _, ...rest } = connected;
+    const settings = { ...rest, OIDC_CLIENT_SECRET_FILE: '/run/secrets/oidc' };
+    const { service } = load(settings, () => `${SECRET}\n`);
+    expect(service?.connection.clientSecret.reveal()).toBe(SECRET);
+    // A job could read the file.
+    const weaker = refusal({ ...settings, JOB_ISOLATION: 'weaker' }, () => SECRET);
+    expect(weaker.problemCode).toBe('START-23');
+    expect(weaker.message).toContain('OIDC_CLIENT_SECRET');
+  });
+
+  it('show the secret nowhere when they are printed', () => {
+    const config = load(connected);
+    for (const shown of [JSON.stringify(config), inspect(config, { depth: 9, showHidden: true })]) {
+      expect(shown).not.toContain('marker');
+    }
+  });
+});
+
+describe('[auth-config] a fault in the settings of the service stops the start', () => {
+  it.each([
+    ['OIDC_ISSUER', 'marker'],
+    ['OIDC_ISSUER', '"https://id.example.org/"'],
+    ['OIDC_ISSUER', 'ftp://marker.example.org'],
+    ['OIDC_ISSUER', 'https://marker:marker@id.example.org/'],
+    ['OIDC_ISSUER', 'https://id.example.org/?marker=1'],
+    ['OIDC_ISSUER', 'https://id.example.org/marker/.well-known/openid-configuration'],
+    ['OIDC_NAME', 'm'.repeat(61)],
+    ['OIDC_NAME', 'marker\u202e'],
+    ['OIDC_SCOPES', 'openid "marker"'],
+    ['OIDC_SECRET_IN', 'marker'],
+    ['OIDC_ALLOW_HTTP', 'marker'],
+    ['OIDC_ALLOW_HTTP', 'True'],
+    ['OIDC_ALLOW_PRIVATE_ADDRESS', 'yes marker'],
+    ['OIDC_AUTO_ACCOUNTS', '1'],
+    ['OIDC_ALLOWED_DOMAINS', 'example.org, *.marker.example'],
+    ['OIDC_ALLOWED_DOMAINS', 'example.org,,marker.example'],
+    ['OIDC_ALLOWED_DOMAINS', ','],
+    ['OIDC_ALLOWED_DOMAINS', 'marker@example.org'],
+    ['OIDC_GROUPS_CLAIM', 'marker'],
+  ])('with its name, and without the value: %s %j', (name, value) => {
+    const { problemCode, message } = refusal({ ...connected, [name]: value });
+    expect(problemCode).toBe('START-33');
+    expect(message).toMatch(new RegExp(`\\b${name}\\b`));
+    expect(message).not.toMatch(/marker|mmm/);
+  });
+
+  it('takes http only with its own setting', () => {
+    const plain = { ...connected, OIDC_ISSUER: 'http://id.home.example/' };
+    const { problemCode, message } = refusal(plain);
+    expect(problemCode).toBe('START-33');
+    expect(message).toMatch(/OIDC_ISSUER.*OIDC_ALLOW_HTTP/);
+    expect(load({ ...plain, OIDC_ALLOW_HTTP: 'true' }).service?.connection.allowHttp).toBe(true);
+    // The setting for the pages of the app says nothing about the service.
+    expect(refusal({ ...plain, ALLOW_HTTP_SIGN_IN: 'true' }).problemCode).toBe('START-33');
+  });
+
+  it.each(Object.keys(connected))('names %s when only that one is missing', (name) => {
+    const { problemCode, message } = refusal({ ...connected, [name]: undefined });
+    expect(problemCode).toBe('START-33');
+    expect(message).toMatch(new RegExp(`\\b${name}\\b`));
+    expect(message).not.toContain('marker');
+  });
+
+  it.each([
+    { OIDC_ADMIN_GROUP: 'admins' },
+    { OIDC_NAME: 'Our home' },
+    { OIDC_ALLOW_HTTP: 'false' },
+  ])('does not take %j without a service', (settings) => {
+    const { problemCode, message } = refusal(settings);
+    expect(problemCode).toBe('START-33');
+    expect(message).toContain(Object.keys(settings)[0]);
+    expect(message).toContain('OIDC_ISSUER');
+  });
+
+  it('names one that the app does not have, because it could be one that keeps people out', () => {
+    const { problemCode, message } = refusal({ ...connected, OIDC_USERS_GROUP: 'marker' });
+    expect(problemCode).toBe('START-33');
+    expect(message).toContain('OIDC_USERS_GROUP');
+    expect(message).not.toContain('marker');
+    expect(load({ ...connected, OIDC_USERS_GROUP: '' }).service).toBeDefined();
+  });
+});
+
+describe('[auth-config] switching passwords off', () => {
+  it('works with a service and a group for admins, and accounts are made by themselves', () => {
+    const { service, waysToSignIn } = load(serviceOnly);
+    expect(waysToSignIn).toEqual({ password: false, service: ISSUER });
+    expect(service?.rules).toEqual({ adminGroup: 'admins', automaticAccounts: true });
+    const explicit = load({ ...serviceOnly, OIDC_AUTO_ACCOUNTS: 'true' });
+    expect(explicit.service?.rules.automaticAccounts).toBe(true);
+  });
+
+  it.each([
+    [{ PASSWORD_SIGN_IN: 'false' }, ['OIDC_ISSUER', 'OIDC_ADMIN_GROUP']],
+    [{ ...serviceOnly, OIDC_ADMIN_GROUP: '' }, ['OIDC_ADMIN_GROUP']],
+    [{ ...serviceOnly, OIDC_ADMIN_GROUP: undefined, OIDC_USER_GROUP: 'a' }, ['OIDC_ADMIN_GROUP']],
+    [{ ...serviceOnly, OIDC_AUTO_ACCOUNTS: 'false' }, ['OIDC_AUTO_ACCOUNTS']],
+  ] as const)('is refused when nobody could get in or be an admin (%#)', (settings, names) => {
+    const { problemCode, message } = refusal(settings);
+    expect(problemCode).toBe('START-34');
+    for (const name of ['PASSWORD_SIGN_IN', ...names]) expect(message).toContain(name);
+    expect(message).not.toContain('marker');
+  });
+
+  it.each(['no', 'False', '0', 'marker'])('takes only true and false, not %j', (value) => {
+    const { problemCode, message } = refusal({ ...serviceOnly, PASSWORD_SIGN_IN: value });
+    expect(problemCode).toBe('START-34');
+    expect(message).toContain('PASSWORD_SIGN_IN');
+    expect(message).not.toContain('marker');
+  });
+
+  it('does not switch them off when it says true', () => {
+    expect(load({ PASSWORD_SIGN_IN: 'true' }).waysToSignIn.password).toBe(true);
+  });
+});
