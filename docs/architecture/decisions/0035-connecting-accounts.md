@@ -1,6 +1,6 @@
 # 0035. Connecting an account with the sign-in service, and disconnecting it
 
-**Status:** accepted, 1 Jan 2027 (#449). The owner decided how an account is connected: with its password, once. This page says how that is kept safe, and what it leaves out.
+**Status:** accepted, 1 Jan 2027 (#449). The owner decided how an account is connected: with its password, once. Since the same day it also says how an account from the service gets [a first password](#a-first-password) (#542, decided by the owner). This page says how that is kept safe, and what it leaves out.
 
 **The problem.** Somebody has an account with a password, and then the operator adds a sign-in service. The service says an address, and [decision 0031](0031-who-gets-in-through-the-service.md) lets nobody into an account because of an address. So whoever had an account before could not use the service, and could not get in at all once passwords are switched off.
 
@@ -13,7 +13,7 @@
 
 - **One person of the service for one account, and one account for one person.** The database keeps both, with a unique index for each, so it also holds for two at the same moment.
 - **An account that has somebody from this service already takes nobody else,** also not with the password. Somebody has to disconnect the first one before.
-- **A person who has another account here keeps that one.** Nothing is moved from one account to the other. They read which of the two it is, and can disconnect the first if it has a password. If the service made it, it has none, so nothing gets them out of it until #540 or #542. That happens to whoever has another address at the service and presses its button before they have connected their account. So the guide says to connect first in that case.
+- **A person who has another account here keeps that one.** Nothing is moved from one account to the other. They read which of the two it is, and can disconnect the first if it has a password. If the service made it, it has none, and they choose [a first one](#a-first-password) before. Then they can disconnect it and connect the other one. That happens to whoever has another address at the service and presses its button before they have connected their account. So the guide says to connect first in that case.
 - **Doing it twice is like doing it once.**
 - **The account stays as it is:** its people, mailboxes, requests, shares, its address and its password. A test compares every table before and after.
 
@@ -21,7 +21,7 @@
 
 - **The server remembers whom the service has just proven,** in memory, for 15 minutes. The browser has only a random key to it, in a cookie of its own (`unlisted-waiting`, `HttpOnly`, as that for the login). After a restart, they sign in there again.
 - **What a login is for is on the server too,** by the key of that login. So a login that began under "Your account" can connect only that account, and can sign nobody in.
-- **For a login from "Your account", the app asks the service to have somebody sign in anew** (`prompt=login`). Otherwise it would be whoever used the service last in this browser. The page shows who it is before it asks for the password.
+- **For a login from "Your account", the app asks the service to have somebody sign in anew** (`prompt=login`, and with `max_age` one that is a minute old at most). Otherwise it would be whoever used the service last in this browser. The page shows who it is before it asks for the password.
 
 ## The password
 
@@ -51,9 +51,28 @@ From the first sign-in through the service on, the group decides who is an admin
 - **The app remembers who was disconnected** (`disconnected_identity`: issuer, subject and account, and no address). Otherwise the next sign-in there would do one of two wrong things: with the same address, nothing would have changed for them, and with another one they would get a second, empty account. So they read that their account is not connected any more, and the password connects it again. The entry goes with the account, and when the person is connected again.
 - **The role stays.** Whoever became an admin by the group is still one after that, until an admin of the app changes it.
 
+## A first password
+
+An account that the service made has no password. So it could never be disconnected, and would be lost without the service. Under "Your account", its owner can choose one. `FirstPassword` in `packages/core/src/auth/external` does it.
+
+**There is no old password to ask for, and an open browser must never be enough.** So they sign in at the service once more, and the app believes only what the service has signed:
+
+- **The app asks for a new sign-in, and then looks whether it was one.** Both `prompt=login` and `max_age` are requests, and services differ in what they do with them ([what was found out](../../research/sign-in-services.md#is-a-sign-in-a-new-one)). What counts is `auth_time` in the signed proof of this one login. Without it nobody gets a password, and the page says why.
+- **The sign-in has to be after they pressed the button,** and less than 5 minutes ago until the password is there. Whoever finds an open browser can use a sign-in from before the button, however short ago that was. So its age alone would not be enough.
+- **Both times are of the service:** the app takes how far `auth_time` is before `iat`, and compares that with how long the login took here. So it does not matter whether the two clocks are the same. 5 seconds are allowed for the rounding.
+- **It has to be the person of this account.** Somebody else who signs in there gets nothing, and no account either.
+- **It is a sign-in like any other,** so the groups count: whoever may not use the app any more is signed out, and whoever is no admin any more loses that right first.
+- **What it allows is for this account, this browser, this one thing and one time.** It is only in memory, with the key in the cookie `unlisted-waiting`. It is kept apart from those who wait to be connected, so neither can be used for the other.
+
+**Then it is one step,** as when somebody changes their password ([decision 0017](0017-passwords-and-sessions.md#changing-ones-own-password)): the password, the end of all sessions, the entry in the audit trail, and a new session for this browser, which began with the password. The step looks at everything again. Nothing happens if the account has got a password in the meantime, was disabled, or is not connected with this person any more. It never replaces a password.
+
+- **People sign in with the address of their account.** If another account signs in with it already, nobody gets a password, and the log says so.
+- **It is offered only while people can sign in with a password,** and the server refuses it otherwise.
+- **If the answer gets lost on its way,** this browser is signed out. The new password works then, and so does the service.
+
 ## When the service is another one
 
-The issuer is a part of who somebody is. So after a move, or when the address of the same service changes, nobody is known. **The app connects nobody by itself then.** Somebody at the new service can have the address of somebody else at the old one. Each start says how many accounts that concerns (`START-37`), and so does the page "Signing in". Whoever has a password connects their account as above. For accounts without one, nothing is decided yet.
+The issuer is a part of who somebody is. So after a move, or when the address of the same service changes, nobody is known. **The app connects nobody by itself then.** Somebody at the new service can have the address of somebody else at the old one. Each start says how many accounts that concerns (`START-37`), and so does the page "Signing in". Whoever has a password connects their account as above. For accounts without one, nothing is decided yet (#543). While the old service still works, its people can choose [a first password](#a-first-password), and then they can connect their account as well.
 
 ## Tries
 
@@ -61,15 +80,20 @@ Whoever comes back from the service and has no account is told so 5 times in an 
 
 ## What is noted
 
-The audit trail has `service-connected` and `service-disconnected`, with the account and nothing from the service. If a connection is refused because of another person or another account, the log has `SIGNIN-16`, once an hour at most. Nothing that was typed and no address is in either.
+The audit trail has `service-connected`, `service-disconnected` and `first-password-chosen`, with the account and nothing from the service. If a connection is refused because of another person or another account, the log has `SIGNIN-16`, once an hour at most. If somebody cannot choose a first password, it has `SIGNIN-17` in the same way. Nothing that was typed and no address is in either.
 
 **Limits that we know of**
 
-- **`prompt=login` is a request.** A service can ignore it, and the app does not check that. The page shows the name and the address there, and the password is asked for after that.
+- **For connecting, `prompt=login` is only a request.** A service can ignore it, and the app does not check that there. The page shows the name and the address there, and the password is asked for after that.
+- **What counts as signing in is up to the service.** The app sees when it was, and not how: with a password, a passkey or a second factor.
+- **For 5 minutes at most, the browser is enough** after somebody has signed in there for it and not chosen a password yet.
+- **After choosing one, the session began with the password,** so the groups at the service reach it only with the next sign-in there.
 - **Somebody who is taken out of a group can still sign in with their password** while passwords are on, and a session that began with it does not end. Only the service looks at the groups. The guide and the page "Signing in" say so.
 
 **Not chosen**
 
+- **A first password with a link by mail.** The service may have another address for somebody than they read, and the app has no mail server of its own yet.
+- **An old sign-in for a service that does not give its time.** Then whoever finds an open browser could get in for good. An admin can help such a person with a link once there is one (#540).
 - **A matching address is enough, if it is confirmed on both sides.** The owner wants this as a setting, off at first. The app does not know yet whether the address of an account with a password is confirmed (#455), so it cannot be safe now. Authentik says of no address that it is confirmed unless somebody changes that, so the setting would also do nothing there.
 - **Somebody who is signed in connects without the password.** It would save one step, once. Whoever finds an open browser could then stay in the account for good.
 - **Moving everything into the other account** when somebody has two. Nothing tells the app which mailbox and which requests should win.

@@ -189,7 +189,7 @@ describe('[own-password] the first password of an account from the service', () 
   });
 
   it('[problem-codes] tells whoever runs the app why not, once an hour and without anybody in it', async () => {
-    const told = () => app.logger.entries.filter(({ fields }) => fields?.['problemCode']);
+    const told = () => app.logger.entries.filter(({ fields }) => fields['problemCode']);
     provider.signedInAgoMs = undefined;
     await outcome();
     await outcome();

@@ -12,6 +12,7 @@ import {
   signInAtService,
   visit,
   whoIs,
+  type ServiceWorld,
 } from './service-world.test-helper.js';
 
 /** All data is synthetic. */
@@ -35,7 +36,6 @@ async function world(
   const { id } = await comeIn(its, browser);
   return { ...its, browser, id, hasPassword: () => its.setup.data.logins.size > 0 };
 }
-type World = Awaited<ReturnType<typeof world>>;
 
 const choose = (browser: FakeBrowser, password = PASSWORD) =>
   browser.ask('POST', ADDRESS, { password });
@@ -47,17 +47,17 @@ const refusedWith = (answer: LightMyRequestResponse): unknown => [
 ];
 /** Goes to the service for it, and comes back. */
 const goThere = async (
-  { service }: Pick<World, 'service'>,
+  { service }: Pick<ServiceWorld, 'service'>,
   browser: FakeBrowser,
 ): Promise<LightMyRequestResponse> =>
   comeBack(browser, visit(service, await browser.ask('POST', BEGIN)));
 /** Signs in there, and learns what the page has to bring along with each change. */
-const comeIn = async ({ service }: Pick<World, 'service'>, browser: FakeBrowser) => {
+const comeIn = async ({ service }: Pick<ServiceWorld, 'service'>, browser: FakeBrowser) => {
   await signInAtService(service, browser);
   return (await whoIs(browser)) as { readonly id: string };
 };
 /** What the service says about when they signed in there, in seconds before it says so. */
-const signedInAgo = ({ service }: Pick<World, 'service'>, seconds: number): void => {
+const signedInAgo = ({ service }: Pick<ServiceWorld, 'service'>, seconds: number): void => {
   const now = Math.floor(Date.now() / 1000);
   service.idToken = { iat: now, auth_time: now - seconds };
 };

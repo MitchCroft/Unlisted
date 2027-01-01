@@ -1745,9 +1745,27 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 
 **How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
 
-If it has no password, **it cannot be disconnected yet,** also not by an admin. That is so when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. They go on with the password of the first account for now, and everything in it is still there. So `PASSWORD_SIGN_IN` must not be `false` for them.
+If it has no password, they [choose one](sign-in-service.md#choose-a-password-for-an-account-from-the-service) first, which needs passwords to be on. It has none when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. Everything in the first account is still there, and its password works.
 
 To spare others that: **if the address in the service is another one, sign in with the password and connect under "Your account" first, and do not press the button before that.**
+
+### SIGNIN-17: Somebody could not choose a first password
+
+**What it means.** Somebody whose account came from the sign-in service wanted a password for it. Unlisted takes one only right after a new sign-in at the service, so that nobody can do it who only finds an open browser. That was not so, and nothing was changed. `why` says more:
+
+- `time-unknown`: the service does not say when somebody signed in. In the standard that is the field `auth_time` in the ID token.
+- `not-anew`: the service let them through with a sign-in from before, and did not ask them again.
+- `another-person`: somebody else signed in at the service than the one whose account this is.
+- `address-taken`: another account here signs in with the address of this one, and each address can be there only once.
+
+**How to check.** `another-person` and `not-anew` can happen once to anybody. Let them try again after a minute. With `time-unknown` it is the same for everybody, so look into the help of your service for `auth_time` or `max_age`.
+
+**How to fix it.**
+
+- `time-unknown`: if the service can put `auth_time` into the ID token, switch that on. Authentik always does it. In Keycloak it belongs to the client scope `basic`. If your service cannot do it, nobody gets a first password in this way.
+- `not-anew`: if it goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question.
+- `another-person`: they sign in at the service with the account that is shown under "Your account".
+- `address-taken`: find out whose the other account is. If both are the same person's, they go on with the one that has the password.
 
 ## The pages in the browser
 
