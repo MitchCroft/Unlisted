@@ -1,5 +1,13 @@
 import { FIRST_ENTRIES, removableBefore } from '@unlisted/core';
-import type { AuditRepository, AuditTrail, Clock, NewAuditEntry, PersonId } from '@unlisted/core';
+import type {
+  AuditPage,
+  AuditRepository,
+  AuditTrail,
+  Clock,
+  NewAuditEntry,
+  PersonId,
+  RefusedSignIns,
+} from '@unlisted/core';
 import { and, desc, eq, gte, lt, lte, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
@@ -46,6 +54,14 @@ export class SqliteAuditRepository implements AuditRepository {
         occurredAt: typeof row.occurredAt === 'number' ? new Date(row.occurredAt) : undefined,
       })),
     );
+  }
+
+  page(): Promise<AuditPage | undefined> {
+    return Promise.resolve({ lines: [], next: undefined });
+  }
+
+  countRefusedSignIns(): Promise<RefusedSignIns> {
+    return Promise.resolve({ times: 0, damaged: 0 });
   }
 
   async removeOlderThan(days: number): Promise<number> {

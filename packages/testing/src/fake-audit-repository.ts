@@ -2,11 +2,13 @@ import { FIRST_ENTRIES, checkAuditEntry, removableBefore } from '@unlisted/core'
 import type {
   AuditEntry,
   AuditEntryId,
+  AuditPage,
   AuditRepository,
   AuditTrail,
   Clock,
   NewAuditEntry,
   PersonId,
+  RefusedSignIns,
 } from '@unlisted/core';
 
 /**
@@ -43,6 +45,14 @@ export class FakeAuditRepository implements AuditRepository {
       entries: structuredClone(its.filter((entry) => !isDamaged(entry))),
       damaged: its.filter(isDamaged).map(({ id }) => ({ id, place: 'audit_event.details' })),
     });
+  }
+
+  page(): Promise<AuditPage | undefined> {
+    return Promise.resolve({ lines: [], next: undefined });
+  }
+
+  countRefusedSignIns(): Promise<RefusedSignIns> {
+    return Promise.resolve({ times: 0, damaged: 0 });
   }
 
   async removeOlderThan(days: number): Promise<number> {

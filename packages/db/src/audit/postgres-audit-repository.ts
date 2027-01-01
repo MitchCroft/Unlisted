@@ -1,5 +1,13 @@
 import { FIRST_ENTRIES, removableBefore } from '@unlisted/core';
-import type { AuditRepository, AuditTrail, Clock, NewAuditEntry, PersonId } from '@unlisted/core';
+import type {
+  AuditPage,
+  AuditRepository,
+  AuditTrail,
+  Clock,
+  NewAuditEntry,
+  PersonId,
+  RefusedSignIns,
+} from '@unlisted/core';
 import { and, desc, eq, gte, lt, lte } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { auditEvent } from '../schema/postgres.js';
@@ -24,6 +32,14 @@ export class PostgresAuditRepository implements AuditRepository {
       .where(eq(personId, person))
       .orderBy(desc(occurredAt), desc(id));
     return toTrail(person, rows);
+  }
+
+  page(): Promise<AuditPage | undefined> {
+    return Promise.resolve({ lines: [], next: undefined });
+  }
+
+  countRefusedSignIns(): Promise<RefusedSignIns> {
+    return Promise.resolve({ times: 0, damaged: 0 });
   }
 
   async removeOlderThan(days: number): Promise<number> {
