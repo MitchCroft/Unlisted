@@ -395,7 +395,7 @@ class OneSend {
 }
 
 /** These say what to do about it, which is more than that nothing was sent. */
-const SAYS_MORE: readonly JobFailure[] = ['folder', 'system', 'unknown-place'];
+const SAYS_MORE: readonly JobFailure[] = ['folder', 'system', 'unknown-place', 'unknown-law'];
 
 /** Whether the app or the removal tool gave this in place of sending. */
 const isCalledOff = (error: unknown): boolean =>
@@ -409,6 +409,7 @@ const isPlaceUnknown = (error: unknown): boolean =>
 
 function stopOf(error: unknown): SendStop {
   if (isPlaceUnknown(error)) return 'unknown-place';
+  if (error instanceof UpstreamError && error.problem === 'unknown-law') return 'unknown-law';
   if (error instanceof UpstreamError && error.problem === 'busy') return 'busy';
   if (error instanceof UpstreamError && error.problem === 'disk') return 'disk-full';
   if (error instanceof PersonFolderError && error.problem === 'disk') return 'disk-full';

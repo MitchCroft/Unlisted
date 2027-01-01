@@ -548,6 +548,10 @@ export const texts = {
       title: 'This version of Unlisted does not know the place in the details',
       text: 'So nothing went. Ask whoever runs Unlisted to run the newer version again, or choose another place in the details.',
     },
+    'unknown-law': {
+      title: 'A letter was written with a newer version of Unlisted',
+      text: 'This version does not know the law in it, so nothing went: that letter could have gone twice. Ask whoever runs Unlisted to run the newer version again. Choosing another place in the details does not help.',
+    },
     'not-set-aside': {
       title: 'A letter could not be set aside',
       text: 'So nothing went, because it could have gone with the others. Try again. If this happens each time, tell your admin.',

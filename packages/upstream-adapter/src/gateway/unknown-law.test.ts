@@ -1,4 +1,4 @@
-import { asRequestRef, type UpstreamRequest } from '@unlisted/core';
+import { asRequestRef } from '@unlisted/core';
 import { EVERY_BROKER, HELD } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { JURISDICTION_EXPORT } from '../jurisdictions/jurisdictions.js';
@@ -49,13 +49,15 @@ describe('[failure-contract] the laws in the folder of a person, before upstream
     }
   });
 
-  it('stop no send for a letter that goes by hand, and none for a request without one', async () => {
+  it('stop no send for a letter that goes by hand, and none for a follow-up', async () => {
     const upstream = upstreamWith([SENT, { law: UNKNOWN }], [WAITING, { law: UNKNOWN }]);
-    upstream.edit(({ brokers, requests }) => {
+    upstream.edit(({ brokers, mail, requests }) => {
+      mail.push({ ref: SENT, label: 'reminder', subject: 'S', body: 'A reminder' });
       Object.assign(brokers[String(requests[WAITING]?.['broker'])] ?? {}, { unseen: true });
     });
     const { waiting } = await recordOf(upstream);
     expect(waiting.find(({ ref }) => ref === WAITING)).toMatchObject({ byHandOnly: true });
+    expect(waiting).toContainEqual(expect.objectContaining({ ref: SENT, followUp: 'reminder' }));
     expect(await send(upstream)).toBeUndefined();
     expect(upstream.jobs).toBe(1);
   });
@@ -68,11 +70,15 @@ describe('[failure-contract] the laws in the folder of a person, before upstream
     [true, { state: 'suppressed' }],
     ...['done', 'no_record', 'bounced'].map((state) => [false, { state }] as const),
     [false, { state: 'suppressed', via: 'form' }],
+    [false, { state: 'suppressed', broker: 'tel-synthetic' }],
     [false, { state: 'form', via: 'form', sent_at: 0 }],
-  ] satisfies (readonly [boolean, Partial<Record<keyof UpstreamRequest | 'sent_at', unknown>>])[])(
+  ] satisfies (readonly [boolean, object])[])(
     'stop a look for replies: %j, for a request with %j',
     async (stops, fields) => {
       const upstream = upstreamWith([SENT, { ...fields, law: UNKNOWN }]);
+      upstream.edit(({ brokers, requests }) => {
+        brokers['tel-synthetic'] = { ...brokers[String(requests[WAITING]?.['broker'])] };
+      });
       const error = await read(upstream);
       if (stops) expect(error).toMatchObject({ problem: 'unknown-law' });
       else expect(error).toBeUndefined();

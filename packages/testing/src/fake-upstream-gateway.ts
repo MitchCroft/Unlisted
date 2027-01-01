@@ -108,6 +108,11 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   /** Whether this version has the place of somebody. Without it, no job does anything for them. */
   knowsPlace: (place: string) => boolean = (place) =>
     place !== 'atlantis' && /^[a-z_]+$/.test(place);
+  /**
+   * The requests with a law that this version does not have. Nothing goes while the first letter of one
+   * waits, and nothing is read while one is open that went.
+   */
+  readonly unknownLaws = new Set<RequestRef>();
   /** What the next look for replies says about mail that changed nothing. */
   readonly unconfirmed: UnconfirmedMail[] = [];
   /** Called by every job once it has begun, before it changes anything. */
@@ -342,6 +347,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     } as const;
     if (limit < 1) throw refused();
     this.checkPlace(person.profile, hold.stop);
+    this.checkLaws(waitingFor(person).filter(isToGo), hold.stop);
     if (await this.hasEnded(hold)) {
       return { ...nothing, stopped: 'interrupted', mayHaveGone: 'none' };
     }
@@ -352,9 +358,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     if (!areSameLetters(waiting, approved)) {
       return { ...nothing, stopped: 'letters-changed', mayHaveGone: 'none' };
     }
-    const first = waiting.filter(
-      ({ followUp, byHandOnly }) => followUp === undefined && !byHandOnly,
-    );
+    const first = waiting.filter(isToGo);
     const isWanted = ({ ref }: LetterId): boolean => {
       const request = requestOf(person, ref);
       return !isUnsent(request) || isChosen(request.broker, chosen);
@@ -437,6 +441,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     const person = await this.arrive('readReplies', personId);
     const nothing = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
     this.checkPlace(person.profile, hold.stop);
+    const unanswered = person.requests.filter(
+      (request) => request.sentAt && request.state !== 'bounced' && !hasResult(request),
+    );
+    this.checkLaws(unanswered, hold.stop);
     if (await this.hasEnded(hold)) return { ...nothing, stopped: 'interrupted' };
     profileOf(person);
     if (this.mailProblem !== undefined) return { ...nothing, stopped: this.mailProblem };
@@ -494,6 +502,11 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   private checkPlace(profile: PersonProfile | undefined, stop: StopSignal): void {
     if (stop.aborted || profile === undefined || this.knowsPlace(profile.place)) return;
     throw new UpstreamError('unknown-place', 'This version does not know the place', 'JOB-09');
+  }
+
+  private checkLaws(those: readonly Pick<LetterId, 'ref'>[], stop: StopSignal): void {
+    if (stop.aborted || !those.some(({ ref }) => this.unknownLaws.has(ref))) return;
+    throw new UpstreamError('unknown-law', 'This version does not know the law', 'JOB-09');
   }
 
   /** Whether the job was told to stop before it began, or before it did anything. */
@@ -594,6 +607,10 @@ const CHANGES_NOTHING: readonly string[] = ['received', 'unclear', 'click_link',
 const TOO_LATE: readonly string[] = ['wants_id', 'use_form', 'refused', 'suppressed'];
 const hasResult = ({ state, via }: FakeRequest): boolean =>
   ['done', 'no_record'].includes(state) || (state === 'suppressed' && via === 'form');
+
+/** A first letter that a send takes. */
+const isToGo = ({ followUp, byHandOnly }: WaitingLetter): boolean =>
+  followUp === undefined && !byHandOnly;
 
 const refused = (): UpstreamError =>
   new UpstreamError('refused', 'Upstream does not accept what it was given');

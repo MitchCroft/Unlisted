@@ -8,6 +8,7 @@ import {
   type SendOptions,
   type SendResult,
   type UpstreamRecord,
+  type UpstreamRequest,
   type WaitingLetter,
 } from '@unlisted/core';
 import { isRecord, own, type JsonRecord } from '../state/json.js';
@@ -83,7 +84,7 @@ export async function sendQueued(
   }
   const sending = new Sending(job, mailbox, { ...options, limit }, hold);
   try {
-    await job.runWithMail(mailbox, (upstream) => sending.run(upstream));
+    await job.runWithMail(mailbox, firstLettersToGo, (upstream) => sending.run(upstream));
   } catch (error) {
     sending.stop(error);
   }
@@ -378,9 +379,7 @@ class Sending {
    */
   private async checkChosen(upstream: FolderSession, record: UpstreamRecord): Promise<void> {
     this.checkApproved(record);
-    const first = record.waiting.filter(isFirstLetter).filter(isSentByUpstream);
-    const refs = new Set<string>(first.map(({ ref }) => ref));
-    const unsent = record.requests.filter((request) => refs.has(request.ref) && isUnsent(request));
+    const unsent = firstLettersToGo(record).filter(isUnsent);
     const asking: FolderSession = {
       listTools: (options) => upstream.listTools(options),
       callTool: async (...call) => {
@@ -546,6 +545,13 @@ function whatItMeans(failure: SendingFailure, mostTold: number): SendingFailure 
 
 const isFirstLetter = ({ followUp }: LetterId): boolean => followUp === undefined;
 const isSentByUpstream = ({ byHandOnly }: WaitingLetter): boolean => !byHandOnly;
+
+/** The requests whose first letter waits for upstream to send it, also when it goes for the second time. */
+function firstLettersToGo({ requests, waiting }: UpstreamRecord): readonly UpstreamRequest[] {
+  const first = waiting.filter(isFirstLetter).filter(isSentByUpstream);
+  const refs = new Set<string>(first.map(({ ref }) => ref));
+  return requests.filter(({ ref }) => refs.has(ref));
+}
 
 /** Whether upstream sends some letters to nobody, because of its rules by region. */
 function isAnyKeptBack(status: JsonRecord): boolean {
