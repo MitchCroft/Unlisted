@@ -2,6 +2,7 @@ import { FIRST_ENTRIES, checkAuditEntry, removableBefore } from '@unlisted/core'
 import type {
   AuditEntry,
   AuditEntryId,
+  AuditLine,
   AuditPage,
   AuditRepository,
   AuditTrail,
@@ -9,6 +10,7 @@ import type {
   NewAuditEntry,
   PersonId,
   RefusedSignIns,
+  WhoseTrail,
 } from '@unlisted/core';
 
 /**
@@ -36,23 +38,62 @@ export class FakeAuditRepository implements AuditRepository {
     this.entries.set(entry.id, structuredClone({ ...entry, occurredAt: this.clock.now() }));
   }
 
-  list(personId: PersonId): Promise<AuditTrail> {
-    const its = [...this.entries.values()]
-      .filter((entry) => entry.personId === personId)
-      .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || (a.id < b.id ? 1 : -1));
-    const isDamaged = ({ id }: AuditEntry): boolean => this.damaged.has(id);
-    return Promise.resolve({
-      entries: structuredClone(its.filter((entry) => !isDamaged(entry))),
-      damaged: its.filter(isDamaged).map(({ id }) => ({ id, place: 'audit_event.details' })),
-    });
+  async list(personId: PersonId): Promise<AuditTrail> {
+    await Promise.resolve();
+    const lines = this.linesOf({ person: personId });
+    return {
+      entries: lines.flatMap((line) => (line.kind === 'entry' ? [line.entry] : [])),
+      damaged: lines.flatMap((line) => (line.kind === 'damaged' ? [line.damage] : [])),
+    };
   }
 
-  page(): Promise<AuditPage | undefined> {
-    return Promise.resolve({ lines: [], next: undefined });
+  async page(
+    whose: WhoseTrail,
+    limit: number,
+    after?: AuditEntryId,
+  ): Promise<AuditPage | undefined> {
+    await Promise.resolve();
+    const lines = this.linesOf(whose);
+    const begin = after === undefined ? 0 : lines.findIndex((line) => idOf(line) === after) + 1;
+    if (after !== undefined && begin === 0) return undefined;
+    const shown = lines.slice(begin, begin + limit);
+    const last = shown.at(-1);
+    const hasMore = lines.length > begin + limit;
+    return { lines: shown, next: hasMore && last !== undefined ? idOf(last) : undefined };
   }
 
-  countRefusedSignIns(): Promise<RefusedSignIns> {
-    return Promise.resolve({ times: 0, damaged: 0 });
+  async countRefusedSignIns(since?: Date): Promise<RefusedSignIns> {
+    await Promise.resolve();
+    const refused = [...this.entries.values()].filter(
+      ({ action, occurredAt }) =>
+        (action === 'login-refused' || action === 'login-refused-to-account') &&
+        (since === undefined || occurredAt >= since),
+    );
+    const read = refused.filter(({ id }) => !this.damaged.has(id));
+    return {
+      times: read.reduce((sum, { details }) => sum + Number(details['times']), 0),
+      damaged: refused.length - read.length,
+    };
+  }
+
+  /** As the real ones order and read them. Only the details can be damaged here. */
+  private linesOf(whose: WhoseTrail): readonly AuditLine[] {
+    return [...this.entries.values()]
+      .filter((entry) =>
+        'person' in whose
+          ? entry.personId === whose.person
+          : entry.personId === undefined &&
+            (entry.accountId === whose.account ||
+              (!this.damaged.has(entry.id) && accountIn(entry) === whose.account)),
+      )
+      .sort((a, b) => b.occurredAt.getTime() - a.occurredAt.getTime() || (a.id < b.id ? 1 : -1))
+      .map((entry): AuditLine => {
+        const { id, occurredAt } = entry;
+        const damage = { id, place: 'audit_event.details' };
+        return structuredClone(
+          this.damaged.has(id) ? { kind: 'damaged', damage, occurredAt } : { kind: 'entry', entry },
+        );
+      });
   }
 
   async removeOlderThan(days: number): Promise<number> {
@@ -69,3 +110,7 @@ export class FakeAuditRepository implements AuditRepository {
     return old.length;
   }
 }
+
+const idOf = (line: AuditLine): AuditEntryId | undefined =>
+  line.kind === 'entry' ? line.entry.id : line.damage.id;
+const accountIn = ({ details }: AuditEntry): unknown => details['account'];
