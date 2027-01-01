@@ -1,5 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { PeopleAnswer, WhoIsSignedIn } from '@unlisted/core';
+import { ownPerson } from './people.js';
 
 /** Who is signed in, and everybody whose requests they can see. */
 export interface Account extends PeopleAnswer {
@@ -14,6 +15,12 @@ export function useAccount(): Account {
   const account = useContext(AccountContext);
   if (account === undefined) throw new Error('This has to be inside SignedIn');
   return account;
+}
+
+/** Whether what a page says about this person can say "you": they are who is signed in and reads it. */
+export function useIsOwn(personId: string): boolean {
+  const { people } = useAccount();
+  return ownPerson(people)?.id === personId;
 }
 
 /**

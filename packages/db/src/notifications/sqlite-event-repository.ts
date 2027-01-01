@@ -11,7 +11,10 @@ import type {
   Actor,
   AddedEvent,
   EventId,
+  EventKind,
+  EventPayload,
   EventRepository,
+  JobId,
   Message,
   MessageAbout,
   MessagePage,
@@ -37,7 +40,7 @@ import {
 } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
-import { holdFrom, toMessage, toPage, type MessageValues } from './event-row.js';
+import { holdFrom, toBrought, toMessage, toPage, type MessageValues } from './event-row.js';
 import { fromJson } from './stored-json.js';
 
 const { account, event, notification, person, personAccess } = schema;
@@ -126,6 +129,24 @@ export class SqliteEventRepository implements EventRepository {
     return answered(() => {
       checkEvent(added);
       return this.db.transaction((tx) => save(tx, added, tell), { behavior: 'immediate' });
+    });
+  }
+
+  broughtBy(
+    personId: PersonId,
+    kind: EventKind,
+    jobIds: readonly JobId[],
+  ): Promise<ReadonlyMap<JobId, EventPayload>> {
+    return answered(() => {
+      const rows = this.db
+        .select({ jobId: asStored(event.jobId), payload: asStored(event.payload) })
+        .from(event)
+        .where(broughtBy(personId, kind, jobIds))
+        .all();
+      return toBrought(
+        kind,
+        rows.map(({ jobId, payload }) => ({ jobId, payload: fromJson(payload) })),
+      );
     });
   }
 
@@ -314,6 +335,12 @@ const isAmong = (people: readonly PersonId[], forAdmins = false): SQL | undefine
   const isAbout = and(inArray(event.personId, people), ne(event.kind, 'work_on_hold'));
   return forAdmins ? or(isAbout, IS_HOLD) : isAbout;
 };
+const broughtBy = (
+  personId: PersonId,
+  kind: EventKind,
+  jobIds: readonly JobId[],
+): SQL | undefined =>
+  and(eq(event.personId, personId), eq(event.kind, kind), inArray(event.jobId, jobIds));
 const holdsOf = (personId: PersonId): SQL | undefined => and(eq(event.personId, personId), IS_HOLD);
 /** Somebody was told. */
 const isTold = sql`exists (select 1 from ${notification} where ${notification.eventId} = ${event.id})`;

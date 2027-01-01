@@ -80,7 +80,7 @@ export interface PersonWorld {
   replies: readonly ReplyAnswer[];
   runs: readonly RunAnswer[];
   /** What the overview says of the work, apart from what follows from the rest. */
-  work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged'>;
+  work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies'>;
 }
 
 const COMPANIES = [
@@ -231,6 +231,7 @@ function requestAt(at: number): RequestAnswer {
     ],
     waiting,
     damagedLetters: 0,
+    damagedReplies: 0,
     form:
       at === 2
         ? {

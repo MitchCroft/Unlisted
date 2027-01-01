@@ -129,6 +129,15 @@ export interface EventRepository {
    * when there is no such person.
    */
   add(event: NewEvent, tell: readonly AccountId[]): Promise<AddedEvent | undefined>;
+  /**
+   * What each of these jobs brought for the person, from its event of this kind, whoever was told of it. A
+   * job without one is left out, and so is one whose event is damaged.
+   */
+  broughtBy(
+    personId: PersonId,
+    kind: EventKind,
+    jobIds: readonly JobId[],
+  ): Promise<ReadonlyMap<JobId, EventPayload>>;
   /** Whom the messages of this account are about. */
   peopleOf(accountId: AccountId): Promise<readonly PersonId[]>;
   /** Undefined when `after` is not a message of this account about one of these people. */

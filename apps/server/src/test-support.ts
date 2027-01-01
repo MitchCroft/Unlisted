@@ -1,6 +1,7 @@
 import { PAGE_HEADER, SESSION_ADDRESS, type Actor } from '@unlisted/core';
 import {
   FakeCredentialRepository,
+  FakeEventRepository,
   FakeFolderDetails,
   FakeJobRepository,
   FakePersonFolders,
@@ -44,6 +45,7 @@ export function fakeAdapters(
     folderDetails: new FakeFolderDetails(),
     requests,
     replies: new FakeReplyRepository(),
+    events: new FakeEventRepository(people, []),
     credentialRepository: new FakeCredentialRepository(),
     sendings: new FakeSendingRepository({
       people,

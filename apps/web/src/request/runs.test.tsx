@@ -35,7 +35,20 @@ describe('[dashboard] what Unlisted did', () => {
         /Did not work:.*Looked for replies.*did not accept the password.*\(MAILBOX-02\)/,
       ),
       expect.stringMatching(/Looked for replies.*Everything went as it should\./),
-      expect.stringMatching(/Wrote letters.*Everything went as it should\./),
+      expect.stringMatching(/Looked for letters to write.*Everything went as it should\./),
+    ]);
+  });
+
+  it('leaves it to the result whether a letter was written, or went', async () => {
+    const pretend = new PretendServer();
+    pretend.world.of(ZOE).runs = [
+      { ...run('run-2', 'send_approved'), outcome: 'No letter went.' },
+      { ...run('run-1', 'prepare'), outcome: '3 new letters were written.' },
+    ];
+    await openApp(AT, pretend);
+    expect(items()).toEqual([
+      expect.stringMatching(/Sending letters.*No letter went\./),
+      expect.stringMatching(/Looked for letters to write.*3 new letters were written\./),
     ]);
   });
 
