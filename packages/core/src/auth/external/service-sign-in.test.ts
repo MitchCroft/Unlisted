@@ -7,6 +7,7 @@ import {
   type ServiceSignInProblem,
   type StartedLogin,
 } from '../../ports/auth-provider.js';
+import { DEFAULT_SESSION_LIMITS } from '../sessions.js';
 import type { ServiceRules } from './service-rules.js';
 import {
   LOGINS,
@@ -16,6 +17,7 @@ import {
   type Begun,
   type ServiceSignInResult,
 } from './service-sign-in.js';
+import { ServiceSignOut } from './service-sign-out.js';
 
 /** All data is synthetic. */
 const HERE = '192.0.2.1';
@@ -24,6 +26,7 @@ const MINUTE = 60_000;
 describe('signing in through the service', () => {
   let app: SignInSetup;
   let provider: FakeServiceAuthProvider;
+  let signOut: ServiceSignOut;
   let signIn: ServiceSignIn;
 
   const withRules = (rules: Partial<ServiceRules>): ServiceSignIn => {
@@ -31,11 +34,15 @@ describe('signing in through the service', () => {
     return new ServiceSignIn({
       ...{ provider, sessions, logger, timers },
       accounts: app.serviceAccountsWith(rules),
+      signOut,
     });
   };
   beforeEach(() => {
     app = new SignInSetup();
     provider = new FakeServiceAuthProvider();
+    const { tokens, timers, logger } = app;
+    const limits = DEFAULT_SESSION_LIMITS;
+    signOut = new ServiceSignOut({ provider, tokens, timers, logger, limits });
     signIn = withRules({});
   });
 
@@ -70,6 +77,22 @@ describe('signing in through the service', () => {
         'login',
         'login',
       ]);
+    });
+
+    it('signs out at the service with the proof of their own login', async () => {
+      const first = await comeIn();
+      const other = await comeIn();
+      if (!first.ok || !other.ok) throw new Error('They were not signed in');
+      const again = await comeIn(HERE, other.token);
+      if (!again.ok) throw new Error(again.outcome);
+      const proofOf = async (session: Secret) => {
+        const { redirectUrl = '' } = (await signOut.addressFor(session)) ?? {};
+        return new URL(redirectUrl).searchParams.get('proof');
+      };
+      expect(await proofOf(first.token)).toBe('proof-1');
+      expect(await proofOf(again.token)).toBe('proof-3');
+      // That session ended when the browser signed in again.
+      expect(await proofOf(other.token)).toBeNull();
     });
 
     it('is told apart when they become an admin with it', async () => {

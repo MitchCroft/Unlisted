@@ -2,9 +2,11 @@ import {
   Secret,
   ServiceSignInError,
   type ExternalIdentity,
+  type FinishedLogin,
   type ServiceAnswer,
   type ServiceAuthProvider,
   type ServiceSignInProblem,
+  type ServiceSignOutAddress,
   type StartedLogin,
 } from '@unlisted/core';
 
@@ -30,6 +32,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   failsWith: ServiceSignInProblem | undefined;
 
   private logins = 0;
+  private signOuts = 0;
   private readonly open = new Map<string, number>();
   private readonly signedIn = new Map<
     string,
@@ -57,7 +60,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     return { code };
   }
 
-  completeLogin({ login, returned }: ServiceAnswer): Promise<ExternalIdentity> {
+  completeLogin({ login, returned }: ServiceAnswer): Promise<FinishedLogin> {
     const began = login && this.open.get(login.reveal());
     if (login !== undefined) this.open.delete(login.reveal());
     const ended = this.signedIn.get(returned['code'] ?? '');
@@ -70,6 +73,14 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     if (problem !== undefined || ended === undefined) {
       return Promise.reject(new ServiceSignInError(problem ?? 'another-login'));
     }
-    return Promise.resolve(ended.who);
+    return Promise.resolve({ who: ended.who, proof: new Secret(`proof-${String(began)}`) });
+  }
+
+  /** With the proof in it, so that a test can see which one came. */
+  signOutAddress(proof: Secret | undefined): Promise<ServiceSignOutAddress | undefined> {
+    this.signOuts += 1;
+    const sentBackWith = proof && `sign-out-${String(this.signOuts)}`;
+    const query = proof ? `?proof=${proof.reveal()}&state=${String(sentBackWith)}` : '';
+    return Promise.resolve({ redirectUrl: `${SERVICE}sign-out${query}`, sentBackWith });
   }
 }

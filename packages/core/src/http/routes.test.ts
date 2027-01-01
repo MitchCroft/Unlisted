@@ -4,6 +4,7 @@ import { MAIL_PRESETS } from '../mail/mail-presets.js';
 import { ROUTES, checkShape, placeListOf, type AnswerOf, type Asks } from './index.js';
 import type { Refusals } from './errors.js';
 import type { Route } from './route.js';
+import type { SignOutAtService } from './signing-in.js';
 import type { Schema, Shape } from './shape.js';
 
 const routes: readonly (readonly [string, Route])[] = Object.entries(ROUTES);
@@ -101,7 +102,8 @@ describe('[http-messages] what the routes take', () => {
       Readonly<Record<'personId' | 'ref', string>>
     >();
     expectTypeOf<Asks<typeof ROUTES.signOut>>().toEqualTypeOf<unknown>();
-    expectTypeOf<AnswerOf<typeof ROUTES.signOut>>().toEqualTypeOf<undefined>();
+    expectTypeOf<AnswerOf<typeof ROUTES.makeFirstAdmin>>().toEqualTypeOf<undefined>();
+    expectTypeOf<AnswerOf<typeof ROUTES.signOut>>().toEqualTypeOf<SignOutAtService | undefined>();
   });
 });
 

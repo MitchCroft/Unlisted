@@ -22,6 +22,7 @@ describe('[oidc-login] a service that is one address for the users of many custo
         clientId: 'unlisted-client',
         clientSecret: new Secret('secret'),
         redirectUri: 'https://unlisted.example.org/auth/oidc/callback',
+        signedOutUri: 'https://unlisted.example.org/signed-out',
       },
       { names: new FakeNameLookup(), timers: new FakeTimers(), tokens: new FakeTokenGenerator() },
     ).startLogin();

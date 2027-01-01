@@ -22,11 +22,20 @@ export interface FakeOidcServiceOptions {
   readonly clientSecret?: string;
   /** Where the browser may go back to. */
   readonly redirectUri?: string;
+  /** Where the browser may go back to after signing out. */
+  readonly signedOutUri?: string;
 }
 
 /** The addresses of the service, below its own one. */
 export type ServicePath =
-  '/.well-known/openid-configuration' | '/authorize' | '/token' | '/keys' | '/userinfo';
+  | '/.well-known/openid-configuration'
+  | '/authorize'
+  | '/token'
+  | '/keys'
+  | '/userinfo'
+  | '/end-session';
+/** What only the browser asks for. */
+const FOR_BROWSERS: readonly ServicePath[] = ['/authorize', '/end-session'];
 
 type Fields = Readonly<Record<string, unknown>>;
 type Answer = (request: IncomingMessage, response: ServerResponse) => void;
@@ -42,13 +51,16 @@ interface OpenCode {
  * Made from the standards, not from one product: OpenID Connect Core 1.0 and Discovery 1.0, RFC 6749
  * (codes), RFC 7636 (PKCE), RFC 7517 (keys) and RFC 9207 (`iss` in the return address). It insists on what
  * a strict service insists on: the client id and secret, the exact return address, PKCE with S256, and a
- * code that works once. Its own address ends in a slash and has a path, as those of Authentik have.
+ * code that works once. Signing out is from OpenID Connect RP-Initiated Logout 1.0, and as strict about the
+ * way back as Authentik: that needs a proof that this service has made. Its own address ends in a slash and
+ * has a path, as those of Authentik have.
  */
 export class FakeOidcService {
   readonly issuer: string;
   readonly clientId: string;
   readonly clientSecret: string;
   readonly redirectUri: string;
+  readonly signedOutUri: string;
   /** What to trust to connect to it. Undefined without `https`. */
   readonly certificatePem: string | undefined;
 
@@ -81,12 +93,17 @@ export class FakeOidcService {
   ) => fields;
   /** The error that it answers every sign-in with. */
   refusesWith: string | undefined;
+  /** Whether a way back after signing out is registered. Without one, it takes no notice of any. */
+  hasWayBack = true;
+  /** What each browser brought along that came to sign out, in order. */
+  readonly signedOut: Readonly<Record<string, string>>[] = [];
 
   /** What the app has asked for, in order. The browser is not in it. */
   readonly asked: ServicePath[] = [];
   /** Every code and token that it has given out, and every code verifier and secret that it was sent. */
   readonly secrets: string[] = [];
 
+  private readonly proofs = new Set<string>();
   private readonly headers = new Map<ServicePath, IncomingHttpHeaders>();
   private readonly codes = new Map<string, OpenCode>();
   private readonly accessTokens = new Map<string, unknown>();
@@ -107,6 +124,7 @@ export class FakeOidcService {
     this.clientId = options.clientId ?? 'unlisted-client';
     this.clientSecret = options.clientSecret ?? 'secret of the client: +&%/ä';
     this.redirectUri = options.redirectUri ?? 'https://unlisted.example.org/auth/oidc/callback';
+    this.signedOutUri = options.signedOutUri ?? 'https://unlisted.example.org/signed-out';
   }
 
   static async start(options: FakeOidcServiceOptions = {}): Promise<FakeOidcService> {
@@ -177,7 +195,43 @@ export class FakeOidcService {
     return this.returns(Object.fromEntries(back.searchParams));
   }
 
+  /**
+   * What a browser does that comes to sign out: it goes to the address that the app gave it. Gives the
+   * address to which the service sends it back, or undefined when it stays there.
+   */
+  signOut(address: string): string | undefined {
+    const asked = new URL(address);
+    if (`${asked.origin}${asked.pathname}` !== this.addressOf('/end-session')) {
+      throw new Error('This is not where people sign out');
+    }
+    const fields = Object.fromEntries(asked.searchParams);
+    const { id_token_hint: proof, post_logout_redirect_uri: back, client_id: client } = fields;
+    if (proof !== undefined && !this.proofs.has(proof)) throw new Error('This is no proof of mine');
+    if (client !== undefined && client !== this.clientId) throw new Error('An unknown client');
+    const mayGoBack = back !== undefined && this.hasWayBack;
+    if (mayGoBack && proof === undefined) throw new Error('A way back needs the proof');
+    if (mayGoBack && back !== this.signedOutUri) throw new Error('Not a registered way back');
+    this.signedOut.push(fields);
+    if (!mayGoBack) return undefined;
+    const goTo = new URL(back);
+    if (fields['state'] !== undefined) goTo.searchParams.set('state', fields['state']);
+    return goTo.href;
+  }
+
   /** The same for a real browser. */
+  private signBrowserOut(asked: URL, response: ServerResponse): void {
+    let back: string | undefined;
+    try {
+      back = this.signOut(asked.href);
+    } catch {
+      sendJson(response, 400, { error: 'invalid_request' });
+      return;
+    }
+    if (back !== undefined) response.writeHead(302, { location: back }).end();
+    else response.writeHead(200, { 'content-type': 'text/html' }).end('<h1>Signed out here</h1>');
+  }
+
+  /** As `visit`, for a real browser. */
   private sendBrowserBack(asked: URL, response: ServerResponse): void {
     let back: URL;
     try {
@@ -230,7 +284,7 @@ export class FakeOidcService {
     const address = new URL(request.url ?? '', this.issuer);
     const path = address.pathname.replace('/application/o/unlisted', '') as ServicePath;
     this.headers.set(path, request.headers);
-    if (path !== '/authorize') {
+    if (!FOR_BROWSERS.includes(path)) {
       this.asked.push(path);
       for (const one of this.waiting.splice(0)) {
         if (one.path === path) one.seen();
@@ -252,6 +306,9 @@ export class FakeOidcService {
       case '/authorize':
         this.sendBrowserBack(address, response);
         return;
+      case '/end-session':
+        this.signBrowserOut(address, response);
+        return;
       case '/userinfo':
         this.sayMore(request, response);
         return;
@@ -272,6 +329,7 @@ export class FakeOidcService {
       token_endpoint: this.addressOf('/token'),
       userinfo_endpoint: this.addressOf('/userinfo'),
       jwks_uri: this.addressOf('/keys'),
+      end_session_endpoint: this.addressOf('/end-session'),
       response_types_supported: ['code'],
       subject_types_supported: ['public'],
       id_token_signing_alg_values_supported: ['ES256'],
@@ -310,6 +368,7 @@ export class FakeOidcService {
     this.accessTokens.set(accessToken, claims['sub']);
     const idToken = this.changesProof(this.signed(claims));
     this.secrets.push(idToken);
+    this.proofs.add(idToken);
     sendJson(response, 200, {
       access_token: accessToken,
       refresh_token: this.newSecret('refresh'),

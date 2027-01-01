@@ -80,7 +80,7 @@ export function describeServiceSignInContract(
     it('says who signed in at the service', async () => {
       expect(its.provider.kind).toBe('service');
       const answer = await visit(await its.provider.startLogin());
-      expect(await its.provider.completeLogin(answer)).toEqual(ada());
+      expect((await its.provider.completeLogin(answer)).who).toEqual(ada());
     });
 
     it.each<[string, Partial<ExternalIdentity>]>([
@@ -91,7 +91,7 @@ export function describeServiceSignInContract(
       const person = { ...ada(), ...difference };
       its.signsIn(person);
       const answer = await visit(await its.provider.startLogin());
-      expect(await its.provider.completeLogin(answer)).toStrictEqual(person);
+      expect((await its.provider.completeLogin(answer)).who).toStrictEqual(person);
     });
 
     it('finishes each login once', async () => {
@@ -121,7 +121,7 @@ export function describeServiceSignInContract(
       const his = await visit(second);
       const swapped = { login: hers.login, returned: his.returned };
       expect((await refusalOf(its.provider.completeLogin(swapped))).problem).toBe('another-login');
-      expect(await its.provider.completeLogin(his)).toEqual(ben);
+      expect((await its.provider.completeLogin(his)).who).toEqual(ben);
     });
 
     it('refuses an answer without the login that this browser began', async () => {
@@ -131,7 +131,7 @@ export function describeServiceSignInContract(
         expect(refused.problem).toBe('login-unknown');
       }
       // Nobody else can take the login away from the browser that began it.
-      expect(await its.provider.completeLogin({ login, returned })).toEqual(ada());
+      expect((await its.provider.completeLogin({ login, returned })).who).toEqual(ada());
     });
 
     it('does not have in the address what the cookie is for', async () => {
@@ -161,6 +161,25 @@ export function describeServiceSignInContract(
       const refused = await refusalOf(its.provider.completeLogin(answer));
       expect(refused.problem).toBe('denied');
       expect(allOf(refused)).not.toContain('ada@example.org');
+    });
+
+    it('says where to sign out, and asks for the way back only with the proof', async () => {
+      const { proof } = await its.provider.completeLogin(
+        await visit(await its.provider.startLogin()),
+      );
+      const [first, second] = [
+        await its.provider.signOutAddress(proof),
+        await its.provider.signOutAddress(proof),
+      ];
+      const stateIn = (address = '') => new URL(address).searchParams.get('state');
+      expect(first?.sentBackWith).toBeTruthy();
+      expect(stateIn(first?.redirectUrl)).toBe(first?.sentBackWith);
+      expect(first?.redirectUrl).toContain(proof.reveal());
+      // So nobody can write into a link what shows that the service has sent somebody back.
+      expect(second?.sentBackWith).not.toBe(first?.sentBackWith);
+      const without = await its.provider.signOutAddress(undefined);
+      expect(without?.sentBackWith).toBeUndefined();
+      expect(stateIn(without?.redirectUrl)).toBeNull();
     });
 
     it('has one of the known words and no secret in each error', async () => {

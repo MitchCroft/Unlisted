@@ -126,7 +126,7 @@ describe('[oidc-login] an answer that belongs to another login', () => {
     const early = await its.begin();
     const late = await its.begin();
     await timers.advance(SERVICE_LOGIN_MS - 1);
-    expect(await provider.completeLogin(early)).toMatchObject({ subject: 'person-7' });
+    expect(await provider.completeLogin(early)).toMatchObject({ who: { subject: 'person-7' } });
     await timers.advance(1);
     expect(await problemOf(provider.completeLogin(late))).toBe('login-unknown');
   });
@@ -137,7 +137,7 @@ describe('[oidc-login] an answer that belongs to another login', () => {
     const second = await its.begin();
     for (let count = 1; count < MOST_OPEN_LOGINS; count += 1) await provider.startLogin();
     expect(await problemOf(provider.completeLogin(first))).toBe('login-unknown');
-    expect(await provider.completeLogin(second)).toMatchObject({ subject: 'person-7' });
+    expect(await provider.completeLogin(second)).toMatchObject({ who: { subject: 'person-7' } });
     expect(service.asked.filter((path) => path.startsWith('/.well-known'))).toHaveLength(1);
   });
 
@@ -437,7 +437,7 @@ describe('[oidc-login] the description of the service', () => {
     service.metadata = { token_endpoint: `${service.issuer}gone` };
     await timers.advance(1);
     expect(await problemOf(its.signIn())).toBe('answer-unusable');
-    expect(await provider.completeLogin(early)).toMatchObject({ subject: 'person-7' });
+    expect(await provider.completeLogin(early)).toMatchObject({ who: { subject: 'person-7' } });
   });
 
   it.each([
@@ -511,7 +511,7 @@ describe('[oidc-login] the description of the service', () => {
       const provider = await startAt(same, same);
       const { login, redirectUrl } = await provider.startLogin();
       const returned = its.service.visit(redirectUrl);
-      const { issuer } = await provider.completeLogin({ login, returned });
+      const { issuer } = (await provider.completeLogin({ login, returned })).who;
       expect(issuer).toBe(same(new URL(its.service.issuer).origin));
     });
   });

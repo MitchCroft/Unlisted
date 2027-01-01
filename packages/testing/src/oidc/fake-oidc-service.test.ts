@@ -107,4 +107,48 @@ describe('[oidc-login] FakeOidcService', () => {
     expect(await (await ask(token)).json()).toEqual({ sub: 'person-7', groups: ['staff'] });
     expect((await ask('made-up')).status).toBe(401);
   });
+
+  const signOutWith = (query: Readonly<Record<string, string>>): string => {
+    const address = new URL(service.addressOf('/end-session'));
+    address.search = new URLSearchParams(query).toString();
+    return address.href;
+  };
+  const proof = async (): Promise<string> =>
+    ((await (await exchange()).json()) as { id_token: string }).id_token;
+
+  it('signs a browser out, and sends it back with the state', async () => {
+    await start();
+    const query = {
+      id_token_hint: await proof(),
+      post_logout_redirect_uri: service.signedOutUri,
+      state: 'state-2',
+    };
+    const answer = await fetch(signOutWith(query), { redirect: 'manual' });
+    expect(answer.status).toBe(302);
+    expect(answer.headers.get('location')).toBe(`${service.signedOutUri}?state=state-2`);
+    expect(service.signedOut).toEqual([query]);
+  });
+
+  it('keeps a browser that asks for no way back', async () => {
+    await start();
+    const answer = await fetch(signOutWith({ client_id: service.clientId }));
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain('Signed out here');
+    expect(service.signedOut).toHaveLength(1);
+  });
+
+  // As Authentik: see docs/research/sign-in-services.md.
+  it('refuses a way back without the proof, or to anywhere else, and then signs nobody out', async () => {
+    await start();
+    const id_token_hint = await proof();
+    for (const query of [
+      { client_id: service.clientId, post_logout_redirect_uri: service.signedOutUri },
+      { id_token_hint, post_logout_redirect_uri: 'https://other.example.org/' },
+      { id_token_hint: 'made.up.proof', post_logout_redirect_uri: service.signedOutUri },
+      { client_id: 'other' },
+    ]) {
+      expect((await fetch(signOutWith(query), { redirect: 'manual' })).status).toBe(400);
+    }
+    expect(service.signedOut).toEqual([]);
+  });
 });

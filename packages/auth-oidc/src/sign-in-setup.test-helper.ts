@@ -34,6 +34,7 @@ export const settingsFor = (service: FakeOidcService): OidcSettings => ({
   clientId: service.clientId,
   clientSecret: new Secret(service.clientSecret),
   redirectUri: service.redirectUri,
+  signedOutUri: service.signedOutUri,
   allowHttp: true,
 });
 
@@ -68,6 +69,7 @@ export async function setUp(
     const { login, redirectUrl } = await provider.startLogin();
     return { login, returned: service.visit(redirectUrl) };
   };
-  const signIn = async (): Promise<ExternalIdentity> => provider.completeLogin(await begin());
+  const signIn = async (): Promise<ExternalIdentity> =>
+    (await provider.completeLogin(await begin())).who;
   return { service, names, timers, provider, tokens, begin, signIn };
 }
