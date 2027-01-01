@@ -126,18 +126,24 @@ describe('[audit-trail] who did what for a person', () => {
   it('says how far back it goes, and that it proves nothing', async () => {
     const pretend = withTrail(approved(1));
     const { unmount } = await openApp(AT, pretend);
-    expect(document.body).toHaveTextContent('Unlisted keeps these entries for good.');
+    expect(document.body).toHaveTextContent(
+      'Unlisted removes no entries at the moment. Older ones may be gone, if there was a limit before.',
+    );
+    expect(document.body).not.toHaveTextContent('for good');
     expect(document.body).toHaveTextContent('Whoever runs Unlisted could change them');
     unmount();
     pretend.world.auditKeptForDays = 90;
     await openApp(AT, pretend);
-    expect(document.body).toHaveTextContent('Entries go some time after 90 days.');
+    expect(document.body).toHaveTextContent(
+      'Entries go some time after 90 days. Some may have gone earlier, if the limit was shorter before.',
+    );
   });
 
-  it('says that there is nothing yet, and what went wrong', async () => {
+  it('says that there are no entries, and not that there never were any, and what went wrong', async () => {
     const pretend = withTrail();
     const { unmount } = await openApp(AT, pretend);
-    expect(document.body).toHaveTextContent('Nothing yet');
+    expect(document.body).toHaveTextContent('No entries');
+    expect(document.body).not.toHaveTextContent('Nothing yet');
     unmount();
     pretend.behave({ kind: 'no-connection' }, 'personTrail');
     await openApp(AT, pretend);
@@ -227,19 +233,31 @@ describe('[audit-trail] the sentence for each action', () => {
 });
 
 describe('[audit-trail] your sign-ins', () => {
-  const refused = (times: number, minutes: number): TrailLine => ({
-    at: NOW,
+  const refused = (
+    times: number,
+    minutes: number,
+    at = NOW,
+    why: 'wrong-password' | 'wrong-old-password' = 'wrong-password',
+  ): TrailLine => ({
+    at,
     what: {
       action: 'login-refused-to-account',
-      details: { account: YOU, why: 'wrong-password', times, minutes },
+      details: { account: YOU, why, times, minutes },
     },
   });
+  const signedIn = (at: string): TrailLine => ({
+    ...{ at, by: YOU },
+    what: { action: 'login-with-password', details: {} },
+  });
+  const minutesAgo = (many: number) => new Date(Date.parse(NOW) - many * 60_000).toISOString();
 
   it('are one press away from your account, with the refused ones marked', async () => {
     const pretend = new PretendServer();
     pretend.world.ownTrail = [
       refused(7, 5),
       refused(1, 1),
+      signedIn(day(30)),
+      { at: day(30), by: YOU, what: { action: 'login-with-service', details: {} } },
       { at: day(30), by: YOU, what: { action: 'login', details: {} } },
       {
         ...{ at: day(20), by: { is: 'somebody' as const } },
@@ -252,13 +270,60 @@ describe('[audit-trail] your sign-ins', () => {
     expect(heading()).toHaveTextContent('Your sign-ins');
     expect(items()).toEqual([
       expect.stringMatching(
-        /Refused.*Signing in to your account was refused 7 times within 5 minutes: the password was wrong\./,
+        /Refused.*Signing in to your account was refused 7 times in the 5 minutes after this time: the password was wrong\./,
       ),
       expect.stringMatching(/Refused.*Signing in to your account was refused: the password was/),
-      expect.stringMatching(/You signed in\./),
+      expect.stringMatching(/Somebody signed in to your account with its password\./),
+      expect.stringMatching(/Somebody signed in to your account through the sign-in service\./),
+      expect.stringMatching(/Somebody signed in to your account\./),
       expect.stringMatching(/An admin made your account an admin\./),
     ]);
     expect(document.body).toHaveTextContent('can take an hour to show up here');
+  });
+
+  it('have a typing mistake before the sign-in that came after it, also over two pages', async () => {
+    const pretend = new PretendServer();
+    // As the server gives them: by when they were written down, which was an hour after the first try.
+    pretend.world.ownTrail = [
+      refused(1, 60, minutesAgo(61)),
+      signedIn(minutesAgo(60)),
+      ...Array.from({ length: 47 }, () => signedIn(minutesAgo(100))),
+      refused(2, 60, minutesAgo(200)),
+      signedIn(minutesAgo(170)),
+      signedIn(minutesAgo(180)),
+      signedIn(minutesAgo(300)),
+    ];
+    await openApp(OWN, pretend);
+    expect(items()[0]).toMatch(/signed in/);
+    expect(items()[1]).toMatch(/Refused/);
+    fireEvent.click(screen.getByRole('button', { name: OLDER }));
+    await settled();
+    expect(items()).toHaveLength(53);
+    expect(items().slice(-4)).toEqual([
+      expect.stringMatching(/signed in/),
+      expect.stringMatching(/signed in/),
+      expect.stringMatching(/refused 2 times in the 60 minutes after this time/),
+      expect.stringMatching(/signed in/),
+    ]);
+    expect(document.activeElement).toBe(screen.getAllByRole('listitem').at(-4));
+  });
+
+  it('say only what the app knows', async () => {
+    const pretend = new PretendServer();
+    pretend.world.ownTrail = [signedIn(NOW), refused(1, 60, minutesAgo(5), 'wrong-old-password')];
+    await openApp(OWN, pretend);
+    expect(items()[1]).toMatch(
+      /Somebody typed a wrong old password under “Change your password”\.$/,
+    );
+    expect(document.body).not.toHaveTextContent('You signed in');
+    expect(document.body).not.toHaveTextContent('Signing in to your account was refused');
+    for (const said of [
+      '“You” is whoever was signed in to your account.',
+      'If something here was not you, change your password and tell whoever runs Unlisted.',
+      'Tries that had to wait, because there were too many, are never here.',
+    ]) {
+      expect(document.body).toHaveTextContent(said);
+    }
   });
 
   it('are asked for only about whoever is signed in', async () => {
@@ -278,6 +343,11 @@ describe('[audit-trail] refused sign-ins for an admin', () => {
     expect(document.body).toHaveTextContent('1,325 times in all');
     expect(document.body).toHaveTextContent('There were more: 1 entry about it cannot be read.');
     expect(document.body).toHaveTextContent('does not say at whose account');
+    expect(document.body).not.toHaveTextContent('Everybody sees');
+    expect(document.body).toHaveTextContent(
+      'Tries that had to wait, because there were too many, and those with an address that no account has are only in this number.',
+    );
+    expect(document.body).toHaveTextContent('Unlisted removes no entries at the moment.');
   });
 
   it('are never said to be none while one of them cannot be read', async () => {

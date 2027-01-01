@@ -391,7 +391,7 @@ describe('choosing a first password', () => {
     await choose(browser);
     expect(setup.data.entries.slice(-2)).toMatchObject([
       { action: 'first-password-chosen', accountId: id, details: { account: id } },
-      { action: 'login', accountId: id },
+      { action: 'login-with-password', accountId: id },
     ]);
     const kept = inspect([setup.data.entries, setup.logger.entries], { depth: 9 });
     expect(kept).not.toMatch(/marker|example\.org|fake-hash|person-7/);

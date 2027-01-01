@@ -245,7 +245,7 @@ describe('[local-accounts] accounts', () => {
       expect((await app.signIn('ann@example.org')).ok).toBe(change === 'enable');
     }
     const actions = app.data.entries.map(({ action }) => action);
-    expect(actions.filter((action) => action !== 'login')).toEqual([
+    expect(actions.filter((action) => action !== 'login-with-password')).toEqual([
       'account-disabled',
       'account-enabled',
     ]);

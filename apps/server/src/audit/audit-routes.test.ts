@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   DatabaseError,
   UNREADABLE_VALUE,
+  asAccountId,
   asAuditEntryId,
   asPersonId,
   asRequestRef,
@@ -38,6 +39,7 @@ const idOf = (name: string) =>
       .digest('hex')
       .replace(/^(.{8})(.{4}).(.{3}).(.{3})(.{12}).*$/, '$1-$2-4$3-8$4-$5'),
   );
+const idOfAccount = (name: string) => asAccountId(idOf(name));
 const query = (after?: string) =>
   after === undefined ? '' : `?${new URLSearchParams({ after }).toString()}`;
 
@@ -60,9 +62,9 @@ const login = (who: Actor): Entry => ({
   ...{ personId: undefined, accountId: who.accountId },
   ...{ action: 'login', details: {} },
 });
-const refusedTo = (who: Actor, times = 2): Entry => ({
+const refusedTo = (who: Actor, times = 2, minutes = 5): Entry => ({
   ...{ personId: undefined, accountId: undefined, action: 'login-refused-to-account' },
-  details: { account: who.accountId, why: 'wrong-password', times, minutes: 5 },
+  details: { account: who.accountId, why: 'wrong-password', times, minutes },
 });
 const refusedToNobody = (times: number): Entry => ({
   ...{ personId: undefined, accountId: undefined, action: 'login-refused' },
@@ -184,8 +186,12 @@ describe('[audit-trail] GET /api/people/:personId/trail', () => {
       ...{ personId: ZOE, accountId: admin.accountId },
       ...{ action: 'used-what-is-there', details: { problem: 'lost' } },
     });
+    await add(it, 'e3', {
+      ...{ personId: ZOE, accountId: idOfAccount('an admin who is gone') },
+      ...{ action: 'used-what-is-there', details: { problem: 'lost' } },
+    });
     const { lines } = await get(it, trailOf(ZOE));
-    expect(lines.map(({ by }) => by)).toEqual([{ is: 'somebody' }, { is: 'somebody' }]);
+    expect(lines.map(({ by }) => by)).toEqual(Array(3).fill({ is: 'somebody' }));
     expect(JSON.stringify(lines)).not.toMatch(/@|Ada/);
   });
 
@@ -229,6 +235,8 @@ describe('[audit-trail] GET /api/people/:personId/trail', () => {
     }
     it.accounts.find = () => Promise.reject(new Damaged('made up'));
     expect((await get(it, trailOf(ZOE))).lines[0]?.by).toEqual({ is: 'somebody' });
+    const logged = it.logger.entries.filter(({ message }) => message.includes('audit trail'));
+    expect(logged).toMatchObject([{ fields: { entryId: idOf('e1'), column: 'account' } }]);
     it.accounts.find = () => Promise.reject(new Error('made up'));
     expect((await it.ask(owner, 'GET', trailOf(ZOE))).statusCode).toBe(500);
   });
@@ -326,6 +334,26 @@ describe('[audit-trail] GET /api/account/trail', () => {
     ]);
     expect(whats(await get(it, own(), stranger))).toEqual(['login-refused-to-account', 'login']);
     expect(whats(await get(it, own(), admin))).toEqual(['account-disabled']);
+  });
+
+  it('has a refused sign-in at the time of the first try, and not when it was written down', async () => {
+    const it = await withPeople();
+    const tried = it.clock.now().getTime();
+    it.clock.advanceMs(60_000);
+    await add(it, 'in', { ...login(owner), action: 'login-with-password' });
+    it.clock.advanceMs(59 * 60_000 - 2_000);
+    await add(it, 'refused', refusedTo(owner, 1, 60));
+    const { lines } = await get(it, own());
+    expect(lines.map(({ at, what }) => [what?.action, Date.parse(at ?? '') - tried])).toEqual([
+      ['login-refused-to-account', 0],
+      ['login-with-password', 61_000],
+    ]);
+  });
+
+  it('still has a sign-in from before the app wrote down with what it was', async () => {
+    const it = await withPeople();
+    await add(it, 'old', login(owner));
+    expect(whats(await get(it, own()))).toEqual(['login']);
   });
 
   it('[isolation-rule-2] has no name of anybody else who uses the app', async () => {
