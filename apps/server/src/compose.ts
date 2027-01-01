@@ -133,6 +133,7 @@ import {
   checkInstalledVersion,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
+import { AuditAnswers } from './audit/audit-answers.js';
 import { connectionRule } from './auth/connection-rule.js';
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
@@ -227,6 +228,7 @@ export interface Container {
   readonly setUpEnd: SetUpEnd;
   /** The only way for a request to see the requests of a person, and what the app did for them. */
   readonly requestAnswers: RequestAnswers;
+  readonly auditAnswers: AuditAnswers;
   /** The job that writes them counts them, and the overview shows it. The same one for both. */
   readonly lettersSoFar: LettersSoFar;
   /** The only way for a request to see the letters of a person. */
@@ -485,6 +487,11 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     setUpEnd: new SetUpEnd({
       ...{ access, people, mailboxes, jobStarts, places },
       repository: adapters.people,
+    }),
+    auditAnswers: new AuditAnswers({
+      ...{ access, accounts, requests, clock, logger },
+      audit: adapters.auditRepository,
+      keptForDays: config.auditKeptForDays,
     }),
     lettersSoFar,
     requestAnswers: new RequestAnswers({

@@ -9,7 +9,8 @@ export const asAuditEntryId = (value: string): AuditEntryId => value as AuditEnt
  * What a detail can be: a whole number from 0 to 100,000, yes or no, a random id of the app, upstream's
  * reference of a request, or one of the words that stand here.
  */
-type DetailForm = 'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [string, ...string[]];
+export type DetailForm =
+  'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [string, ...string[]];
 
 /**
  * Everything that the audit trail can say: each action, with exactly the details that it has. An entry
@@ -127,7 +128,7 @@ export const AUDIT_ACTIONS = {
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;
 
-type ValueOf<Form> = Form extends readonly (infer Word)[]
+export type ValueOf<Form> = Form extends readonly (infer Word)[]
   ? Word
   : Form extends 'count'
     ? number
@@ -211,7 +212,7 @@ function hasForm(value: unknown, form: DetailForm): boolean {
 }
 
 /** Whether the list has this action, and exactly these details for it. */
-function isOnTheList(action: unknown, details: unknown): boolean {
+export function isOnTheList(action: unknown, details: unknown): boolean {
   if (typeof action !== 'string' || !Object.hasOwn(AUDIT_ACTIONS, action)) return false;
   if (typeof details !== 'object' || details === null || Array.isArray(details)) return false;
   const forms = Object.entries<DetailForm>(AUDIT_ACTIONS[action as AuditAction]);
