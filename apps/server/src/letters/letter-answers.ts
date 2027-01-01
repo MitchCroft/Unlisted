@@ -10,6 +10,7 @@ import {
   listVersionShown,
   mailProblemCode,
   triesSince,
+  withoutKeptBack,
   type AccessDecision,
   type AccessService,
   type Actor,
@@ -18,6 +19,7 @@ import {
   type DailyLimit,
   type FolderDetails,
   type JobRepository,
+  type KeptBackReminders,
   type LetterId,
   type LetterInDoubt,
   type LettersToCheck,
@@ -67,6 +69,7 @@ export interface LetterAnswersParts {
   readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly remindersWait: Pick<RemindersWait, 'lookOf'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly daily: DailyLimit;
@@ -123,8 +126,10 @@ export class LetterAnswers {
       return { ok: false, reason: isGone ? 'no_such_person' : 'unreadable' };
     }
     const { person } = found;
-    const stored = await requests.load(personId);
-    if (stored === undefined) return { ok: false, reason: 'no_such_person' };
+    const loaded = await requests.load(personId);
+    if (loaded === undefined) return { ok: false, reason: 'no_such_person' };
+    const keptBack = await this.parts.keptBackReminders.of(personId);
+    const stored = { ...loaded, waiting: withoutKeptBack(loaded.waiting, keptBack) };
     const damaged = stored.damaged.waiting;
     this.damage.report(`the waiting letters of ${personId}`, personId, damaged);
 
@@ -196,7 +201,8 @@ export class LetterAnswers {
       return { ok: true, answer: { state, id, went: went.map(named), ...counts } };
     }
     const { waiting } = await this.parts.requests.list(personId);
-    const stillWaits = new Set(waiting.map(letterName));
+    const keptBack = await this.parts.keptBackReminders.of(personId);
+    const stillWaits = new Set(withoutKeptBack(waiting, keptBack).map(letterName));
     // When something stopped it, nobody can tell which of them had no turn because of that.
     const isToTheEnd = sending.ended !== undefined && sending.ended.stopped === undefined;
     const answer = {

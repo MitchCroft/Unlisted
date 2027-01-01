@@ -3,6 +3,8 @@ import {
   type AnswersFrom,
   areSameLetters,
   asRequestRef,
+  isKeptBack,
+  NOTHING_KEPT_BACK,
   UpstreamError,
   type AddReplyResult,
   type AnswerProgress,
@@ -198,10 +200,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       ? []
       : person.requests.filter((request) => isLate(request, this.clock.now()));
     for (const request of late) remind(person, request, this.clock.now());
+    const { keptBack = NOTHING_KEPT_BACK } = what;
+    const keptBackNow = person.followUps.filter((letter) => isKeptBack(keptBack, letter));
+    for (const letter of keptBackNow) setAside(person, letter);
     return {
       letters: letters.length,
       forms: forms.length,
-      reminders: late.length,
+      reminders: late.filter(({ ref }) => !keptBackNow.some((letter) => letter.ref === ref)).length,
       takenOut: takenOut.length,
       notTakenOut: inDoubt.map(({ ref }) => ref),
     };

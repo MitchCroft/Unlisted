@@ -1,8 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import { connect as connectSocket, createServer, type AddressInfo, type Socket } from 'node:net';
 import {
+  asAuditEntryId,
   asJobId,
   asRequestRef,
+  whatToAct,
   type RecordMark,
+  type RequestRef,
   type RequestRepository,
   type StoredRequests,
 } from '@unlisted/core';
@@ -11,6 +15,7 @@ import { eq } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
+import { createSendingRepository } from '../sendings/index.js';
 import { APP } from '../test-support.js';
 import { createRequestRepository } from './index.js';
 import {
@@ -227,6 +232,45 @@ describe.skipIf(serverUrl === undefined)(
           expect(about).toContain(all[0]?.[1]);
           await two.bringBack(ann, ref);
           expect((await one.listPutAway(ann)).size).toBe(0);
+        }
+      });
+    });
+
+    it('[review-approve] loses no reminder that is set aside while another one may go again', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two] = databases;
+        const [[, annsOwner] = []] = CONTRACT_PEOPLE;
+        if (annsOwner === undefined) throw new Error('No owner');
+        const requests = createRequestRepository(one);
+        const sendings = createSendingRepository(two, { now: () => new Date(0) });
+        const [undone, aside] = [asRequestRef('req-0000000a'), asRequestRef('req-0000000b')];
+        const setAside = (ref: string, round: number) =>
+          sendings.act(
+            ann,
+            whatToAct('set-aside', [
+              { ref: asRequestRef(ref), followUp: 'reminder', fingerprint: 'a'.repeat(64) },
+            ]),
+            {
+              ...{ id: asJobId(`${ref}-${String(round)}`), requestedBy: annsOwner },
+              createdAt: new Date(round),
+            },
+          );
+        const undo = (ref: RequestRef) =>
+          requests.letReminderGo(ann, ref, [undone, aside], {
+            at: new Date(0),
+            entry: {
+              ...{ id: asAuditEntryId(randomUUID()), personId: ann, accountId: undefined },
+              ...{ action: 'reminder-wanted-again', details: { request: ref } },
+            },
+          });
+        for (let round = 0; round < ROUNDS; round += 1) {
+          expect(await setAside(undone, round)).toBe('queued');
+          expect(await Promise.all([undo(undone), setAside(aside, round)])).toEqual([
+            true,
+            'queued',
+          ]);
+          expect([...(await requests.listKeptBack(ann)).requests.keys()]).toEqual([aside]);
+          expect(await undo(aside)).toBe(true);
         }
       });
     });

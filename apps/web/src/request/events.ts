@@ -66,6 +66,15 @@ function happened(entry: TimelineEntry): Omit<Happened, 'key'> | undefined {
         reply: undefined,
       };
     }
+    case 'reminder-left-out':
+      return {
+        at: entry.at,
+        title: texts.reminderLeftOut,
+        small: undefined,
+        sign: 'app',
+        text: undefined,
+        reply: undefined,
+      };
     case 'form':
       return {
         at: entry.at,

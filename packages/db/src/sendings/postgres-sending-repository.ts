@@ -10,6 +10,8 @@ import {
   keptOf,
   letterName,
   isYesFor,
+  remindersLeftOut,
+  remindersLeftOutBy,
   undoneDecisions,
 } from '@unlisted/core';
 import type {
@@ -62,6 +64,7 @@ import {
   COMMITTED,
   giveOtherVersions,
   keep,
+  keepRemindersBack,
   lock,
   modelOf,
   type Transaction,
@@ -145,6 +148,8 @@ export class PostgresSendingRepository implements SendingRepository {
       await tx
         .insert(job)
         .values(queued({ ...added, personId, kind: 'send_approved', arguments: about }));
+      const leftOut = remindersLeftOut(approval.letters);
+      await keepRemindersBack(tx, personId, leftOut, approval.approvedAt);
       await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
       return { result };
     });
@@ -174,6 +179,7 @@ export class PostgresSendingRepository implements SendingRepository {
           (await addPastedInPostgres(tx, personId, { ...answer, jobId, pastedAt, pastedBy }));
         if (same !== undefined) return same;
         await tx.insert(job).values(queued({ ...added, personId, kind: 'act', arguments: about }));
+        await keepRemindersBack(tx, personId, remindersLeftOutBy(about), added.createdAt);
       }
       return result;
     }, COMMITTED);

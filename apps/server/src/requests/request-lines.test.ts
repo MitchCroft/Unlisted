@@ -1,4 +1,5 @@
 import {
+  NOTHING_KEPT_BACK,
   asReplyId,
   asRequestRef,
   type ReplyDamage,
@@ -17,6 +18,7 @@ const context: StatusContext = {
   now: NOW,
   regulatorOf: (law) => (law === 'uk' ? 'the ICO' : null),
   autopilotSendsIt: false,
+  keptBack: NOTHING_KEPT_BACK,
 };
 const ref = asRequestRef('req-0000000a');
 

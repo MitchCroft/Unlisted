@@ -3,6 +3,7 @@ import { FakeRequestRepository } from '@unlisted/testing';
 import { and, eq, sql } from 'drizzle-orm';
 import type { openTestSqlite } from '../test-support.js';
 import { createRequestRepository } from './index.js';
+import { keptBackRow } from './kept-back-row.js';
 import {
   CONTRACT_PEOPLE,
   describeRequestRepositoryContract,
@@ -13,7 +14,8 @@ import { seedPeople, testDatabases } from './test-support.js';
 async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHarness> {
   const database = await open();
   const { db, schema, close } = database;
-  const { auditEvent, letter, person, readModel, requestView, untoldNews } = schema;
+  const { auditEvent, letter, person, readModel, reminderKeptBack, requestView, untoldNews } =
+    schema;
   await seedPeople(database, CONTRACT_PEOPLE);
   return {
     repository: createRequestRepository(database),
@@ -50,6 +52,21 @@ async function harness(open: typeof openTestSqlite): Promise<RequestRepositoryHa
         .set({ happened: sql`'"marker"'` })
         .where(eq(untoldNews.id, id));
     },
+    keepBack: async (personId, ref, reason, since) => {
+      await db.insert(reminderKeptBack).values(keptBackRow(personId, ref, reason, since));
+    },
+    damageKeptBack: async (personId, ref, what) => {
+      const damage = {
+        reference: { requestRef: 'marker' },
+        checksum: { checksum: 'marker' },
+        reason: { reason: 'marker' },
+      };
+      const its = and(
+        eq(reminderKeptBack.personId, personId),
+        eq(reminderKeptBack.requestRef, ref),
+      );
+      await db.update(reminderKeptBack).set(damage[what]).where(its);
+    },
     close,
   };
 }
@@ -76,6 +93,14 @@ function fakeHarness(): RequestRepositoryHarness {
       ),
     damageNews: (id) => {
       repository.damageNews(id);
+      return Promise.resolve();
+    },
+    keepBack: (personId, ref, reason, since) => {
+      repository.keepBack(personId, [ref], since, reason);
+      return Promise.resolve();
+    },
+    damageKeptBack: (personId, ref, what) => {
+      repository.damageKeptBack(personId, ref, what);
       return Promise.resolve();
     },
     close: () => Promise.resolve(),

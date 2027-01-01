@@ -144,6 +144,27 @@ function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
   of.listVersion += 1;
 }
 
+/** As the real server, which writes no reminder to a company again after somebody set one aside. */
+export function keepRemindersBack(of: PersonWorld, letters: readonly LetterName[]): void {
+  const refs = letters.filter(({ followUp }) => followUp === 'reminder').map(({ ref }) => ref);
+  of.requests = of.requests.map((one) =>
+    !refs.includes(one.ref)
+      ? one
+      : {
+          ...one,
+          toDo: undefined,
+          waiting: [],
+          status: mapped('waiting_on_broker', 'Sent and waiting', REMINDER_SET_ASIDE),
+          reminderKeptBack: 'left-out',
+          next: one.next && { what: 'complain', at: '2027-01-23T10:00:00.000Z' },
+          timeline: [...one.timeline, { kind: 'reminder-left-out', at: NOW }],
+        },
+  );
+}
+
+const REMINDER_SET_ASIDE =
+  'You set the reminder aside. None goes to this company until you undo that.';
+
 function notDone(
   of: PersonWorld,
   letters: readonly LetterName[],
@@ -188,6 +209,7 @@ export const requestAnswers: Answers<
   | 'requests'
   | 'request'
   | 'putComplaintAway'
+  | 'letReminderGo'
   | 'runs'
   | 'letters'
   | 'sendLetters'
@@ -278,6 +300,21 @@ export const requestAnswers: Answers<
     of.requests = of.requests.map((one) => (one === shown ? now : one));
   },
 
+  letReminderGo: ({ of, asks: { params } }) => {
+    if (of.person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
+    const shown = found(of.requests.find(({ ref }) => ref === params.ref));
+    const { reminderKeptBack, ...rest } = shown;
+    if (reminderKeptBack === undefined) return;
+    const now: PersonWorld['requests'][number] = {
+      ...rest,
+      toDo: undefined,
+      status: mapped('waiting_on_broker', 'Sent and waiting'),
+      next: { what: 'reminder', at: '2027-01-09T10:00:00.000Z' },
+      timeline: rest.timeline.filter(({ kind }) => kind !== 'reminder-left-out'),
+    };
+    of.requests = of.requests.map((one) => (one === shown ? now : one));
+  },
+
   runs: ({ of }) => ({ runs: of.runs }),
 
   letters: ({ of }) => ({
@@ -350,12 +387,14 @@ export const requestAnswers: Answers<
       const those = list
         .filter((one) => isAmong(approved, one))
         .map((one) => ({ ...nameOf(one), fingerprint: one.fingerprint }));
+      keepRemindersBack(of, setAside);
       const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(those) };
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
       ended.set(of, result.stopped === undefined ? { ...result, ...held } : result);
     } else {
+      keepRemindersBack(of, setAside);
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
       takeOut(of, [...went, ...setAside]);
       ended.set(of, { went, setAside, stopped: undefined, ...held });
@@ -462,6 +501,7 @@ export const requestAnswers: Answers<
     const letters = shownLetters(of, body.letters);
     return work(world, of, 'act', {
       done: () => {
+        keepRemindersBack(of, letters);
         takeOut(of, letters);
       },
       failed: () => {

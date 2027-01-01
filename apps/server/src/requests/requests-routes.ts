@@ -1,13 +1,16 @@
 import { ROUTES, asRequestRef } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
-import type { HoldOf, PutAwayResult, RequestAnswers } from './request-answers.js';
+import type { HoldOf, LetGoResult, PutAwayResult, RequestAnswers } from './request-answers.js';
 
 export interface RequestsRoutesDependencies {
   readonly requestAnswers: RequestAnswers;
 }
 
-/** What is known about the requests of a person, for whoever may see the person. Only a complaint can be put away here. */
+/**
+ * What is known about the requests of a person, for whoever may see the person. All that changes here is
+ * whether a complaint is put away, and that a reminder may go again.
+ */
 export function installRequestsRoutes(
   app: FastifyInstance,
   { requestAnswers }: RequestsRoutesDependencies,
@@ -31,12 +34,18 @@ export function installRequestsRoutes(
     return result.ok ? reply.code(204).send() : no(reply, result.reason);
   });
 
+  addRoute(app, ROUTES.letReminderGo, async ({ actor, personId, params, reply }) => {
+    const ref = asRequestRef(params.ref ?? '');
+    const result = await requestAnswers.letReminderGo(actor, personId, ref);
+    return result.ok ? reply.code(204).send() : no(reply, result.reason);
+  });
+
   addRoute(app, ROUTES.runs, async ({ actor, personId, reply }) =>
     answer(reply, await requestAnswers.runs(actor, personId)),
   );
 }
 
-type No = Extract<PutAwayResult, { readonly ok: false }>['reason'];
+type No = Extract<PutAwayResult | LetGoResult, { readonly ok: false }>['reason'];
 
 function answer<Value>(
   reply: FastifyReply,
@@ -55,6 +64,13 @@ function no(reply: FastifyReply, reason: No): FastifyReply {
       throw withStatus(404);
     case 'insufficient_right':
       throw withStatus(403);
+    case 'only-the-owner':
+      return refuse(reply, {
+        statusCode: 403,
+        message: 'Only the owner of this person decides which reminders go',
+        reason: 'only-the-owner',
+        details: {},
+      });
     case 'changed-since':
       return refuse(reply, {
         statusCode: 409,

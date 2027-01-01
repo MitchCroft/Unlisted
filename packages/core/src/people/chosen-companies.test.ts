@@ -11,12 +11,17 @@ import { describe, expect, it } from 'vitest';
 import { AccessService } from '../access/authorise.js';
 import { asAccountId, asRequestRef } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
+import type { KeptBack } from '../requests/kept-back.js';
 import { chosenCompanies, whatToPrepare } from './chosen-companies.js';
 import { FEWEST_COMPANIES } from './more-companies.js';
 import { People, type PersonResult } from './people.js';
 import type { Person } from './person.js';
 import { PLACES, SequentialUuids, ZOE } from './test-support.js';
 
+const KEPT_BACK: KeptBack = {
+  requests: new Map([[asRequestRef('req-0000000b'), { reason: 'left-out', since: undefined }]]),
+  damaged: [],
+};
 const owner = {
   accountId: asAccountId('acc00000-0000-4000-8000-000000000001'),
   role: 'user',
@@ -72,15 +77,24 @@ describe('[job-cycle] whatToPrepare', () => {
     const queued: JobArguments = { atMostLetters: 1, atMostForms: 0 };
     await people.changeSettings(owner, id, { startingSet: 'people-search' });
 
-    const what = whatToPrepare(personOf(await people.find(owner, id)), queued, [doubtful], false);
+    const what = whatToPrepare(
+      personOf(await people.find(owner, id)),
+      queued,
+      [doubtful],
+      false,
+      KEPT_BACK,
+    );
     expect(what).toEqual({
       brokers: 'people-search',
       workContacts: true,
       mayHaveGone: [doubtful],
       letters: 1,
       forms: 0,
+      keptBack: KEPT_BACK,
     });
-    expect(whatToPrepare(personOf(await people.find(owner, id)), {}, [], true)).toMatchObject({
+    expect(
+      whatToPrepare(personOf(await people.find(owner, id)), {}, [], true, KEPT_BACK),
+    ).toMatchObject({
       withoutReminders: true,
     });
     await gateway.prepare(id, what, NEVER_STOPS);
@@ -90,7 +104,7 @@ describe('[job-cycle] whatToPrepare', () => {
     // Without a limit, still nobody else.
     await gateway.prepare(
       id,
-      whatToPrepare(personOf(await people.find(owner, id)), {}, [], false),
+      whatToPrepare(personOf(await people.find(owner, id)), {}, [], false, KEPT_BACK),
       NEVER_STOPS,
     );
     expect((await gateway.readRecord(id)).requests).toHaveLength(2);

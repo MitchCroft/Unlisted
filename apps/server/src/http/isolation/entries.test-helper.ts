@@ -6,6 +6,7 @@ import {
   afterTheSetUp,
   formOf,
   withAComplaint,
+  withAReminderLeftOut,
   withAFailedLook,
   withAForm,
   withAnOpenQuestion,
@@ -155,6 +156,10 @@ export const ENTRIES: Entries = {
     who: 'manage',
     before: withAComplaint,
     body: { isPutAway: true },
+  },
+  'DELETE /api/people/:personId/requests/:ref/reminder-left-out': {
+    who: 'owner',
+    before: withAReminderLeftOut,
   },
 
   'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },

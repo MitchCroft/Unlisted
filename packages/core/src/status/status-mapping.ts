@@ -1,3 +1,5 @@
+import type { KeptBackReason } from '../requests/kept-back.js';
+
 /**
  * Maps upstream request states to the dashboard buckets (docs/design.md, Status model, State
  * mapping). The app says "they say" for broker claims and never "deleted" on its own authority.
@@ -99,11 +101,17 @@ export type ReminderFacts =
     }
   | {
       readonly reminder: Extract<ReminderProgress, 'not_written'>;
+    }
+  | {
       /**
-       * True only where the app itself knows that the person set the last one aside. Upstream's record
-       * does not tell: upstream sets reminders aside too, and notes it in the same words.
+       * The app keeps it back, whatever upstream writes (`KeptBack`). Upstream's record does not tell:
+       * upstream sets reminders aside too, and notes it in the same words.
        */
-      readonly setAsideByPerson?: boolean;
+      readonly reminder: 'kept_back';
+      readonly keptBackBecause: KeptBackReason;
+      /** When it would have been written. */
+      readonly dueAt: Date | undefined;
+      readonly now: Date;
     }
   | {
       readonly reminder: Extract<ReminderProgress, 'queued'>;
@@ -131,6 +139,11 @@ export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const GOES_BY_HAND = 'does not go by itself: you have to send it yourself.';
+const KEPT_BACK: Readonly<Record<KeptBackReason, string>> = {
+  'left-out': 'You set the reminder aside. None goes to this company until you undo that.',
+  unclear:
+    'We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.',
+};
 const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
 export function mapStatus(input: StatusInput): StatusView {
@@ -284,13 +297,14 @@ function movedByReminder(input: StatusInput, known?: string): StatusView | undef
  * Who to complain to once the days after the reminder are over. As upstream does, this counts whole
  * days of 24 hours from the sending, whatever the broker wrote in between, and names nobody where
  * the place has no regulator or an answer still waits to go. For a reminder that never went, upstream
- * says that the broker was reminded, so these are never its words.
+ * says that the broker was reminded, so these are never its words. For one that is kept back it says
+ * nothing: the days count from when the reminder was due.
  */
 function complaint(input: StatusInput): string | undefined {
-  if (input.reminder !== 'sent' && input.reminder !== 'never_went') return;
+  if (!isCounted(input)) return;
   if (input.regulator === null || input.answer === 'queued') return;
   // Without a readable date this is NaN, which is never more than the 14 days.
-  const waited = input.now.getTime() - (input.remindedAt?.getTime() ?? Number.NaN);
+  const waited = input.now.getTime() - (startOf(input)?.getTime() ?? Number.NaN);
   const isOver = waited > DAYS_AFTER_REMINDER * DAY_IN_MS;
   if (!isOver) return;
   const what =
@@ -299,6 +313,12 @@ function complaint(input: StatusInput): string | undefined {
       : 'No reminder went to this company.';
   return `${what} You can complain to ${input.regulator}.`;
 }
+
+type Counted = Extract<StatusInput, { reminder: 'sent' | 'never_went' | 'kept_back' }>;
+const isCounted = (input: StatusInput): input is Counted =>
+  input.reminder === 'sent' || input.reminder === 'never_went' || input.reminder === 'kept_back';
+const startOf = (input: Counted): Date | undefined =>
+  input.reminder === 'kept_back' ? input.dueAt : input.remindedAt;
 
 function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
   if (input.byHandOnly) {
@@ -311,12 +331,11 @@ function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): str
 function whatComesNext(input: StatusInput): string {
   switch (input.reminder) {
     case 'not_written':
-      if (input.setAsideByPerson === true) {
-        return 'You set the reminder aside. A new one is written the next time Unlisted looks for replies.';
-      }
       return input.reminderAfterDays === undefined
         ? 'We wait before a reminder.'
         : `We wait ${String(input.reminderAfterDays)} days before a reminder.`;
+    case 'kept_back':
+      return KEPT_BACK[input.keptBackBecause];
     case 'queued':
       return reminderWaits(input);
     case 'sent':

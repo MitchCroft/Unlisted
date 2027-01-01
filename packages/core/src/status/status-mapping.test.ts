@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { KeptBackReason } from '../requests/kept-back.js';
 import {
   BUCKET_NAMES,
   DAYS_AFTER_REMINDER,
@@ -17,7 +18,9 @@ interface Facts {
   readonly ownPhoneCompany: boolean;
   readonly byHandOnly: boolean;
   readonly answer: AnswerProgress;
-  readonly reminder: ReminderProgress;
+  readonly reminder: ReminderProgress | 'kept_back';
+  readonly keptBackBecause: KeptBackReason;
+  readonly dueAt: Date | undefined;
   readonly reminderAfterDays: number | undefined;
   readonly regulator: string | null;
   readonly autopilotSendsIt: boolean;
@@ -37,6 +40,8 @@ const base: Facts = {
   byHandOnly: false,
   answer: 'not_sent',
   reminder: 'not_written',
+  keptBackBecause: 'left-out',
+  dueAt: undefined,
   reminderAfterDays: 30,
   regulator: REGULATOR,
   autopilotSendsIt: false,
@@ -53,7 +58,8 @@ const ANSWERS = keys<AnswerProgress>({
   not_sent: true,
   unknown: true,
 });
-const REMINDERS = keys<ReminderProgress>({
+const REMINDERS = keys<Facts['reminder']>({
+  kept_back: true,
   not_written: true,
   queued: true,
   sent: true,
@@ -277,34 +283,6 @@ describe('[status-labels] the words of the approved screens', () => {
   it('name a request whose reply waits to be read', () => {
     expect(REPLY_TO_READ).toBe('Reply to read');
   });
-
-  const SET_ASIDE =
-    'You set the reminder aside. A new one is written the next time Unlisted looks for replies.';
-
-  it.each(WAITING)('say that the person set the reminder aside: %s', (_name, input, before) => {
-    const { bucket, label } = mapStatus({ ...base, ...input }) as { bucket: string; label: string };
-    const facts: StatusInput = {
-      ...base,
-      ...input,
-      reminder: 'not_written',
-      setAsideByPerson: true,
-    };
-    // What is said of an opt-out is in its label while the request waits.
-    const known = input.upstreamState === 'suppressed' ? '' : before;
-    expect(mapStatus(facts)).toEqual({
-      kind: 'mapped',
-      bucket,
-      label,
-      note: `${known}${SET_ASIDE}`,
-    });
-  });
-
-  it('do not say so where the app does not know it', () => {
-    for (const known of [{}, { setAsideByPerson: false }]) {
-      const facts: StatusInput = { ...base, reminder: 'not_written', ...known };
-      expect(mapStatus(facts)).toMatchObject({ bucket: 'waiting_on_broker', note: WAIT });
-    }
-  });
 });
 
 describe('[status-mapping] a broker whose letters go by hand only', () => {
@@ -411,6 +389,67 @@ describe('[status-mapping] a broker whose letters go by hand only', () => {
   });
 });
 
+describe('[status-mapping] a reminder that the app keeps back', () => {
+  const DUE_AT = new Date('2026-11-20T08:00:00Z');
+  const afterDue = (days: number, more = 0) => new Date(DUE_AT.getTime() + days * DAY + more);
+  const keptBack = (more: Partial<Facts> = {}): Facts => ({
+    ...base,
+    reminder: 'kept_back',
+    dueAt: DUE_AT,
+    now: afterDue(1),
+    ...more,
+  });
+  const NOTES = {
+    'left-out': 'You set the reminder aside. None goes to this company until you undo that.',
+    unclear:
+      'We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.',
+  } as const;
+  const COMPLAIN_WITHOUT = `No reminder went to this company. You can complain to ${REGULATOR}.`;
+
+  it.each(WAITING)('says why none goes, and that it stays so: %s', (_name, input, before) => {
+    const { bucket, label } = mapStatus({ ...base, ...input }) as { bucket: string; label: string };
+    // What is said of an opt-out is in its label while the request waits.
+    const known = input.upstreamState === 'suppressed' ? '' : before;
+    for (const keptBackBecause of ['left-out', 'unclear'] as const) {
+      expect(mapStatus(keptBack({ ...input, keptBackBecause }))).toEqual({
+        kind: 'mapped',
+        bucket,
+        label,
+        note: `${known}${NOTES[keptBackBecause]}`,
+      });
+    }
+  });
+
+  it.each(WAITING)(
+    'names the regulator 14 days after it was due, and not before: %s',
+    (_name, input, before) => {
+      expect(mapStatus(keptBack({ ...input, now: afterDue(14) }))).toMatchObject({
+        bucket: 'waiting_on_broker',
+      });
+      expect(mapStatus(keptBack({ ...input, now: afterDue(14, 1000) }))).toEqual({
+        kind: 'mapped',
+        bucket: 'needs_escalation',
+        label: 'No result, and no reminder went',
+        note: `${before}${COMPLAIN_WITHOUT}`,
+      });
+    },
+  );
+
+  it('names nobody without a regulator or a date, or while an answer waits', () => {
+    const late = afterDue(400);
+    for (const without of [{ regulator: null }, { dueAt: undefined }]) {
+      const shown = mapStatus(keptBack({ ...without, now: late }));
+      expect(shown).toMatchObject({ bucket: 'waiting_on_broker', note: NOTES['left-out'] });
+    }
+    const drafted = keptBack({ upstreamState: 'answered', answer: 'queued', now: late });
+    expect(mapStatus(drafted)).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_you',
+      label: 'Answer drafted',
+    });
+  });
+});
+
 describe('[status-mapping] a reminder that never went', () => {
   const stuck: Facts = { ...base, reminder: 'never_went', remindedAt: REMINDED_AT };
   const over = later(DAYS_AFTER_REMINDER * DAY + 1000);
@@ -459,7 +498,8 @@ describe('[status-mapping] a reminder that never went', () => {
 
   // Upstream names nobody there. A company that was skipped or is off the list has `none`.
   it('stays where it is when the company was skipped or is off the list', () => {
-    expect(mapStatus({ ...stuck, reminder: 'none', now: over })).toMatchObject({
+    const gone: Facts = { ...stuck, reminder: 'none', now: over };
+    expect(mapStatus(gone)).toMatchObject({
       bucket: 'waiting_on_broker',
       note: 'No reminder will go to this company.',
     });
@@ -621,6 +661,10 @@ describe('[honest-wording] mapStatus', () => {
     expect(note({ reminderAfterDays: undefined })).toBe('We wait before a reminder.');
   });
 
+  const BY_HAND_AND_WHY = [
+    [true, 'left-out'],
+    [false, 'unclear'],
+  ] as const;
   const everything = [
     ...['draft', 'form', 'sent', 'acknowledged', 'answered', 'done', 'no_record', 'refused'],
     ...['bounced', 'suppressed', 'form_blocked', 'form_followup', 'id_wall'],
@@ -632,7 +676,7 @@ describe('[honest-wording] mapStatus', () => {
             [REGULATOR, null].flatMap((regulator) =>
               [true, false].flatMap((autopilotSendsIt) =>
                 [later(DAY), later(15 * DAY)].flatMap((now) =>
-                  [true, false].map((byHandOnly): Facts => ({
+                  BY_HAND_AND_WHY.map(([byHandOnly, keptBackBecause]): Facts => ({
                     byHandOnly,
                     ...{
                       upstreamState,
@@ -643,6 +687,7 @@ describe('[honest-wording] mapStatus', () => {
                       regulator,
                     },
                     ...{ autopilotSendsIt, now, remindedAt: REMINDED_AT, reminderAfterDays: 30 },
+                    ...{ dueAt: REMINDED_AT, keptBackBecause },
                   })),
                 ),
               ),
@@ -692,7 +737,7 @@ describe('[honest-wording] mapStatus', () => {
     const named = shown.filter(({ text }) => text.includes('You can complain to'));
     expect(named).not.toEqual([]);
     for (const { input } of named) {
-      expect(['sent', 'never_went']).toContain(input.reminder);
+      expect(['sent', 'never_went', 'kept_back']).toContain(input.reminder);
       expect(input).toMatchObject({ regulator: REGULATOR, now: later(15 * DAY) });
     }
   });

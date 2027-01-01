@@ -9,6 +9,7 @@ import {
 } from '@unlisted/core';
 import type {
   AccountId,
+  KeptBackReason,
   KeptLetter,
   KnownRequest,
   News,
@@ -42,6 +43,14 @@ export interface RequestRepositoryHarness {
   auditIds(personId: PersonId): Promise<readonly string[]>;
   /** Puts something in place of what happened that is none. */
   damageNews(id: number): Promise<void>;
+  /** As a decision of somebody saves it. */
+  keepBack(personId: PersonId, ref: RequestRef, reason: KeptBackReason, since: Date): Promise<void>;
+  /** Puts something in place of this part of what keeps a reminder back. */
+  damageKeptBack(
+    personId: PersonId,
+    ref: RequestRef,
+    what: 'reference' | 'checksum' | 'reason',
+  ): Promise<void>;
   close(): Promise<void>;
 }
 type Audited = NonNullable<Parameters<RequestRepository['replaceMark']>[3]>;
@@ -664,6 +673,111 @@ export function describeRequestRepositoryContract(
         expect(await repository.listPutAway(ann)).toEqual(new Map());
         expect(await repository.putAway(ann, ref('alpha'), 'of Ann')).toBe(false);
         expect(await repository.listPutAway(ben)).toEqual(new Map([[ref('alpha'), 'of Ben']]));
+      });
+    });
+
+    describe('[review-approve] reminders that are kept back', () => {
+      const [alpha, bravo, other] = [ref('alpha'), ref('bravo'), ref('other')];
+      let last = 0;
+      const undone = (personId = ann, request = 'req-00000001') => ({
+        at: at(9),
+        entry: {
+          id: asAuditEntryId(`4c1b7f20-0000-4000-8000-${String((last += 1)).padStart(12, '0')}`),
+          personId,
+          accountId: asAccountId('7a1f9c42-3e8d-4c06-8b9a-d5e4c3b2a199'),
+          action: 'reminder-wanted-again' as const,
+          details: { request },
+        },
+      });
+      const keep = (name = alpha, minute = 1) =>
+        harness.keepBack(ann, name, 'left-out', at(minute));
+      const leftOut = (minute: number) => ({ reason: 'left-out', since: at(minute) });
+
+      it('stay so until somebody undoes it, whatever becomes of the list', async () => {
+        expect(await repository.listKeptBack(ann)).toEqual({ requests: new Map(), damaged: [] });
+        await keep(alpha, 1);
+        await keep(bravo, 2);
+        await save(ann, { changed: [request('alpha')] });
+        await save(ann, { removed: 'all', changed: [request('bravo')], waiting: [] });
+        expect(await repository.listKeptBack(ann)).toEqual({
+          requests: new Map([
+            [alpha, leftOut(1)],
+            [bravo, leftOut(2)],
+          ]),
+          damaged: [],
+        });
+
+        const before = await storedOf(repository, ann);
+        const audited = undone();
+        expect(await repository.letReminderGo(ann, alpha, [bravo, other], audited)).toBe(true);
+        expect(await repository.listKeptBack(ann)).toEqual({
+          requests: new Map([[bravo, leftOut(2)]]),
+          damaged: [],
+        });
+        expect(await harness.auditIds(ann)).toEqual([audited.entry.id]);
+        expect(await storedOf(repository, ann)).toStrictEqual(before);
+      });
+
+      it('give no entry when none was kept back, or nobody can be written down', async () => {
+        await keep(alpha);
+        expect(await repository.letReminderGo(ann, bravo, [alpha], undone())).toBe(false);
+        expect(await repository.letReminderGo(nobody, alpha, [], undone(nobody))).toBe(false);
+        const broken = undone(ann, 'Zoë');
+        await expect(repository.letReminderGo(ann, alpha, [], broken)).rejects.toThrow();
+        expect((await repository.listKeptBack(ann)).requests.size).toBe(1);
+        expect(await harness.auditIds(ann)).toEqual([]);
+      });
+
+      it('stay back when the reason is one that nobody knows, and can be undone', async () => {
+        await keep(alpha);
+        await harness.damageKeptBack(ann, alpha, 'reason');
+        expect(await repository.listKeptBack(ann)).toEqual({
+          requests: new Map([[alpha, { reason: 'unclear', since: at(1) }]]),
+          damaged: [],
+        });
+        expect(await repository.letReminderGo(ann, alpha, [bravo], undone())).toBe(true);
+        expect((await repository.listKeptBack(ann)).requests).toEqual(new Map());
+      });
+
+      it.each(['reference', 'checksum'] as const)(
+        'are not forgotten when a %s is damaged: then it can be any of them',
+        async (what) => {
+          await keep(alpha, 1);
+          await keep(bravo, 2);
+          await harness.damageKeptBack(ann, alpha, what);
+          expect(await repository.listKeptBack(ann)).toEqual({
+            requests: new Map([[bravo, leftOut(2)]]),
+            damaged: ['reminder_kept_back.request_ref'],
+          });
+
+          // Undone for one, all others stay back, each of its own. Nothing is damaged after that.
+          expect(await repository.letReminderGo(ann, other, [alpha, bravo], undone())).toBe(true);
+          const { damaged, requests } = await repository.listKeptBack(ann);
+          expect(damaged).toEqual([]);
+          expect(requests).toEqual(
+            new Map([
+              [bravo, leftOut(2)],
+              [alpha, { reason: 'unclear', since: at(9) }],
+            ]),
+          );
+          expect(await repository.letReminderGo(ann, alpha, [bravo, other], undone())).toBe(true);
+          expect((await repository.listKeptBack(ann)).requests).toEqual(
+            new Map([[bravo, leftOut(2)]]),
+          );
+        },
+      );
+
+      it('[isolation-rule-1] belong to one person, and go with them', async () => {
+        await keep(alpha);
+        await harness.keepBack(ben, alpha, 'left-out', at(3));
+        await harness.damageKeptBack(ann, alpha, 'checksum');
+        const ofBen = { requests: new Map([[alpha, leftOut(3)]]), damaged: [] };
+        expect(await repository.listKeptBack(ben)).toEqual(ofBen);
+        expect(await repository.letReminderGo(ann, alpha, [bravo], undone())).toBe(true);
+        expect(await repository.listKeptBack(ben)).toEqual(ofBen);
+        await harness.removePerson(ann);
+        expect(await repository.listKeptBack(ann)).toEqual({ requests: new Map(), damaged: [] });
+        expect(await repository.listKeptBack(ben)).toEqual(ofBen);
       });
     });
 

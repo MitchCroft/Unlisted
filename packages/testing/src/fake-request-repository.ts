@@ -2,6 +2,9 @@ import { isDeepStrictEqual } from 'node:util';
 import { UnreadableRequestError, checkAuditEntry, checkEvent, keepOnce } from '@unlisted/core';
 import type {
   Damage,
+  KeptBack,
+  KeptBackReason,
+  KeptBackReminder,
   KeptLetter,
   KnownRequest,
   NewAuditEntry,
@@ -25,6 +28,10 @@ interface Stored<Item> {
   readonly isDamaged?: boolean;
   /** The damage may be in what an older copy is told by. */
   readonly isUnsure?: boolean;
+}
+
+interface FakeKeptBack extends KeptBackReminder {
+  readonly ref: RequestRef;
 }
 
 interface FakePerson {
@@ -59,6 +66,7 @@ export class FakeRequestRepository implements RequestRepository {
   private readonly deleted = new Set<PersonId>();
   private news: readonly UntoldNews[] = [];
   private readonly putAways = new Map<PersonId, ReadonlyMap<RequestRef, string>>();
+  private readonly keptBack = new Map<PersonId, readonly Stored<FakeKeptBack>[]>();
   private numbers = 0;
   private lists = 0;
 
@@ -71,6 +79,7 @@ export class FakeRequestRepository implements RequestRepository {
     this.deleted.add(personId);
     this.stored.delete(personId);
     this.putAways.delete(personId);
+    this.keptBack.delete(personId);
     this.news = this.news.filter((each) => each.personId !== personId);
     return this;
   }
@@ -299,6 +308,69 @@ export class FakeRequestRepository implements RequestRepository {
     left.delete(ref);
     this.putAways.set(personId, left);
     return Promise.resolve();
+  }
+
+  /** For `FakeSendingRepository`, and for a test that begins with it: no reminder goes to these from now on. */
+  keepBack(
+    personId: PersonId,
+    refs: readonly RequestRef[],
+    since: Date,
+    reason: KeptBackReason = 'left-out',
+  ): this {
+    const before = this.keptBack.get(personId) ?? [];
+    const added = refs.filter((ref) => !before.some(({ item }) => item.ref === ref));
+    this.keptBack.set(personId, [
+      ...before,
+      ...added.map((ref) => ({ item: { ref, reason, since } })),
+    ]);
+    return this;
+  }
+
+  /** From now on nobody can read this part of what keeps the reminder of this request back. */
+  damageKeptBack(
+    personId: PersonId,
+    ref: RequestRef,
+    what: 'reference' | 'checksum' | 'reason' = 'checksum',
+  ): this {
+    const spoil = (each: Stored<FakeKeptBack>): Stored<FakeKeptBack> =>
+      what === 'reason'
+        ? { item: { ...each.item, reason: 'unclear' } }
+        : { ...each, isDamaged: true };
+    this.keptBack.set(
+      personId,
+      (this.keptBack.get(personId) ?? []).map((each) =>
+        each.item.ref === ref ? spoil(each) : each,
+      ),
+    );
+    return this;
+  }
+
+  listKeptBack(personId: PersonId): Promise<KeptBack> {
+    const stored = this.keptBack.get(personId) ?? [];
+    return answer({
+      requests: new Map(whole(stored).map(({ ref, reason, since }) => [ref, { reason, since }])),
+      damaged: stored.some(({ isDamaged }) => isDamaged) ? ['reminder_kept_back.request_ref'] : [],
+    });
+  }
+
+  // Async, so that a refused entry is a rejection as with the real ones.
+  async letReminderGo(
+    personId: PersonId,
+    ref: RequestRef,
+    others: readonly RequestRef[],
+    { at, entry }: Parameters<RequestRepository['letReminderGo']>[3],
+  ): Promise<boolean> {
+    const { damaged, requests } = await this.listKeptBack(personId);
+    if (damaged.length === 0 && !requests.has(ref)) return false;
+    checkAuditEntry(entry);
+    this.audited.push(entry);
+    const left = [...requests].map(([other, kept]) => ({ item: { ref: other, ...kept } }));
+    this.keptBack.set(
+      personId,
+      left.filter(({ item }) => item.ref !== ref),
+    );
+    if (damaged.length > 0) this.keepBack(personId, others, at, 'unclear');
+    return true;
   }
 
   private keepNews(personId: PersonId, news: News): void {

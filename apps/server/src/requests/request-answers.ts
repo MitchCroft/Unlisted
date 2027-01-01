@@ -1,9 +1,13 @@
 import {
   UnreadableRequestError,
+  asAuditEntryId,
   checkMailSettings,
   connectedSettings,
   formFingerprint,
   isFormOnHold,
+  keptBackFor,
+  whyKeptBack,
+  withoutKeptBack,
   type AccessService,
   type Actor,
   type AnswerOf,
@@ -11,8 +15,11 @@ import {
   type CredentialStore,
   type EventRepository,
   type Hold,
+  type IdGenerator,
   type Job,
   type JobRepository,
+  type KeptBackReminders,
+  type KnownRequest,
   type Logger,
   type MailboxLookRepository,
   type People,
@@ -58,8 +65,9 @@ export interface RequestAnswersParts {
   readonly people: Pick<People, 'find'>;
   readonly requests: Pick<
     RequestRepository,
-    'list' | 'find' | 'listPutAway' | 'putAway' | 'bringBack'
+    'list' | 'find' | 'listPutAway' | 'putAway' | 'bringBack' | 'letReminderGo'
   >;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly replies: Pick<Replies, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
   readonly sendings: Pick<
@@ -75,6 +83,7 @@ export interface RequestAnswersParts {
   readonly lettersSoFar: Pick<LettersSoFar, 'of'>;
   readonly hash: TextHash;
   readonly clock: Clock;
+  readonly ids: IdGenerator;
   readonly logger: Logger;
 }
 
@@ -92,6 +101,10 @@ interface NoRequest {
 export type PutAwayResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: DenyReason | 'changed-since' }
+  | NoRequest;
+export type LetGoResult =
+  | { readonly ok: true }
+  | { readonly ok: false; readonly reason: DenyReason | 'only-the-owner' }
   | NoRequest;
 
 const MOST_RUNS = 100;
@@ -166,7 +179,9 @@ export class RequestAnswers {
     const found = await this.find(personId, ref);
     if (found === 'unreadable') return { ok: false, reason: 'unreadable' };
     if (found === undefined) return NO_SUCH_REQUEST;
-    const { request, waiting, sent, damaged } = found;
+    const { request, sent, damaged } = found;
+    const context = await this.context(personId);
+    const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { replies } = received;
     const { state, law, bouncedTo } = request;
     const showsNumber = showsTheirNumber(received);
@@ -176,11 +191,19 @@ export class RequestAnswers {
     const history = request.log
       .map(this.parts.readHistoryLine)
       .filter(({ hasTheirNumber }) => showsNumber || !hasTheirNumber);
+    const line = lineOf(request, waiting, replies, context, received.damaged, putAway);
+    // Some settle a request with an opt-out, and nobody is reminded of that.
+    const isSettled = line.status.kind === 'mapped' && line.status.bucket === 'they_say_resolved';
+    const keptBack = isSettled ? undefined : keptBackFor(request, context);
     return {
       ok: true,
       answer: {
-        ...lineOf(request, waiting, replies, this.context(), received.damaged, putAway),
-        timeline: timelineOf({ request, sent, replies, history }),
+        ...line,
+        timeline: timelineOf({
+          ...{ request, sent, replies, history },
+          reminderLeftOut: leftOutOf(request, context),
+        }),
+        ...(keptBack === undefined ? {} : { reminderKeptBack: keptBack.reason }),
         waiting: waiting.map((letter) =>
           waitingLetterAnswer(this.parts, letter, law, sent, undone),
         ),
@@ -218,12 +241,46 @@ export class RequestAnswers {
       await requests.bringBack(personId, ref);
       return { ok: true };
     }
-    const { request, waiting } = found;
-    const { toDo } = lineOf(request, waiting, received.replies, this.context(), received.damaged);
+    const { request } = found;
+    const context = await this.context(personId);
+    const waiting = withoutKeptBack(found.waiting, context.keptBack);
+    const { toDo } = lineOf(request, waiting, received.replies, context, received.damaged);
     if (toDo !== 'complain') return { ok: false, reason: 'changed-since' };
     const about = complaintOf(request, received.replies, received.damaged);
     const isKept = await requests.putAway(personId, ref, about);
     return isKept ? { ok: true } : { ok: false, reason: 'no_such_person' };
+  }
+
+  /**
+   * The owner undoes that the reminder to this company was set aside. Only they decide what goes, so only they
+   * can undo it. It writes nothing and sends nothing.
+   */
+  async letReminderGo(actor: Actor, personId: PersonId, ref: RequestRef): Promise<LetGoResult> {
+    const { access, clock, ids, keptBackReminders, requests } = this.parts;
+    const decision = await access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    if (decision.via !== 'owner') return { ok: false, reason: 'only-the-owner' };
+    if (!CAN_BE_REF.test(ref)) return NO_SUCH_REQUEST;
+    const { damaged, requests: known } = await requests.list(personId);
+    const refs = [...known, ...damaged].flatMap((each) => each.ref ?? []);
+    if (!refs.includes(ref)) return NO_SUCH_REQUEST;
+    // All others stay back then, each of its own. So their references have to be known.
+    const isUnclear = (await keptBackReminders.of(personId)).damaged.length > 0;
+    if (isUnclear && damaged.some((each) => each.ref === undefined)) {
+      return { ok: false, reason: 'unreadable' };
+    }
+    const others = refs.filter((each) => each !== ref);
+    await requests.letReminderGo(personId, ref, others, {
+      at: clock.now(),
+      entry: {
+        id: asAuditEntryId(ids.newId()),
+        personId,
+        accountId: actor.accountId,
+        action: 'reminder-wanted-again',
+        details: { request: ref },
+      },
+    });
+    return { ok: true };
   }
 
   async runs(actor: Actor, personId: PersonId): Promise<Answer<AnswerOf<typeof ROUTES.runs>>> {
@@ -247,7 +304,9 @@ export class RequestAnswers {
     this.damage.report(`the list of ${personId}`, personId, damaged);
     const { replies, damaged: damagedReplies } = received;
     const putAway = await this.parts.requests.listPutAway(personId);
-    const lines = linesOf({ ...list, replies, damagedReplies, putAway }, this.context());
+    const context = await this.context(personId);
+    const waiting = withoutKeptBack(list.waiting, context.keptBack);
+    const lines = linesOf({ ...list, waiting, replies, damagedReplies, putAway }, context);
     const answer = {
       lines,
       readAt: readAt?.toISOString(),
@@ -258,9 +317,14 @@ export class RequestAnswers {
   }
 
   /** Nothing sends by itself yet, so what waits always waits for somebody. */
-  private context(): StatusContext {
-    const { clock, places } = this.parts;
-    return { now: clock.now(), regulatorOf: places.regulatorOf, autopilotSendsIt: false };
+  private async context(personId: PersonId): Promise<StatusContext> {
+    const { clock, keptBackReminders, places } = this.parts;
+    return {
+      now: clock.now(),
+      regulatorOf: places.regulatorOf,
+      autopilotSendsIt: false,
+      keptBack: await keptBackReminders.of(personId),
+    };
   }
 
   private async find(personId: PersonId, ref: RequestRef) {
@@ -319,6 +383,16 @@ const showsTheirNumber = ({
   damaged,
 }: Extract<RepliesResult, { readonly ok: true }>): boolean =>
   isOwner || (damaged.length === 0 && !replies.some(({ forOwnerOnly }) => forOwnerOnly));
+
+/** For the history, also once the request is settled. A reminder that went all the same says more than that. */
+function leftOutOf(
+  { ref, reminder }: KnownRequest,
+  { keptBack }: StatusContext,
+): { readonly since: Date | undefined } | undefined {
+  const kept = whyKeptBack(keptBack, ref);
+  const mayHaveGone = reminder === 'sent' || reminder === 'no_further' || reminder === 'unknown';
+  return kept?.reason === 'left-out' && !mayHaveGone ? kept : undefined;
+}
 
 const NO_SUCH_REQUEST = { ok: false, reason: 'no-such-request' } as const;
 /** Not how upstream writes one, only what a database can look for. */

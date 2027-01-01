@@ -124,6 +124,17 @@ export const texts = {
   notPutAway: 'It was not put away',
   notBroughtBack: 'It was not brought back',
   complaintChanged: 'Something has changed here since. This is how it is now.',
+  reminderOutTitle: 'You set the reminder aside',
+  reminderOutText:
+    'No reminder goes to this company. If you undo that, Unlisted writes a new one the next time it looks for what is due. It waits for your check before it goes.',
+  undoReminderOut: 'Undo that',
+  reminderUnclearTitle: 'No reminder goes to this company',
+  reminderUnclearText:
+    'Unlisted cannot tell any more whether you set it aside, because what is stored about that is damaged. If you let it go, Unlisted writes a new one the next time it looks for what is due. It waits for your check before it goes.',
+  letReminderGo: 'Let the reminder go',
+  reminderMayGo: (company: string) =>
+    `${company} can get a reminder again. It waits for your check before it goes.`,
+  reminderStaysOut: 'It is not undone',
   lookTitle: 'Look at this request',
   lookText:
     'It is in a state that this version of Unlisted does not know. Ask your admin whether there is a newer version.',
@@ -177,6 +188,7 @@ export const texts = {
   nothingYet: 'Nothing has gone to this company yet.',
   to: (address: string) => `To ${address}`,
   formSent: 'Their form was filled in',
+  reminderLeftOut: 'You set the reminder aside, so none went',
   meaning: {
     bounced: 'The letter could not be delivered',
     click_link: 'They want a link opened',

@@ -571,6 +571,14 @@ If somebody looked for replies with a version that does not have this message ye
 
 ## Mailboxes
 
+### JOB-10: Unlisted cannot tell which reminders somebody set aside
+
+**What it means.** When somebody sets a reminder aside, Unlisted remembers that, and no reminder goes to that company until they undo it. What is stored about that for this person is damaged. To be safe, no reminder goes to any company for them. All other letters go as before, and nobody else is affected.
+
+**How to check.** The log names the person by their id, and says it once until it is repaired. The page of each company that would get a reminder says that Unlisted cannot tell whether it was set aside.
+
+**How to fix it.** Look for the reason first: a full or failing disk, or somebody who changed the database by hand. If you have a backup of the database and of the folders from before, you can put both back. Otherwise, whoever added the person opens the page of a company that should get its reminder, and presses "Let the reminder go". Do that for each such company. Unlisted writes the reminder the next time it looks for what is due, and it waits for a check before it goes.
+
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 
 **What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. Today the page refuses such a port when somebody saves it, and shows this code beside the field. A job finds one when `PORT` or `DATABASE_URL` was changed later. `reason` says whether it is the port for sending or for reading mail.

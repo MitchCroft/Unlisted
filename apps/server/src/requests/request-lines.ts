@@ -2,6 +2,7 @@ import {
   DAYS_AFTER_REMINDER,
   REPLY_DAMAGED,
   REPLY_TO_READ,
+  keptBackFor,
   statusOf,
   waitsToBeRead,
   type AnswerOf,
@@ -205,19 +206,19 @@ function toDoOf(
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 /** Only for a request that waits for the company: all others wait for the person, or for nobody. */
-function nextOf(
-  { law, dueAt, reminder, remindedAt }: RequestSummary,
-  status: StatusView,
-  { regulatorOf }: StatusContext,
-): Next {
+function nextOf(request: RequestSummary, status: StatusView, context: StatusContext): Next {
+  const { law, dueAt, reminder, remindedAt } = request;
   if (status.kind !== 'mapped' || status.bucket !== 'waiting_on_broker') return undefined;
-  if (reminder === 'not_written') {
+  const isKeptBack = keptBackFor(request, context) !== undefined;
+  if (reminder === 'not_written' && !isKeptBack) {
     return dueAt && { what: 'reminder', at: dueAt.toISOString() };
   }
   // Without somebody to complain to, nothing comes after the reminder.
-  if (reminder !== 'sent' && reminder !== 'never_went') return undefined;
-  if (remindedAt === undefined || law === undefined || regulatorOf(law) === null) return undefined;
-  const at = new Date(remindedAt.getTime() + DAYS_AFTER_REMINDER * DAY_IN_MS);
+  if (reminder !== 'sent' && reminder !== 'never_went' && !isKeptBack) return undefined;
+  const from = isKeptBack ? dueAt : remindedAt;
+  const hasRegulator = law !== undefined && context.regulatorOf(law) !== null;
+  if (from === undefined || !hasRegulator) return undefined;
+  const at = new Date(from.getTime() + DAYS_AFTER_REMINDER * DAY_IN_MS);
   return { what: 'complain', at: at.toISOString() };
 }
 
