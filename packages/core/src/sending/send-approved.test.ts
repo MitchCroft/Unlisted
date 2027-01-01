@@ -830,6 +830,12 @@ describe('[failure-contract] a send that does not get to its end', () => {
         stopped: 'unknown-place',
         inDoubt: 0,
       },
+      {
+        error: new UpstreamError('unknown-law', 'Another version knows it', 'JOB-09'),
+        failure: 'unknown-law',
+        stopped: 'unknown-law',
+        inDoubt: 0,
+      },
       // A mistake in the app. Nobody can say what it did before.
       { error: new TypeError('x'), failure: 'sending-stopped', stopped: 'interrupted', inDoubt: 3 },
     ];

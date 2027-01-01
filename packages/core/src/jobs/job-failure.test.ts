@@ -27,6 +27,10 @@ describe('[job-cycle] why a job failed', () => {
       'unknown-place':
         'This version of Unlisted does not know the place in the details, so it did nothing. Ask whoever ' +
         'runs Unlisted to run the newer version again, or choose another place in the details.',
+      'unknown-law':
+        'Some requests were made with a newer version of Unlisted, and this version does not know the law ' +
+        'in them. So it sent nothing and read nothing. Ask whoever runs Unlisted to run the newer version ' +
+        'again, and then start this again. Choosing another place in the details does not help.',
       folder:
         'Unlisted cannot use the folder of this person as it is. Starting this again does not help. ' +
         `Ask whoever runs Unlisted. ${ONE_LETTER}`,
@@ -94,6 +98,7 @@ describe('[job-cycle] why a job failed', () => {
             'no-details',
             'letters-in-doubt',
             'unknown-place',
+            'unknown-law',
             'letters-changed',
             // A look for replies sends nothing.
             'no-mailbox',
@@ -128,6 +133,12 @@ describe('[job-cycle] why a job failed', () => {
     }
     expect(whyAnswerFailed(undefined)).toBe(whyAnswerFailed('cut-off'));
     expect(whyAnswerFailed('not-started')).toContain('the answer was not noted');
+    // The text that was pasted is gone.
+    expect(whyAnswerFailed('unknown-place')).toBe(
+      'This version of Unlisted does not know the place in the details, so the answer was not noted. Ask ' +
+        'whoever runs Unlisted to run the newer version again, or choose another place in the details. Then ' +
+        'add the answer again.',
+    );
   });
 
   const folders: Record<PersonFolderProblem, string> = {
@@ -145,6 +156,7 @@ describe('[job-cycle] why a job failed', () => {
     'unreadable-record': 'folder',
     'other-mail-settings': 'folder',
     'unknown-place': 'unknown-place',
+    'unknown-law': 'unknown-law',
     disk: 'system',
     'no-sandbox': 'system',
     'not-finished': 'upstream',

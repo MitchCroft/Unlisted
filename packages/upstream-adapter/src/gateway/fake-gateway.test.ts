@@ -145,6 +145,12 @@ async function createHarness(): Promise<FakeHarness> {
       await gateway.setProfile(person, details, NEVER_STOPS);
       gateway.knowsPlace = knowsPlace;
     },
+    lawOfNewerVersion: (ref) => {
+      gateway.unknownLaws.add(ref);
+      return () => {
+        gateway.unknownLaws.delete(ref);
+      };
+    },
     waitingTimeIsOver: () => {
       clock.advanceMs(40 * 24 * 60 * 60 * 1000);
     },

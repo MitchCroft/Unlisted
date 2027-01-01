@@ -92,6 +92,17 @@ export function describeUnknownPlaceContract(create: CreateGatewayHarness): void
       expect(await harness.sendAll()).toHaveLength(2);
     });
 
+    it('is not what stops the jobs of somebody without details', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, newPerson } = harness;
+      for (const [method, call] of EVERY_JOB) {
+        if (method === 'setProfile') continue;
+        await expect(call(gateway, newPerson), method).rejects.toMatchObject({
+          problem: 'refused',
+        });
+      }
+    });
+
     it('holds up nobody else', async (test) => {
       const { gateway, newPerson, ...harness } = await create(test.onTestFinished);
       await harness.chosePlaceOfNewerVersion();

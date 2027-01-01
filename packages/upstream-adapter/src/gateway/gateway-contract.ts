@@ -17,6 +17,7 @@ import { describeReadRecordContract } from './read-record-contract.js';
 import { describeReadRepliesContract } from './read-replies-contract.js';
 import { describeSendContract, describeStoppedSendContract } from './send-contract.js';
 import { describeSetProfileContract } from './set-profile-contract.js';
+import { describeUnknownLawContract } from './unknown-law-contract.js';
 import { describeUnknownPlaceContract } from './unknown-place-contract.js';
 
 /** One gateway, and what the suite needs to do behind its back. */
@@ -56,6 +57,11 @@ export interface GatewayHarness {
    * It is `UNKNOWN_PLACE`.
    */
   readonly chosePlaceOfNewerVersion: () => Promise<void>;
+  /**
+   * This request has the law of a place that only a newer version of the app has. Gives what makes this
+   * version know it, as if the newer one ran again.
+   */
+  readonly lawOfNewerVersion: (ref: RequestRef) => () => void;
   /** 40 days pass, which is more than a broker gets to answer. */
   readonly waitingTimeIsOver: () => void;
   /** Sends what waits, and gives who got a letter, in that order. */
@@ -127,7 +133,7 @@ export const GATEWAY_CONTRACT = {
   decisions: [describeDecisionsContract],
   forms: [describeFormsAndRepliesContract],
   'stopped-send': [describeStoppedSendContract],
-  mail: [describeSendContract, describeReadRepliesContract],
+  mail: [describeSendContract, describeReadRepliesContract, describeUnknownLawContract],
 } as const satisfies Record<string, readonly ((create: CreateGatewayHarness) => void)[]>;
 
 export type GatewayContractPart = keyof typeof GATEWAY_CONTRACT;

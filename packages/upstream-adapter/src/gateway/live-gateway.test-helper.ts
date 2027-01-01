@@ -224,6 +224,16 @@ export function useLiveGateway(): LiveGateway {
         });
         return Promise.resolve();
       },
+      lawOfNewerVersion: (ref) => {
+        const { law } = zoe.rawState().requests[ref] ?? {};
+        const change = (to: unknown): void => {
+          zoe.editState(({ requests }) => Object.assign(requests[ref] ?? {}, { law: to }));
+        };
+        change('atlantis_dpa');
+        return () => {
+          change(law);
+        };
+      },
       waitingTimeIsOver: () => {
         zoe.editState(({ requests }) => {
           for (const request of Object.values(requests)) {
