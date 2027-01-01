@@ -33,10 +33,13 @@ export function RequestPane(props: {
   readonly now: Date;
   /** The list beside it is older now. */
   readonly onChanged?: () => void;
+  /** For a list that takes this away when it is done, so that what there is to say about it stays. */
+  readonly say?: (words?: string) => void;
 }): ReactElement {
   const { person, request, company, now, onChanged } = props;
   const { peopleChanged } = useAccount();
-  const [said, say] = useSaid();
+  const [said, sayHere] = useSaid();
+  const say = props.say ?? sayHere;
   const loaded = useAnswer(ROUTES.request, { params: { personId: person.id, ref: request } });
   if (
     loaded.state === 'failed' &&

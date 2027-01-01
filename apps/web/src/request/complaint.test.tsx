@@ -53,7 +53,7 @@ describe('[dashboard] putting a complaint away', () => {
     expect(screen.queryByRole('link', { name: /Complain about/ })).toBeNull();
     expect(said()).toEqual(['Specimen Contacts is put away. You find it under “Companies”.']);
     expect(pane()).toHaveTextContent('No result after the reminder');
-    expect(inPane().getByRole('heading', { name: 'You put this complaint away' })).toBeVisible();
+    expect(inPane().getByRole('heading', { name: 'The complaint is put away' })).toBeVisible();
     expect(screen.getByRole('link', { name: /For 1 somebody can complain/ })).toBeInTheDocument();
   });
 

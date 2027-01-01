@@ -125,7 +125,7 @@ describe('[dashboard] a complaint that somebody put away', () => {
     const it = await withComplaints();
     await say(it, owner, true);
     const id = asReplyId('reply-1');
-    const came = { receivedAt: at(20), storedAt: at(20), content: 'not-fetched' } as const;
+    const came = { receivedAt: at(20), storedAt: at(20), content: undefined } as const;
     await it.replies.add(ZOE, [
       { mailId: '<1@example.org>', reply: { id, ref: COMPANY, kind: 'unclear', ...came } },
     ]);
@@ -182,6 +182,22 @@ describe('[dashboard] a complaint that somebody put away', () => {
     expect(await toDo(it)).toEqual(['Company b']);
     expect((await say(it, manager, false)).statusCode).toBe(204);
     expect(await toDo(it)).toEqual(['Company a', 'Company b']);
+  });
+
+  it('[isolation-rule-2] asks who it is itself, and does not rely on the route', async () => {
+    const it = await withComplaints();
+    for (const [who, reason] of [
+      [viewer, 'insufficient_right'],
+      [stranger, 'no_access'],
+      [admin, 'no_access'],
+    ] as const) {
+      const { requestAnswers } = it;
+      expect(await requestAnswers.putComplaintAway(who, ZOE, COMPANY, true)).toEqual({
+        ok: false,
+        reason,
+      });
+    }
+    expect((await it.requests.listPutAway(ZOE)).size).toBe(0);
   });
 
   it('[isolation-rule-2] is not found where there is no such request or person', async () => {

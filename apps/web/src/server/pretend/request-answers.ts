@@ -151,6 +151,7 @@ export const requestAnswers: Answers<
   | 'overview'
   | 'requests'
   | 'request'
+  | 'putComplaintAway'
   | 'runs'
   | 'letters'
   | 'sendLetters'
@@ -225,6 +226,19 @@ export const requestAnswers: Answers<
   },
 
   request: ({ of, asks: { params } }) => found(of.requests.find(({ ref }) => ref === params.ref)),
+
+  putComplaintAway: ({ of, asks: { params, body } }) => {
+    const shown = found(of.requests.find(({ ref }) => ref === params.ref));
+    const { complaintPutAway, ...rest } = shown;
+    if (complaintPutAway !== true && shown.toDo !== 'complain') {
+      if (body.isPutAway) throw refuse('changed-since');
+      return;
+    }
+    const now: PersonWorld['requests'][number] = body.isPutAway
+      ? { ...rest, toDo: undefined, complaintPutAway: true }
+      : { ...rest, toDo: 'complain' };
+    of.requests = of.requests.map((one) => (one === shown ? now : one));
+  },
 
   runs: ({ of }) => ({ runs: of.runs }),
 

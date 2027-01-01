@@ -7,6 +7,7 @@ import {
   type AnswerOf,
   type Bucket,
   type ReplyDamage,
+  type RequestRef,
   type ShownSummary,
   type RequestLine,
   type RequestSummary,
@@ -35,11 +36,14 @@ export interface LineFacts {
   readonly waiting: readonly WaitingNote[];
   readonly replies: readonly ShownSummary[];
   readonly damagedReplies: readonly ReplyDamage[];
+  /** The complaints that somebody has put away (`complaintOf`). */
+  readonly putAway: PutAway;
 }
+type PutAway = ReadonlyMap<RequestRef, string>;
 
 /** Each request with what it asks somebody to do now, in the order in which they are given. */
 export function linesOf(
-  { requests, waiting, replies, damagedReplies }: LineFacts,
+  { requests, waiting, replies, damagedReplies, putAway }: LineFacts,
   context: StatusContext,
 ): RequestLine[] {
   const waitingFor = byRef(waiting);
@@ -52,6 +56,7 @@ export function linesOf(
       repliesTo.get(request.ref) ?? [],
       context,
       damagedTo.get(request.ref),
+      putAway,
     ),
   );
 }
@@ -75,24 +80,40 @@ export function lineOf(
   replies: readonly ShownSummary[],
   context: StatusContext,
   damagedReplies: readonly Pick<ReplyDamage, 'isRead'>[] = [],
+  putAway: PutAway = new Map(),
 ): RequestLine {
   const facts = statusOf(request, context);
   const first = replyFirst(facts, replies, damagedReplies);
   const { ref, brokerName: company, via, sentAt, reminder, remindedAt } = request;
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
+  const toDo = first?.toDo ?? toDoOf(request, facts, waiting);
+  const isPutAway = toDo === 'complain' && putAway.get(ref) === complaintOf(request, replies);
   return {
     ref,
     company,
     // Reading takes a minute, and what waits to be sent may not fit any more after it. So it comes first.
     status: first?.status ?? facts,
-    toDo: first?.toDo ?? toDoOf(request, facts, waiting),
+    toDo: isPutAway ? undefined : toDo,
+    ...(isPutAway ? { complaintPutAway: true } : {}),
     via,
     sentAt: sentAt?.toISOString(),
     answeredAt: answered.length === 0 ? undefined : new Date(Math.max(...answered)).toISOString(),
     remindedAt: hasReminded ? remindedAt?.toISOString() : undefined,
     next: first === undefined ? nextOf(request, facts, context) : undefined,
   };
+}
+
+/**
+ * What a complaint about this request is about: where it stands, and everything that happened last. Another
+ * one is a new complaint, so that one that was put away does not hide it.
+ */
+export function complaintOf(
+  { state, sentAt, remindedAt, noticeDueAt }: RequestSummary,
+  replies: readonly ShownSummary[],
+): string {
+  const newest = replies.map(({ receivedAt }) => receivedAt.toISOString()).sort();
+  return JSON.stringify([state, sentAt, remindedAt, noticeDueAt, newest.at(-1)]);
 }
 
 type ReplyFirst = Pick<RequestLine, 'status' | 'toDo'>;

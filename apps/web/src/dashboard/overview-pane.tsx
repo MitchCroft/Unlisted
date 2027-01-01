@@ -20,8 +20,9 @@ export function OpenThing(props: {
   readonly things: readonly Thing[];
   readonly now: Date;
   readonly onChanged: () => void;
+  readonly say: (words?: string) => void;
 }): ReactElement {
-  const { person, open, overview, things, now, onChanged } = props;
+  const { person, open, overview, things, now, onChanged, say } = props;
   if (open !== CHECK_LETTERS && open !== COMPLAIN) {
     const line = overview?.toDo.find(({ ref }) => ref === open);
     return (
@@ -31,6 +32,7 @@ export function OpenThing(props: {
         company={line?.company}
         now={now}
         onChanged={onChanged}
+        say={say}
       />
     );
   }

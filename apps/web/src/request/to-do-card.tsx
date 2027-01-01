@@ -5,11 +5,12 @@ import { didNotWorkText } from '../letters/letters.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { Card, Facts, Section, SmallText } from '../ui/index.js';
+import { Complaint } from './complaint.js';
 import { texts } from './texts.js';
 
 /**
- * What the request asks somebody to do, and the way there. #186 puts the steps for a form, a reply, an
- * identity document and a complaint in here. Until then the card says that they are missing.
+ * What the request asks somebody to do, and the way there. #186 puts the steps for a form, a reply and
+ * an identity document in here. Until then the card says that they are missing.
  */
 export function ToDoCard(props: {
   readonly person: PersonLine;
@@ -19,7 +20,11 @@ export function ToDoCard(props: {
 }): ReactElement | null {
   const { person, request, onChanged } = props;
   const { toDo, waiting, form } = request;
-  if (toDo === undefined || person.mayDo === 'view') return null;
+  const isPutAway = request.complaintPutAway === true;
+  if ((toDo === undefined && !isPutAway) || person.mayDo === 'view') return null;
+  if (toDo === undefined || toDo === 'complain') {
+    return <Complaint person={person} request={request} onChanged={onChanged} />;
+  }
   const card = (title: string, text: string, more: ReactNode) => (
     <Card look="soft" title={title}>
       <p>{text}</p>
@@ -90,8 +95,6 @@ export function ToDoCard(props: {
       return null;
     case 'identity':
       return card(texts.identityTitle, texts.identityText, notHere);
-    case 'complain':
-      return card(texts.complainTitle, texts.complainText, notHere);
     case 'look':
       return card(texts.lookTitle, texts.lookText, null);
   }

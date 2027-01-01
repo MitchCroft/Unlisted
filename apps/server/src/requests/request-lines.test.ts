@@ -52,6 +52,7 @@ const reply = (more: Partial<ReplySummary> = {}): ReplySummary => ({
   content: 'kept',
   ...more,
 });
+const nothingAway = new Map<RequestSummary['ref'], string>();
 const line = (
   more: Partial<RequestSummary>,
   waiting: readonly WaitingNote[] = [],
@@ -182,6 +183,7 @@ describe('[dashboard] a reply that cannot be read', () => {
     const lines = linesOf(
       {
         requests: [request(), request({ ref: asRequestRef('req-0000000b') })],
+        putAway: nothingAway,
         waiting: [],
         replies: [],
         damagedReplies: [
@@ -249,7 +251,10 @@ describe('[dashboard] the list of requests', () => {
     named('5', 'Alpha 10', { state: 'made_up', sentAt: daysAgo(5) }),
     named('6', 'Alpha 9', { sentAt: daysAgo(4), reminder: 'sent', remindedAt: daysAgo(3) }),
   ];
-  const lines = linesOf({ requests, waiting: [], replies: [], damagedReplies: [] }, context);
+  const lines = linesOf(
+    { requests, waiting: [], replies: [], damagedReplies: [], putAway: nothingAway },
+    context,
+  );
   const names = (of: typeof lines): string[] => of.map(({ company }) => company);
 
   it('is sorted as somebody asks for it', () => {
@@ -286,6 +291,7 @@ describe('[dashboard] the list of requests', () => {
     const mixed = linesOf(
       {
         requests,
+        putAway: nothingAway,
         waiting: [note({ ref: second, followUp: 'answer-wants_details' })],
         replies: [reply({ ref: first })],
         damagedReplies: [],
