@@ -1368,7 +1368,12 @@ Do that before people begin to use the service. Its address is stored with every
 
 **How to check.** If you have used Unlisted with passwords before, these are most likely the people who did. They can also have come through a service that had another address in `OIDC_ISSUER`.
 
-**How to fix it.** Whoever knows their password does not need you: they sign in with the service, and if their email address there is that of their account, they are asked for the password once. Then it is connected. If the address is another one, or to have time for it, take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then everybody signs in with their password as before, and can connect the account under "Your account". Accounts that are disabled do not count.
+**How to fix it.** It depends on the address that somebody has in the service:
+
+- **The same as in Unlisted:** whoever knows their password does not need you. They sign in with the service, and are asked for the password once. Then the account is connected.
+- **Another one:** they must not press the button of the service now, because it gives them a second, empty account at once. Take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then they sign in with their password first, and connect the account under "Your account". Whoever has pressed the button already cannot connect the first account for now (SIGNIN-16). They sign in to it with the password as before, so leave passwords on for them.
+
+If you want more time for it, also take `PASSWORD_SIGN_IN` out and start again: everybody signs in with their password as before. Accounts that are disabled do not count.
 
 ### START-37: Some accounts belong to another sign-in service than the one that is set
 
@@ -1379,7 +1384,7 @@ Do that before people begin to use the service. Its address is stored with every
 **How to fix it.** It depends on why the address is another one:
 
 - **It is the same service as before:** put the old address back into `OIDC_ISSUER`, and start Unlisted again. Everybody is known again.
-- **It is another service on purpose:** whoever has a password for their account signs in with the new service, is asked for the password once, and then the account is connected. It also works under "Your account". An account that was made by the old service has no password, and there is no way yet to connect it. Keep the old service for these people for now.
+- **It is another service on purpose:** whoever has a password for their account signs in with the new service, is asked for the password once, and then the account is connected. That needs the same address there. With another one, they sign in with the password and connect under "Your account" first, and do not press the button before that (SIGNIN-16). An account that was made by the old service has no password, and there is no way yet to connect it. Keep the old service for these people for now.
 
 ## The record of a person's requests
 
@@ -1733,7 +1738,11 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 
 **How to check.** Ask them whether they have two accounts here, or two at the service. That is the usual reason.
 
-**How to fix it.** They sign in to the account that is connected now, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another. If nobody can sign in to the account that is connected, there is no way yet for an admin to disconnect it.
+**How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
+
+**If it has no password, it cannot be disconnected yet,** also not by an admin. That is so when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. They go on with the password of the first account for now, and everything in it is still there. So `PASSWORD_SIGN_IN` must not be `false` for them.
+
+To spare others that: **if the address in the service is another one, sign in with the password and connect under "Your account" first, and do not press the button before that.**
 
 ## The pages in the browser
 

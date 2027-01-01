@@ -13,7 +13,7 @@
 
 - **One person of the service for one account, and one account for one person.** The database keeps both, with a unique index for each, so it also holds for two at the same moment.
 - **An account that has somebody from this service already takes nobody else,** also not with the password. Somebody has to disconnect the first one before.
-- **A person who has another account here keeps that one.** Nothing is moved from one account to the other. They read which of the two it is, and can disconnect the first.
+- **A person who has another account here keeps that one.** Nothing is moved from one account to the other. They read which of the two it is, and can disconnect the first if it has a password. If the service made it, it has none, so nothing gets them out of it until #540 or #542. That happens to whoever has another address at the service and presses its button before they have connected their account. So the guide says to connect first in that case.
 - **Doing it twice is like doing it once.**
 - **The account stays as it is:** its people, mailboxes, requests, shares, its address and its password. A test compares every table before and after.
 
@@ -30,6 +30,16 @@
 - **It works for connecting while `PASSWORD_SIGN_IN` is `false`.** It signs nobody in by itself then: the service has to have proven somebody first. So an app can go over to the service without locking anybody out.
 - **Every failure looks the same:** a wrong password, an account without one, one that is disabled, and one that is gone. The page is also the same whatever account has the address. It may be that of somebody else.
 
+## The session, and the refresh token
+
+Sessions follow the service by how they began ([decision 0033](0033-sessions-follow-the-service.md)), and not by whether the account is connected.
+
+- **After the first way, the session began at the service.** So it gets the refresh token of that login. Until the password is there, the token is only in memory, with the person who waits. It goes with them: when the account is connected, after 15 minutes, or with the app.
+- **The answer of the service counts from when it was given,** and not from when the password came. So a change of the groups takes no longer to arrive here than with any other session.
+- **If the account was connected in the meantime,** the answer that waited can take the admin right and not give it, as with any older answer.
+- **From "Your account", the login asks for no refresh token.** No session begins with it. The one that is there began with the password, and goes on without a question to the service.
+- **After disconnecting,** the sessions from the service are gone with their tokens, also if the service is being asked at that moment.
+
 ## Who is an admin
 
 From the first sign-in through the service on, the group decides who is an admin ([decision 0031](0031-who-gets-in-through-the-service.md)). So connecting would take the right from an admin who is in no such group. The server refuses that once, the page says what would happen, and only a second press does it. The last admin who can sign in keeps the right, as with every sign-in.
@@ -45,6 +55,10 @@ From the first sign-in through the service on, the group decides who is an admin
 
 The issuer is a part of who somebody is. So after a move, or when the address of the same service changes, nobody is known. **The app connects nobody by itself then.** Somebody at the new service can have the address of somebody else at the old one. Each start says how many accounts that concerns (`START-37`), and so does the page "Signing in". Whoever has a password connects their account as above. For accounts without one, nothing is decided yet.
 
+## Tries
+
+Whoever comes back from the service and has no account is told so 5 times in an hour at most ([decision 0032](0032-the-way-through-the-service.md#what-strangers-learn)). Connecting gives these tries back, because from then on nothing is said about an address any more.
+
 ## What is noted
 
 The audit trail has `service-connected` and `service-disconnected`, with the account and nothing from the service. If a connection is refused because of another person or another account, the log has `SIGNIN-16`, once an hour at most. Nothing that was typed and no address is in either.
@@ -52,7 +66,7 @@ The audit trail has `service-connected` and `service-disconnected`, with the acc
 **Limits that we know of**
 
 - **`prompt=login` is a request.** A service can ignore it, and the app does not check that. The page shows the name and the address there, and the password is asked for after that.
-- **Somebody who is taken out of a group can still sign in with their password** while passwords are on. Only the service looks at the groups.
+- **Somebody who is taken out of a group can still sign in with their password** while passwords are on, and a session that began with it does not end. Only the service looks at the groups. The guide and the page "Signing in" say so.
 
 **Not chosen**
 

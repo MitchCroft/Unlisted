@@ -76,7 +76,10 @@ function WithService(props: {
           ]}
         />
         {adminGroup === undefined && userGroup === undefined ? null : (
-          <p className="ui-below">{texts.groupsWhen(service.askAgainMinutes)}</p>
+          <p className="ui-below">
+            {texts.groupsWhen(service.askAgainMinutes)}{' '}
+            {takesPasswords ? texts.groupsNotFor(name) : null}
+          </p>
         )}
         <p className="ui-below">{texts.connecting(name)}</p>
       </Section>

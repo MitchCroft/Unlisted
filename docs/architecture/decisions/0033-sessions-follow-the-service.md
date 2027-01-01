@@ -14,7 +14,7 @@
 | The service does not answer, or not in a way that can be used         | The session goes on for 1 hour at most after the last answer. Then nobody gets in with it until there is one |
 | The service gave no refresh token                                     | The session ends 8 hours after it began. The log says what to switch on (`SIGNIN-14`)                        |
 
-Sessions with a password are not touched, and neither are jobs: a job belongs to the account and not to a session.
+Sessions with a password are not touched, also when the account is connected with the service ([decision 0035](0035-connecting-accounts.md)), and neither are jobs: a job belongs to the account and not to a session.
 
 ## Who asks, and when
 

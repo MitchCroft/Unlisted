@@ -133,9 +133,14 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
     expect(part('Who is an admin')).toHaveTextContent(
       /decides, also while somebody is signed in\./,
     );
+    // Nobody asks the service about a session that began with a password.
+    const notFor =
+      /only about people who came in with Our home\. Whoever signed in with a password stays signed in, also when their account is connected/;
+    expect(whoGetsIn()).toHaveTextContent(notFor);
     first.unmount();
-    await open({ askAgainMinutes: 1 });
+    await open({ askAgainMinutes: 1 }, false);
     expect(whoGetsIn()).toHaveTextContent(/and again every minute while they use it/);
+    expect(whoGetsIn()).not.toHaveTextContent(notFor);
   });
 
   it('says who is an admin, and how to get back in', async () => {
