@@ -22,6 +22,7 @@ import {
   endSessions,
   hold,
   inTurn,
+  hasAdmin,
   isLastAdmin,
   record,
   type Transaction,
@@ -48,6 +49,10 @@ export class PostgresAccountRepository implements AccountRepository {
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
     return inTurn(this.db, (tx) => this.insert(tx, added, entry));
+  }
+
+  hasAdmin(): Promise<boolean> {
+    return hasAdmin(this.db);
   }
 
   hasLocalAdmin(): Promise<boolean> {

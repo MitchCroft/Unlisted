@@ -20,6 +20,7 @@ import {
 import {
   alone,
   endSessions,
+  hasAdmin,
   isLastAdmin,
   record,
   type Database,
@@ -87,5 +88,6 @@ function lookFor(tx: Transaction, person: ServicePerson, ways: WaysToSignIn): Fo
     isLastAdmin: isLastAdmin(tx, toAccount(row.account).id, ways),
   };
   const all = tx.select({ id: account.id, email: account.email }).from(account).all();
-  return { known, isAddressTaken: isTaken(person.loginName, all, known?.account.id) };
+  const isAddressTaken = isTaken(person.loginName, all, known?.account.id);
+  return { known, isAddressTaken, hasAdmin: hasAdmin(tx) };
 }

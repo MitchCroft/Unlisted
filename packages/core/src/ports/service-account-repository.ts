@@ -34,6 +34,8 @@ export interface FoundForService {
   readonly known: KnownServiceAccount | undefined;
   /** Whether another account than `known` has this address, however it is written. */
   readonly isAddressTaken: boolean;
+  /** As `AccountRepository.hasAdmin`. */
+  readonly hasAdmin: boolean;
 }
 
 export interface NewServiceAccount extends Pick<Account, 'id' | 'displayName' | 'role'> {

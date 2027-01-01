@@ -36,7 +36,7 @@
 | `denied`        | The service did not let the person through, or they said no                              |
 | `wait`          | Too many tries without an account                                                        |
 | `no-access`     | The groups, a disabled account, and everything else that only others can change          |
-| `no-account`    | They may come in, but no account is made by itself                                       |
+| `no-account`    | They may come in, but get no account by themselves                                       |
 | `address-taken` | An account has their address ([#449](https://github.com/MitchCroft/Unlisted/issues/449)) |
 | `not-possible`  | The service or a setting is at fault. The log says which                                 |
 
@@ -49,6 +49,7 @@
 
 ## The settings
 
+- **`OIDC_AUTO_ACCOUNTS` does not keep out the first admin,** also when it is `false`. While there is no admin, somebody in `OIDC_ADMIN_GROUP` gets an account ([decision 0031](0031-who-gets-in-through-the-service.md#the-first-admin)). The start says so in the log until there is one.
 - **They are read once, and a fault stops the start,** with the name of the setting (`START-33`, `START-34`). So nobody finds out at the first sign-in, and no fault can let somebody in who is not meant to come in.
 - **A name that begins with `OIDC_` and is none of ours is a fault too.** With `OIDC_USERS_GROUP` in place of `OIDC_USER_GROUP`, there would be no group, and everybody could come in.
 - **A setting without a value is a fault too,** also `PASSWORD_SIGN_IN`. Most other settings of the app count as not set then, because a compose file passes on a variable without a value so. Here that would take a group away without a word. `JOB_ISOLATION` is the same for the same reason.

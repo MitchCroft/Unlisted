@@ -1556,7 +1556,7 @@ While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admi
 
 **What it means.** The person may use Unlisted, but has no account, and the settings do not allow one to be made for them. `why` says what is in the way.
 
-- `no-account`: accounts are not made automatically, because `OIDC_AUTO_ACCOUNTS` is not `true`.
+- `no-account`: accounts are not made automatically, because `OIDC_AUTO_ACCOUNTS` is not `true`. Only while there is no admin, somebody in the group in `OIDC_ADMIN_GROUP` gets one all the same. So a second person of that group is refused like everybody else.
 - `domain-not-allowed`: the domain of their address is not on the list in `OIDC_ALLOWED_DOMAINS`.
 - `address-not-confirmed`: there is such a list, and the service does not say that their address is verified.
 

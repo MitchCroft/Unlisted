@@ -21,6 +21,7 @@ import {
   alone,
   answered,
   endSessions,
+  hasAdmin,
   isLastAdmin,
   record,
   type Database,
@@ -48,6 +49,10 @@ export class SqliteAccountRepository implements AccountRepository {
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
     return alone(this.db, (tx) => this.insert(tx, added, entry));
+  }
+
+  hasAdmin(): Promise<boolean> {
+    return answered(() => hasAdmin(this.db));
   }
 
   hasLocalAdmin(): Promise<boolean> {

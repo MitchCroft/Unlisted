@@ -70,6 +70,17 @@ const withoutPasswords = (accounts: number): string =>
   'Nobody can sign in to these, and the service does not let anybody in whose address one of them has. ' +
   'Take PASSWORD_SIGN_IN out and start again, and everybody with a password can sign in as before';
 
+const FIRST_FROM_SERVICE =
+  'There is no admin yet. Whoever of the group in OIDC_ADMIN_GROUP signs in through the service first ' +
+  'becomes the admin. They get an account for that, although OIDC_AUTO_ACCOUNTS is not true. From then on ' +
+  'that setting decides';
+
+/** Whether somebody gets an account that the setting for accounts does not give them. */
+const isFirstFromService = ({ service, waysToSignIn }: AppConfig): boolean =>
+  waysToSignIn.password &&
+  service?.rules.adminGroup !== undefined &&
+  !service.rules.automaticAccounts;
+
 const USE_CHOSEN_CODE =
   'No admin has a password yet. Open the app and enter the code from SETUP_TOKEN to make the first one. ' +
   'It works once. Take the setting out afterwards';
@@ -157,6 +168,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);
     const isCodeChosen = setupCode === undefined && (await container.firstAdmin.isOpen());
+    const saysFirst = isFirstFromService(config) && !(await container.accounts.hasAdmin());
     const address = await app
       .listen({ port: config.port, host: config.listenAddress })
       .catch((error: unknown) => {
@@ -168,6 +180,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     });
     if (setupCode !== undefined) showSetupCode(setupCode);
     else if (isCodeChosen) logger.info(USE_CHOSEN_CODE);
+    if (saysFirst) alwaysLogger.info(FIRST_FROM_SERVICE);
     const cleanup = new SessionCleanup(container);
     cleanup.start();
     const closeRest = (): Promise<void> =>

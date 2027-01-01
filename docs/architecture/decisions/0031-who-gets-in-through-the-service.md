@@ -9,7 +9,7 @@
 1. **Can the app use what the service says?** An address that is none and a subject that a database cannot store are refused.
 2. **Who is it?** The issuer and the subject say so, letter by letter, and nothing else does.
 3. **May they come in?** The two groups decide, each time. A disabled account stays out, whatever they say.
-4. **Somebody new:** does an account have their address? Then nothing is made and nothing is connected, and that is a reason of its own. #449 builds on it. Otherwise they get an account if that is switched on, or if nobody signs in with a password, and if their address passes the list of domains.
+4. **Somebody new:** does an account have their address? Then nothing is made and nothing is connected, and that is a reason of its own. #449 builds on it. Otherwise they get an account if that is switched on, if nobody signs in with a password, or if they are to be [the first admin](#the-first-admin), and if their address passes the list of domains.
 
 **All of it is one step in the database.** The repository looks for the account, asks the rules, and does what they say, together with the entries of the audit trail. The step takes turns with every other change of accounts ([decision 0017](0017-passwords-and-sessions.md)), also with one from another process. So somebody who comes twice at the same moment gets one account, and the last admin is still the last one when the right is taken. The rules are a function without a database, so they are in one place for SQLite, Postgres and the tests.
 
@@ -24,6 +24,8 @@
 ## The first admin
 
 The first person of the group for admins who signs in becomes the first admin. With the one-time code it is a race, and the database lets one of the two through.
+
+**They get an account for that also when accounts are not made automatically,** and when that is switched off in so many words. The owner decided this on 1 January 2027 ([#164](https://github.com/MitchCroft/Unlisted/issues/164)). Otherwise the service could not give a new app its admin. Only what the service says at this sign-in counts, and every other check stays: an address that has an account, the list of domains, and a confirmed address where there is such a list. Nobody else gets an account by it. Whether there is an admin is looked at in the step that makes the account, so of two who come at the same moment one gets it. An active admin counts even if nobody can sign in as them at the moment. Then the code from the log is the way in.
 
 **A code ends when somebody new becomes an admin through the service,** because the app has its admin then, and the code can stand in a log for a long time. But it must still be the way back in on the day on which the service does not work. So a start makes one although there are admins from the service, and those who were there at that moment do not end it.
 

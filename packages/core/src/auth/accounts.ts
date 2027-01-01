@@ -90,6 +90,10 @@ export class Accounts {
     return { service, admins: await this.parts.repository.adminsFrom(service) };
   }
 
+  hasAdmin(): Promise<boolean> {
+    return this.parts.repository.hasAdmin();
+  }
+
   /** Whether `addFirstAdmin` can still make one. */
   async needsFirstAdmin(before?: AdminsBefore): Promise<boolean> {
     const { repository } = this.parts;

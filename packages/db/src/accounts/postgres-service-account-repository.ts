@@ -22,6 +22,7 @@ import {
   endSessions,
   hold,
   inTurn,
+  hasAdmin,
   isLastAdmin,
   record,
   type Transaction,
@@ -92,5 +93,6 @@ async function lookFor(
     isLastAdmin: await isLastAdmin(tx, toAccount(row.account).id, ways),
   };
   const all = await tx.select({ id: account.id, email: account.email }).from(account);
-  return { known, isAddressTaken: isTaken(person.loginName, all, known?.account.id) };
+  const isAddressTaken = isTaken(person.loginName, all, known?.account.id);
+  return { known, isAddressTaken, hasAdmin: await hasAdmin(tx) };
 }

@@ -73,6 +73,12 @@ export class FakeAccountData {
     return (password && hasPassword) || this.isFrom(id, service);
   }
 
+  hasAdmin(): boolean {
+    return [...this.accounts.values()].some(
+      ({ role, status }) => role === 'admin' && status === 'active',
+    );
+  }
+
   /** The active admins who can sign in in one of these ways. */
   adminsWho(ways: WaysToSignIn): readonly AccountId[] {
     return [...this.accounts.values()]
@@ -143,6 +149,10 @@ export class FakeAccountRepository implements AccountRepository {
 
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
     return later(() => this.insert(account, entry));
+  }
+
+  hasAdmin(): Promise<boolean> {
+    return later(() => this.data.hasAdmin());
   }
 
   hasLocalAdmin(): Promise<boolean> {
@@ -261,6 +271,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
           hasPassword: [...logins.values()].some(({ accountId }) => accountId === account.id),
           isLastAdmin: this.data.isLastAdmin(account.id, ways),
         },
+        hasAdmin: this.data.hasAdmin(),
         isAddressTaken: [...accounts.values()].some(
           (each) => each.id !== account?.id && loginNameOf(each.email) === loginName,
         ),

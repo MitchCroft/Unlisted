@@ -273,7 +273,7 @@ There is a service as soon as `OIDC_ISSUER` is set, and it needs the first three
 | `OIDC_SCOPES`                                      | What the app asks for, with spaces between them. `openid profile email` if absent                                                                                                                                  |
 | `OIDC_ADMIN_GROUP`                                 | Whoever is in this group of the service is an admin, and nobody else who comes through it                                                                                                                          |
 | `OIDC_USER_GROUP`                                  | Only people in this group, or in the one for admins, may use the app. Without it, everybody whom the service signs in may                                                                                         |
-| `OIDC_AUTO_ACCOUNTS`                               | `true`: somebody new gets an account when they sign in. `false` if absent, but `true` without passwords                                                                                                            |
+| `OIDC_AUTO_ACCOUNTS`                               | `true`: somebody new gets an account when they sign in. `false` if absent, but `true` without passwords. Also with `false`, somebody in `OIDC_ADMIN_GROUP` gets one while there is no admin                                                                                                            |
 | `OIDC_ALLOWED_DOMAINS`                             | Only addresses at these domains get a new account, with commas between them                                                                                                                                       |
 | `OIDC_EMAIL_CLAIM`, `OIDC_EMAIL_VERIFIED_CLAIM`, `OIDC_NAME_CLAIM`, `OIDC_GROUPS_CLAIM` | In which fields of its answer the service has the address, whether it is verified, the name and the groups. `email`, `email_verified`, `name` and `groups` if absent. With another field for the address, name the second one too if there is one |
 | `OIDC_SECRET_IN`                                   | `header` or `form`: where the app shows its secret, if the service announces both and takes only one                                                                                                               |
@@ -287,7 +287,7 @@ On every OIDC login the app first asks the two groups whether the person may com
 
 1. **The identity (issuer, subject) is known:** sign in with its account, unless that is disabled.
 2. **Not known, but an account has the same address:** nothing is made and nothing is connected by itself. How somebody connects it is in [#449](https://github.com/MitchCroft/Unlisted/issues/449): with its password once, or, if the operator allows it, when the address is confirmed on both sides. Until that is built, they are refused.
-3. **Not known, and accounts are made automatically:** create an account and identity, then start onboarding. With a list of allowed email domains, only for an address at one of them that the service vouches for. While sign-in with a password is off, accounts are always made automatically.
+3. **Not known, and accounts are made automatically:** create an account and identity, then start onboarding. With a list of allowed email domains, only for an address at one of them that the service vouches for. While sign-in with a password is off, accounts are always made automatically. While there is no admin, somebody of the group for admins gets one in any case (decided by the owner on 1 January 2027, [#164](https://github.com/MitchCroft/Unlisted/issues/164)).
 4. **Otherwise:** deny. The person reads "There is no account for you yet".
 
 Rules that must hold:
@@ -454,7 +454,7 @@ Upstream's Australian letter relies on Australian Privacy Principle 7.6 (stop di
    | Settings                                                    | The first admin                                                                                                  |
    | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
    | A group for admins, and no passwords                        | Whoever of that group signs in first. There is no code, and no page asks for one                                 |
-   | A group for admins, and passwords                           | The same, if accounts are made automatically. The code works as well, until there is an admin                    |
+   | A group for admins, and passwords                           | The same, also when accounts are not made automatically. The code works as well, until there is an admin         |
    | No group for admins, and passwords                          | Only whoever has the code. Somebody who comes through the service before that gets an ordinary account at most    |
    | No group for admins, and no passwords                       | The app does not start                                                                                           |
 

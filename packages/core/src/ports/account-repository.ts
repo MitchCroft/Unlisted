@@ -72,6 +72,8 @@ export interface AccountRepository {
   findLogin(loginName: string): Promise<LocalLogin | undefined>;
 
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
+  /** Whether there is an active admin, also one who has no way to sign in at the moment. */
+  hasAdmin(): Promise<boolean>;
   /** Whether there is an active admin with a password. */
   hasLocalAdmin(): Promise<boolean>;
   /** The active admins who can sign in through the service with this issuer. */
