@@ -258,6 +258,30 @@ describe('[failure-contract] an answer that somebody pasted, when something fail
     }
   });
 
+  it('does not take an older reply for a second answer that was cut off', async () => {
+    const all = new KillSteps();
+    const first = await world();
+    await first.paste(MARKER);
+    await first.run({ steps: all });
+    const step = all.taken.indexOf('before gateway.addReply');
+
+    const it = await world();
+    await it.paste('The first answer');
+    await it.run();
+    await it.paste(MARKER);
+    // Words that are new: the tool gets them at the same step as the first ones.
+    expect(await it.run({ steps: new KillSteps(step) })).toBeUndefined();
+    expect(it.given()).toBe(1);
+    await it.settle();
+    expect(await it.inTool()).toHaveLength(1);
+    expect(await it.stored()).toHaveLength(1);
+    // Nothing was noted, so the person can add it again.
+    expect(await it.paste(MARKER)).toBeDefined();
+    expect(await it.run()).toEqual({ outcome: 'done' });
+    expect(await it.inTool()).toHaveLength(2);
+    expect(await it.stored()).toHaveLength(2);
+  });
+
   it('leaves no text of a job that never began', async () => {
     const it = await world();
     await it.paste(MARKER);

@@ -424,6 +424,35 @@ describe('[events] the lines that say that something went', () => {
     expect(read({ request: { log: log.slice(0, 1) } }).replyLines).toBeUndefined();
   });
 
+  describe('after the person said that the form demands an ID', () => {
+    const SAID = '2026-12-05  Their form demands an identity document.';
+    const WENT = '2026-12-01  Sent. They have until 2026-12-31.';
+    const ASKED = '2026-12-04  Reply: use_form.';
+    const NOTED = '2026-12-05  Reply: wants_id.';
+    const WRITTEN = '2026-12-05  Answer written (wants_id).';
+    const LATER = '2026-12-09  Reply: done.';
+    const linesOf = (log: readonly string[], broker = {}) =>
+      read({ request: { log }, broker }).replyLines?.map(({ line, kind }) => `${String(line)} ${kind}`);
+
+    it('have no reply for the line that upstream notes for those words', () => {
+      expect(linesOf([WENT, ASKED, SAID, NOTED, WRITTEN, LATER])).toEqual(['1 use_form', '5 done']);
+      expect(linesOf([WENT, SAID, NOTED])).toBeUndefined();
+      // The form had waited as the first letter, so upstream notes that it went as well.
+      const submitted = '2026-12-05  Form submitted. They have until 2027-01-04.';
+      expect(linesOf([WENT, SAID, submitted, NOTED, LATER])).toEqual(['4 done']);
+      expect(linesOf([WENT, SAID, NOTED, SAID, NOTED, LATER])).toEqual(['5 done']);
+    });
+
+    it.each([
+      ['a day later', [WENT, SAID, '2026-12-06  Reply: wants_id.'], {}, ['2 wants_id']],
+      ['when no letter had gone', [SAID, NOTED], {}, ['1 wants_id']],
+      ['when the company has no address', [WENT, SAID, NOTED], { email: '' }, ['2 wants_id']],
+      ['before it', [WENT, NOTED, SAID], {}, ['1 wants_id']],
+    ] as const)('have what the company wrote %s', (_when, log, broker, expected) => {
+      expect(linesOf(log, broker)).toEqual(expected);
+    });
+  });
+
   it('say whether somebody noted that the form demands an ID', () => {
     const log = [
       '2026-12-01  Form submitted.',

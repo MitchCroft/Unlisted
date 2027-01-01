@@ -202,7 +202,8 @@ describe.skipIf(upstreamFolder === undefined)(
 
     it('[action-cards] shows the form of a company, and tells the tool what became of it', async (test) => {
       const its = await world(test);
-      const { ended, form, inTool, press, request, waiting } = its;
+      const { answers, ask, ended, form, inTool, personId, press, request, waiting } = its;
+      const { looks } = its.repositories;
       const delta = await waiting('Delta');
       await ended(await press(delta.ref, USE_FORM, delta.fingerprint));
       const shown = await request(delta.ref);
@@ -223,6 +224,18 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(run).toMatchObject({ state: 'done' });
       const once = await inTool(delta.ref);
       expect(once.waits).toEqual(['answer-wants_id']);
+      // The person said it, so there is no reply of the company to look for.
+      expect(once.replies).toEqual(['use_form']);
+      const said = [`use_form: ${USE_FORM}`];
+      expect(await answers(delta.ref)).toEqual(said);
+      const look = await ended(await ask('POST', `/api/people/${personId}/replies/look`));
+      expect(look).toMatchObject({ kind: 'read_replies', state: 'done' });
+      expect((await looks.find(personId))?.newReplies).toBe(0);
+      expect(await answers(delta.ref)).toEqual(said);
+      const { timeline } = await request(delta.ref);
+      const notes = timeline.flatMap((each) => (each.kind === 'note' ? [each.text] : []));
+      expect(notes).toContain('Their form demands an identity document.');
+      expect(notes.filter((text) => text.startsWith('Reply: '))).toEqual([]);
       // To say it again could make a final notice, so the app does not.
       const again = await form(delta.ref, 'form-problem', { fingerprint, problem: 'demands-id' });
       expect(again.json()).toMatchObject({ reason: 'letters-changed' });

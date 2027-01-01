@@ -302,6 +302,46 @@ describe('[replies] one answer that came on two ways', () => {
     const marked = list.replies.filter(({ mayBeTwice }) => mayBeTwice).map(({ id }) => id);
     expect(marked.sort()).toEqual(['r1', 'r3']);
   });
+
+  const pasted = (id: string, text: string, more = {}) => ({
+    mailId: undefined,
+    reply: {
+      ...reply(id),
+      origin: 'pasted' as const,
+      content: { sender: '', subject: '', text, isCut: false, hasAttachments: false },
+      line: { place: Number(id.slice(1)), text: id },
+      ...more,
+    },
+  });
+  const markedIn = async (it: Awaited<ReturnType<typeof world>>): Promise<readonly string[]> => {
+    const list = await it.replies.list(viewer, ann);
+    if (!list.ok) throw new Error('Not allowed');
+    return list.replies
+      .filter(({ mayBeTwice }) => mayBeTwice)
+      .map(({ id }) => id)
+      .sort();
+  };
+
+  it('is marked when the words of the mail were pasted beside it', async () => {
+    const it = await world();
+    const line = { place: 3, text: 'r3' };
+    await it.repository.add(ann, [
+      { mailId: undefined, reply: { ...reply('r3'), content: undefined, line } },
+      pasted('r4', 'The same words'),
+    ]);
+    expect(await markedIn(it)).toEqual([]);
+    const beside = await it.replies.pasteText(olive, ann, asReplyId('r3'), 'the same\nwords');
+    expect(beside).toMatchObject({ ok: true });
+    expect(await markedIn(it)).toEqual(['r3', 'r4']);
+  });
+
+  it('is not marked when the same words answer two requests', async () => {
+    const it = await world();
+    const text = typeof content === 'object' ? content.text : '';
+    const ref = asRequestRef('req-0000000f');
+    await it.repository.add(ann, [pasted('r3', text, { ref }), pasted('r4', 'Other')]);
+    expect(await markedIn(it)).toEqual([]);
+  });
 });
 
 describe('[reply-text] the choice how the texts get into the app', () => {

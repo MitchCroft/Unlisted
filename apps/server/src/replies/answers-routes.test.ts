@@ -187,11 +187,49 @@ describe('[reply-classes] "Add an answer" over HTTP', () => {
     expect([await jobsOf(it), it.pastedAnswers.texts]).toEqual([[], []]);
   });
 
+  it('[failure-contract] keeps no text when its job cannot be saved, and takes it again', async () => {
+    const it = await world();
+    const add_ = it.jobRepository.add.bind(it.jobRepository);
+    Object.assign(it.jobRepository, { add: () => Promise.reject(new Error('The disk is full')) });
+    const failed = await add(it, '2', { text: MARKER });
+    expect(failed.statusCode).toBe(500);
+    expect(it.pastedAnswers.texts).toEqual([]);
+    Object.assign(it.jobRepository, { add: add_ });
+    const again = await add(it, '2', { text: MARKER });
+    expect([again.statusCode, again.json()]).toMatchObject([202, { state: 'queued' }]);
+    expect(it.pastedAnswers.texts).toEqual([MARKER]);
+    expect(await jobsOf(it)).toHaveLength(1);
+    expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  it('asks about a letter that waits and cannot be shown, and takes no yes for it', async () => {
+    const it = await world();
+    await store(it, [], { changed: [request('1')] });
+    const response = await add(it, '1', { text: MARKER });
+    expect([response.statusCode, response.json()]).toMatchObject([409, { reason: 'still-waits' }]);
+    for (const sentMyself of ['not-known', 'undefined', 'f'.repeat(64)]) {
+      const yes = await add(it, '1', { text: MARKER, sentMyself });
+      expect([yes.statusCode, yes.json()]).toMatchObject([409, { reason: 'letters-changed' }]);
+    }
+    expect([await jobsOf(it), it.pastedAnswers.texts]).toEqual([[], []]);
+  });
+
+  it('takes the page breaks of a scan for line breaks, before it stores and compares', async () => {
+    const it = await world();
+    const first = await add(it, '2', { text: `Page 1\fPage 2\r\n\f${MARKER}` });
+    expect(first.statusCode, first.body).toBe(202);
+    expect(it.pastedAnswers.texts).toEqual([`Page 1\nPage 2\r\n\n${MARKER}`]);
+    const again = await add(it, '2', { text: `Page 1\nPage 2\n${MARKER}` });
+    expect(again.json()).toMatchObject({ id: first.json<RunAnswer>().id });
+  });
+
   it.each([
     ['nothing', ''],
     ['only spaces', ' \n\t '],
     ['a character that controls a machine', `a\u0000b`],
     ['another one', `a\u001b[2Jb`],
+    ['a line tab', 'a\u000bb'],
+    ['only page breaks', '\f\f'],
     ['one of the second set', `a\u009bb`],
     ['half a character', 'a\ud800b'],
     ['more than a mail', 'x'.repeat(100_001)],
@@ -350,6 +388,12 @@ describe('[reply-text] words pasted beside a reply, over HTTP', () => {
     expect(list.body).not.toContain(MARKER);
     expect([await jobsOf(it), it.pastedAnswers.texts]).toEqual([[], []]);
     expect(it.logger.contains(MARKER)).toBe(false);
+  });
+
+  it('have line breaks where a scan had page breaks', async () => {
+    const it = await withReply();
+    const response = await it.ask(owner, 'PUT', `${REPLY}/text`, { text: 'Page 1\f\fPage 2' });
+    expect(response.json<ReplyAnswer>().content?.text).toBe('Page 1\n\nPage 2');
   });
 
   it('are refused over a text from the mailbox, and with "nothing"', async () => {

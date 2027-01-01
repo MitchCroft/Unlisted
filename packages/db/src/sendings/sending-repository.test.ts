@@ -2,12 +2,14 @@ import type { PersonId } from '@unlisted/core';
 import {
   FakeAuditRepository,
   FakeJobRepository,
+  FakePastedAnswerRepository,
   FakeRequestRepository,
   FakeSendingRepository,
 } from '@unlisted/testing';
 import { and, eq, sql } from 'drizzle-orm';
 import { createAuditRepository } from '../audit/index.js';
 import { createJobRepository } from '../jobs/index.js';
+import { createPastedAnswerRepository } from '../replies/index.js';
 import { createRequestRepository } from '../requests/index.js';
 import { seedPeople, testDatabases } from '../requests/test-support.js';
 import { APP, type openTestSqlite } from '../test-support.js';
@@ -29,6 +31,7 @@ async function harness(open: typeof openTestSqlite): Promise<SendingRepositoryHa
     requests: createRequestRepository(database),
     jobs: createJobRepository(database),
     audit: createAuditRepository(database, APP.clock),
+    pastedAnswers: createPastedAnswerRepository(database),
     setProfileVersion: async (personId, profileVersion) => {
       await db.update(schema.person).set({ profileVersion }).where(eq(schema.person.id, personId));
     },
@@ -56,12 +59,14 @@ function fakeHarness(): SendingRepositoryHarness {
       return Promise.resolve(profileVersion === undefined ? undefined : { profileVersion });
     },
   };
-  const sendings = new FakeSendingRepository({ people, jobs, requests, audit });
+  const pastedAnswers = new FakePastedAnswerRepository(jobs);
+  const sendings = new FakeSendingRepository({ people, jobs, requests, audit, pastedAnswers });
   return {
     sendings,
     requests,
     jobs,
     audit,
+    pastedAnswers,
     setProfileVersion: (personId, version) => {
       versions.set(personId, version);
       return Promise.resolve();
@@ -70,6 +75,7 @@ function fakeHarness(): SendingRepositoryHarness {
       versions.delete(personId);
       requests.deletePerson(personId);
       jobs.removePerson(personId);
+      pastedAnswers.removePerson(personId);
       sendings.removePerson(personId);
       return Promise.resolve();
     },
