@@ -3,6 +3,7 @@ import type { Actor } from '../access/authorise.js';
 import type { Secret } from '../credentials/secret.js';
 import { describeError } from '../errors/describe-error.js';
 import type { AccountId } from '../ids.js';
+import type { WaysToSignIn } from '../ports/account-repository.js';
 import type { SignInMethod } from '../ports/auth-provider.js';
 import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
@@ -46,6 +47,8 @@ export interface SessionsParts {
   readonly clock: Clock;
   readonly logger: Logger;
   readonly limits: SessionLimits;
+  /** A session counts only while the way in which it began is one of these. */
+  readonly ways: WaysToSignIn;
 }
 
 /**
@@ -144,15 +147,19 @@ export class Sessions {
     return this.parts.repository.removeAll(accountId);
   }
 
-  /** Deletes what has ended without being used again. For each start of the app, and once a day. */
+  /**
+   * Deletes what has ended without being used again, and what began in a way that is switched off now, so
+   * that it is not back when that is on again. For each start of the app, and once a day.
+   */
   removeEnded(): Promise<number> {
     return this.parts.repository.removeOlder(this.over());
   }
 
   private over(): SessionsOver {
-    const { clock, limits } = this.parts;
+    const { clock, limits, ways } = this.parts;
     const now = clock.now().getTime();
     return {
+      ways,
       startedBefore: new Date(now - limits.absoluteMs),
       seenBefore: new Date(now - limits.idleMs),
     };
@@ -160,7 +167,7 @@ export class Sessions {
 
   private async read(tokenHash: string): ReturnType<SessionRepository['find']> {
     try {
-      return await this.parts.repository.find(tokenHash);
+      return await this.parts.repository.find(tokenHash, this.parts.ways);
     } catch (error) {
       if (!isDamage(error)) throw error;
       this.parts.logger.error('A session cannot be read, so whoever has it is signed out', {

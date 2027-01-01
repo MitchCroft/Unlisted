@@ -1,8 +1,9 @@
 import { MOST_SESSIONS } from '@unlisted/core';
 import type { SessionToAdd } from '@unlisted/core';
-import { and, desc, eq, gt, inArray, ne } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, ne, not } from 'drizzle-orm';
 import { record, type Transaction } from '../accounts/sqlite-account-steps.js';
 import { session } from '../schema/sqlite.js';
+import { beganInAnotherWay } from './session-row.js';
 
 /**
  * Adds the session and ends those that it takes the place of (`SessionRepository.add`). Only for an account
@@ -32,6 +33,7 @@ export function addSession(
         ne(session.tokenHash, tokenHash),
         over && gt(session.startedAt, over.startedBefore),
         over && gt(session.lastSeenAt, over.seenBefore),
+        over?.ways && not(beganInAnotherWay(over.ways)),
       ),
     )
     // The hash only so that both databases choose the same one.

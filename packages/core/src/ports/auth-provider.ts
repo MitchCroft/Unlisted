@@ -140,7 +140,7 @@ export const SERVICE_SIGN_IN_PROBLEMS = [
 
   // It is proven, and the app cannot use it.
   'no-email',
-  /** A part that the app needs is not of the right kind, such as groups that are a number. */
+  /** A part that the app needs is not of the right kind, such as a name that is a number. */
   'claim-unusable',
 ] as const;
 export type ServiceSignInProblem = (typeof SERVICE_SIGN_IN_PROBLEMS)[number];

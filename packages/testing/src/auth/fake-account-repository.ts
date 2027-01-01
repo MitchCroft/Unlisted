@@ -64,15 +64,36 @@ export class FakeAccountData {
     this.identities.push({ accountId, issuer, subject, email, isVerified });
   }
 
+  isFrom(id: AccountId, service: string | undefined): boolean {
+    return this.identities.some(({ accountId, issuer }) => accountId === id && issuer === service);
+  }
+
+  canSignIn(id: AccountId, { password, service }: WaysToSignIn): boolean {
+    const hasPassword = [...this.logins.values()].some(({ accountId }) => accountId === id);
+    return (password && hasPassword) || this.isFrom(id, service);
+  }
+
   /** The active admins who can sign in in one of these ways. */
-  adminsWho({ password, service }: WaysToSignIn): readonly AccountId[] {
-    const { accounts, identities, logins } = this;
-    const canSignIn = (id: AccountId): boolean =>
-      (password && [...logins.values()].some(({ accountId }) => accountId === id)) ||
-      identities.some(({ accountId, issuer }) => accountId === id && issuer === service);
-    return [...accounts.values()]
-      .filter(({ id, role, status }) => role === 'admin' && status === 'active' && canSignIn(id))
-      .map(({ id }) => id);
+  adminsWho(ways: WaysToSignIn): readonly AccountId[] {
+    return [...this.accounts.values()]
+      .filter((each) => each.role === 'admin' && each.status === 'active')
+      .map(({ id }) => id)
+      .filter((id) => this.canSignIn(id, ways));
+  }
+
+  isOver(session: Session, over: SessionsOver | undefined): boolean {
+    if (over === undefined) return false;
+    const { startedAt, lastSeenAt } = session;
+    return (
+      startedAt <= over.startedBefore ||
+      lastSeenAt <= over.seenBefore ||
+      this.beganInAnotherWay(session, over.ways)
+    );
+  }
+
+  beganInAnotherWay({ accountId, method }: Session, ways: WaysToSignIn | undefined): boolean {
+    if (ways === undefined) return false;
+    return method === 'local' ? !ways.password : !this.isFrom(accountId, ways.service);
   }
 
   isLastAdmin(accountId: AccountId, ways: WaysToSignIn): boolean {
@@ -88,7 +109,7 @@ export class FakeAccountData {
     this.record(entry);
     if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
     const surplus = [...sessions.values()]
-      .filter((each) => each.accountId === accountId && !isOver(each, over))
+      .filter((each) => each.accountId === accountId && !this.isOver(each, over))
       .sort(lastUsedFirst)
       .slice(MOST_SESSIONS - 1);
     for (const each of surplus) sessions.delete(each.tokenHash);
@@ -130,6 +151,15 @@ export class FakeAccountRepository implements AccountRepository {
 
   adminsFrom(service: string): Promise<readonly AccountId[]> {
     return later(() => this.data.adminsWho({ password: false, service }));
+  }
+
+  countWithoutWay(ways: WaysToSignIn): Promise<number> {
+    return later(
+      () =>
+        [...this.data.accounts.values()].filter(
+          ({ id, status }) => status === 'active' && !this.data.canSignIn(id, ways),
+        ).length,
+    );
   }
 
   addFirstAdmin(
@@ -264,9 +294,6 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
   }
 }
 
-const isOver = ({ startedAt, lastSeenAt }: Session, over: SessionsOver | undefined): boolean =>
-  over !== undefined && (startedAt <= over.startedBefore || lastSeenAt <= over.seenBefore);
-
 const lastUsedFirst = (a: Session, b: Session): number =>
   b.lastSeenAt.getTime() - a.lastSeenAt.getTime() ||
   b.startedAt.getTime() - a.startedAt.getTime() ||
@@ -294,11 +321,12 @@ export class FakeSessionRepository implements SessionRepository {
     });
   }
 
-  find(tokenHash: string): Promise<StoredSession | undefined> {
+  find(tokenHash: string, ways?: WaysToSignIn): Promise<StoredSession | undefined> {
     return later(() => {
       const session = this.data.sessions.get(tokenHash);
       const account = session && this.data.accounts.get(session.accountId);
       if (session === undefined || account?.status !== 'active') return undefined;
+      if (this.data.beganInAnotherWay(session, ways)) return undefined;
       return { ...session, role: account.role };
     });
   }
@@ -327,7 +355,7 @@ export class FakeSessionRepository implements SessionRepository {
   removeOlder(over: SessionsOver): Promise<number> {
     return later(() => {
       const { sessions } = this.data;
-      const old = [...sessions.values()].filter((each) => isOver(each, over));
+      const old = [...sessions.values()].filter((each) => this.data.isOver(each, over));
       for (const { tokenHash } of old) sessions.delete(tokenHash);
       return old.length;
     });

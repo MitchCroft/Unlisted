@@ -72,6 +72,11 @@ export class Accounts {
     return this.parts.repository.find(accountId);
   }
 
+  /** How many active accounts nobody can sign in to, as the app is set up now. */
+  countWithoutWay(): Promise<number> {
+    return this.parts.repository.countWithoutWay(this.parts.ways);
+  }
+
   /** An account with a password. */
   async add(by: Actor, typed: NewLogin, role: AccountRole): Promise<AddAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;

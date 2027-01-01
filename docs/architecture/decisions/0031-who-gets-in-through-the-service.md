@@ -45,7 +45,7 @@ The first person of the group for admins who signs in becomes the first admin. W
 
 **Limits that we know of**
 
-- **Until #449 is there, somebody whose address has an account already cannot come in through the service.** They sign in with their password. If passwords are off, they cannot come in at all.
+- **Until #449 is there, somebody whose address has an account already cannot come in through the service.** They sign in with their password. If passwords are off, they cannot come in at all, also an admin. So an app that is in use should keep passwords on until then, and each start without them says how many accounts that concerns (`START-36`). The way back is to switch passwords on again.
 - **An address that the service does not vouch for keeps others out too.** If somebody has an account with it, the real owner of the address gets none. Both come from the same service, so whoever runs it can put that right.
 - **If the address of the service changes in the settings, everybody is somebody new to the app,** because the issuer is part of who they are. With the same email addresses, all of them are refused until #449 is there.
 

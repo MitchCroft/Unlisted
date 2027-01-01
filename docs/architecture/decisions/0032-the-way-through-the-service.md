@@ -21,6 +21,8 @@
 - **It is always a new one,** and the one that the browser had ends. It is not taken over, whoever it belonged to.
 - **It begins in the same step that looks at the account.** The groups, the account and the session are read and written together. So nobody gets a session for an account that was disabled a moment before, and if the session cannot be stored, no account is made either.
 - **Whoever may not use the app does not stay in it as somebody else.** After "You do not have access", the browser has no session any more. After any other refusal the one from before goes on.
+- **It counts only while the service is the one in the settings,** and one that began with a password only while passwords are on. Otherwise somebody whom the service would refuse could stay for 30 days after the change. `session.method` says how it began, and `identity` at which service, so nothing more is stored. Each request looks at it, and each start deletes those that are over, so that they are not back when the setting is changed again. Nobody loses anything but the sign-in.
+- **Connections and jobs.** Settings change only with a restart, which ends every connection. A job does not belong to a session. It goes on for the account that asked for it, and looks at that account's access before it begins, as after every restart.
 
 ## Where the browser goes
 
@@ -49,6 +51,8 @@
 
 - **They are read once, and a fault stops the start,** with the name of the setting (`START-33`, `START-34`). So nobody finds out at the first sign-in, and no fault can let somebody in who is not meant to come in.
 - **A name that begins with `OIDC_` and is none of ours is a fault too.** With `OIDC_USERS_GROUP` in place of `OIDC_USER_GROUP`, there would be no group, and everybody could come in.
+- **A setting without a value is a fault too,** also `PASSWORD_SIGN_IN`. Most other settings of the app count as not set then, because a compose file passes on a variable without a value so. Here that would take a group away without a word. `JOB_ISOLATION` is the same for the same reason.
+- **So are quotes around a value, and a name that is nearly `PASSWORD_SIGN_IN`.** The first would be a part of the name of a group. With the second, passwords would stay on.
 - **The start does not ask the service.** After a power cut both start at the same moment, and the service can need longer. `/admin/start-check` asks it, each time that somebody looks.
 - **A private address counts only for the host in `OIDC_ISSUER`,** and only with `OIDC_ALLOW_PRIVATE_ADDRESS`. The service names the other addresses itself. If one of them is at another host in a private network, it is refused, because a service that somebody has taken over could send the app to any machine there.
 

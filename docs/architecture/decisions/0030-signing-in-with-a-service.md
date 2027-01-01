@@ -18,7 +18,7 @@
 - **The proof comes first.** The app asks for more at the service's address for that (`userinfo`) only if something is missing, as it is with Authelia since 4.39, and the answer has to be about the same person.
 - **An address counts as verified only if the service says `true`,** in the same answer that has the address. If the operator takes the address from another field, `email_verified` says nothing about it, and the operator has to name the field that does.
 - **Somebody without an address cannot sign in,** because nothing here works without one.
-- **Groups have to be a list of texts.** Missing is not the same as empty. Some services leave the groups out when there are too many and name a place to ask instead. The app does not ask there, so that counts as missing.
+- **Groups have to be a list of texts.** Missing is not the same as empty. Anything that is no list counts as missing. One text is not taken for the name of one group, because it can be several names in one. Some services leave the groups out when there are too many and name a place to ask instead. The app does not ask there, so that counts as missing.
 
 **What it is stricter about than the package:** the service has to call itself by exactly the address in the settings, letter by letter. The package takes two ways to write one address for the same, such as `https://id.example.org` with and without a slash at the end. But the text in the settings is stored with each person, so if somebody tidied it up later, everybody would be somebody new. Many services, such as Authentik, end theirs with a slash. The package also makes an exception for Microsoft's address for all customers together and for Azure AD B2C. Use the address for one customer there.
 

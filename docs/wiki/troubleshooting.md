@@ -1304,7 +1304,7 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 
 ### START-33: A setting of the sign-in service is missing or cannot be used
 
-**What it means.** Something is wrong with one of the settings that begin with `OIDC_`. `reason` names it and says what it takes. The app does not start with a wrong one, because it could let in people who are not meant to come in. So it also refuses a name that it does not know: `OIDC_USERS_GROUP` in place of `OIDC_USER_GROUP` would let everybody in.
+**What it means.** Something is wrong with one of the settings that begin with `OIDC_`, or `PASSWORD_SIGN_IN` is there without a value or misspelled. `reason` names it and says what it takes. The app does not start with a wrong one, because it could let in people who are not meant to come in. So it also refuses a name that it does not know: `OIDC_USERS_GROUP` in place of `OIDC_USER_GROUP` would let everybody in. For the same reason it refuses a setting that is there but empty.
 
 **How to check.** `docker compose config` shows which settings reach the app. It shows the secret too, so do not give that text to anybody. Common reasons:
 
@@ -1312,8 +1312,10 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 - `OIDC_ISSUER` is the address of a page, or of the description that ends with `/.well-known/openid-configuration`. It has to be the address by which the service calls itself. Services often call it the issuer.
 - `OIDC_ISSUER` begins with `http://`.
 - There are quotes around a value, or `yes` in place of `true`.
+- A setting has no value. A compose file passes `OIDC_USER_GROUP: ${MY_GROUP}` on as empty when nobody has set `MY_GROUP`.
+- The app runs in Kubernetes, and a service there is called `oidc`. Kubernetes then adds names of its own, such as `OIDC_SERVICE_HOST`. Set `enableServiceLinks: false` for the pod of Unlisted, or give that service another name.
 
-**How to fix it.** Correct the setting that `reason` names, and start the app again. To sign in without a service, take all settings out that begin with `OIDC_`. Use `OIDC_ALLOW_HTTP` only in a network where you trust everybody and every device, and read START-35 first.
+**How to fix it.** Correct the setting that `reason` names, and start the app again. Give one without a value a value, or take the whole line out. To sign in without a service, take all settings out that begin with `OIDC_`. Use `OIDC_ALLOW_HTTP` only in a network where you trust everybody and every device, and read START-35 first.
 
 ### START-34: With these settings, nobody could sign in or become an admin
 
@@ -1336,6 +1338,14 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 **How to fix it.** Give the service an `https://` address, write that one into `OIDC_ISSUER`, and take `OIDC_ALLOW_HTTP` out. Then make a new client secret in the service.
 
 Do that before people begin to use the service. Its address is stored with everybody who has signed in through it. **With another address, all of them are somebody new to Unlisted,** and whoever has an account with the same email address is refused (SIGNIN-03).
+
+### START-36: Passwords are switched off, and some accounts have no other way to sign in
+
+**What it means.** `PASSWORD_SIGN_IN` is `false`, and the sign-in service knows nobody for some accounts. `accounts` says how many. Nobody can sign in to them, and everybody who was signed in with a password is signed out. The sign-in service does not help these people either: whoever has the address of an account that is there already is refused (SIGNIN-03). **That counts for admins too.** Nothing is lost: the accounts and all that belongs to them stay as they are. This warning comes with each start, whatever `LOG_LEVEL` says.
+
+**How to check.** If you have used Unlisted with passwords before, these are most likely the people who did. They can also have come through a service that had another address in `OIDC_ISSUER`.
+
+**How to fix it.** Take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then they sign in with their password as before. Keep passwords on until an account with a password can be connected with the service ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). Accounts that are disabled do not count.
 
 ## The record of a person's requests
 
@@ -1491,7 +1501,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 ### SIGNIN-01: The sign-in service does not say which groups somebody is in
 
-**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: open sessions go on, and admins stay admins.
+**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. One text such as `admins,users` is no list. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: open sessions go on, and admins stay admins.
 
 **How to check.** If it happens to everybody, the service does not send the groups, or sends them under another name than the one in `OIDC_GROUPS_CLAIM`, which is `groups` unless you have set it. If it happens to one person, look how many groups they are in: some services leave the list out when it is too long.
 
@@ -1515,6 +1525,12 @@ These are about people who sign in through a service such as Authentik. Nobody g
 **How to check.** Look who in the service has the same address as an account in Unlisted. Two people in the service can also share one.
 
 **How to fix it.** Somebody who has an account with a password signs in with that password. They cannot connect it with the service yet ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). If two people share an address, give each of them one of their own in the service.
+
+While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admin. The way back in:
+
+1. Take `PASSWORD_SIGN_IN` out of the settings, and start Unlisted again.
+2. Sign in with the password.
+3. If no admin has a password, the log of that start shows a code. Open Unlisted and make an admin with it.
 
 ### SIGNIN-04: The only admin is not in the group for admins any more
 
@@ -1566,6 +1582,8 @@ docker compose exec unlisted node -e "fetch(process.env.OIDC_ISSUER.replace(/\/$
 
 **How to fix it.** Start the service, or correct the name or the address. If the service has a certificate that you have made yourself, give the container the file of the one who signed it, and name that file in `NODE_EXTRA_CA_CERTS`. Unlisted has no setting that switches the check of certificates off.
 
+If the service stays away for longer and `PASSWORD_SIGN_IN` is `false`, take that setting out and start Unlisted again. Whoever has a password signs in with it. If no admin has one, the log of that start shows a code. Open Unlisted and make an admin with it. Leave the settings of the service as they are: without them, everybody who came through it is signed out.
+
 ### SIGNIN-08: Unlisted may not connect to an address of the sign-in service
 
 **What it means.** Unlisted connects to addresses on the internet only, unless you allow more. Nobody can sign in through the service until that is solved. `problem` says which of two cases it is:
@@ -1603,7 +1621,7 @@ If people have signed in through the service before, look what has changed in th
 **What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. `problem` says what it was:
 
 - `no-email`: there is no email address in the answer.
-- `claim-unusable`: a part of the answer is not of the right kind, such as groups that are no list.
+- `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it.
 - `proof-not-signed` or `proof-algorithm`: the service signs its answers in a way that Unlisted does not accept.
 - `proof-time`: the clocks of the two computers are more than 30 seconds apart.
 - `code-refused`: the service did not know the code that it had given out a moment before.

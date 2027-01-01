@@ -31,7 +31,7 @@ export interface SignInSettings {
 
 /** How config.ts reads a setting. */
 export interface SettingsReader {
-  /** The names of all that are set, also of those that the app does not have. */
+  /** The names of all that are there, also without a value, and of those that the app does not have. */
   readonly names: readonly string[];
   /** Without the spaces around it. Undefined when it is empty. */
   readonly optional: (name: string) => string | undefined;
@@ -59,6 +59,20 @@ const NAMES: ReadonlySet<string> = new Set([
   'OIDC_ALLOWED_DOMAINS',
 ]);
 
+const PASSWORDS = 'PASSWORD_SIGN_IN';
+
+/** Those in which nothing else would notice that somebody has put quotes around the value. */
+const WITHOUT_QUOTES = [
+  'OIDC_CLIENT_ID',
+  'OIDC_ADMIN_GROUP',
+  'OIDC_USER_GROUP',
+  'OIDC_EMAIL_CLAIM',
+  'OIDC_EMAIL_VERIFIED_CLAIM',
+  'OIDC_NAME_CLAIM',
+  'OIDC_GROUPS_CLAIM',
+] as const;
+const QUOTED = /^(["']).*\1$/s;
+
 /** In characters. It has to fit on a button, also on a phone. */
 const LONGEST_NAME = 60;
 /** What nobody can see, or what turns a text around. */
@@ -66,7 +80,8 @@ const HIDDEN = /[\p{C}\p{Zl}\p{Zp}\p{DI}]/u;
 
 /** A fault stops the start. Each one names the setting, and none repeats what stands in it. */
 export function readSignInSettings(read: SettingsReader): SignInSettings {
-  const hasPasswords = yesOrNo(read, 'PASSWORD_SIGN_IN', 'START-34') ?? true;
+  for (const name of read.names) checkName(read, name);
+  const hasPasswords = yesOrNo(read, PASSWORDS, 'START-34') ?? true;
   const service = readService(read);
   if (hasPasswords) {
     return { service, waysToSignIn: { password: true, service: service?.connection.issuer } };
@@ -93,20 +108,62 @@ export function readSignInSettings(read: SettingsReader): SignInSettings {
   };
 }
 
-function readService(read: SettingsReader): ServiceSettings | undefined {
-  const { optional, baseUrl } = read;
-  const set = read.names.filter((name) => name.startsWith('OIDC_') && optional(name) !== undefined);
-  // One that is spelled wrongly could be the one that keeps people out.
-  const unknown = set.find((name) => !NAMES.has(name));
+/**
+ * Without this, a setting that is misspelled or has no value would count as one that is not there. It could
+ * be the one that keeps people out.
+ */
+function checkName({ optional }: SettingsReader, name: string): void {
+  const isKnown = NAMES.has(name) || name === PASSWORDS;
   // A name can be anything too. Only one that somebody can have meant as a setting is repeated.
-  if (unknown !== undefined) {
+  const shown = (otherwise: string): string => (/^\w{1,60}$/.test(name) ? name : otherwise);
+  if (!isKnown && /^oidc_/i.test(name)) {
     throw fault(
-      `${/^\w{1,60}$/.test(unknown) ? unknown : 'One that begins with OIDC_'} is no setting of Unlisted. ` +
-        'Look whether it is spelled right, or take it out',
+      `${shown('One that begins with OIDC_')} is no setting of Unlisted. ` +
+        'Look whether it is spelled right, in capitals, or take it out',
     );
   }
-  const [first] = set;
+  if (!isKnown && isLike(name, PASSWORDS)) {
+    throw fault(
+      `${shown('One with a similar name')} is no setting of Unlisted, so it switches nothing off. If you ` +
+        `mean ${PASSWORDS}, write exactly that. Otherwise take it out`,
+    );
+  }
+  if (isKnown && optional(name) === undefined) {
+    throw fault(
+      `${name} is there, but has no value. Give it one, or take the whole line out. A compose file ` +
+        'passes a variable on without a value when nobody has set it',
+    );
+  }
+}
+
+/** Whether two letters at most are too many, missing or others. Only letters count, and not their size. */
+function isLike(name: string, meant: string): boolean {
+  const letters = (text: string): string => text.toUpperCase().replace(/[^A-Z]/g, '');
+  return isWithin(2, letters(name), letters(meant));
+}
+
+function isWithin(changes: number, a: string, b: string): boolean {
+  if (changes < 0) return false;
+  if (a === '' || b === '') return a.length + b.length <= changes;
+  const [restOfA, restOfB] = [a.slice(1), b.slice(1)];
+  if (b.startsWith(a.charAt(0))) return isWithin(changes, restOfA, restOfB);
+  return (
+    isWithin(changes - 1, restOfA, b) ||
+    isWithin(changes - 1, a, restOfB) ||
+    isWithin(changes - 1, restOfA, restOfB)
+  );
+}
+
+function readService(read: SettingsReader): ServiceSettings | undefined {
+  const { optional, baseUrl } = read;
+  const first = read.names.find((name) => NAMES.has(name));
   if (first === undefined) return undefined;
+  const quoted = WITHOUT_QUOTES.find((name) => QUOTED.test(optional(name) ?? ''));
+  if (quoted !== undefined) {
+    throw fault(
+      `${quoted} has quotes around its value, and they would count as a part of it. ${REMOVE}`,
+    );
+  }
 
   const issuer = optional('OIDC_ISSUER');
   if (issuer === undefined) {
@@ -121,6 +178,12 @@ function readService(read: SettingsReader): ServiceSettings | undefined {
   if (clientSecret === undefined || clientSecret === '') {
     throw fault(
       'OIDC_CLIENT_SECRET or OIDC_CLIENT_SECRET_FILE is required for the sign-in service',
+    );
+  }
+  if (QUOTED.test(clientSecret)) {
+    throw fault(
+      'OIDC_CLIENT_SECRET, or the file in OIDC_CLIENT_SECRET_FILE, has quotes around the secret, and ' +
+        `they would count as a part of it. ${REMOVE}`,
     );
   }
   const allowHttp = yesOrNo(read, 'OIDC_ALLOW_HTTP') ?? false;
@@ -251,4 +314,5 @@ function yesOrNo(
   );
 }
 
+const REMOVE = 'Take them away';
 const fault = (message: string): ProblemError => new ProblemError('START-33', message);

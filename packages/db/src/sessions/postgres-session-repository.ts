@@ -6,12 +6,13 @@ import type {
   SessionRepository,
   SessionsOver,
   StoredSession,
+  WaysToSignIn,
 } from '@unlisted/core';
-import { and, eq, inArray, lt, lte, or } from 'drizzle-orm';
+import { and, eq, inArray, lt, lte, not, or } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin, session } from '../schema/postgres.js';
 import { addSession } from './postgres-session-steps.js';
-import { toSession } from './session-row.js';
+import { beganInAnotherWay, toSession } from './session-row.js';
 
 export class PostgresSessionRepository implements SessionRepository {
   constructor(
@@ -55,12 +56,18 @@ export class PostgresSessionRepository implements SessionRepository {
     );
   }
 
-  async find(tokenHash: string): Promise<StoredSession | undefined> {
+  async find(tokenHash: string, ways?: WaysToSignIn): Promise<StoredSession | undefined> {
     const [row] = await this.db
       .select({ session, role: account.role })
       .from(session)
       .innerJoin(account, eq(account.id, session.accountId))
-      .where(and(eq(session.tokenHash, tokenHash), eq(account.status, 'active')));
+      .where(
+        and(
+          eq(session.tokenHash, tokenHash),
+          eq(account.status, 'active'),
+          ways && not(beganInAnotherWay(ways)),
+        ),
+      );
     return row && toSession(row);
   }
 
@@ -97,7 +104,11 @@ export class PostgresSessionRepository implements SessionRepository {
       .select({ tokenHash: session.tokenHash })
       .from(session)
       .where(
-        or(lte(session.startedAt, over.startedBefore), lte(session.lastSeenAt, over.seenBefore)),
+        or(
+          lte(session.startedAt, over.startedBefore),
+          lte(session.lastSeenAt, over.seenBefore),
+          over.ways && beganInAnotherWay(over.ways),
+        ),
       )
       // Those of many accounts, so it cannot hold each account first. It never waits for anybody instead:
       // what something else changes or ends at this moment is left for the next time.

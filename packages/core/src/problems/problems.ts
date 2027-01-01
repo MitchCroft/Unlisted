@@ -94,6 +94,7 @@ export const PROBLEM_CODES = {
   'START-33': 'A setting of the sign-in service is missing or cannot be used',
   'START-34': 'With these settings, nobody could sign in or become an admin',
   'START-35': 'The sign-in service is asked without encryption',
+  'START-36': 'Passwords are switched off, and some accounts have no other way to sign in',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',

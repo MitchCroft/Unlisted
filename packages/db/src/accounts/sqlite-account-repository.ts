@@ -15,7 +15,7 @@ import type {
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import { account, localLogin } from '../schema/sqlite.js';
-import { addedAccount, addedLogin, toAccount, toLogin } from './account-row.js';
+import { addedAccount, addedLogin, isActiveWithoutWay, toAccount, toLogin } from './account-row.js';
 import {
   adminsWhoCanSignIn,
   alone,
@@ -56,6 +56,14 @@ export class SqliteAccountRepository implements AccountRepository {
 
   adminsFrom(service: string): Promise<readonly AccountId[]> {
     return answered(() => adminsWhoCanSignIn(this.db, { password: false, service }));
+  }
+
+  countWithoutWay(ways: WaysToSignIn): Promise<number> {
+    return answered(
+      () =>
+        this.db.select({ id: account.id }).from(account).where(isActiveWithoutWay(ways)).all()
+          .length,
+    );
   }
 
   addFirstAdmin(

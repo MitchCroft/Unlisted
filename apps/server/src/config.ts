@@ -106,7 +106,7 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
       absoluteMs: parseHours(env, 'SESSION_MAX_HOURS') ?? DEFAULT_SESSION_LIMITS.absoluteMs,
     },
     ...readSignInSettings({
-      names: Object.keys(env),
+      names: Object.keys(env).filter((name) => env[name] !== undefined),
       optional: (name) => optional(env, name),
       clientSecret: () => optionalSecret(sources, 'OIDC_CLIENT_SECRET'),
       baseUrl,

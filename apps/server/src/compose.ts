@@ -264,6 +264,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     clock,
     logger,
     limits: config.sessionLimits,
+    ways,
   });
   // One of each, because they count for the whole server.
   const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });

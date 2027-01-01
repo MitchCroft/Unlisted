@@ -1,6 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountId } from '../ids.js';
 import type { AccountRole } from './access-repository.js';
+import type { WaysToSignIn } from './account-repository.js';
 import type { SignInMethod } from './auth-provider.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 
@@ -11,6 +12,11 @@ export const MOST_SESSIONS = 20;
 export interface SessionsOver {
   readonly startedBefore: Date;
   readonly seenBefore: Date;
+  /**
+   * The ways to sign in that are on. One that began in another way is over too, also one from another
+   * service than this. Without it, all ways count.
+   */
+  readonly ways?: WaysToSignIn | undefined;
 }
 
 export interface NewSession {
@@ -71,8 +77,11 @@ export interface SessionRepository {
     passwordHash?: string,
     over?: SessionsOver,
   ): Promise<boolean>;
-  /** Undefined also when the account is not active. Fails with `UnreadableSessionError`. */
-  find(tokenHash: string): Promise<StoredSession | undefined>;
+  /**
+   * Undefined also when the account is not active, and when the session began in none of these `ways`, as in
+   * `SessionsOver`. Fails with `UnreadableSessionError`.
+   */
+  find(tokenHash: string, ways?: WaysToSignIn): Promise<StoredSession | undefined>;
   /** Writes down that it is in use now. Does nothing when it has ended. */
   touch(tokenHash: string): Promise<void>;
   remove(tokenHash: string): Promise<void>;

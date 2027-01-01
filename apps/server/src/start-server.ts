@@ -65,6 +65,11 @@ const SERVICE_WITHOUT_ENCRYPTION = [
   { problemCode: 'START-35' satisfies ProblemCode },
 ] as const;
 
+const withoutPasswords = (accounts: number): string =>
+  `PASSWORD_SIGN_IN is false, and the sign-in service knows nobody for ${String(accounts)} of the accounts. ` +
+  'Nobody can sign in to these, and the service does not let anybody in whose address one of them has. ' +
+  'Take PASSWORD_SIGN_IN out and start again, and everybody with a password can sign in as before';
+
 const USE_CHOSEN_CODE =
   'No admin has a password yet. Open the app and enter the code from SETUP_TOKEN to make the first one. ' +
   'It works once. Take the setting out afterwards';
@@ -126,6 +131,11 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     }
     const folders = createFolders(database.knownPeople);
     const container = compose(config, { ...adapters, ...database, folders });
+    const stranded = config.waysToSignIn.password ? 0 : await container.accounts.countWithoutWay();
+    if (stranded > 0) {
+      const problemCode: ProblemCode = 'START-36';
+      alwaysLogger.warn(withoutPasswords(stranded), { problemCode, accounts: stranded });
+    }
     const { worker, ...fromJobs } = composeWorker({
       ...adapters,
       folders,
