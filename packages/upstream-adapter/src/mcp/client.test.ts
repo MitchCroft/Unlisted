@@ -128,7 +128,7 @@ describe('[mcp-client] calling upstream tools', () => {
     };
     await client({ command }).withSession(job, (session) => session.listTools());
     expect(environments).toEqual([
-      { FDB_HOME: job.home, FDB_SMTP_PASS: PASSWORD, LANG: 'C.UTF-8' },
+      { FDB_HOME: job.home, FDB_SMTP_PASS: PASSWORD, FDB_SORT: 'off', LANG: 'C.UTF-8' },
     ]);
   });
 
@@ -211,6 +211,7 @@ describe('[isolation-rule-5] the environment of the MCP server', () => {
     expect((result as unknown as { value: { env: unknown } }).value.env).toEqual({
       FDB_HOME: job.home,
       FDB_SMTP_PASS: PASSWORD,
+      FDB_SORT: 'off',
       LANG: 'C.UTF-8',
     });
   });

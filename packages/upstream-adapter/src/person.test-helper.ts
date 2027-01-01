@@ -240,7 +240,8 @@ export class Person {
     const person = new Person(
       upstream,
       await FakeSmtpServer.start({ login: LOGIN }),
-      await FakeImapServer.start({ login: LOGIN }),
+      // It could do all that upstream asks for, so a test can show that it asks for nothing.
+      await FakeImapServer.start({ login: LOGIN, takesChanges: true }),
     );
     cleanUp(async () => {
       await Promise.all([person.smtp.stop(), person.imap.stop()]);

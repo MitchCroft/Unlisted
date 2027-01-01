@@ -452,8 +452,12 @@ export function describeStoppedSendContract(create: CreateGatewayHarness): void 
         ],
         mayHaveGone: 'none',
       });
-      expect((await gateway.readRecord(person)).waiting).toEqual([]);
+      const after = await gateway.readRecord(person);
+      expect(after.waiting).toEqual([]);
       expect(harness.delivered()).toEqual([letter.to]);
+      // The reminder was not even tried.
+      const { log = [] } = after.requests.find(({ ref }) => ref === answer.ref) ?? {};
+      expect(log.filter((line) => line.includes('Bounced: '))).toHaveLength(1);
     });
 
     it('stops after two reminders in a row to addresses that are refused, and those to come still wait', async (test) => {

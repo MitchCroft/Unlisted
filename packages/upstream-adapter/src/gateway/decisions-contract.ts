@@ -545,6 +545,35 @@ export function describeFormsAndRepliesContract(create: CreateGatewayHarness): v
       },
     );
 
+    it('changes nothing when a broker points to its form again after the person submitted it', async (test) => {
+      const harness = await create(test.onTestFinished);
+      const { gateway, person } = harness;
+      const [{ ref }] = await twoLetters(harness);
+      await harness.letterWent(ref);
+      const add = (text: string): Promise<unknown> =>
+        gateway.addReply(person, { ref, text }, NEVER_STOPS);
+      await add(BROKER_WRITES['asks for its form']);
+      await gateway.markSent(person, await shownForm(harness, ref), NEVER_STOPS);
+      const sent = await requestIn(harness, ref);
+
+      expect(await add(BROKER_WRITES['asks for its form'])).toEqual({
+        recorded: true,
+        reply: { ref, kind: 'use_form' },
+      });
+
+      expect(await gateway.listForms(person, NEVER_STOPS)).toEqual([]);
+      const { state, dueAt } = await requestIn(harness, ref);
+      expect({ state, dueAt }).toEqual({ state: 'sent', dueAt: sent.dueAt });
+
+      // An answer that waits is about something else, so it waits on.
+      await add(BROKER_WRITES['asks for an ID']);
+      const { waiting } = await gateway.readRecord(person);
+      expect(waiting).toMatchObject([{ ref, followUp: 'answer-wants_id' }, {}]);
+      await add(BROKER_WRITES['asks for its form']);
+      expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
+      expect(await requestIn(harness, ref)).toMatchObject({ state: 'answered', answer: 'queued' });
+    });
+
     it('gives the answer that waits nowhere, because the broker has no address', async (test) => {
       const harness = await create(test.onTestFinished);
       const { gateway, person } = harness;

@@ -17,7 +17,8 @@ export interface ImapMessage {
 }
 
 export interface StoredMessage extends ImapMessage {
-  readonly sequence: number;
+  /** Its place in the folder now. It changes when a message before it is moved away. */
+  sequence: number;
   readonly uid: number;
   seen: boolean;
 }
@@ -26,7 +27,7 @@ export interface StoredMessage extends ImapMessage {
 const FIRST_UID = 101;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** One folder. Messages are only ever added, so sequence numbers never change. */
+/** One folder. */
 export class ImapFolder {
   readonly messages: StoredMessage[] = [];
   /** A server never gives a number twice, also after its message is gone. */
@@ -58,6 +59,21 @@ export class ImapFolder {
 
   empty(): void {
     this.messages.length = 0;
+  }
+
+  /** Moves the chosen messages to another folder, and gives the place that each had when it left. */
+  moveTo(folder: ImapFolder, isChosen: (message: StoredMessage) => boolean): number[] {
+    const left: number[] = [];
+    for (const message of this.messages.filter(isChosen)) {
+      const index = this.messages.indexOf(message);
+      this.messages.splice(index, 1);
+      this.messages.forEach((each, position) => {
+        each.sequence = position + 1;
+      });
+      left.push(index + 1);
+      folder.add(message);
+    }
+    return left;
   }
 }
 

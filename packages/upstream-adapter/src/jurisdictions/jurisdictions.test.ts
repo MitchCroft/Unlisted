@@ -151,11 +151,23 @@ describe('[jurisdictions] countries and regions', () => {
     expect(wrong).toEqual([]);
   });
 
+  // These countries were part of the EU choice before they had their own, and they still are.
+  it.each(['Germany', 'Belgium', 'Portugal', 'Spain', 'Austria', 'Sweden'])(
+    'accepts the EU choice of somebody in %s as well',
+    (country) => {
+      const check = checkPlace(JURISDICTION_EXPORT, { place: 'eu', country, region: '' });
+      expect(check).toEqual({ outcome: 'ok' });
+    },
+  );
+
   it('suggests a place from the country, and leaves the choice open where there are several', () => {
     const suggested = (country: string): string | null =>
       suggestPlace(JURISDICTION_EXPORT, { country, region: '' }).place;
     expect(suggested('Australia')).toBe('australia');
-    expect(suggested('Germany')).toBe('eu');
+    expect(suggested('Poland')).toBe('eu');
+    expect(suggested('Germany')).toBe('germany');
+    expect(suggested('Belgium')).toBe('belgium');
+    expect(suggested('Portugal')).toBe('portugal');
     expect(suggested('Spain')).toBe('spain');
     expect(suggested('France')).toBe('france');
     expect(suggested('Sweden')).toBe('sweden');
@@ -165,10 +177,10 @@ describe('[jurisdictions] countries and regions', () => {
   });
 });
 
-describe('[jurisdictions] recorded facts for 1.0.0.post202612301158', () => {
-  it('has 80 places and 72 laws', () => {
-    expect(listJurisdictions()).toHaveLength(80);
-    expect(new Set(listJurisdictions().map((row) => row.law)).size).toBe(72);
+describe('[jurisdictions] recorded facts for 1.0.0.post202612311641', () => {
+  it('has 83 places and 75 laws', () => {
+    expect(listJurisdictions()).toHaveLength(83);
+    expect(new Set(listJurisdictions().map((row) => row.law)).size).toBe(75);
   });
 
   it('has these deadlines', () => {
@@ -176,7 +188,7 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612301158', () => {
     for (const { deadlineDays } of listJurisdictions()) {
       counts[deadlineDays] = (counts[deadlineDays] ?? 0) + 1;
     }
-    expect(counts).toEqual({ 21: 1, 30: 56, 35: 1, 40: 1, 45: 20, 90: 1 });
+    expect(counts).toEqual({ 21: 1, 30: 59, 35: 1, 40: 1, 45: 20, 90: 1 });
   });
 
   it('knows 250 countries and 52 regions, and 30 countries in the EU choice', () => {
@@ -190,6 +202,8 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612301158', () => {
     const numbers = (key: string): unknown => place(key).localBrokers;
     expect(numbers('australia')).toEqual({ email: 8, form: 4, workContacts: 0 });
     expect(numbers('uk')).toEqual({ email: 38, form: 3, workContacts: 3 });
+    expect(numbers('eu')).toEqual({ email: 92, form: 9, workContacts: 14 });
+    expect(numbers('germany')).toEqual({ email: 94, form: 9, workContacts: 15 });
     expect(numbers('canada_other')).toEqual({ email: 3, form: 1, workContacts: 1 });
     expect(numbers('quebec')).toEqual({ email: 3, form: 1, workContacts: 1 });
     expect(numbers('colorado')).toEqual({ email: 8, form: 18, workContacts: 1 });
@@ -218,11 +232,15 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612301158', () => {
   });
 
   it.each([
-    ['australia', 41, 719, 725],
-    ['uk', 44, 751, 759],
-    ['california', 53, 739, 743],
-    ['india', 41, 711, 720],
-    ['other', 39, 706, 709],
+    ['australia', 41, 726, 732],
+    ['uk', 44, 758, 766],
+    ['california', 53, 746, 750],
+    ['india', 41, 718, 727],
+    ['eu', 43, 814, 832],
+    ['germany', 44, 819, 839],
+    ['belgium', 43, 815, 834],
+    ['portugal', 43, 815, 834],
+    ['other', 39, 713, 716],
     ['china', 0, 0, 8],
     ['hong_kong', 0, 0, 7],
     ['macao', 0, 0, 6],

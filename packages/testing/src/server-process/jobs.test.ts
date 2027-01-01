@@ -245,7 +245,8 @@ describe.skipIf(isSkipped)('[job-cycle] the server does the jobs in the queue', 
     const environment = started?.environment ?? {};
     // Python can add the last one by itself.
     const names = Object.keys(environment).filter((name) => name !== 'LC_CTYPE');
-    expect(names.sort()).toEqual(['FDB_HOME', 'LANG', 'PATH']);
+    expect(names.sort()).toEqual(['FDB_HOME', 'FDB_SORT', 'LANG', 'PATH']);
+    expect(environment['FDB_SORT']).toBe('off');
     expect(environment['PATH']).toBe(process.env['PATH']);
     await server.end();
   });
