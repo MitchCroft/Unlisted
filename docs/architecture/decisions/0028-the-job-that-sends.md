@@ -50,7 +50,7 @@ Each time, fewer letters go.
 - While such a job of the person waits or runs, no approval is saved (`still-telling`). That is decided in the step that would save it. The other way round it is the same: the job is saved only if no send of the person is on its way and no letter is in doubt.
 - If the job fails, is cut off or runs out of time, what was said is not lost. The jobs of a person are kept until the person is deleted, so the ones that failed say which letters it was about (`undoneDecisions`). It is over for a letter when a later job has marked it or set it aside.
 - A letter that somebody said they sent then goes only with the same word as above (`may-arrive-twice`). That is by its name, also when it says something else by now.
-- One that could not be set aside goes with the next approval, but not in silence: the page says that it still waits because that did not work.
+- One that could not be set aside goes with the next approval, but not in silence: the page says that it still waits because that did not work. A reminder does not: the app remembers that it was set aside, so the job that sends takes it out first, and no page shows it (#289).
 - A page that was opened before that shows neither, so it cannot approve these letters (`look-again`). For that, the version of the list that a page gets has the failed jobs in it (`listVersionShown`), while a letter that they name still waits.
 
 ## What people are told

@@ -1,3 +1,4 @@
+import { auditRoutes } from './audit.js';
 import { connectingRoutes } from './connecting.js';
 import { letterRoutes } from './letters.js';
 import { mailboxRoutes } from './mailbox.js';
@@ -11,6 +12,7 @@ import { requestRoutes } from './requests.js';
 import { sessionRoutes } from './session.js';
 import { startCheckRoutes } from './start-check.js';
 
+export type * from './audit.js';
 export type * from './connecting.js';
 export * from './errors.js';
 export type * from './letters.js';
@@ -51,5 +53,6 @@ export const ROUTES = {
   ...onHoldRoutes,
   ...mailServerRoutes,
   ...startCheckRoutes,
+  ...auditRoutes,
 } as const;
 export type RouteName = keyof typeof ROUTES;

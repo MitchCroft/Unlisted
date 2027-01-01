@@ -75,7 +75,7 @@ describe('[local-accounts] signing in with a password', () => {
     for (let index = 0; index < 5; index += 1) await app.signIn('marker@example.org');
     await app.failed.stop();
     expect(app.data.entries).toMatchObject([
-      { accountId: ann, personId: undefined, action: 'login', details: {} },
+      { accountId: ann, personId: undefined, action: 'login-with-password', details: {} },
     ]);
     expect(app.audit.written.map(({ details }) => details)).toEqual([
       { why: 'wrong-password', account: ann, times: 1, minutes: 0 },

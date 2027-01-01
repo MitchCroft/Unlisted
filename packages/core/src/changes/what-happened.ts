@@ -5,7 +5,9 @@ import type { StoredRequests } from '../ports/request-repository.js';
 import type { LetterId, WaitingLetter } from '../ports/upstream.js';
 import { whatReplyNeeds } from '../replies/reply.js';
 import type { ReadRequests, WhatWent } from '../requests/from-record.js';
+import { NOTHING_KEPT_BACK, withoutKeptBack, type KeptBack } from '../requests/kept-back.js';
 import type { KnownRequest } from '../requests/request.js';
+import { keptBackFor } from '../requests/status-of.js';
 
 /**
  * What a person is told of the difference between two states of their requests, with one event for each
@@ -21,10 +23,13 @@ import type { KnownRequest } from '../requests/request.js';
  * the app ended before the job that read the mail had stored anything. Of a request about which something
  * else is told already, such as a letter that answers the company, there is no `reply_received`: that one says
  * that nothing has to be done.
+ *
+ * A reminder that is kept back is no news: nobody sees it, and it does not go.
  */
 export function whatHappened(
   before: StoredRequests | undefined,
   after: Pick<ReadRequests, 'requests' | 'waiting' | 'went' | 'replied'>,
+  keptBack: KeptBack = NOTHING_KEPT_BACK,
 ): readonly Happened[] {
   if (before === undefined) return [];
   const news = new News();
@@ -34,11 +39,13 @@ export function whatHappened(
   const waits = new Set(after.waiting.map(nameOf));
   const lettersMayBeNew = before.damaged.waiting.every(({ ref }) => ref !== undefined);
   const newLetters = lettersMayBeNew
-    ? after.waiting.filter((letter) => isNews(letter.ref) && !waited.has(nameOf(letter)))
+    ? withoutKeptBack(after.waiting, keptBack).filter(
+        (letter) => isNews(letter.ref) && !waited.has(nameOf(letter)),
+      )
     : [];
   for (const letter of newLetters) tellOfLetter(news, letter);
   for (const now of after.requests) {
-    if (isNews(now.ref)) tellOfRequest(news, known.get(now.ref), now);
+    if (isNews(now.ref)) tellOfRequest(news, known.get(now.ref), now, keptBack);
   }
   for (const { ref } of after.requests) {
     if (!isNews(ref)) continue;
@@ -129,12 +136,22 @@ function tellOfLetter(news: News, { ref, kind, followUp }: WaitingLetter): void 
 }
 
 /** What a request itself says, as some of it comes without a letter, such as a form. */
-function tellOfRequest(news: News, was: KnownRequest | undefined, now: KnownRequest): void {
+function tellOfRequest(
+  news: News,
+  was: KnownRequest | undefined,
+  now: KnownRequest,
+  keptBack: KeptBack,
+): void {
   const { ref } = now;
   const isNew = (test: (request: KnownRequest) => boolean): boolean =>
     test(now) && !(was !== undefined && test(was));
   // A reminder that was written and sent in one job is told as well.
-  const isOverdue = isNew(({ reminder }) => reminder === 'queued' || reminder === 'sent');
+  const isHidden = (request: KnownRequest): boolean =>
+    keptBackFor(request, { keptBack }) !== undefined;
+  const isOverdue = isNew(
+    (request) =>
+      request.reminder === 'sent' || (request.reminder === 'queued' && !isHidden(request)),
+  );
   if (isOverdue) news.add('request_overdue', 'requests', ref);
   if (isNew(({ state }) => state === 'refused')) news.add('final_notice_due', 'requests', ref);
   if (isNew(needsForm) && !isOverdue) news.add('action_needed', 'forms', ref);

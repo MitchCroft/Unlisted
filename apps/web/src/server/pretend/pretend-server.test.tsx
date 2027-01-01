@@ -130,7 +130,7 @@ describe('[pretend-server] what it answers', () => {
     Object.assign(pretend.world, {
       service: { name: 'Our home' },
       waits: { email: 'zoe@example.org', isVerified: true, displayName: 'Zoe Example' },
-      connectedWith: { email: 'zoe@example.org' },
+      ...{ connectedWith: { email: 'zoe@example.org' }, canDisconnect: false },
     });
     const { requests, replies } = pretend.world.of(ZOE);
     const values: Readonly<Record<string, string>> = {
@@ -156,11 +156,12 @@ describe('[pretend-server] what it answers', () => {
       collect(await answered(server.send(route, asks)));
     }
     expect(names.size).toBeGreaterThan(80);
-    expect(
-      [...names].filter(
-        (name) => /password|token|secret|key$/i.test(name) && name !== 'takesPasswords',
-      ),
-    ).toEqual([]);
+    // Those say whether there is one, or can be one, as the type check of the routes makes sure.
+    expect([...names].filter((name) => /password|token|secret|key$/i.test(name)).sort()).toEqual([
+      'canChangePassword',
+      'firstPassword',
+      'takesPasswords',
+    ]);
   });
 
   it('has a request for each list, and one for each thing that somebody can be asked', () => {

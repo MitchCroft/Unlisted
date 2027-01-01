@@ -1,6 +1,5 @@
 import { asAccountId } from '@unlisted/core';
 import type {
-  Account,
   AccountId,
   AnswerForSession,
   Clock,
@@ -8,6 +7,8 @@ import type {
   ConnectStep,
   Disconnect,
   Disconnected,
+  FirstPasswordAdded,
+  FirstPasswordToAdd,
   FoundForAnswer,
   FoundForConnection,
   FoundForService,
@@ -19,7 +20,7 @@ import type {
   ServiceSignInStep,
   WaysToSignIn,
 } from '@unlisted/core';
-import { and, eq, sql } from 'drizzle-orm';
+import { and, eq, or, sql } from 'drizzle-orm';
 import { account, disconnectedIdentity, identity, localLogin, session } from '../schema/sqlite.js';
 import { answeredValues, heardSince } from '../sessions/session-row.js';
 import { addSession, isAskedWith } from '../sessions/sqlite-session-steps.js';
@@ -28,12 +29,15 @@ import {
   addedIdentity,
   changedValues,
   isTaken,
+  signsInWith,
   toAccount,
   toAddress,
+  whyNoFirstPassword,
 } from './account-row.js';
 import {
   alone,
   endSessions,
+  findProven,
   hasAdmin,
   adminsWhoCanSignIn,
   isLastAdmin,
@@ -198,6 +202,41 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
       return 'disconnected';
     });
   }
+
+  async accountOf(person: Who): Promise<AccountId | undefined> {
+    const [row] = await this.db
+      .select({ accountId: identity.accountId })
+      .from(identity)
+      .where(isWho(person));
+    return row && asAccountId(row.accountId);
+  }
+
+  addFirstPassword(first: FirstPasswordToAdd): Promise<FirstPasswordAdded> {
+    return alone(this.db, (tx) => {
+      const { accountId, person, passwordHash, entry, session: begins } = first;
+      const theirs = tx
+        .select({ account })
+        .from(identity)
+        .innerJoin(account, eq(account.id, identity.accountId))
+        .where(and(isWho(person), eq(identity.accountId, accountId)))
+        .get();
+      const found = theirs && toAccount(theirs.account);
+      if (found?.status !== 'active') return 'not-theirs';
+      const loginName = signsInWith(found);
+      const logins = tx
+        .select({ accountId: localLogin.accountId })
+        .from(localLogin)
+        .where(or(eq(localLogin.accountId, accountId), eq(localLogin.loginName, loginName)))
+        .all();
+      if (logins.length > 0) return whyNoFirstPassword(accountId, logins);
+      const now = this.clock.now();
+      tx.insert(localLogin).values({ accountId, loginName, passwordHash }).run();
+      endSessions(tx, accountId);
+      record(tx, entry, now);
+      addSession(tx, begins, now);
+      return 'added';
+    });
+  }
 }
 
 type Who = Omit<ServicePerson, 'loginName'>;
@@ -218,21 +257,6 @@ function ofAccount(tx: Transaction, accountId: AccountId, issuer: string) {
     .from(identity)
     .where(isOfAccount(accountId, issuer))
     .get();
-}
-
-/** The account, if it is active and this is still its password. */
-function findProven(
-  tx: Transaction,
-  { accountId, passwordHash }: ProvenAccount,
-): Account | undefined {
-  const row = tx
-    .select({ account })
-    .from(account)
-    .innerJoin(localLogin, eq(localLogin.accountId, account.id))
-    .where(and(eq(account.id, accountId), eq(localLogin.passwordHash, passwordHash)))
-    .get();
-  const found = row && toAccount(row.account);
-  return found?.status === 'active' ? found : undefined;
 }
 
 function findKnown(

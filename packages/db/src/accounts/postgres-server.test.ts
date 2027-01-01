@@ -15,7 +15,16 @@ import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
 import { processOn, signInAgo, storedAbout } from './asking-test-support.js';
 import { createAccountRepository, createServiceAccountRepository } from './index.js';
-import { PASSWORD_ONLY, ann, entry, local, serviceAccountsOn, session } from './test-support.js';
+import {
+  PASSWORD_ONLY,
+  ann,
+  entry,
+  firstPassword,
+  local,
+  passwordChange,
+  serviceAccountsOn,
+  session,
+} from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -170,6 +179,42 @@ describe
           expect([answer.ok, added.ok].toSorted()).toEqual([false, true]);
           expect([answer, added]).toContainEqual({ ok: false, reason: 'address-has-account' });
         }
+      });
+    });
+
+    it('[local-accounts] makes one account for an address that an admin adds while its owner comes', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          // A little later each time, so that each of the two is the first one now and then.
+          const wait = (Number(round) % 8) / 2;
+          const [answer, added] = await Promise.all([
+            one.service.accountFor(fromService(round, 'users')),
+            after(wait).then(() => two.accounts.addLocal(named(round), entry())),
+          ]);
+          expect([answer, added]).toEqual(
+            answer.ok
+              ? [answer, 'address-has-account']
+              : [{ ok: false, reason: 'address-has-account' }, 'added'],
+          );
+          const { db, schema } = one.database;
+          expect(await db.$count(schema.account)).toBe(Number(round) + 1);
+        }
+      });
+    });
+
+    it('[local-accounts] does not overlook an account from the service that is being made', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        const id = randomUUID();
+        let adding: Promise<unknown> | undefined;
+        await one.database.db.transaction(async (tx) => {
+          await tx.execute('lock table account in share row exclusive mode');
+          await tx.execute(
+            `insert into account values ('${id}', 'Ann Example', 'Ann@Example.org', 'user', 'active', now(), now())`,
+          );
+          adding = two.accounts.addLocal(local(ann), entry());
+          await after(300);
+        });
+        expect(await adding).toBe('address-has-account');
       });
     });
 
@@ -405,6 +450,135 @@ describe
           expect(await stored()).toBe(0);
           await one.accounts.enable(ann, entry());
         }
+      });
+    });
+
+    it('[own-password] takes one of two changes at once, and leaves one session', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        let hash = 'hash-of-ann';
+        for (const round of rounds) {
+          // Both have looked at the same password before.
+          const change = (app: App, name: string) =>
+            app.accounts.changePassword(passwordChange(hash, `${round}-${name}`));
+          const both = await Promise.all([change(one, 'one'), change(two, 'two')]);
+          expect([...both].sort()).toEqual([false, true]);
+          hash = `${round}-${both[0] ? 'one' : 'two'}`;
+          expect(await two.accounts.findLogin('ann@example.org')).toMatchObject({
+            passwordHash: hash,
+          });
+          expect(await count(two)).toBe(1);
+          expect(await two.sessions.find(hash)).toMatchObject({ accountId: ann });
+        }
+      });
+    });
+
+    it('[own-password] leaves no session of a sign-in with the old one, and no old password', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        for (const round of rounds) {
+          const hash = `hash-${round}`;
+          await one.accounts.setPassword(ann, hash, entry());
+          const [changed] = await Promise.all([
+            one.accounts.changePassword(passwordChange(hash, `${round}-new`)),
+            ...['a', 'b', 'c'].map((each) =>
+              two.sessions.add(session(`${round}-${each}`, ann), entry(), hash),
+            ),
+          ]);
+          expect(changed).toBe(true);
+          expect(await count(two)).toBe(1);
+          expect(await two.sessions.find(`${round}-new`)).toMatchObject({ accountId: ann });
+          // Somebody sets another one at the same moment: what they set is there in the end.
+          const [again] = await Promise.all([
+            one.accounts.changePassword(passwordChange(`${round}-new`, `${round}-newer`)),
+            two.accounts.setPassword(ann, `${round}-set`, entry()),
+          ]);
+          expect(typeof again).toBe('boolean');
+          expect(await one.accounts.findLogin('ann@example.org')).toMatchObject({
+            passwordHash: `${round}-set`,
+          });
+          expect(await count(two)).toBe(0);
+        }
+      });
+    });
+
+    describe('[own-password] a first password', () => {
+      /** Somebody whose account the service made, with the name that they have there. */
+      const withServiceAccount = async (app: App, name: string) => {
+        const came = await app.service.accountFor(fromService(name, 'users'));
+        if (!came.ok) throw new Error(came.reason);
+        return came.accountId;
+      };
+      const add = (app: App, accountId: AccountId, subject: string, hash: string) =>
+        createServiceAccountRepository(app.database, APP.clock).addFirstPassword(
+          firstPassword(accountId, subject, hash),
+        );
+
+      it('is given once, and leaves one session', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withServiceAccount(one, round);
+            await one.sessions.add(
+              { ...session(`${round}-s`, account), method: 'service' },
+              entry(),
+            );
+            const both = await Promise.all([
+              add(one, account, round, `${round}-one`),
+              add(two, account, round, `${round}-two`),
+            ]);
+            expect([...both].sort()).toEqual(['added', 'has-password']);
+            const winner = `${round}-${both[0] === 'added' ? 'one' : 'two'}`;
+            expect(await two.accounts.findLogin(`${round}@example.org`)).toEqual({
+              ...{ accountId: account, passwordHash: winner },
+            });
+            expect(await count(two)).toBe(1);
+            expect(await two.sessions.find(winner)).toMatchObject({ accountId: account });
+            await one.database.db.execute('delete from session');
+          }
+        });
+      });
+
+      it('leaves no session of an account that somebody disables at the same moment', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          // Somebody else is an admin all the time.
+          await one.accounts.addLocal(named('admin', 'admin'), entry());
+          for (const round of rounds) {
+            const account = await withServiceAccount(one, round);
+            const [added, disabled] = await Promise.all([
+              add(one, account, round, `${round}-new`),
+              two.accounts.disable(account, BOTH_WAYS, entry()),
+            ]);
+            expect(disabled).toBe('changed');
+            const login = await one.accounts.findLogin(`${round}@example.org`);
+            expect(added).toBe(login === undefined ? 'not-theirs' : 'added');
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
+      it('leaves no session from before of somebody who comes in at the same moment', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withServiceAccount(one, 'ann');
+          for (const round of rounds) {
+            await one.sessions.add(
+              { ...session(`${round}-s`, account), method: 'service' },
+              entry(),
+            );
+            const [added, came] = await Promise.all([
+              add(one, account, 'ann', `${round}-new`),
+              two.service.accountFor(fromService('ann', 'users'), (accountId) => ({
+                session: { tokenHash: `${round}-t`, accountId, method: 'service' },
+                entry: entry(),
+                over: undefined,
+              })),
+            ]);
+            expect([added, came.ok]).toEqual(['added', true]);
+            expect(await two.sessions.find(`${round}-new`)).toMatchObject({ method: 'local' });
+            expect(await two.sessions.find(`${round}-s`)).toBeUndefined();
+            await one.database.db.execute('delete from session');
+            await one.database.db.execute('delete from local_login');
+          }
+        });
       });
     });
 

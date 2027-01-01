@@ -32,6 +32,7 @@ const KNOWN = [
   'JOB-07: What people see of their requests is out of date, or a message to them is late',
   'JOB-08: Unlisted cannot tell whether it may keep the text of replies',
   'JOB-09: This version of Unlisted does not know the place that somebody chose',
+  'JOB-10: Unlisted cannot tell which reminders somebody set aside',
   'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
   'MAILBOX-02: The mail server does not accept the username and password',
   'MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs',
@@ -79,6 +80,7 @@ const KNOWN = [
   'START-35: The sign-in service is asked without encryption',
   'START-36: Passwords are switched off, and some accounts have no other way to sign in',
   'START-37: Some accounts belong to another sign-in service than the one that is set',
+  'START-38: AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use',
   'RECORD-01: Mail in the mailbox made the record of the requests unusable',
   'RECORD-02: The work for a person is on hold, because their folder is not as Unlisted left it',
   'KEY-01: A saved password or token does not open with this SECRET_KEY',
@@ -101,6 +103,7 @@ const KNOWN = [
   'SIGNIN-14: The sign-in service gives Unlisted no refresh token',
   'SIGNIN-15: The sign-in service does not vouch for somebody any more',
   'SIGNIN-16: An account could not be connected with somebody from the sign-in service',
+  'SIGNIN-17: Somebody could not choose a first password',
   'WEB-01: The pages of Unlisted are missing or cannot be read',
 ];
 

@@ -2,14 +2,20 @@ import type { Secret } from '../../credentials/secret.js';
 import type { AccountId } from '../../ids.js';
 import type { AccountRepository, WaysToSignIn } from '../../ports/account-repository.js';
 import type { Connection } from '../../ports/service-account-repository.js';
+import type { TokenGenerator } from '../../ports/token-generator.js';
 import { loginNameOf } from '../login-name.js';
-import { PasswordCheck, type PasswordCheckParts } from '../password-check.js';
+import {
+  PasswordCheck,
+  loginOfAccount,
+  type PasswordCheckParts,
+  type TypedPassword,
+} from '../password-check.js';
 import type { PreparedSession, Sessions } from '../sessions.js';
 import type { ConnectRefusal } from './decide-connection.js';
 import type { ForAWhile } from './for-a-while.js';
 import type { RefreshTokens } from './refresh-tokens.js';
 import type { ServiceAccounts } from './service-accounts.js';
-import type { ServiceSignIn, WaitingPerson } from './service-sign-in.js';
+import type { InSession, ServiceSignIn, WaitingPerson } from './service-sign-in.js';
 
 /** What the page shows of somebody whom the service has just proven. */
 export interface WhoWaits {
@@ -83,6 +89,7 @@ export interface ServiceConnectionsParts extends PasswordCheckParts {
   readonly signIn: Pick<ServiceSignIn, 'hasAccountNow'>;
   /** The same one as that of `ServiceSignIn`. */
   readonly waiting: ForAWhile<WaitingPerson>;
+  readonly tokens: Pick<TokenGenerator, 'hashOf'>;
   readonly ways: WaysToSignIn;
 }
 
@@ -110,9 +117,9 @@ export class ServiceConnections {
     return this.parts.service.connectionOf(accountId);
   }
 
-  /** Who waits in this browser to be connected, for `accountId` or for somebody who signs in with it. */
-  waitingFor(waiting: Secret | undefined, accountId: AccountId | undefined): WhoWaits | undefined {
-    const who = this.find(waiting, accountId)?.who;
+  /** Who waits in this browser to be connected, for whoever `asks` or for somebody who signs in with it. */
+  waitingFor(waiting: Secret | undefined, asks: InSession | undefined): WhoWaits | undefined {
+    const who = this.find(waiting, asks?.accountId, asks?.session)?.who;
     if (who === undefined) return undefined;
     const { email, emailVerified: isVerified, displayName } = who;
     return { email, isVerified, displayName };
@@ -120,7 +127,7 @@ export class ServiceConnections {
 
   async connect(asks: ConnectAsks): Promise<ConnectAnswer> {
     const { waiting, accountId, withoutAdminRight, session, ...typed } = asks;
-    const person = this.find(waiting, accountId);
+    const person = this.find(waiting, accountId, session);
     if (waiting === undefined || person === undefined) return NOTHING_WAITS;
     const { service, sessions, signIn } = this.parts;
     const { who } = person;
@@ -129,7 +136,11 @@ export class ServiceConnections {
         ? this.prepare(person, sessions.prepare('service', session))
         : undefined;
     const checked = await this.passwords.whenRight(
-      { ...typed, ...(await this.loginOf(person)) },
+      {
+        ...typed,
+        ...(await this.loginOf(person)),
+        wrongIs: accountId === undefined ? 'wrong-password' : 'wrong-password-to-connect',
+      },
       async (login) => {
         const sessionOf = begins?.of;
         const result = await service.connect(who, login, { withoutAdminRight, sessionOf });
@@ -155,7 +166,11 @@ export class ServiceConnections {
     if (!ways.password || !hasPassword) return NO_OTHER_WAY;
     const begins = session && sessions.prepare('local', session);
     const checked = await this.passwords.whenRight(
-      { ...typed, ...(await this.loginOfAccount(accountId)) },
+      {
+        ...typed,
+        ...(await loginOfAccount(this.parts.accounts, accountId)),
+        wrongIs: 'wrong-password-to-connect',
+      },
       async (login) => {
         const done = await service.disconnect(login, begins?.of(accountId));
         if (done === 'not-proven') return undefined;
@@ -185,28 +200,21 @@ export class ServiceConnections {
   private find(
     waiting: Secret | undefined,
     accountId: AccountId | undefined,
+    session: Secret | undefined,
   ): WaitingPerson | undefined {
-    const person = this.parts.waiting.find(waiting);
-    const isFor = person?.of === 'account' ? person.accountId : undefined;
-    return isFor === accountId ? person : undefined;
+    const { waiting: kept, tokens } = this.parts;
+    const person = kept.find(waiting);
+    if (person?.of !== 'account') return accountId === undefined ? person : undefined;
+    const isTheirs = person.accountId === accountId;
+    const isSameSession = session && tokens.hashOf(session) === person.sessionHash;
+    return isTheirs && isSameSession === true ? person : undefined;
   }
 
   /** Whose password it has to be. */
-  private async loginOf(person: WaitingPerson): Promise<WhoseLogin> {
+  private async loginOf(person: WaitingPerson): Promise<Pick<TypedPassword, 'loginName' | 'of'>> {
     const accountId = person.of === 'account' ? person.accountId : person.disconnectedFrom;
     return accountId === undefined
       ? { loginName: loginNameOf(person.who.email) ?? '' }
-      : this.loginOfAccount(accountId);
+      : loginOfAccount(this.parts.accounts, accountId);
   }
-
-  /** An account with a password signs in with its own address. */
-  private async loginOfAccount(accountId: AccountId): Promise<WhoseLogin> {
-    const account = await this.parts.accounts.find(accountId);
-    return { loginName: loginNameOf(account?.email ?? '') ?? '', of: accountId };
-  }
-}
-
-interface WhoseLogin {
-  readonly loginName: string;
-  readonly of?: AccountId;
 }

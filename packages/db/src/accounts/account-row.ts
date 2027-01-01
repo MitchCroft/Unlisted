@@ -1,6 +1,8 @@
 import { asAccountId, loginNameOf } from '@unlisted/core';
 import type {
   Account,
+  AccountId,
+  FirstPasswordAdded,
   LocalLogin,
   NewLocalAccount,
   NewServiceAccount,
@@ -93,6 +95,22 @@ export const isTaken = (
   accounts: readonly Pick<AccountRow, 'id' | 'email'>[],
   by: string | undefined,
 ): boolean => accounts.some(({ id, email }) => id !== by && loginNameOf(email) === loginName);
+
+/** An account that gets a password signs in with its own address. */
+export function signsInWith({ email }: Account): string {
+  const loginName = loginNameOf(email);
+  // Whatever makes an account or changes its address has looked at it, so somebody else has written this.
+  if (loginName === undefined)
+    throw new Error('Nobody can sign in with the address of this account');
+  return loginName;
+}
+
+/** With the logins that are in the way of a first password. */
+export const whyNoFirstPassword = (
+  accountId: AccountId,
+  logins: readonly Pick<LoginRow, 'accountId'>[],
+): FirstPasswordAdded =>
+  logins.some((login) => login.accountId === accountId) ? 'has-password' : 'login-name-taken';
 
 export const isActiveAdmin = sql`account.role = 'admin' and account.status = 'active'`;
 

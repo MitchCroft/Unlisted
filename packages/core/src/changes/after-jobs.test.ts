@@ -34,7 +34,8 @@ const TWO = record([draft(A), draft(B)], [waits(A), waits(B)], 'two');
 const SENT = record([sent(A), sent(B)], [], 'sent');
 const LOOK_MS = 15_000;
 
-type Call = 'load' | 'save' | 'addNews' | 'listNews' | 'removeNews' | 'listBehind' | 'raise';
+type Call =
+  'load' | 'save' | 'addNews' | 'listNews' | 'removeNews' | 'listBehind' | 'raise' | 'listKeptBack';
 
 /**
  * Everything around a job, with a database and folders in memory. `start` is one process of the app, and
@@ -55,10 +56,18 @@ function world() {
   };
   const repository: Pick<
     RequestRepository,
-    'load' | 'save' | 'replaceMark' | 'addNews' | 'listNews' | 'removeNews' | 'listBehind'
+    | 'load'
+    | 'save'
+    | 'replaceMark'
+    | 'addNews'
+    | 'listNews'
+    | 'removeNews'
+    | 'listBehind'
+    | 'listKeptBack'
   > = {
     load: (...given) => asked('load', () => database.load(...given)),
     save: (...given) => asked('save', () => database.save(...given)),
+    listKeptBack: (...given) => asked('listKeptBack', () => database.listKeptBack(...given)),
     replaceMark: (...given) => database.replaceMark(...given),
     addNews: (...given) => asked('addNews', () => database.addNews(...given)),
     listNews: (...given) => asked('listNews', () => database.listNews(...given)),

@@ -7,7 +7,9 @@ import {
   type Door,
   type FirstAdmin,
   type FirstAdminRequest,
+  type OwnPassword,
   type PasswordAuthProvider,
+  type ServiceSignIn,
   type Sessions,
   type SignInMethod,
   type SignInRequest,
@@ -26,6 +28,9 @@ export interface SignInRoutesDependencies {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
+  /** Undefined when nobody signs in through a service. */
+  readonly serviceSignIn: Pick<ServiceSignIn, 'forgetWaiting'> | undefined;
+  readonly ownPassword: Pick<OwnPassword, 'canChange'>;
   readonly signInCookies: SignInCookies;
   readonly config: Pick<AppConfig, 'baseUrl' | 'service'>;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
@@ -38,7 +43,7 @@ const WRONG_LOGIN = {
   reason: 'wrong-login',
   details: NO_DETAILS,
 } as const;
-const NO_PASSWORDS = {
+export const NO_PASSWORDS = {
   statusCode: 403,
   message: 'Nobody signs in with a password here. Use the sign-in service',
   reason: 'passwords-off',
@@ -48,6 +53,12 @@ const WRONG_CODE = {
   statusCode: 403,
   message: 'This is not the code. The log of the app says which one to use',
   reason: 'wrong-code',
+  details: NO_DETAILS,
+} as const;
+const SECOND_ACCOUNT = {
+  statusCode: 409,
+  message: 'This will be a second account for this address. Send evenIfSecond if that is right',
+  reason: 'will-be-second-account',
   details: NO_DETAILS,
 } as const;
 const NOTHING_TO_SET_UP = {
@@ -66,8 +77,9 @@ export function installSignInRoutes(
   app: FastifyInstance,
   dependencies: SignInRoutesDependencies,
 ): void {
-  const { accounts, sessions, firstAdmin, passwordSignIn, signInCookies, sessionActors, config } =
+  const { accounts, sessions, firstAdmin, passwordSignIn, serviceSignIn, ownPassword } =
     dependencies;
+  const { signInCookies, sessionActors, config } = dependencies;
 
   app.route({
     ...optionsOf(ROUTES.door),
@@ -126,6 +138,9 @@ export function installSignInRoutes(
     handler: async (request, reply) => {
       const token = signInCookies.sessionOf(request);
       if (token !== undefined) await sessions.end(token);
+      // Whoever signs in here next must not go on with it, and neither must a copy of the cookie.
+      serviceSignIn?.forgetWaiting(signInCookies.waitingOf(request));
+      signInCookies.dropWaiting(reply);
       signInCookies.dropSession(reply);
       return reply.code(204).send();
     },
@@ -134,19 +149,22 @@ export function installSignInRoutes(
   app.route<{ Body: FirstAdminRequest }>({
     ...optionsOf(ROUTES.makeFirstAdmin),
     handler: async (request, reply) => {
-      const { code, displayName, email, password } = request.body;
+      const { code, displayName, email, password, evenIfSecond } = request.body;
       const result = await firstAdmin.setUp({
         code: new Secret(code),
         displayName,
         email,
         password: new Secret(password),
         from: request.visitorAddress,
+        evenIfSecond,
       });
       // Without a session: the page signs in with the same words, as everybody does.
       if (result.ok) return reply.code(204).send();
       switch (result.reason) {
         case 'closed':
           return refuse(reply, NOTHING_TO_SET_UP);
+        case 'will-be-second-account':
+          return refuse(reply, SECOND_ACCOUNT);
         case 'wrong-code':
           return refuse(reply, WRONG_CODE);
         case 'wait':
@@ -160,14 +178,15 @@ export function installSignInRoutes(
   });
 
   /** Says who is signed in, and gives the page what it has to bring along with each change. */
-  function greet(
+  async function greet(
     reply: FastifyReply,
     token: Secret,
     account: Account,
     signedInWith: SignInMethod,
-  ): WhoIsSignedIn {
-    reply.header(PAGE_HEADER, sessionActors.pageTokenOf(token));
+  ): Promise<WhoIsSignedIn> {
     const { id, displayName, email, role } = account;
-    return { id, displayName, email, role, signedInWith };
+    const canChangePassword = await ownPassword.canChange(id);
+    reply.header(PAGE_HEADER, sessionActors.pageTokenOf(token));
+    return { id, displayName, email, role, signedInWith, canChangePassword };
   }
 }

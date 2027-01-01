@@ -1,6 +1,8 @@
 import { useState, type ReactElement } from 'react';
-import type { PersonLine, ReplyLine, RequestAnswer } from '@unlisted/core';
+import type { PersonLine, ReplyAnswer, ReplyLine, RequestAnswer } from '@unlisted/core';
+import { isOwner } from '../navigation/people.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
+import type { Loaded } from '../server/use-server.js';
 import {
   capital,
   daysBetween,
@@ -39,16 +41,20 @@ export function Timeline(props: {
   readonly now: Date;
   /** The button that adds the text of a reply, if it can be added. */
   readonly addText: (reply: ReplyLine) => ReactElement | null;
+  /** The link that changes a text, if it can be changed. */
+  readonly changeText: (reply: ReplyLine, from: Loaded<ReplyAnswer>) => ReactElement | null;
+  /** With another number, the texts are asked for once more. */
+  readonly timesChanged: number;
   /** Somebody has read a reply. */
   readonly onRead: (says?: string) => void;
 }): ReactElement {
-  const { person, request, above, now, addText, onRead } = props;
+  const { person, request, above, now, addText, changeText, timesChanged, onRead } = props;
   const { damagedToRead } = request;
   /** `rest` is the same as `complete`, asked for with the button that leads to the events before. */
   const [shown, setShown] = useState<'short' | 'complete' | 'rest'>('short');
   const isComplete = shown !== 'short';
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
-  const events = happenedIn(request);
+  const events = happenedIn(request, isOwner(person));
 
   const card = (one: Happened, day: string | undefined): KeyedEvent => {
     const { key, title, small, sign, text, reply } = one;
@@ -80,7 +86,13 @@ export function Timeline(props: {
           if (isOpen) setOpened((before) => new Set([...before, key]));
         },
         children: opened.has(key) ? (
-          <OpenReply person={person} reply={reply} onRead={onRead} />
+          <OpenReply
+            key={timesChanged}
+            person={person}
+            reply={reply}
+            changeText={changeText}
+            onRead={onRead}
+          />
         ) : (
           <></>
         ),
@@ -171,14 +183,16 @@ export function Timeline(props: {
 function OpenReply(props: {
   readonly person: PersonLine;
   readonly reply: ReplyLine;
+  readonly changeText: (reply: ReplyLine, from: Loaded<ReplyAnswer>) => ReactElement | null;
   readonly onRead: (says?: string) => void;
 }): ReactElement {
-  const { person, reply, onRead } = props;
+  const { person, reply, changeText, onRead } = props;
   const words = useWords(person.id, reply);
   const readIn = readInOf(reply, words);
   return (
     <>
       <ShownWords reply={reply} from={words} />
+      {changeText(reply, words)}
       {readIn === undefined || !canMarkRead(person, reply) ? null : (
         <MarkRead personId={person.id} replies={[reply.id]} readIn={readIn} onRead={onRead} />
       )}

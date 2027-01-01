@@ -1,4 +1,5 @@
 import { describeError } from '../errors/describe-error.js';
+import { problemCodeOf } from '../problems/problems.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { Clock } from '../ports/clock.js';
 import type { IdGenerator } from '../ports/id-generator.js';
@@ -160,8 +161,8 @@ export class ReplyKeeper {
       this.isRemovingBroken = true;
       logger.error(
         'The text of old replies could not be deleted. The app tries again each time it looks for ' +
-          'replies, and at each start',
-        describeError(error),
+          'replies, once a day, and at each start',
+        { problemCode: problemCodeOf(error), ...describeError(error) },
       );
     }
   }

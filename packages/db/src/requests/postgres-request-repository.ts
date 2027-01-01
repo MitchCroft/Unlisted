@@ -1,5 +1,6 @@
 import { asPersonId, asRequestRef } from '@unlisted/core';
 import type {
+  KeptBack,
   KeptLetter,
   News,
   PersonId,
@@ -18,6 +19,7 @@ import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/postgres.js';
+import { keptBackRow, rowsWithout, toKeptBack } from './kept-back-row.js';
 import { newsRow, toUntoldNews } from './news-row.js';
 import {
   HIGHEST_VERSION,
@@ -43,7 +45,16 @@ import {
   type StoredLetterRow,
 } from './request-row.js';
 
-const { complaintPutAway, letter, person, readModel, requestView, untoldNews } = schema;
+const {
+  auditEvent,
+  complaintPutAway,
+  letter,
+  person,
+  readModel,
+  reminderKeptBack,
+  requestView,
+  untoldNews,
+} = schema;
 
 const { personId: _ofPerson, nextAction: _unused, ...DETAILS } = getTableColumns(requestView);
 const {
@@ -276,6 +287,43 @@ export class PostgresRequestRepository implements RequestRepository {
   async bringBack(personId: PersonId, ref: RequestRef): Promise<void> {
     const { personId: of, requestRef } = complaintPutAway;
     await this.db.delete(complaintPutAway).where(and(eq(of, personId), eq(requestRef, ref)));
+  }
+
+  async listKeptBack(personId: PersonId): Promise<KeptBack> {
+    return toKeptBack(personId, await keptBackOf(this.db, personId));
+  }
+
+  async letReminderGo(
+    personId: PersonId,
+    ref: RequestRef,
+    others: readonly RequestRef[],
+    { at, entry }: Parameters<RequestRepository['letReminderGo']>[3],
+  ): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      const left = rowsWithout(personId, await keptBackOf(tx, personId), ref, others, at);
+      if (left === undefined) return false;
+      await tx.delete(reminderKeptBack).where(eq(reminderKeptBack.personId, personId));
+      for (const rows of inPortions(left)) await tx.insert(reminderKeptBack).values(rows);
+      await tx.insert(auditEvent).values(toRow(entry, at));
+      return true;
+    }, COMMITTED);
+  }
+}
+
+const keptBackOf = (db: Reader, personId: PersonId) =>
+  db.select().from(reminderKeptBack).where(eq(reminderKeptBack.personId, personId));
+
+/** From now on no reminder goes to the companies of these requests. */
+export async function keepRemindersBack(
+  tx: Transaction,
+  personId: PersonId,
+  refs: readonly string[],
+  since: Date,
+): Promise<void> {
+  for (const ref of refs) {
+    const row = keptBackRow(personId, ref, 'left-out', since);
+    await tx.insert(reminderKeptBack).values(row).onConflictDoNothing();
   }
 }
 

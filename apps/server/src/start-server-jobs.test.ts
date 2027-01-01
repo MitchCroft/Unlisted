@@ -12,6 +12,7 @@ import {
   fingerprintOf,
   JOB_KINDS,
   PersonFolderError,
+  KeptBackReminders,
   RemindersWait,
   Sendings,
   SESSION_ADDRESS,
@@ -537,6 +538,7 @@ describe('[review-approve] a server with letters that somebody approved', () => 
         people,
         mailboxes: store,
         remindersWait: new RemindersWait({ looks: database.looks, mailboxes: store }),
+        keptBackReminders: new KeptBackReminders({ repository: requests, logger: it.logger }),
         requests,
         sendings,
         hash,
@@ -851,15 +853,64 @@ describe('[job-cycle] a start with everything else that it does', () => {
   });
 });
 
+describe('[retention] what goes by itself while the app runs', () => {
+  const DAY = 24 * 60 * 60_000;
+
+  const noted = ({ auditRepository, replies, sessionRepository }: OpenRepositories) => ({
+    sessions: vi.spyOn(sessionRepository, 'removeOlder'),
+    replies: vi.spyOn(replies, 'removeOld'),
+    audit: vi.spyOn(auditRepository, 'removeOlderThan'),
+  });
+
+  it('is looked for at the start and once a day, until the app stops', async () => {
+    const { database, start, timers } = await world({ AUDIT_KEPT_FOR_DAYS: '400' });
+    const calls = noted(database);
+    const server = await start();
+    for (const call of Object.values(calls)) expect(call).toHaveBeenCalledTimes(1);
+    await timers.advance(2 * DAY);
+    for (const call of Object.values(calls)) expect(call).toHaveBeenCalledTimes(3);
+    expect(calls.audit.mock.calls).toEqual([[400], [400], [400]]);
+    await server.stop();
+    await timers.advance(2 * DAY);
+    for (const call of Object.values(calls)) expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it('is never an audit entry without a limit', async () => {
+    const { database, start, timers } = await world({ AUDIT_KEPT_FOR_DAYS: '' });
+    const calls = noted(database);
+    await start();
+    await timers.advance(2 * DAY);
+    expect(calls.audit).not.toHaveBeenCalled();
+    expect(calls.replies).toHaveBeenCalledTimes(3);
+  });
+
+  it('[failure-contract] stops neither the app nor the rest when it fails, and the log has no stored value', async () => {
+    const { database, logger, queue, start, timers } = await world({ AUDIT_KEPT_FOR_DAYS: '7' });
+    const calls = noted(database);
+    for (const call of Object.values(calls)) call.mockRejectedValue(new Error('marker'));
+    const server = await start();
+    const stateOf = await queue('prepare');
+    await timers.advance(2 * DAY);
+    expect(await stateOf()).toBe('done');
+    for (const call of Object.values(calls)) expect(call).toHaveBeenCalledTimes(3);
+    const errors = logger.entries.filter(({ level }) => level === 'error');
+    // The texts are looked for after each reading too, so the log says it once until it works again.
+    expect(errors.map(({ message }) => message.split(' could not')[0]).sort()).toEqual([
+      ...Array<string>(3).fill('Old entries of the audit trail'),
+      ...Array<string>(3).fill('Sessions that are over'),
+      'The text of old replies',
+    ]);
+    for (const { fields } of errors) expect(fields).toMatchObject({ problemCode: 'APP-01' });
+    expect(logger.contains('marker')).toBe(false);
+    await expect(server.stop()).resolves.toBeUndefined();
+  });
+});
+
 describe('[job-cycle] a stop with a job that runs', () => {
-  /** Says when the two that write last are done. Both take longer than the job. */
+  /** Says when what writes last is done, which takes longer than the job. The clean-ups never end. */
   function noteLastWriters({ database, steps }: Awaited<ReturnType<typeof world>>): void {
-    vi.spyOn(database.sessionRepository, 'removeOlder').mockImplementation(async () => {
-      while (steps.length === 0) await new Promise((resolve) => setTimeout(resolve, 5));
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      steps.push('the clean-up ends');
-      return 0;
-    });
+    const never = (): Promise<number> => new Promise(() => undefined);
+    vi.spyOn(database.sessionRepository, 'removeOlder').mockImplementation(never);
     const add = database.auditRepository.add.bind(database.auditRepository);
     vi.spyOn(database.auditRepository, 'add').mockImplementation(async (entry) => {
       await add(entry);
@@ -891,12 +942,11 @@ describe('[job-cycle] a stop with a job that runs', () => {
       expect(steps).toEqual([]);
       held.end();
       await stopped;
-      expect(steps[0]).toBe('the job has ended');
-      expect(steps.slice(1, 3).sort()).toEqual([
-        'the clean-up ends',
+      expect(steps).toEqual([
+        'the job has ended',
         'the failed sign-ins are written down',
+        'the database is closed',
       ]);
-      expect(steps.slice(3)).toEqual(['the database is closed']);
     },
   );
 

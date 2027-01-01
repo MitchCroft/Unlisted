@@ -1,5 +1,7 @@
 import {
   UnreadableSendingError,
+  withoutKeptBack,
+  type KeptBackReminders,
   type Job,
   type JobId,
   type NamedLetter,
@@ -12,6 +14,7 @@ import {
 export interface RunsNeedParts {
   readonly requests: Pick<RequestRepository, 'list'>;
   readonly sendings: Pick<SendingRepository, 'findLast'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
 }
 
 /** Why some jobs did not do all that was asked, and what the person has to do first. */
@@ -46,12 +49,17 @@ export class RunsNeed {
     return needs;
   }
 
-  /** What waits now, by the names that `JobArguments.letters` has. */
+  /**
+   * What waits now, by the names that `JobArguments.letters` has. A reminder that is kept back needs nobody,
+   * also when the removal tool did not set it aside.
+   */
   private async waiting(personId: PersonId): Promise<ReadonlyMap<string, NamedLetter>> {
+    const { keptBackReminders } = this.parts;
     const { requests, waiting } = await this.parts.requests.list(personId);
+    const visible = withoutKeptBack(waiting, await keptBackReminders.of(personId));
     const companies = new Map(requests.map(({ brokerName, ref }) => [ref, brokerName]));
     return new Map(
-      waiting.flatMap(({ followUp, kind, ref }) => {
+      visible.flatMap(({ followUp, kind, ref }) => {
         const company = companies.get(ref);
         if (company === undefined) return [];
         const name = followUp === undefined ? ref : `${ref}:${followUp}`;

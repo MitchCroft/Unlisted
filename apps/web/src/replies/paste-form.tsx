@@ -24,19 +24,27 @@ export function PasteForm(props: {
   readonly save: string;
   readonly saving: string;
   readonly isSaving: boolean;
+  /** The text that is changed. Left out for a new one. */
+  readonly before?: string | undefined;
+  /** Another text can be there than `before`, so the same words are sent too. */
+  readonly isUnsure?: boolean | undefined;
   /** Called only with a text that the server takes. */
   readonly onSave: (text: string) => void;
   readonly onCancel: () => void;
   /** Why it is not saved, between the field and the buttons. */
   readonly children: ReactNode;
 }): ReactElement {
-  const { label, below, save, saving, isSaving, onSave, onCancel, children } = props;
-  const [text, setText] = useState('');
+  const { label, below, save, saving, isSaving, before, isUnsure, onSave, onCancel, children } =
+    props;
+  const [text, setText] = useState(before ?? '');
   const [wrong, setWrong] = useState<string>();
   const [isAsking, setIsAsking] = useState(false);
   const place = useRef<HTMLDivElement>(null);
   const isEmpty = text.trim() === '';
-  useUnsaved(!isEmpty);
+  const isSame = text === before && isUnsure !== true;
+  /** There is nothing to lose. */
+  const isNothing = isEmpty || isSame;
+  useUnsaved(!isNothing);
   // Somebody pressed a button to come here.
   useEffect(() => {
     place.current?.querySelector('textarea')?.focus();
@@ -63,7 +71,8 @@ export function PasteForm(props: {
           onClick={() => {
             const found = wrongWith(text);
             setWrong(found);
-            if (found === undefined) onSave(text);
+            if (isSame) onCancel();
+            else if (found === undefined) onSave(text);
             else place.current?.querySelector('textarea')?.focus();
           }}
         >
@@ -72,7 +81,7 @@ export function PasteForm(props: {
         {isSaving ? null : (
           <Button
             onClick={() => {
-              if (isEmpty) onCancel();
+              if (isNothing) onCancel();
               else setIsAsking(true);
             }}
           >
@@ -83,14 +92,14 @@ export function PasteForm(props: {
       <SmallText>{texts.keptNowhere}</SmallText>
       {isAsking ? (
         <Question
-          title={texts.throwAway}
+          title={before === undefined ? texts.throwAway : texts.throwChangeAway}
           yes={texts.yesThrowAway}
           onYes={onCancel}
           onClose={() => {
             setIsAsking(false);
           }}
         >
-          <p>{texts.throwAwayText}</p>
+          <p>{before === undefined ? texts.throwAwayText : texts.throwChangeAwayText}</p>
         </Question>
       ) : null}
     </div>

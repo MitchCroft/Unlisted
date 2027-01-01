@@ -14,7 +14,10 @@
   ],
   "scripts": {
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "lint": "eslint .",
+    "lint": "npm run lint:apps && npm run lint:core-and-db && npm run lint:rest",
+    "lint:apps": "eslint apps",
+    "lint:core-and-db": "eslint packages/core packages/db",
+    "lint:rest": "eslint . --ignore-pattern apps --ignore-pattern packages/core --ignore-pattern packages/db",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "test": "vitest run",

@@ -160,12 +160,17 @@ export const texts = {
   name: 'Your name',
   nameHint: 'Shown to people you share with. It is in no letter.',
   emailHint: 'You sign in with it.',
-  passwordHint: 'A few words in a row are easy to remember and hard to guess.',
-  passwordBelow: 'At least 12 characters.',
+  passwordHint: 'You need it each time you sign in with your email address.',
+  passwordBelow: 'At least 12 characters. A few random words work well.',
   show: 'Show the password',
   make: 'Make my account',
   making: 'Making it...',
   backToCode: 'Back to the code',
+  secondAccount: 'This will be a second account',
+  secondAccountText:
+    'An account from the sign-in service has this address already. It stays as it is, and only the service leads into it. The new one is an admin and begins empty, without the people and requests of the other one.',
+  secondAccountWhen: 'If you can sign in with the service, you do not need it.',
+  makeSecond: 'Make a second account',
 
   // One's own account
   account: 'Your account',
@@ -175,7 +180,8 @@ export const texts = {
   withPassword: 'You sign in with your email address and a password.',
   withBoth: (service: string) =>
     `You sign in with ${service}, or with your email address and a password.`,
-  withService: (service: string) =>
+  withService: (service: string) => `You sign in with ${service}.`,
+  withServiceOnly: (service: string) =>
     `You sign in with ${service}. Your password is changed there, and not here.`,
   accountAt: (service: string) => `Your account at ${service}`,
   notConnected: (service: string) =>
@@ -194,6 +200,7 @@ export const texts = {
   onlyWay: (service: string) =>
     `It cannot be disconnected, because ${service} is the only way to sign in to this account.`,
   onlyWayText: 'Nothing was changed.',
+  chooseFirst: 'Choose a password first.',
   disconnectFrom: (name: string | undefined) =>
     name === undefined ? 'Disconnect from the sign-in service' : `Disconnect from ${name}`,
   disconnect: 'Disconnect',
@@ -203,6 +210,63 @@ export const texts = {
   cancel: 'Cancel',
   nowDisconnected: (service: string) =>
     `Your account is not connected with ${service} any more. You sign in with your password.`,
+
+  // The password of one's own account
+  ownPassword: 'Your password',
+  changePasswordText: 'You need the one that you have now.',
+  changeYourPassword: 'Change your password',
+  changeText:
+    'After that, you are signed out everywhere else. In this browser, you stay signed in.',
+  oldPassword: 'The password that you have now',
+  oldPasswordHint: 'It shows that it is you, and not somebody who found this page open.',
+  noOldPassword: 'Enter the password that you have now.',
+  newPassword: 'The new password',
+  newPasswordHint: 'You use it from now on, in every browser.',
+  noNewPassword: 'Enter a new password.',
+  showBoth: 'Show both passwords',
+  changeIt: 'Change the password',
+  changing: 'Changing it...',
+  passwordChanged: 'Your password is changed. You are signed out everywhere else.',
+  noPasswordToChange: 'This account has no password',
+  noPasswordToChangeText: 'Nothing was changed. You sign in with the sign-in service.',
+  offNothingChanged: 'Nothing was changed. Ask your admin how to sign in here.',
+
+  // The first one, for an account that the sign-in service made
+  noneYet: (service: string) =>
+    `Your account has none. With one, you can also sign in with your email address, for example when ${service} does not work.`,
+  signInForIt: (service: string) =>
+    `For that, sign in at ${service} once more. It shows that it is you, and not somebody who found this page open.`,
+  choose: 'Choose a password',
+  chooseNow: (service: string) =>
+    `You have just signed in at ${service}, so you can choose one within the next minutes. After that, you are signed out everywhere else. In this browser, you stay signed in.`,
+  firstPassword: 'New password for Unlisted',
+  firstPasswordHint: (service: string) =>
+    `You use it with your email address. Take another one than at ${service}.`,
+  savePassword: 'Save the password',
+  savingPassword: 'Saving it...',
+  passwordSaved: 'Your password is saved. You are signed out everywhere else.',
+  noneSaved: 'No password was saved',
+  outOfDate: 'No password was saved. This page was out of date, and is up to date now.',
+  againToChoose:
+    'Nothing was changed. Try again. If this happens each time, allow cookies for this address in the settings of your browser.',
+  hasYourAddress: 'Another account signs in with your address',
+  hasYourAddressText: 'Nothing was changed. Ask your admin and give them the code.',
+  /** What happened at the service, and what to do. */
+  notChosen: {
+    'time-unknown': (service: string) => [
+      `${upper(service)} does not say when you signed in`,
+      'So Unlisted cannot tell that it was just now, and nothing was changed. Ask your admin and give them the code.',
+    ],
+    'not-anew': (service: string) => [
+      `${upper(service)} let you through without a new sign-in`,
+      `An open browser is not enough for a password, so nothing was changed. Wait a minute and try again. If it happens again, sign out of ${service} first.`,
+    ],
+    'another-person': (service: string) => [
+      `Somebody else signed in at ${service}`,
+      'Nothing was changed. Try again, and sign in there as the one who belongs to this account.',
+    ],
+  } satisfies Record<string, (service: string) => readonly [string, string]>,
+
   signOut: 'Sign out',
   notOut: 'You are not signed out yet',
   toStart: 'Go to the start page',

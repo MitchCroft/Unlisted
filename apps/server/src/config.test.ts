@@ -563,6 +563,7 @@ describe('[error-codes] a start with a wrong setting names its code', () => {
     ['START-02', 'a file for the code that is not there', { SETUP_TOKEN_FILE: '/x' }],
     ['START-29', 'no number of hours', { SESSION_IDLE_HOURS: 'a week' }],
     ['START-32', 'no number of letters', { LETTERS_A_DAY: 'many' }],
+    ['START-38', 'no number of days', { AUDIT_KEPT_FOR_DAYS: 'a year' }],
   ])('%s for %s', (problemCode, _what, env) => {
     let thrown: unknown;
     try {
@@ -608,6 +609,31 @@ describe('[abuse-limits] how many letters go in a day, and when a day begins', (
       expect(timeZone).toBe(new Intl.DateTimeFormat('en').resolvedOptions().timeZone);
     },
   );
+});
+
+describe('[audit-trail] [retention] how long audit entries are kept', () => {
+  const kept = (value: string | undefined) =>
+    accepted(value === undefined ? {} : { AUDIT_KEPT_FOR_DAYS: value }).auditKeptForDays;
+
+  it.each([undefined, '', ' ', '\n'])('has no limit when AUDIT_KEPT_FOR_DAYS is %j', (value) => {
+    expect(kept(value)).toBeUndefined();
+  });
+
+  it.each(['7', '365', '36500', ' 400\n'])('takes %j', (value) => {
+    expect(kept(value)).toBe(Number(value));
+  });
+
+  // Nothing is guessed, because what has gone does not come back.
+  it.each([
+    ...['0', '6', '36501', '-365', '+365', '365.5', '1e3', '0365', '0x16d', '36,500', '٣٦٥'],
+    ...['365d', '12 months', '"365"', 'never', 'true', 'NaN', 'Infinity', '9'.repeat(400)],
+  ])('refuses %j', (value) => {
+    expectRefused(
+      { AUDIT_KEPT_FOR_DAYS: value },
+      'AUDIT_KEPT_FOR_DAYS must be a whole number of days from 7 to 36500, without quotes. Leave it ' +
+        'out to keep all entries of the audit trail',
+    );
+  });
 });
 
 describe('[upstream-version] the paths that jobs need', () => {

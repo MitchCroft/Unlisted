@@ -571,6 +571,14 @@ If somebody looked for replies with a version that does not have this message ye
 
 ## Mailboxes
 
+### JOB-10: Unlisted cannot tell which reminders somebody set aside
+
+**What it means.** When somebody sets a reminder aside, Unlisted remembers that, and no reminder goes to that company until they undo it. What is stored about that for this person is damaged. To be safe, no reminder goes to any company for them. All other letters go as before, and nobody else is affected.
+
+**How to check.** The log names the person by their id, and says it once until it is repaired. The page of each company that would get a reminder says that Unlisted cannot tell whether it was set aside.
+
+**How to fix it.** Look for the reason first: a full or failing disk, or somebody who changed the database by hand. If you have a backup of the database and of the folders from before, you can put both back. Otherwise, whoever added the person opens the page of a company that should get its reminder, and presses "Let the reminder go". Do that for each such company. Unlisted writes the reminder the next time it looks for what is due, and it waits for a check before it goes.
+
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 
 **What it means.** Somebody has saved a mailbox whose server for sending or for reading has the same port as Unlisted itself, or as its database. A job may connect only to the ports of its mailbox, and it can do that on any computer, also on this one. With such a port it could reach the app or the database, so it does not start. Today the page refuses such a port when somebody saves it, and shows this code beside the field. A job finds one when `PORT` or `DATABASE_URL` was changed later. `reason` says whether it is the port for sending or for reading mail.
@@ -1386,6 +1394,16 @@ If you want more time for it, also take `PASSWORD_SIGN_IN` out and start again: 
 - **It is the same service as before:** put the old address back into `OIDC_ISSUER`, and start Unlisted again. Everybody is known again.
 - **It is another service on purpose:** whoever has a password for their account signs in with the new service, is asked for the password once, and then the account is connected. That needs the same address there. With another one, they sign in with the password and connect under "Your account" first, and do not press the button before that (SIGNIN-16). An account that was made by the old service has no password, and there is no way yet to connect it. Keep the old service for these people for now.
 
+### START-38: AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use
+
+**What it means.** The audit trail says who did what in Unlisted, and when. Its entries stay for good, unless you set `AUDIT_KEPT_FOR_DAYS`. It says after how many days old entries are removed, and takes a whole number from 7 to 36500. Unlisted does not start with anything else, because what was removed does not come back. Nothing has been removed.
+
+**How to check.** Look at it in the output of `docker compose config`. `0`, `never`, `12 months` and `36,500` do not work.
+
+**How to fix it.** Write a number such as `730`, which is two years. In the `.env` of the compose files it is `UNLISTED_AUDIT_KEPT_FOR_DAYS`. To keep everything, take the setting out, or leave it empty.
+
+With a limit, Unlisted looks for old entries at each start and once a day, and the log says how many it removed. An entry goes about a week after its time, and later if Unlisted is hardly used. The texts of replies have a time of their own, and this setting does not change it.
+
 ## The record of a person's requests
 
 ### RECORD-01: Mail in the mailbox made the record of the requests unusable
@@ -1745,9 +1763,27 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 
 **How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
 
-If it has no password, **it cannot be disconnected yet,** also not by an admin. That is so when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. They go on with the password of the first account for now, and everything in it is still there. So `PASSWORD_SIGN_IN` must not be `false` for them.
+If it has no password, they [choose one](sign-in-service.md#choose-a-password-for-an-account-from-the-service) first, which needs passwords to be on. It has none when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. Everything in the first account is still there, and its password works.
 
 To spare others that: **if the address in the service is another one, sign in with the password and connect under "Your account" first, and do not press the button before that.**
+
+### SIGNIN-17: Somebody could not choose a first password
+
+**What it means.** Somebody whose account came from the sign-in service wanted a password for it. Unlisted takes one only right after a new sign-in at the service, so that nobody can do it who only finds an open browser. That was not so, and nothing was changed. `why` says more:
+
+- `time-unknown`: the service does not say when somebody signed in. In the standard that is the field `auth_time` in the ID token.
+- `not-anew`: the service let them through with a sign-in from before, and did not ask them again.
+- `another-person`: somebody else signed in at the service than the one whose account this is.
+- `address-taken`: another account here signs in with the address of this one, and each address can be there only once.
+
+**How to check.** `another-person` and `not-anew` can happen once to anybody. Let them try again after a minute. With `time-unknown` it is the same for everybody, so look into the help of your service for `auth_time` or `max_age`.
+
+**How to fix it.** It depends on `why`:
+
+- `time-unknown`: if the service can put `auth_time` into the ID token, switch that on. Authentik always does it. In Keycloak it belongs to the client scope `basic`. If your service cannot do it, nobody gets a first password in this way.
+- `not-anew`: if it goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question.
+- `another-person`: they sign in at the service with the account that is shown under "Your account".
+- `address-taken`: find out whose the other account is. If both are the same person's, they go on with the one that has the password.
 
 ## The pages in the browser
 
