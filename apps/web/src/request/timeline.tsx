@@ -23,7 +23,7 @@ import {
   type EventLineItem,
   type KeyedEvent,
 } from '../ui/index.js';
-import { happenedIn, type Happened } from './events.js';
+import { happenedIn, hasText, type Happened } from './events.js';
 import { ShownWords, readInOf, useWords } from './reply.js';
 import { texts } from './texts.js';
 
@@ -37,10 +37,12 @@ export function Timeline(props: {
   /** The reply whose words stand above, so they are not here a second time. */
   readonly above: string | undefined;
   readonly now: Date;
+  /** The button that adds the text of a reply, if it can be added. */
+  readonly addText: (reply: ReplyLine) => ReactElement | null;
   /** Somebody has read a reply. */
   readonly onRead: (says?: string) => void;
 }): ReactElement {
-  const { person, request, above, now, onRead } = props;
+  const { person, request, above, now, addText, onRead } = props;
   const { damagedToRead } = request;
   /** `rest` is the same as `complete`, asked for with the button that leads to the events before. */
   const [shown, setShown] = useState<'short' | 'complete' | 'rest'>('short');
@@ -54,13 +56,21 @@ export function Timeline(props: {
     if (reply !== undefined) {
       if (reply.id === above) return { ...event, small: texts.wordsAbove };
       // Then the small words say why, and there is nothing to open.
-      if (small !== undefined) {
-        if (!canMarkRead(person, reply)) return event;
-        const replies = [reply.id];
-        const mark = (
-          <MarkRead personId={person.id} replies={replies} readIn="mailbox" onRead={onRead} />
-        );
-        return { ...event, children: mark };
+      if (!hasText(reply)) {
+        const add = addText(reply);
+        const mark = canMarkRead(person, reply) ? (
+          <MarkRead personId={person.id} replies={[reply.id]} readIn="mailbox" onRead={onRead} />
+        ) : null;
+        if (add === null && mark === null) return event;
+        return {
+          ...event,
+          children: (
+            <>
+              {add}
+              {mark}
+            </>
+          ),
+        };
       }
       return {
         ...event,

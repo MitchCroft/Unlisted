@@ -67,6 +67,7 @@ export function ShownWords(props: {
             )}
             <PlainText text={content.text} />
             <Hints text={content.text} />
+            {reply.text === 'pasted' ? <SmallText>{texts.byHand}</SmallText> : null}
             {content.isCut ? <SmallText>{texts.isCut}</SmallText> : null}
             {content.hasAttachments ? <SmallText>{texts.attachment}</SmallText> : null}
           </>
