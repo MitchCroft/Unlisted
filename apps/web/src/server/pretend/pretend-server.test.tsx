@@ -316,8 +316,7 @@ describe('[pretend-server] what it answers', () => {
         ok: false,
         error: { reason: 'look-failed' },
       });
-      const looked = (look: string) =>
-        server.send(ROUTES.lookedMyself, { params, body: { look } });
+      const looked = (look: string) => server.send(ROUTES.lookedMyself, { params, body: { look } });
       expect(await looked('another')).toMatchObject({ error: { reason: 'another-look' } });
       expect(await looked(shown.failedLook ?? 'none')).toMatchObject({ ok: true });
       expect(await pressSend(server)).toMatchObject({ ok: true });

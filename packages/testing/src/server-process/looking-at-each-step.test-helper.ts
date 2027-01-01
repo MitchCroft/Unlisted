@@ -34,7 +34,9 @@ function unknownAfter(steps: readonly string[]): number {
   const isOver = steps.findIndex((step) => step.endsWith('after gateway.readReplies'));
   const isNoted =
     isOver !== -1 && steps.slice(isOver).some((step) => step.endsWith('after replies.add'));
-  return isNoted ? 0 : steps.filter((step) => step.endsWith('after a reply is written down')).length;
+  return isNoted
+    ? 0
+    : steps.filter((step) => step.endsWith('after a reply is written down')).length;
 }
 
 /**

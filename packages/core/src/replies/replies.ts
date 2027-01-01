@@ -14,7 +14,14 @@ import {
   type ReplyRepository,
 } from '../ports/reply-repository.js';
 import type { ProblemCode } from '../problems/problems.js';
-import type { Reply, ReplyId, ReplySummary, ReplyTexts, ShownReply, ShownSummary } from './reply.js';
+import type {
+  Reply,
+  ReplyId,
+  ReplySummary,
+  ReplyTexts,
+  ShownReply,
+  ShownSummary,
+} from './reply.js';
 
 export interface RepliesParts {
   readonly repository: ReplyRepository;

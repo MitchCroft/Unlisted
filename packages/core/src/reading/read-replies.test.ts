@@ -24,7 +24,7 @@ const content = (more: Partial<ReplyContent>): ReplyContent => ({
 });
 /** Of such a mail, nobody knows which request it is about. */
 const notThere = (because: string): Partial<FoundMail> =>
-  ({ outcome: 'not-read', because, ref: undefined }) as object as Partial<FoundMail>;
+  ({ outcome: 'not-read', because, ref: undefined }) as object;
 const DONE = { outcome: 'done' };
 const LOST = { problem: 'server-unreachable', reason: 'x' } as const;
 const twoOf = ({ refs: [alpha, bravo] }: World) => {
