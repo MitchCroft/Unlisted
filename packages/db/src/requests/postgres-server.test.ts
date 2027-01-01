@@ -208,6 +208,29 @@ describe.skipIf(serverUrl === undefined)(
       });
     });
 
+    it('[dashboard] keeps one complaint of a request when two people put it away at once', async () => {
+      await withProcesses(async (...databases) => {
+        const [one, two] = databases.map(createRequestRepository) as [
+          RequestRepository,
+          RequestRepository,
+        ];
+        const ref = asRequestRef('alpha');
+        for (let round = 0; round < ROUNDS; round += 1) {
+          const about = [`a-${String(round)}`, `b-${String(round)}`] as const;
+          const kept = await Promise.all([
+            one.putAway(ann, ref, about[0]),
+            two.putAway(ann, ref, about[1]),
+          ]);
+          expect(kept).toEqual([true, true]);
+          const all = [...(await one.listPutAway(ann))];
+          expect(all).toHaveLength(1);
+          expect(about).toContain(all[0]?.[1]);
+          await two.bringBack(ann, ref);
+          expect((await one.listPutAway(ann)).size).toBe(0);
+        }
+      });
+    });
+
     it('[isolation-rule-7] gives the mark of a record to one of several who take it at once', async () => {
       await withProcesses(async (...databases) => {
         const [one, two] = databases.map(createRequestRepository) as [

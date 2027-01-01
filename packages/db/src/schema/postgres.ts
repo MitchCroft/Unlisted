@@ -392,6 +392,20 @@ export const requestView = pgTable(
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
 );
 
+export const complaintPutAway = pgTable(
+  'complaint_put_away',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    about: text('about').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'complaint_put_away_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
+
 export const letter = pgTable(
   'letter',
   {

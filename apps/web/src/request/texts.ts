@@ -111,10 +111,22 @@ export const texts = {
     'They had their time, and gave no result or refused. The office for your place can take a complaint. Unlisted sends nothing there.',
   didAnswer: 'They did answer? Add it',
   addAnswer: 'Add an answer',
+  complainLater: 'What you need for it is not listed here yet.',
+  complainDone: 'Done, or not worth it to you?',
+  putThisAway: 'Put this away',
+  bringBack: 'Bring it back',
+  saving: 'Saving…',
+  putAway: (company: string) => `${company} is put away. You find it under “Companies”.`,
+  broughtBack: (company: string) => `${company} is among the things to do again.`,
+  putAwayTitle: 'The complaint is put away',
+  putAwayText:
+    'You can still complain. It is not among the things to do, until something new happens here.',
+  notPutAway: 'It was not put away',
+  notBroughtBack: 'It was not brought back',
+  complaintChanged: 'Something has changed here since. This is how it is now.',
   lookTitle: 'Look at this request',
   lookText:
     'It is in a state that this version of Unlisted does not know. Ask your admin whether there is a newer version.',
-  notHere: 'You cannot do this here yet. This part of the page is still being built.',
 
   // What a company wrote
   wroteOn: (day: string) => `What they wrote on ${day}`,

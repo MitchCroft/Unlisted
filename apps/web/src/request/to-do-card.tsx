@@ -13,13 +13,11 @@ import { LeadsTo } from '../navigation/leads-to.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import type { Again } from '../server/use-server.js';
 import { Button, Card, Section, SmallText } from '../ui/index.js';
+import { Complaint } from './complaint.js';
 import { FormCard } from './form-card.js';
 import { texts } from './texts.js';
 
-/**
- * What the request asks somebody to do, and the way there. Until the steps for a complaint are there, the card
- * says so.
- */
+/** What the request asks somebody to do, and the way there. */
 export function ToDoCard(props: {
   readonly person: PersonLine;
   readonly request: RequestAnswer;
@@ -44,9 +42,6 @@ export function ToDoCard(props: {
       {more}
     </Card>
   );
-  if (toDo === undefined) return <WhatTheySay request={request} mailbox={mailbox} />;
-  if (person.mayDo === 'view') return null;
-  const wantsLink = whatReplyNeeds(reply?.kind ?? '') === 'link';
   /** A letter that says that they did not answer is wrong if they did. */
   const didAnswer = onAnswer && (
     <div>
@@ -55,6 +50,21 @@ export function ToDoCard(props: {
       </Button>
     </div>
   );
+  const complaint = (
+    <Complaint person={person} request={request} onChanged={onChanged}>
+      {didAnswer}
+    </Complaint>
+  );
+  if (toDo === undefined) {
+    return request.complaintPutAway === true && person.mayDo !== 'view' ? (
+      complaint
+    ) : (
+      <WhatTheySay request={request} mailbox={mailbox} />
+    );
+  }
+  if (person.mayDo === 'view') return null;
+  if (toDo === 'complain') return complaint;
+  const wantsLink = whatReplyNeeds(reply?.kind ?? '') === 'link';
   const send = (label: string, page: (id: string) => string) =>
     isOwner(person) ? (
       <LeadsTo personId={person.id} page={page} label={label} />
@@ -128,15 +138,6 @@ export function ToDoCard(props: {
       return null;
     case 'identity':
       return card(texts.identityTitle, texts.identityText, null);
-    case 'complain':
-      return card(
-        texts.complainTitle,
-        texts.complainText,
-        <>
-          <SmallText>{texts.notHere}</SmallText>
-          {didAnswer}
-        </>,
-      );
     case 'look':
       return card(texts.lookTitle, texts.lookText, null);
   }

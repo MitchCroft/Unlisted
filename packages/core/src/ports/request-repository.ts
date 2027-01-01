@@ -228,4 +228,16 @@ export interface RequestRepository {
   listNews(personId?: PersonId): Promise<readonly UntoldNews[]>;
   /** The person was told. What is gone already does no harm. */
   removeNews(ids: readonly number[]): Promise<void>;
+  /**
+   * The complaints that somebody has put away, by their request, each with what `putAway` was told that it is
+   * about. Whoever asks compares that with how it is now. What is damaged is left out, so it shows again.
+   */
+  listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>>;
+  /**
+   * In place of what was put away for this request before. It is kept whatever becomes of the request, and
+   * changes no version. False when there is no such person.
+   */
+  putAway(personId: PersonId, ref: RequestRef, about: string): Promise<boolean>;
+  /** What is not put away does no harm. */
+  bringBack(personId: PersonId, ref: RequestRef): Promise<void>;
 }

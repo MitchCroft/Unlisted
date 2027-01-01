@@ -94,7 +94,7 @@ describe('[dashboard] one request', () => {
 
   it('says so where a step is not there yet: a complaint', async () => {
     await openApp(address(6));
-    expect(pane()).toHaveTextContent('You cannot do this here yet.');
+    expect(pane()).toHaveTextContent('What you need for it is not listed here yet.');
   });
 
   it('tells a helper that only the owner sends letters, and shows a watcher no step at all', async () => {

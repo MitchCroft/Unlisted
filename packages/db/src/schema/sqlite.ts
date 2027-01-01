@@ -487,6 +487,25 @@ export const requestView = sqliteTable(
 );
 
 /**
+ * Complaints that somebody does not want among the things to do. There is no foreign key to `request_view`,
+ * whose rows come and go.
+ */
+export const complaintPutAway = sqliteTable(
+  'complaint_put_away',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    /** Upstream's state, the times that it goes by, and the ids of the replies that were there. */
+    about: text('about').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'complaint_put_away_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
+
+/**
  * The letters of each person, with all of their text. The ones that wait are replaced whenever the list
  * is another one. The ones that went are only added, because upstream forgets some of them: these rows
  * are then all there is. There is no foreign key to `request_view`, whose rows come and go.
