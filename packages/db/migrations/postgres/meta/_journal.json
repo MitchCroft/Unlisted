@@ -136,9 +136,16 @@
       "breakpoints": true
     },
     {
+      "idx": 19,
+      "version": "7",
+      "when": 1798796172962,
+      "tag": "0019_sessions_follow_the_service",
+      "breakpoints": true
+    },
+    {
       "idx": 20,
       "version": "7",
-      "when": 1798797145438,
+      "when": 1798803257599,
       "tag": "0020_connected_accounts",
       "breakpoints": true
     }

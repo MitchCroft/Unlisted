@@ -18,13 +18,14 @@ const SERVICE: Service = {
   address: 'https://auth.example.org/application/o/unlisted/',
   clientId: 'unlisted-client',
   returnAddress: 'https://unlisted.example.org/api/oidc/callback',
-  scopes: ['openid', 'profile', 'email'],
+  scopes: ['openid', 'profile', 'email', 'offline_access'],
   fields: { email: 'email', emailVerified: 'email_verified', name: 'name', groups: 'groups' },
   adminGroup: 'unlisted-admins',
   userGroup: 'unlisted-users',
   makesAccounts: true,
   allowsHttp: false,
   allowsPrivateAddress: false,
+  askAgainMinutes: 15,
 };
 const open = async (service: Partial<Service> | undefined, takesPasswords = true) => {
   const pretend = new PretendServer();
@@ -68,7 +69,7 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
       SERVICE.address,
       SERVICE.clientId,
       SERVICE.returnAddress,
-      'openid, profile, email',
+      'openid, profile, email, offline_access',
       'unlisted-admins',
       'unlisted-users',
     ]) {
@@ -122,6 +123,19 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
   ])('says in one sentence who gets in: %s', async (_, service, takesPasswords, says) => {
     await open(service, takesPasswords);
     expect(whoGetsIn()).toHaveTextContent(says);
+  });
+
+  it('says when a change of the groups reaches somebody who is signed in', async () => {
+    const first = await open({});
+    expect(whoGetsIn()).toHaveTextContent(
+      /looks at the groups when somebody signs in, and again every 15 minutes while they use it\. Whoever is in none of them any more is signed out/,
+    );
+    expect(part('Who is an admin')).toHaveTextContent(
+      /decides, also while somebody is signed in\./,
+    );
+    first.unmount();
+    await open({ askAgainMinutes: 1 });
+    expect(whoGetsIn()).toHaveTextContent(/and again every minute while they use it/);
   });
 
   it('says who is an admin, and how to get back in', async () => {

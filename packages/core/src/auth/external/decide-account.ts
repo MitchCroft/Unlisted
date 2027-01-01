@@ -2,9 +2,11 @@ import { asAuditEntryId, type NewAuditEntry } from '../../audit/audit-entry.js';
 import { asAccountId, type AccountId } from '../../ids.js';
 import type { Account } from '../../ports/account-repository.js';
 import type {
+  FoundForAnswer,
   FoundForService,
   KnownServiceAccount,
   ServiceAddress,
+  ServiceAnswerStep,
   ServiceSignInStep,
 } from '../../ports/service-account-repository.js';
 import type { AccountRole } from '../../ports/access-repository.js';
@@ -81,6 +83,39 @@ export function decideAccount(found: FoundForService, asked: Asked): ServiceSign
   return found.known === undefined
     ? decideNew(found, asked)
     : decideKnown(found.known, found.isAddressTaken, asked);
+}
+
+/** What becomes of a session that is open, after the service was asked about them again. */
+export interface DecidedAgain {
+  /** Why the service does not vouch for them. Undefined when it does. */
+  readonly why: 'no-access' | 'groups-missing' | 'account-gone' | undefined;
+  readonly notDone: readonly NotDone[];
+}
+
+/**
+ * The same rules for somebody who is signed in. Only their groups decide. Their address stays as it is until
+ * they sign in again, and nobody gets an account by this.
+ */
+export function decideAgain(
+  { known, hasNewerAnswer }: FoundForAnswer,
+  access: Access | undefined,
+  newId: () => string,
+): ServiceAnswerStep<DecidedAgain> {
+  if (known?.account.status !== 'active') {
+    return { answer: { why: 'account-gone', notDone: [] }, vouches: false };
+  }
+  // That is no answer about them, so nobody loses anything by it, and nobody stays any longer either.
+  if (access === undefined)
+    return { answer: { why: 'groups-missing', notDone: [] }, vouches: false };
+  const { role, notDone, entries } = nextRole(known.account, access, known.isLastAdmin, newId);
+  if (!access.mayEnter) {
+    const answer = { why: 'no-access', notDone } as const;
+    return { answer, role, entries, endsSessions: true, vouches: false };
+  }
+  const answer = { why: undefined, notDone };
+  // This answer can be the older one. It may take a right away, and never give one back that is gone.
+  if (role === 'admin' && hasNewerAnswer) return { answer, vouches: true };
+  return { answer, role, entries, vouches: true };
 }
 
 function decideKnown(

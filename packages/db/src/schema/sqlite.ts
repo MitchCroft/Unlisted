@@ -100,6 +100,12 @@ export const session = sqliteTable(
     method: text('method').$type<SignInMethod>().notNull(),
     startedAt: time('started_at').notNull(),
     lastSeenAt: time('last_seen_at').notNull(),
+    /** What the app asks the sign-in service with about them, see `RefreshTokens` in core. */
+    encryptedRefreshToken: text('encrypted_refresh_token'),
+    /** When the service last vouched for them. */
+    answeredAt: time('answered_at'),
+    /** When the service was asked, while there is no answer. */
+    askedAt: time('asked_at'),
   },
   (table) => [
     index('session_account_idx').on(table.accountId),

@@ -545,7 +545,7 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
         address: 'https://id.example.org/',
         clientId: 'unlisted-client',
         returnAddress: `${origin}${SERVICE_RETURN_ADDRESS}`,
-        scopes: ['openid', 'profile', 'email'],
+        scopes: ['openid', 'profile', 'email', 'offline_access'],
         fields: {
           email: 'email',
           emailVerified: 'email_verified',
@@ -557,6 +557,7 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
         allowedDomains: ['example.org'],
         allowsHttp: false,
         allowsPrivateAddress: false,
+        askAgainMinutes: 15,
       },
     });
   });

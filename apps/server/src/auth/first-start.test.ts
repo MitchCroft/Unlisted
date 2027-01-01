@@ -3,7 +3,8 @@ import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DOOR_ADDRESS, ROUTES, type Secret } from '@unlisted/core';
+import { DOOR_ADDRESS, ROUTES, type Secret, type Timers } from '@unlisted/core';
+import { NodeTimers } from '@unlisted/jobs';
 import { FakeClock, FakeTimers, RecordingLogger, type FakeOidcService } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { RandomUuidGenerator, jobAdaptersFor, openRepositories } from '../compose.js';
@@ -25,11 +26,15 @@ let service: FakeOidcService;
 let logger: RecordingLogger;
 let codes: string[];
 let running: RunningServer | undefined;
+let clock: FakeClock;
+let timers: Timers;
 
 beforeEach(async () => {
   folder = await mkdtemp(join(tmpdir(), 'unlisted-first-start-'));
   service = await startService();
   codes = [];
+  clock = new FakeClock(new Date('2027-01-01T00:00:00Z'));
+  timers = new FakeTimers();
 });
 afterEach(async () => {
   await running?.stop();
@@ -54,8 +59,8 @@ async function start(settings: Environment, port = 0): Promise<void> {
   running = await startServer(
     { ...config, port },
     {
-      clock: new FakeClock(new Date('2027-01-01T00:00:00Z')),
-      timers: new FakeTimers(),
+      clock,
+      timers,
       logger,
       alwaysLogger: logger,
       ids: new RandomUuidGenerator(),
@@ -408,6 +413,82 @@ describe('[auth-config] a service that is asked without encryption', { timeout: 
 
   it('is not what an https address is, whatever the setting says', async () => {
     await start({ OIDC_ISSUER: 'https://id.example.org/' });
+    expect(warnings()).toEqual([]);
+  });
+});
+
+describe('[service-sessions] a start with somebody signed in', { timeout: 30_000 }, () => {
+  const warnings = () => logger.entries.filter(({ level }) => level === 'warn').slice(1);
+  const MINUTE = 60_000;
+
+  it('keeps them signed in, and the service is asked about them as before', async () => {
+    await start({ ...ADMINS, ...NO_PASSWORDS });
+    comes('ada', IN_GROUP);
+    const ada = new Visitor();
+    await ada.comeFromService();
+    for (let times = 0; times < 2; times += 1) {
+      await start({ ...ADMINS, ...NO_PASSWORDS });
+      clock.advanceMs(20 * MINUTE);
+      expect(await ada.who()).toMatchObject({ role: 'admin' });
+    }
+    expect(service.asked.filter((path) => path === '/token')).toHaveLength(3);
+    service.takeBackRefreshTokens();
+    clock.advanceMs(20 * MINUTE);
+    expect(await ada.status()).toBe(401);
+    expect(warnings()).toMatchObject([{ fields: { problemCode: 'SIGNIN-15' } }]);
+  });
+
+  it('says so when the service gave no refresh token the last time, and does not ask it', async () => {
+    service.metadata = { scopes_supported: ['openid', 'email', 'profile'] };
+    await start(WITH_ACCOUNTS);
+    await new Visitor().comeFromService();
+    const asked = service.asked.length;
+    await start(WITH_ACCOUNTS);
+    expect(warnings()).toEqual([
+      {
+        level: 'warn',
+        message: expect.stringContaining('refresh token') as unknown,
+        fields: { problemCode: 'SIGNIN-14' },
+      },
+    ]);
+    expect(service.asked).toHaveLength(asked);
+    service.metadata = {};
+    clock.advanceMs(MINUTE);
+    await new Visitor().comeFromService();
+    await start(WITH_ACCOUNTS);
+    expect(warnings()).toEqual([]);
+  });
+
+  it('with another SECRET_KEY has them sign in again, and nothing else is lost', async () => {
+    await start(WITH_ACCOUNTS);
+    const ada = new Visitor();
+    await ada.comeFromService();
+    await start({ ...WITH_ACCOUNTS, SECRET_KEY: Buffer.alloc(32, 2).toString('base64') });
+    expect(await ada.status()).toBe(200);
+    clock.advanceMs(20 * MINUTE);
+    expect(await ada.status()).toBe(401);
+    expect(warnings()).toMatchObject([{ fields: { problemCode: 'KEY-01' } }]);
+    expect(await ada.comeFromService()).toBe('/');
+    clock.advanceMs(20 * MINUTE);
+    expect(await ada.status()).toBe(200);
+  });
+
+  it('can be stopped while the service does not answer', async () => {
+    timers = new NodeTimers();
+    await start(WITH_ACCOUNTS);
+    const ada = new Visitor();
+    await ada.comeFromService();
+    clock.advanceMs(20 * MINUTE);
+    service.hangsAt('/token');
+    // She does not have to wait for that answer, and the question goes on.
+    expect(await ada.status()).toBe(200);
+    expect(service.asked.at(-1)).toBe('/token');
+    await running?.stop();
+    running = undefined;
+    // What comes of the question now is for nobody any more.
+    await service.stop();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(logger.entries.filter(({ level }) => level === 'error')).toEqual([]);
     expect(warnings()).toEqual([]);
   });
 });

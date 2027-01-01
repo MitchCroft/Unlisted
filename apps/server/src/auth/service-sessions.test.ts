@@ -1,0 +1,166 @@
+import { inspect } from 'node:util';
+import { ROUTES, SESSION_ADDRESS } from '@unlisted/core';
+import { describe, expect, it, onTestFinished } from 'vitest';
+import { FakeBrowser } from '../test-support.js';
+import {
+  LOGIN_COOKIE,
+  SESSION_COOKIE,
+  comeBack,
+  sentTo,
+  serviceWorld,
+  signInAtService,
+  whoIs,
+} from './service-world.test-helper.js';
+
+/** People who stay signed in while something changes at the service. All data is synthetic. */
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+const GROUPS = { OIDC_ADMIN_GROUP: 'admins', OIDC_USER_GROUP: 'users' };
+
+async function world(settings: Readonly<Record<string, string>> = GROUPS) {
+  const its = await serviceWorld(settings);
+  onTestFinished(() => its.close());
+  const { service, setup } = its;
+  // So that whoever is no admin any more is not the last one.
+  await setup.addAccount('ann@example.org', 'admin');
+  const isIn = (...groups: string[]): void => {
+    service.person = { ...service.person, groups };
+  };
+  const pass = async (milliseconds: number): Promise<void> => {
+    setup.clock.advanceMs(milliseconds);
+    await setup.timers.advance(milliseconds);
+  };
+  isIn('users', 'admins');
+  return { ...its, isIn, pass, browser: new FakeBrowser(its.app) };
+}
+/** The status when they ask for what only admins see. */
+const statusOf = async (browser: FakeBrowser): Promise<number> =>
+  (await browser.ask('GET', ROUTES.signInSettings.url)).statusCode;
+
+describe('[service-sessions] somebody who is signed in through the service', () => {
+  it('loses the admin right with the group, at the next request after 15 minutes', async () => {
+    const { browser, isIn, pass, service } = await world();
+    await signInAtService(service, browser);
+    const other = browser.copy();
+    isIn('users');
+    await pass(15 * MINUTE - 1);
+    expect(await statusOf(browser)).toBe(200);
+    await pass(1);
+    // No page has to be opened anew for it.
+    expect(await statusOf(browser)).toBe(403);
+    expect(await whoIs(other)).toMatchObject({ role: 'user' });
+    isIn('users', 'admins');
+    await pass(15 * MINUTE);
+    expect(await statusOf(browser)).toBe(200);
+    expect(service.asked.filter((path) => path === '/token')).toHaveLength(3);
+  });
+
+  it('is signed out when they are in no group any more, and can come back with one', async () => {
+    const { browser, isIn, pass, service, setup } = await world();
+    await signInAtService(service, browser);
+    isIn('staff');
+    await pass(15 * MINUTE);
+    expect(await browser.status()).toBe(401);
+    expect(setup.data.sessions.size).toBe(0);
+    expect(sentTo(await signInAtService(service, browser))).toEqual([303, '/?service=no-access']);
+    isIn('users');
+    expect(sentTo(await signInAtService(service, browser))).toEqual([303, '/']);
+    expect(await whoIs(browser)).toMatchObject({ role: 'user', email: 'ada@example.org' });
+  });
+
+  it('is asked about as often as the operator has set', async () => {
+    const { browser, isIn, pass, service } = await world({
+      ...GROUPS,
+      OIDC_ASK_AGAIN_MINUTES: '5',
+    });
+    await signInAtService(service, browser);
+    isIn('users');
+    await pass(5 * MINUTE);
+    expect(await statusOf(browser)).toBe(403);
+  });
+
+  it('stays for an hour when the service is gone', async () => {
+    const { browser, pass, service } = await world();
+    await signInAtService(service, browser);
+    await service.stop();
+    await pass(HOUR - 1);
+    expect(await statusOf(browser)).toBe(200);
+    await pass(1);
+    expect(await statusOf(browser)).toBe(401);
+  });
+
+  it('has no refresh token in an answer, in the log, on the page for admins or in what is kept', async () => {
+    const { browser, pass, service, setup } = await world();
+    await signInAtService(service, browser);
+    const answers = [];
+    for (let times = 0; times < 3; times += 1) {
+      await pass(15 * MINUTE);
+      answers.push(await browser.ask('GET', SESSION_ADDRESS));
+    }
+    answers.push(await browser.ask('GET', ROUTES.signInSettings.url));
+    service.refusesRefreshWith = 'server_error';
+    await pass(15 * MINUTE);
+    answers.push(await browser.ask('GET', SESSION_ADDRESS));
+    service.refusesRefreshWith = undefined;
+    service.takeBackRefreshTokens();
+    // So old that the answer has to be there first.
+    await pass(HOUR);
+    answers.push(await browser.ask('GET', SESSION_ADDRESS));
+
+    const tokens = service.secrets.filter((secret) => secret.startsWith('refresh-'));
+    expect(tokens).toHaveLength(4);
+    const places = [
+      answers.map(({ body, headers }) => JSON.stringify([body, headers])).join('\n'),
+      JSON.stringify(setup.logger.entries),
+      inspect(setup.data, { depth: 9 }),
+    ];
+    expect(setup.logger.entries.map(({ fields }) => fields['problemCode'])).toEqual([
+      'SIGNIN-12',
+      'SIGNIN-15',
+    ]);
+    for (const token of [...tokens, service.clientSecret]) {
+      for (const place of places) expect(place).not.toContain(token);
+    }
+  });
+});
+
+describe('[service-sessions] a service that refuses to give a refresh token', () => {
+  it('lets people in all the same: the browser goes there once more, and nobody does anything', async () => {
+    const { browser, isIn, pass, service, setup } = await world();
+    isIn('users');
+    service.refusesOfflineAccess = true;
+    const back = await signInAtService(service, browser);
+    const [status, address] = sentTo(back) as [number, string];
+    expect(status).toBe(303);
+    expect(address.startsWith(service.addressOf('/authorize'))).toBe(true);
+    expect([...browser.cookies.keys()]).toEqual([LOGIN_COOKIE]);
+    expect(sentTo(await comeBack(browser, service.visit(address)))).toEqual([303, '/']);
+    expect([...browser.cookies.keys()]).toEqual([SESSION_COOKIE]);
+    expect(setup.logger.entries.map(({ fields }) => fields)).toEqual([
+      { problemCode: 'SIGNIN-14' },
+    ]);
+    await pass(8 * HOUR - 1);
+    expect(await browser.status()).toBe(200);
+    await pass(1);
+    expect(await browser.status()).toBe(401);
+  });
+
+  it('is not asked a third time when it refuses that too', async () => {
+    const { browser, service } = await world();
+    service.refusesOfflineAccess = true;
+    const [, address] = sentTo(await signInAtService(service, browser)) as [number, string];
+    service.refusesWith = 'invalid_scope';
+    const back = await comeBack(browser, service.visit(address));
+    expect(sentTo(back)).toEqual([303, '/?service=not-possible']);
+    expect([...browser.cookies.keys()]).toEqual([]);
+  });
+
+  it('can only be answered by the browser that began, so nobody is sent there by a link', async () => {
+    const { app, browser, service } = await world();
+    service.refusesOfflineAccess = true;
+    const other = new FakeBrowser(app);
+    const back = await comeBack(other, { error: 'invalid_scope', state: 'made-up' });
+    expect(sentTo(back)).toEqual([303, '/?service=again']);
+    expect(await browser.status()).toBe(401);
+  });
+});

@@ -20,6 +20,12 @@ describeServiceSignInContract('OidcSignIn', async () => {
     refuse: () => {
       service.refusesWith = 'access_denied';
     },
+    takeBackRefreshTokens: () => {
+      service.takeBackRefreshTokens();
+    },
+    refuseRefresh: () => {
+      service.refusesOfflineAccess = true;
+    },
     disappear: () => service.stop(),
     // The address of the service is in the return address too, and everybody may know it.
     secrets: () => [...service.secrets, service.clientSecret, ...tokens.map((one) => one.reveal())],

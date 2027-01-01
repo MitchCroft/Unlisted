@@ -5,6 +5,7 @@ import type { ExternalIdentity } from '../../ports/auth-provider.js';
 import type { IdGenerator } from '../../ports/id-generator.js';
 import type { Logger } from '../../ports/logger.js';
 import type {
+  AnswerForSession,
   Connection,
   Disconnected,
   ProvenAccount,
@@ -17,6 +18,7 @@ import type { FailedSignIns } from '../failed-sign-ins.js';
 import { OnceAnHour } from '../once-an-hour.js';
 import {
   decideAccount,
+  decideAgain,
   type Decided,
   type NotDone,
   type ServiceRefusal,
@@ -51,12 +53,13 @@ export interface ServiceAccountsParts {
 }
 
 /** With what the log says about each. None of it names anybody, and the audit trail has the accounts. */
+type InTheLog = readonly [ProblemCode, string];
 const IN_THE_LOG: Readonly<
   Record<
     | Exclude<ServiceRefusal, 'account-not-active' | 'was-disconnected'>
     | Exclude<ConnectRefusal, 'loses-admin-right'>
     | NotDone,
-    readonly [ProblemCode, string]
+    InTheLog
   >
 > = {
   'groups-missing': [
@@ -93,11 +96,11 @@ const IN_THE_LOG: Readonly<
       'say that it is verified',
   ],
   'person-has-account': [
-    'SIGNIN-14',
+    'SIGNIN-16',
     'An account was not connected with somebody from the sign-in service, because they have another one',
   ],
   'account-has-service': [
-    'SIGNIN-14',
+    'SIGNIN-16',
     'An account was not connected with somebody from the sign-in service, because it is connected with ' +
       'somebody else there',
   ],
@@ -113,6 +116,19 @@ const IN_THE_LOG: Readonly<
   'domain-not-allowed': [
     'SIGNIN-06',
     'Somebody from the sign-in service got no account, because the domain of their address is not allowed',
+  ],
+};
+
+/** The same about somebody who is signed in. */
+const WHILE_SIGNED_IN: Readonly<Record<'groups-missing' | 'no-access', InTheLog>> = {
+  'groups-missing': [
+    'SIGNIN-01',
+    'The sign-in service was asked again about somebody who is signed in, and did not say which groups ' +
+      'they are in. They stay signed in for an hour at most after the last answer',
+  ],
+  'no-access': [
+    'SIGNIN-02',
+    'Somebody was signed out, because they are in none of the groups at the sign-in service any more',
   ],
 };
 
@@ -158,7 +174,7 @@ export class ServiceAccounts {
   /** Whether the app can use what the service says about them. If not, it is in the log. */
   isUsable(who: ExternalIdentity): boolean {
     const person = checkPerson(who);
-    if (typeof person === 'string') this.log(person);
+    if (typeof person === 'string') this.log(person, IN_THE_LOG[person]);
     return typeof person !== 'string';
   }
 
@@ -197,10 +213,10 @@ export class ServiceAccounts {
     );
     if (decided === undefined) return { ok: false, reason: 'not-proven' };
     const { why, notDone } = decided;
-    for (const each of notDone) this.log(each);
+    for (const each of notDone) this.log(each, IN_THE_LOG[each]);
     if (why === undefined) return { ok: true };
     // They are asked about it next, so nothing is wrong.
-    if (why !== 'loses-admin-right') this.log(why);
+    if (why !== 'loses-admin-right') this.log(why, IN_THE_LOG[why]);
     return { ok: false, reason: why };
   }
 
@@ -225,9 +241,30 @@ export class ServiceAccounts {
     });
   }
 
+  /**
+   * Does what follows from an answer about somebody who is signed in, and stores the answer with it. False
+   * when their session is over.
+   */
+  async follow(who: ExternalIdentity, answer: AnswerForSession): Promise<boolean> {
+    const { repository, ids, ways } = this.parts;
+    const { issuer, subject } = who;
+    if (issuer !== ways.service) throw new Error('This person comes from another sign-in service');
+    const access = accessOf(who.groups, this.rules);
+    const decided = await repository.takeAnswer(answer, { issuer, subject }, ways, (found) =>
+      decideAgain(found, access, () => ids.newId()),
+    );
+    // Something else has happened to the session in the meantime, and that counts.
+    if (decided === undefined) return true;
+    const { why, notDone } = decided;
+    for (const each of notDone) this.log(each, IN_THE_LOG[each]);
+    if (why === undefined) return true;
+    if (why !== 'account-gone') this.log(`signed in, ${why}`, WHILE_SIGNED_IN[why], why);
+    return why === 'groups-missing';
+  }
+
   /** Only after everything is stored, so that nothing is told that did not happen. */
   private tell({ result, notDone }: Decided): ServiceAccountResult {
-    for (const each of notDone) this.log(each);
+    for (const each of notDone) this.log(each, IN_THE_LOG[each]);
     if (typeof result === 'string') return { ok: true, accountId: result };
     this.parts.failed.add(result);
     const { why } = result;
@@ -235,14 +272,14 @@ export class ServiceAccounts {
       return { ok: false, reason: why, disconnectedFrom: result.account };
     }
     // Somebody here has disabled it on purpose, so that is no problem that anybody has to look at.
-    if (why !== 'account-not-active') this.log(why);
+    if (why !== 'account-not-active') this.log(why, IN_THE_LOG[why]);
     return { ok: false, reason: why };
   }
 
-  private log(why: keyof typeof IN_THE_LOG): void {
-    const [problemCode, message] = IN_THE_LOG[why];
-    const once = this.told.get(why) ?? new OnceAnHour(this.parts.timers);
-    this.told.set(why, once);
+  /** Each `key` once an hour. */
+  private log(key: string, [problemCode, message]: InTheLog, why = key): void {
+    const once = this.told.get(key) ?? new OnceAnHour(this.parts.timers);
+    this.told.set(key, once);
     once.run(() => {
       this.parts.logger.warn(`${message}. This is logged once an hour at most`, {
         problemCode,

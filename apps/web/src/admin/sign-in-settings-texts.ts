@@ -34,8 +34,8 @@ export const texts = {
         : `Whoever has a password can connect the account with ${service}.`,
       'If only the address of the service has changed, set the old one again.',
     ].join(' '),
-  groupsWhen:
-    'Unlisted looks at the groups each time that somebody signs in. Whoever is taken out of them stays signed in until then, or until their session ends.',
+  groupsWhen: (minutes: number) =>
+    `Unlisted looks at the groups when somebody signs in, and again every ${minutes === 1 ? 'minute' : `${String(minutes)} minutes`} while they use it. Whoever is in none of them any more is signed out. If the service does not let Unlisted ask again, people have to sign in again after 8 hours.`,
   passwords: 'Passwords',
   on: 'On',
   off: 'Off',
@@ -51,7 +51,7 @@ export const texts = {
 
   whoIsAdmin: 'Who is an admin',
   groupDecides: (group: string, service: string) =>
-    `The group ${group} of ${service} decides, each time that somebody signs in.`,
+    `The group ${group} of ${service} decides, also while somebody is signed in.`,
   passwordsKeep: 'Whoever signs in with a password keeps the right that they have in Unlisted.',
   nobodyIsAdmin: (service: string) => `${upper(service)} makes nobody an admin.`,
 

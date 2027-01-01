@@ -1,4 +1,4 @@
-import { checkSettings, fieldsFor } from '@unlisted/auth-oidc';
+import { REFRESH_SCOPE, checkSettings, fieldsFor } from '@unlisted/auth-oidc';
 import type { SignInSettingsAnswer } from '@unlisted/core';
 import type { AppConfig } from '../config.js';
 
@@ -9,7 +9,7 @@ export function describeSignIn(
 ): SignInSettingsAnswer {
   const takesPasswords = waysToSignIn.password;
   if (service === undefined) return { takesPasswords };
-  const { name, connection, rules, allowsPrivateAddress } = service;
+  const { name, connection, rules, allowsPrivateAddress, askAgainAfterMs } = service;
   const { issuer, clientId, claims, redirectUri, scope } = checkSettings(connection);
   return {
     takesPasswords,
@@ -19,7 +19,8 @@ export function describeSignIn(
       address: issuer,
       clientId,
       returnAddress: redirectUri.href,
-      scopes: scope.split(' '),
+      // That one is asked for by itself, unless the service says that it does not know it.
+      scopes: [...new Set([...scope.split(' '), REFRESH_SCOPE])],
       fields: fieldsFor(claims),
       adminGroup: rules.adminGroup,
       userGroup: rules.userGroup,
@@ -27,6 +28,7 @@ export function describeSignIn(
       allowedDomains: rules.allowedDomains,
       allowsHttp: connection.allowHttp === true,
       allowsPrivateAddress,
+      askAgainMinutes: askAgainAfterMs / 60_000,
     },
   };
 }

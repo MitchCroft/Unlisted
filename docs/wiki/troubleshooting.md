@@ -1335,6 +1335,7 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 - `OIDC_ISSUER` begins with `http://`.
 - There are quotes around a value, or `yes` in place of `true`.
 - A setting has no value. A compose file passes `OIDC_USER_GROUP: ${MY_GROUP}` on as empty when nobody has set `MY_GROUP`.
+- `OIDC_ASK_AGAIN_MINUTES` is no whole number from 1 to 30.
 - The app runs in Kubernetes, and a service there is called `oidc`. Kubernetes then adds names of its own, such as `OIDC_SERVICE_HOST`. Set `enableServiceLinks: false` for the pod of Unlisted, or give that service another name.
 
 **How to fix it.** Correct the setting that `reason` names, and start the app again. Give one without a value a value, or take the whole line out. To sign in without a service, take all settings out that begin with `OIDC_`. Use `OIDC_ALLOW_HTTP` only in a network where you trust everybody and every device, and read START-35 first.
@@ -1458,7 +1459,9 @@ If there is no newer copy, or the person is still in the list with the newest on
 
 **What it means.** Unlisted keeps the passwords of mailboxes and the tokens of notification channels encrypted with your `SECRET_KEY`. One of them does not open. Either the key is another one than when it was saved, or what was saved is damaged. The app cannot tell which. It deletes nothing, but it cannot use that mailbox or channel, and asks the person to connect it again.
 
-`belongsTo` in the entry says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
+The same is done with what Unlisted asks a sign-in service with about somebody who is signed in. If that does not open, the person is signed out and signs in again, and nothing else is lost. That entry has no `belongsTo`.
+
+In the others, `belongsTo` says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
 
 **How to check.** This shows each mailbox and channel with such an entry once, however many entries it has:
 
@@ -1534,7 +1537,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 ### SIGNIN-01: The sign-in service does not say which groups somebody is in
 
-**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. One text such as `admins,users` is no list. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: open sessions go on, and admins stay admins.
+**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. One text such as `admins,users` is no list. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: admins stay admins, and open sessions go on for an hour at most after the last answer that had the groups.
 
 **How to check.** If it happens to everybody, the service does not send the groups, or sends them under another name than the one in `OIDC_GROUPS_CLAIM`, which is `groups` unless you have set it. If it happens to one person, look how many groups they are in: some services leave the list out when it is too long.
 
@@ -1542,7 +1545,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 ### SIGNIN-02: Somebody is in none of the groups that may use Unlisted
 
-**What it means.** The service named the groups of the person, and neither the one for admins nor the one for users was among them. They read "You do not have access". If they had an account, their open sessions have ended, and its data is still there. This is right for somebody who is not meant to use Unlisted.
+**What it means.** The service named the groups of the person, and neither the one for admins nor the one for users was among them. They read "You do not have access", or were signed out while they used Unlisted. If they had an account, their open sessions have ended, and its data is still there. This is right for somebody who is not meant to use Unlisted.
 
 **How to check.** Look in the service whether the person should be in one of the two groups. If they are in it, compare its name with the one in `OIDC_USER_GROUP` or `OIDC_ADMIN_GROUP`, letter by letter: capitals and spaces count. Some services send an id and not the name.
 
@@ -1599,7 +1602,7 @@ While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admi
 
 ### SIGNIN-07: The sign-in service cannot be reached, or does not answer
 
-**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
+**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so for an hour at most after the last answer, and can go on as soon as the service answers again. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
 
 - `ENOTFOUND`: nothing is known by that name.
 - `ECONNREFUSED` or `EHOSTUNREACH`: nothing answers there.
@@ -1696,7 +1699,32 @@ It is also what happens when somebody sends another person a link with which the
 
 **How to fix it.** Let everybody open Unlisted at the address in `BASE_URL`, and register exactly that address in the service, with `/api/oidc/callback` after it. Somebody whom it happens to again and again can look whether their browser keeps cookies for Unlisted.
 
-### SIGNIN-14: An account could not be connected with somebody from the sign-in service
+### SIGNIN-14: The sign-in service gives Unlisted no refresh token
+
+**What it means.** Unlisted asks for a refresh token when somebody signs in. With it, it asks the service again every 15 minutes whether the person is still in the same groups. The service gave none. People can sign in, but a change of their groups counts only when they sign in again. So that this does not take too long, they have to sign in again after 8 hours.
+
+**How to check.** Open `/admin/start-check` as an admin. It says so too if the service does not name `offline_access` among the scopes that it knows. After a change in the service, sign in once. The entry comes once an hour at most, and at a start if the last one who signed in came without a refresh token.
+
+**How to fix it.** Let Unlisted have refresh tokens in the service:
+
+- **In Authentik,** open the provider of Unlisted. Under **Advanced protocol settings**, move the scope `offline_access` to **Selected Scopes**. If there is a list of **Grant Types**, **Refresh token** has to be on in it.
+- **In other services,** allow the scope `offline_access`, and the grant type "refresh token" if there is a list of them.
+
+Then everybody signs in again once. If the service gives a refresh token only for another scope, name that in `OIDC_SCOPES`. If your service cannot do it at all, everything else works, and people sign in again after 8 hours.
+
+### SIGNIN-15: The sign-in service does not vouch for somebody any more
+
+**What it means.** Somebody was signed in, and Unlisted asked the service about them again. The service said no, so they have to sign in again. `problem` says more:
+
+- `refresh-refused`: the service does not take the refresh token any more. Most often somebody was disabled there, or had not used Unlisted for so long that the token was over. It is also what happens when Unlisted was stopped in the middle of a question.
+- `denied`: the service wants the person to come by themselves, or does not let them in any more.
+- `another-person`: the answer was about somebody else. If that comes more than once, look into the service.
+
+**How to check.** If it is one person now and then, there is nothing to do: they sign in again. If it happens to everybody about 15 minutes after they have signed in, the service gives refresh tokens and does not take them.
+
+**How to fix it.** If it happens to everybody, allow the grant type "refresh token" for Unlisted in the service. In Authentik, that is **Refresh token** in the list of **Grant Types** of the provider.
+
+### SIGNIN-16: An account could not be connected with somebody from the sign-in service
 
 **What it means.** Somebody signed in with the service and gave the right password of an account here. But each account goes with one person of the service, and each person with one account. `why` says which of the two stood in the way. Nothing was changed.
 

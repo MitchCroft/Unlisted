@@ -19,6 +19,7 @@ import type { Sessions } from '../sessions.js';
 import { visitorOf } from '../visitor.js';
 import type { ServiceRefusal } from './decide-account.js';
 import { ForAWhile } from './for-a-while.js';
+import type { RefreshTokens } from './refresh-tokens.js';
 import type { ServiceAccounts } from './service-accounts.js';
 
 /** So many logins at once can one visitor begin, and then one more each time a part of the time has passed. */
@@ -65,6 +66,11 @@ export type ServiceSignInResult =
       /** Whether they became an admin just now. */
       readonly isNewAdmin: boolean;
     }
+  /**
+   * Nobody is signed in yet. The service refuses a login that asks for a refresh token, so another one without
+   * has begun, and the browser goes there at once. That happens once at most.
+   */
+  | { readonly ok: false; readonly outcome: 'begin-again'; readonly begun: StartedLogin }
   | {
       readonly ok: false;
       /** With `connect`, the login was for connecting an account. It worked, and nothing was done yet. */
@@ -80,6 +86,7 @@ export interface ServiceSignInParts {
   readonly tokens: Pick<TokenGenerator, 'newToken'>;
   /** The same one as that of `ServiceConnections`. */
   readonly waiting: ForAWhile<WaitingPerson>;
+  readonly refreshTokens: Pick<RefreshTokens, 'seal'>;
   readonly logger: Logger;
   readonly timers: Pick<Timers, 'now'>;
 }
@@ -137,11 +144,22 @@ const PROBLEMS: Readonly<Record<ServiceSignInProblem, readonly [ProblemCode, str
   'another-person': ['SIGNIN-11', UNUSABLE],
   'no-email': ['SIGNIN-11', UNUSABLE],
   'claim-unusable': ['SIGNIN-11', UNUSABLE],
+  'refresh-not-given': [
+    'SIGNIN-14',
+    'The sign-in service refuses a login that asks for a refresh token',
+  ],
+  'refresh-refused': ['SIGNIN-15', 'The sign-in service does not vouch for somebody any more'],
   denied: ['SIGNIN-12', 'The sign-in service did not let somebody through to Unlisted'],
   'service-refused': ['SIGNIN-12', 'The sign-in service refused what Unlisted asked for'],
   'login-unknown': ['SIGNIN-13', NOT_FINISHED],
   'another-login': ['SIGNIN-13', NOT_FINISHED],
 };
+
+const WITHOUT_REFRESH_TOKEN = [
+  'The sign-in service gives Unlisted no refresh token. So a change of somebody’s groups there counts only ' +
+    'when they sign in again, which they have to after 8 hours at most. This is logged once an hour at most',
+  { problemCode: 'SIGNIN-14' satisfies ProblemCode },
+] as const;
 
 /** The code under which the troubleshooting page has what to do. */
 export const problemCodeOfService = (problem: ServiceSignInProblem): ProblemCode =>
@@ -160,9 +178,11 @@ export class ServiceSignIn {
   private readonly told = new Map<ServiceSignInProblem, OnceAnHour>();
   /** The logins that are for connecting an account, by what the browser has of them. */
   private readonly connecting: ForAWhile<AccountId>;
+  private readonly withoutRefresh: OnceAnHour;
 
   constructor(private readonly parts: ServiceSignInParts) {
     this.connecting = new ForAWhile(parts.timers);
+    this.withoutRefresh = new OnceAnHour(parts.timers);
   }
 
   /**
@@ -190,15 +210,19 @@ export class ServiceSignIn {
   }
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
-    const { provider, accounts, sessions, timers } = this.parts;
+    const { provider, accounts, sessions, refreshTokens, timers } = this.parts;
     const connects = this.connecting.find(login);
     if (login !== undefined) this.connecting.forget(login);
-    let who;
+    let finished;
     try {
-      who = await provider.completeLogin({ login, returned });
+      finished = await provider.completeLogin({ login, returned });
     } catch (error) {
+      if (error instanceof ServiceSignInError && error.problem === 'refresh-not-given') {
+        return await this.beginWithoutRefresh();
+      }
       return { ok: false, outcome: outcomeOf(this.log(error)) };
     }
+    const { who, refreshToken } = finished;
     if (connects !== undefined) {
       if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
       this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
@@ -220,7 +244,11 @@ export class ServiceSignIn {
     try {
       const result = await accounts.accountFor(who, (accountId, becomesAdmin) => {
         isNewAdmin = becomesAdmin;
-        return of(accountId);
+        const added = of(accountId);
+        if (refreshToken === undefined) return added;
+        const opened = { token: refreshToken, subject: who.subject };
+        const sealed = refreshTokens.seal(opened, added.session);
+        return { ...added, session: { ...added.session, refreshToken: sealed } };
       });
       outcome = result.ok ? undefined : REFUSED[result.reason];
       if (!result.ok) ({ disconnectedFrom } = result);
@@ -235,6 +263,11 @@ export class ServiceSignIn {
     }
     if (outcome !== undefined) return { ok: false, outcome };
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
+    if (refreshToken === undefined) {
+      this.withoutRefresh.run(() => {
+        this.parts.logger.warn(...WITHOUT_REFRESH_TOKEN);
+      });
+    }
     return { ok: true, token, isNewAdmin };
   }
 
@@ -242,6 +275,16 @@ export class ServiceSignIn {
     const key = this.parts.tokens.newToken();
     this.parts.waiting.keep(key, person);
     return key;
+  }
+
+  /** It does not count for the visitor again: each login that they began can bring about one of these. */
+  private async beginWithoutRefresh(): Promise<ServiceSignInResult> {
+    try {
+      const begun = await this.parts.provider.startLogin({ withoutRefresh: true });
+      return { ok: false, outcome: 'begin-again', begun };
+    } catch (error) {
+      return { ok: false, outcome: outcomeOf(this.log(error)) };
+    }
   }
 
   /** Throws what is not about the service. */

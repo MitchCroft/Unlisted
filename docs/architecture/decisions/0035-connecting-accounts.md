@@ -47,7 +47,7 @@ The issuer is a part of who somebody is. So after a move, or when the address of
 
 ## What is noted
 
-The audit trail has `service-connected` and `service-disconnected`, with the account and nothing from the service. If a connection is refused because of another person or another account, the log has `SIGNIN-14`, once an hour at most. Nothing that was typed and no address is in either.
+The audit trail has `service-connected` and `service-disconnected`, with the account and nothing from the service. If a connection is refused because of another person or another account, the log has `SIGNIN-16`, once an hour at most. Nothing that was typed and no address is in either.
 
 **Limits that we know of**
 

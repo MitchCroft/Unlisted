@@ -13,8 +13,15 @@ describeServiceSignInContract('FakeServiceAuthProvider', () => {
     refuse: () => {
       provider.failsWith = 'denied';
     },
+    takeBackRefreshTokens: () => {
+      provider.takeBackRefreshTokens();
+    },
+    refuseRefresh: () => {
+      provider.refusesRefresh = true;
+    },
     disappear: () => {
       provider.failsWith = 'not-reached';
+      provider.asksFailWith = 'not-reached';
       return Promise.resolve();
     },
     secrets: () => [],

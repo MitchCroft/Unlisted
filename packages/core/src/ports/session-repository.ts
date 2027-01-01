@@ -29,6 +29,11 @@ export interface NewSession {
    * same step, so that it takes no place of another one. One of somebody else stays as it is.
    */
   readonly replaces?: string | undefined;
+  /**
+   * For one from the sign-in service: what the app asks the service with about them again, sealed by
+   * `RefreshTokens`. It is gone with the session. Without it, the service gave none, or it works no more.
+   */
+  readonly refreshToken?: string | undefined;
 }
 
 /** A session together with what belongs into the same step. */
@@ -46,6 +51,19 @@ export interface StoredSession extends NewSession {
   readonly startedAt: Date;
   /** Up to a few minutes old, see `Sessions`. */
   readonly lastSeenAt: Date;
+  /** When the service last vouched for them. Only for a session that had a refresh token when it began. */
+  readonly answeredAt?: Date | undefined;
+  /**
+   * When the app asked the service and has not stored an answer. That can be at this moment. Or the answer was
+   * lost, and then the service may have replaced the token, and nobody here knows the new one.
+   */
+  readonly askedAt?: Date | undefined;
+}
+
+/** A question to the service about one session, from `beginQuestion`. */
+export interface SessionQuestion {
+  readonly tokenHash: string;
+  readonly askedAt: Date;
 }
 
 /** A session is damaged, so nobody can tell whose it is or when it ends. Holds no stored value. */
@@ -82,6 +100,19 @@ export interface SessionRepository {
    * `SessionsOver`. Fails with `UnreadableSessionError`.
    */
   find(tokenHash: string, ways?: WaysToSignIn): Promise<StoredSession | undefined>;
+  /**
+   * Writes down that the service is being asked about this session from now on, if it is still as it was read.
+   * Undefined when it is not: it has ended, or something else asks or has asked, whichever process that is.
+   * So of two that begin with the same session, one asks.
+   */
+  beginQuestion(session: StoredSession): Promise<SessionQuestion | undefined>;
+  /**
+   * Keeps another refresh token without an answer about the person, so it is still a question without one.
+   * Undefined forgets the one that is there. Does nothing when this question is not the last one.
+   */
+  keepRefreshToken(question: SessionQuestion, refreshToken: string | undefined): Promise<void>;
+  /** Whether the session that began last at the service has never had a refresh token. */
+  cameWithoutRefreshToken(): Promise<boolean>;
   /** Writes down that it is in use now. Does nothing when it has ended. */
   touch(tokenHash: string): Promise<void>;
   remove(tokenHash: string): Promise<void>;

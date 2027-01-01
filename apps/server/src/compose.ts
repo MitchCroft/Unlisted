@@ -33,6 +33,7 @@ import {
   PeopleOnHold,
   ReadReplies,
   RecordCheck,
+  RefreshTokens,
   RemindersWait,
   Replies,
   ReplyKeeper,
@@ -42,6 +43,7 @@ import {
   Sendings,
   ServiceAccounts,
   ServiceConnections,
+  ServiceSessions,
   ServiceSignIn,
   Sessions,
   SignInLimits,
@@ -87,6 +89,7 @@ import {
   type UpstreamRuns,
   type WaitingFormRepository,
   type WaitingPerson,
+  type WaysToSignIn,
 } from '@unlisted/core';
 import {
   createAccountRepository,
@@ -132,6 +135,7 @@ import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
 import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
+import type { ServiceSettings } from './config-sign-in.js';
 import type { AppConfig, JobSettings } from './config.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
@@ -178,11 +182,13 @@ export interface Container {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
-  /** The next three are undefined when nobody signs in through a service. This one only asks it. */
+  /** The next four are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
   /** Connects an account that has a password with somebody from the service. */
   readonly serviceConnections: ServiceConnections | undefined;
+  /** Asks the service again about those who came through it. */
+  readonly serviceSessions: ServiceSessions | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
@@ -250,6 +256,39 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly webApp?: WebApp | undefined;
 }
 
+interface ServiceParts {
+  readonly adapters: Adapters;
+  readonly names: NameLookup;
+  readonly tokens: TokenGenerator;
+  readonly secretBox: SecretBox;
+  readonly ways: WaysToSignIn;
+  readonly failed: FailedSignIns;
+}
+
+/** What people who come through the sign-in service need, without what makes a session. */
+function composeService(service: ServiceSettings, parts: ServiceParts) {
+  const { adapters, names, tokens, secretBox, ways, failed } = parts;
+  const { clock, ids, logger, timers } = adapters;
+  const { issuer } = service.connection;
+  const signInService = new OidcSignIn(service.connection, {
+    ...{ names, timers, tokens },
+    mayConnect: connectionRule({ ...service, issuer }),
+  });
+  const accounts = new ServiceAccounts({
+    repository: adapters.serviceAccountRepository,
+    ...{ ids, logger, timers, failed },
+    ways: { ...ways, service: issuer },
+    rules: service.rules,
+  });
+  const refreshTokens = new RefreshTokens(secretBox, issuer);
+  const serviceSessions = new ServiceSessions({
+    ...{ provider: signInService, accounts, refreshTokens, clock, timers, logger },
+    repository: adapters.sessionRepository,
+    askAgainAfterMs: service.askAgainAfterMs,
+  });
+  return { signInService, accounts, refreshTokens, serviceSessions };
+}
+
 /**
  * The composition root: the only place that chooses concrete implementations (manual constructor
  * injection, no container library or decorators). See docs/architecture/dependency-injection.md.
@@ -262,6 +301,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const tokens = adapters.tokens ?? new RandomTokenGenerator();
   const ways = config.waysToSignIn;
   const accounts = new Accounts({ repository: accountRepository, hasher, ids, ways });
+  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
+  const names = adapters.names ?? new SystemNameLookup();
+  // One of each, because they count for the whole server.
+  const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
+  const { service } = config;
+  const fromService =
+    service &&
+    composeService(service, {
+      ...{ adapters, names, tokens, secretBox, ways, failed: failedSignIns },
+    });
   const sessions = new Sessions({
     repository: adapters.sessionRepository,
     tokens,
@@ -270,9 +319,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     logger,
     limits: config.sessionLimits,
     ways,
+    service: fromService?.serviceSessions,
   });
-  // One of each, because they count for the whole server.
-  const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
   const limits = new SignInLimits(timers);
   // Also without passwords to sign in with, because connecting an account asks for its password.
   const forPasswords = {
@@ -286,33 +334,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     timers,
   };
   const passwordSignIn = ways.password ? new PasswordSignIn(forPasswords) : undefined;
-  const names = adapters.names ?? new SystemNameLookup();
-  const { service } = config;
-  const signInService =
-    service &&
-    new OidcSignIn(service.connection, {
-      ...{ names, timers, tokens },
-      mayConnect: connectionRule({ ...service, issuer: service.connection.issuer }),
-    });
-  const serviceAccounts =
-    service &&
-    new ServiceAccounts({
-      repository: adapters.serviceAccountRepository,
-      ...{ ids, logger, timers, failed: failedSignIns },
-      ways: { ...ways, service: service.connection.issuer },
-      rules: service.rules,
-    });
   const waiting = new ForAWhile<WaitingPerson>(timers);
   const serviceSignIn =
-    signInService &&
-    serviceAccounts &&
+    fromService &&
     new ServiceSignIn({
-      ...{ provider: signInService, accounts: serviceAccounts },
-      ...{ sessions, tokens, waiting, logger, timers },
+      ...{ provider: fromService.signInService, sessions, tokens, waiting, logger, timers },
+      ...{ accounts: fromService.accounts, refreshTokens: fromService.refreshTokens },
     });
   const serviceConnections =
-    serviceAccounts &&
-    new ServiceConnections({ ...forPasswords, service: serviceAccounts, waiting, ways });
+    fromService &&
+    new ServiceConnections({ ...forPasswords, service: fromService.accounts, waiting, ways });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
   const queue = new JobQueue(jobRepository, access, clock, ids);
@@ -328,7 +359,6 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ids,
     logger,
   });
-  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
   const mailServers = new MailServerCheck({
     names,
     allowed: adapters.allowedMailServers,
@@ -390,9 +420,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
     passwordSignIn,
-    signInService,
+    signInService: fromService?.signInService,
     serviceSignIn,
     serviceConnections,
+    serviceSessions: fromService?.serviceSessions,
     failedSignIns,
     signInCookies,
     sessionActors,

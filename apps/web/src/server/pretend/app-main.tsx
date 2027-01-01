@@ -89,7 +89,7 @@ if (asked.has('others')) {
       scopes: ['openid', 'profile', 'email'],
       fields: { email: 'email', emailVerified: 'email_verified', name: 'name', groups: 'groups' },
       ...{ adminGroup: 'unlisted-admins', makesAccounts: true },
-      ...{ allowsHttp: false, allowsPrivateAddress: false },
+      ...{ allowsHttp: false, allowsPrivateAddress: false, askAgainMinutes: 15 },
     },
   };
 }

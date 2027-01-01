@@ -35,6 +35,16 @@ const SAID_BY_THE_SERVICE: Readonly<Record<string, ServiceSignInProblem>> = {
   invalid_grant: 'code-refused',
 };
 
+/** The same about somebody who is signed in already. Most of them say that they have to come themselves. */
+const SAID_ABOUT_A_SESSION: Readonly<Record<string, ServiceSignInProblem>> = {
+  ...SAID_BY_THE_SERVICE,
+  invalid_grant: 'refresh-refused',
+  account_selection_required: 'denied',
+  consent_required: 'denied',
+  interaction_required: 'denied',
+  login_required: 'denied',
+};
+
 const ABOUT_A_CLAIM: Readonly<Record<string, ServiceSignInProblem>> = {
   nonce: 'proof-login',
   iss: 'proof-issuer',
@@ -48,6 +58,10 @@ export interface Asking {
   readonly withSecret: boolean;
   /** The state of this login. */
   readonly state?: string;
+  /** What was asked for that the operator has not set, and that the login works without. */
+  readonly canDoWithout?: 'refresh' | undefined;
+  /** It brings a refresh token, and no browser is there. */
+  readonly isAboutSession?: boolean;
 }
 
 /**
@@ -66,11 +80,12 @@ export async function withoutSecrets<Result>(
   }
 }
 
-function problemIn(error: unknown, { withSecret, state }: Asking): ServiceSignInError {
+function problemIn(error: unknown, asking: Asking): ServiceSignInError {
+  const { withSecret, state } = asking;
   const { own, detail } = partsOf(error);
   if (own !== undefined) return own;
   if (error instanceof AuthorizationResponseError || error instanceof ResponseBodyError) {
-    return saidByTheService(error.error);
+    return saidByTheService(error.error, asking);
   }
   const code = codeOf(error);
   if (error instanceof WWWAuthenticateChallengeError) {
@@ -87,8 +102,14 @@ function issuerIn({ attribute, body }: Readonly<Record<string, unknown>>): strin
   return 'issuer' in body && typeof body.issuer === 'string' ? body.issuer : undefined;
 }
 
-function saidByTheService(word: string): ServiceSignInError {
-  const problem = Object.hasOwn(SAID_BY_THE_SERVICE, word) ? SAID_BY_THE_SERVICE[word] : undefined;
+function saidByTheService(
+  word: string,
+  { canDoWithout, isAboutSession = false }: Asking,
+): ServiceSignInError {
+  const words = isAboutSession ? SAID_ABOUT_A_SESSION : SAID_BY_THE_SERVICE;
+  const known = Object.hasOwn(words, word) ? words[word] : undefined;
+  const isAboutRefresh = word === 'invalid_scope' && canDoWithout === 'refresh';
+  const problem = isAboutRefresh ? 'refresh-not-given' : known;
   const code = WORDS_OF_A_SERVICE.has(word) ? word.toUpperCase() : undefined;
   return new ServiceSignInError(problem ?? 'service-refused', code);
 }

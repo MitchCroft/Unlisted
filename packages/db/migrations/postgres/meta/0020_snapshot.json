@@ -1,6 +1,6 @@
 {
-  "id": "69d63e5a-e550-4c4b-8e28-84007c856cb9",
-  "prevId": "e5add7fb-d549-4a0b-9600-572def86c595",
+  "id": "e44d1ee0-b5c1-4b28-a262-3d40306c215c",
+  "prevId": "262165ad-6bfa-4a8a-bd58-ac9d67c18b38",
   "version": "7",
   "dialect": "postgresql",
   "tables": {
@@ -2723,6 +2723,24 @@
           "type": "timestamp (3) with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "encrypted_refresh_token": {
+          "name": "encrypted_refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_at": {
+          "name": "asked_at",
+          "type": "timestamp (3) with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {

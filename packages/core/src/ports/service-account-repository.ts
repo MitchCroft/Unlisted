@@ -2,7 +2,7 @@ import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountId } from '../ids.js';
 import type { AccountRole } from './access-repository.js';
 import type { Account, WaysToSignIn } from './account-repository.js';
-import type { SessionToAdd } from './session-repository.js';
+import type { SessionQuestion, SessionToAdd } from './session-repository.js';
 
 /** An address as the sign-in service gives it. */
 export interface ServiceAddress {
@@ -66,6 +66,32 @@ export interface ServiceSignInStep<Answer> {
    * active: nobody looks at that again. Others of the account end as with `SessionRepository.add`.
    */
   readonly session?: SessionToAdd | undefined;
+}
+
+/** An answer of the service about somebody who is signed in. */
+export interface AnswerForSession extends SessionQuestion {
+  readonly accountId: AccountId;
+  /** Sealed. Undefined when the one that is stored still counts. */
+  readonly refreshToken: string | undefined;
+}
+
+export interface FoundForAnswer {
+  /** Undefined when this person has no account any more, or another one than that of the session. */
+  readonly known: KnownServiceAccount | undefined;
+  /**
+   * Whether the service has said something about this account since the question was asked: somebody signed
+   * in, or another session had an answer. So this answer can be the older one of the two.
+   */
+  readonly hasNewerAnswer: boolean;
+}
+
+/** What to do after such an answer. What is left out stays as it is. */
+export interface ServiceAnswerStep<Answer> extends Pick<
+  ServiceSignInStep<Answer>,
+  'answer' | 'role' | 'endsSessions' | 'entries'
+> {
+  /** The service vouches for them, so the session counts as asked about from now on. */
+  readonly vouches: boolean;
 }
 
 /** An account whose password somebody has given a moment ago. */
@@ -135,6 +161,17 @@ export interface ServiceAccountRepository {
     ways: WaysToSignIn,
     decide: (found: FoundForService) => ServiceSignInStep<Answer>,
   ): Promise<Answer>;
+  /**
+   * The same for an answer about a session that is open. The refresh token is stored in this step too, also
+   * when the service does not vouch for them. Undefined, and nothing is changed, when the session has ended or
+   * this is not its last question.
+   */
+  takeAnswer<Answer>(
+    answer: AnswerForSession,
+    person: Omit<ServicePerson, 'loginName'>,
+    ways: WaysToSignIn,
+    decide: (found: FoundForAnswer) => ServiceAnswerStep<Answer>,
+  ): Promise<Answer | undefined>;
 
   /** Nobody is connected with a service that has another `issuer`. */
   connectionOf(accountId: AccountId, issuer: string): Promise<Connection>;

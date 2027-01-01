@@ -136,6 +136,8 @@ export interface SignInSettingsAnswer {
         readonly allowedDomains?: readonly string[] | undefined;
         readonly allowsHttp: boolean;
         readonly allowsPrivateAddress: boolean;
+        /** After how long the service is asked again about somebody who is signed in. */
+        readonly askAgainMinutes: number;
       }
     | undefined;
 }

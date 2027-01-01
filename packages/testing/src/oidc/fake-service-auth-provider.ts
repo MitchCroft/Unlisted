@@ -1,9 +1,12 @@
 import {
   Secret,
   ServiceSignInError,
+  type AskedAgain,
   type ExternalIdentity,
+  type FinishedLogin,
   type ServiceAnswer,
   type ServiceAuthProvider,
+  type ServiceSaysOfItself,
   type ServiceSignInProblem,
   type StartedLogin,
 } from '@unlisted/core';
@@ -28,16 +31,33 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   };
   /** Each login fails with this from now on, when it ends. */
   failsWith: ServiceSignInProblem | undefined;
+  /** Whether those who sign in next get one. Each works once, and then the next one takes its place. */
+  givesRefreshTokens = true;
+  /** It refuses every login that asks for a refresh token. */
+  refusesRefresh = false;
+  /** Each question about somebody who is signed in fails with this from now on. */
+  asksFailWith: ServiceSignInProblem | undefined;
+  /** What can be used of the answers, which come with a new refresh token all the same. */
+  answersFailWith: ServiceSignInProblem | undefined;
+  /** What it was asked about somebody who is signed in, in order. */
+  readonly askedWith: string[] = [];
+  /** Answers only when this is over. */
+  waitsFor: Promise<void> = Promise.resolve();
 
   private logins = 0;
+  private refreshes = 0;
+  /** With who it is, by what it has given out and not taken back. */
+  private readonly refreshTokens = new Map<string, string>();
+  private readonly withoutRefresh = new Set<number>();
   private readonly open = new Map<string, number>();
   private readonly signedIn = new Map<
     string,
     { readonly login: number; readonly who: ExternalIdentity }
   >();
 
-  startLogin(): Promise<StartedLogin> {
+  startLogin({ withoutRefresh = false } = {}): Promise<StartedLogin> {
     this.logins += 1;
+    if (withoutRefresh) this.withoutRefresh.add(this.logins);
     const login = new Secret(`login-${String(this.logins)}`);
     this.open.set(login.reveal(), this.logins);
     const redirectUrl = `${SERVICE}authorize?number=${String(this.logins)}`;
@@ -45,8 +65,38 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   }
 
   /** The service is always there. */
-  check(): Promise<void> {
-    return Promise.resolve();
+  check(): Promise<ServiceSaysOfItself> {
+    return Promise.resolve({ givesRefreshTokens: this.givesRefreshTokens });
+  }
+
+  /** It knows none of those any more that it has given out. */
+  takeBackRefreshTokens(): void {
+    this.refreshTokens.clear();
+  }
+
+  async askAgain(refreshToken: Secret, subject: string): Promise<AskedAgain> {
+    const given = refreshToken.reveal();
+    this.askedWith.push(given);
+    await this.waitsFor;
+    if (this.asksFailWith !== undefined) throw new ServiceSignInError(this.asksFailWith);
+    if (this.refreshTokens.get(given) !== subject) throw new ServiceSignInError('refresh-refused');
+    this.refreshTokens.delete(given);
+    const next = this.newRefreshToken(subject);
+    if (this.answersFailWith !== undefined) {
+      return { refreshToken: next, who: new ServiceSignInError(this.answersFailWith) };
+    }
+    const isSame = this.person.subject === subject;
+    return {
+      refreshToken: next,
+      who: isSame ? this.person : new ServiceSignInError('another-person'),
+    };
+  }
+
+  private newRefreshToken(subject: string): Secret {
+    this.refreshes += 1;
+    const token = `refresh-${String(this.refreshes)}`;
+    this.refreshTokens.set(token, subject);
+    return new Secret(token);
   }
 
   /** What the browser does. */
@@ -57,7 +107,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     return { code };
   }
 
-  completeLogin({ login, returned }: ServiceAnswer): Promise<ExternalIdentity> {
+  completeLogin({ login, returned }: ServiceAnswer): Promise<FinishedLogin> {
     const began = login && this.open.get(login.reveal());
     if (login !== undefined) this.open.delete(login.reveal());
     const ended = this.signedIn.get(returned['code'] ?? '');
@@ -66,10 +116,15 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
         ? 'login-unknown'
         : ended?.login !== began
           ? 'another-login'
-          : this.failsWith;
+          : this.refusesRefresh && !this.withoutRefresh.has(began)
+            ? 'refresh-not-given'
+            : this.failsWith;
     if (problem !== undefined || ended === undefined) {
       return Promise.reject(new ServiceSignInError(problem ?? 'another-login'));
     }
-    return Promise.resolve(ended.who);
+    const { who, login: number } = ended;
+    const isGiven = this.givesRefreshTokens && !this.withoutRefresh.has(number);
+    const refreshToken = isGiven ? this.newRefreshToken(who.subject) : undefined;
+    return Promise.resolve({ who, refreshToken });
   }
 }

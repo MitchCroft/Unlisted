@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "d1e8172a-93f0-40af-b088-0654132351af",
-  "prevId": "1fcebd8b-41f6-4b55-9614-cde0497a8789",
+  "id": "857aad41-9109-4518-a206-d8bfb235597f",
+  "prevId": "ec4ebf63-3983-4581-812e-6f9f5002c861",
   "tables": {
     "account": {
       "name": "account",
@@ -2525,6 +2525,27 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
+          "autoincrement": false
+        },
+        "encrypted_refresh_token": {
+          "name": "encrypted_refresh_token",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "answered_at": {
+          "name": "answered_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "asked_at": {
+          "name": "asked_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
           "autoincrement": false
         }
       },

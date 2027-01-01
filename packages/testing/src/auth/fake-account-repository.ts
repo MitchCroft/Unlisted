@@ -7,11 +7,13 @@ import type {
   AccountRepository,
   AccountRole,
   AdminsBefore,
+  AnswerForSession,
   Clock,
   Connection,
   ConnectStep,
   Disconnect,
   Disconnected,
+  FoundForAnswer,
   FoundForConnection,
   FoundForService,
   LocalLogin,
@@ -21,8 +23,10 @@ import type {
   ProvenAccount,
   ServiceAccountRepository,
   ServiceAddress,
+  ServiceAnswerStep,
   ServicePerson,
   ServiceSignInStep,
+  SessionQuestion,
   SessionRepository,
   SessionsOver,
   SessionToAdd,
@@ -138,7 +142,7 @@ export class FakeAccountData {
   /** The account has to be active. Throws before anything is changed. */
   addSession({ session, entry, over }: SessionToAdd): void {
     const { clock, sessions } = this;
-    const { accountId, method, tokenHash, replaces } = session;
+    const { accountId, method, tokenHash, replaces, refreshToken } = session;
     if (sessions.has(tokenHash)) throw new Error('This hash is taken');
     this.record(entry);
     if (sessions.get(replaces ?? '')?.accountId === accountId) sessions.delete(replaces ?? '');
@@ -148,7 +152,16 @@ export class FakeAccountData {
       .slice(MOST_SESSIONS - 1);
     for (const each of surplus) sessions.delete(each.tokenHash);
     const now = clock.now();
-    sessions.set(tokenHash, { tokenHash, accountId, method, startedAt: now, lastSeenAt: now });
+    sessions.set(tokenHash, {
+      ...{ tokenHash, accountId, method, startedAt: now, lastSeenAt: now },
+      ...(refreshToken === undefined ? {} : { refreshToken, answeredAt: now }),
+    });
+  }
+
+  /** The session if this is its last question. */
+  askedWith({ tokenHash, askedAt }: SessionQuestion): Session | undefined {
+    const session = this.sessions.get(tokenHash);
+    return session?.askedAt?.getTime() === askedAt.getTime() ? session : undefined;
   }
 
   endSessions(accountId: AccountId): void {
@@ -347,6 +360,52 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
     });
   }
 
+  takeAnswer<Answer>(
+    answer: AnswerForSession,
+    { issuer, subject }: Omit<ServicePerson, 'loginName'>,
+    ways: WaysToSignIn,
+    decide: (found: FoundForAnswer) => ServiceAnswerStep<Answer>,
+  ): Promise<Answer | undefined> {
+    return later(() => {
+      const { accounts, clock, identities, logins, sessions } = this.data;
+      const { accountId, askedAt, refreshToken, tokenHash } = answer;
+      const session = this.data.askedWith(answer);
+      if (session?.accountId !== accountId) return undefined;
+      const identity = identities.find(
+        (each) =>
+          each.issuer === issuer && each.subject === subject && each.accountId === accountId,
+      );
+      const account = identity && accounts.get(accountId);
+      const step = decide({
+        known: account && {
+          account,
+          address: { email: identity.email, isVerified: identity.isVerified },
+          hasPassword: [...logins.values()].some((each) => each.accountId === accountId),
+          isLastAdmin: this.data.isLastAdmin(accountId, ways),
+        },
+        hasNewerAnswer: [...sessions.values()].some(
+          (each) =>
+            each.accountId === accountId &&
+            each.method === 'service' &&
+            each.tokenHash !== tokenHash &&
+            (each.answeredAt ?? each.startedAt) >= askedAt,
+        ),
+      });
+      for (const entry of step.entries ?? []) checkAuditEntry(entry);
+      for (const entry of step.entries ?? []) this.data.record(entry);
+      if (account !== undefined && step.role !== undefined) {
+        accounts.set(accountId, { ...account, role: step.role });
+      }
+      sessions.set(tokenHash, {
+        ...session,
+        ...(refreshToken === undefined ? {} : { refreshToken }),
+        ...(step.vouches ? { answeredAt: clock.now(), askedAt: undefined } : {}),
+      });
+      if (step.endsSessions === true) this.data.endSessions(accountId);
+      return step.answer;
+    });
+  }
+
   connectionOf(accountId: AccountId, issuer: string): Promise<Connection> {
     return later(() => {
       const identity = this.data.identities.find(
@@ -418,6 +477,9 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
   }
 }
 
+const sameTime = (a: Date | undefined, b: Date | undefined): boolean =>
+  a?.getTime() === b?.getTime();
+
 const lastUsedFirst = (a: Session, b: Session): number =>
   b.lastSeenAt.getTime() - a.lastSeenAt.getTime() ||
   b.startedAt.getTime() - a.startedAt.getTime() ||
@@ -452,6 +514,39 @@ export class FakeSessionRepository implements SessionRepository {
       if (session === undefined || account?.status !== 'active') return undefined;
       if (this.data.beganInAnotherWay(session, ways)) return undefined;
       return { ...session, role: account.role };
+    });
+  }
+
+  beginQuestion(session: StoredSession): Promise<SessionQuestion | undefined> {
+    return later(() => {
+      const { tokenHash } = session;
+      const now = this.data.sessions.get(tokenHash);
+      const isSame =
+        now?.refreshToken !== undefined &&
+        now.refreshToken === session.refreshToken &&
+        sameTime(now.answeredAt, session.answeredAt) &&
+        sameTime(now.askedAt, session.askedAt);
+      if (!isSame) return undefined;
+      const askedAt = this.data.clock.now();
+      this.data.sessions.set(tokenHash, { ...now, askedAt });
+      return { tokenHash, askedAt };
+    });
+  }
+
+  keepRefreshToken(question: SessionQuestion, refreshToken: string | undefined): Promise<void> {
+    return later(() => {
+      const session = this.data.askedWith(question);
+      if (session === undefined) return;
+      this.data.sessions.set(question.tokenHash, { ...session, refreshToken });
+    });
+  }
+
+  cameWithoutRefreshToken(): Promise<boolean> {
+    return later(() => {
+      const [last] = [...this.data.sessions.values()]
+        .filter(({ method }) => method === 'service')
+        .sort((a, b) => b.startedAt.getTime() - a.startedAt.getTime());
+      return last !== undefined && last.refreshToken === undefined && last.answeredAt === undefined;
     });
   }
 

@@ -8,12 +8,14 @@ import { SERVICE_LOGIN_MS } from '../../ports/auth-provider.js';
 import { TRIES } from '../sign-in-limits.js';
 import type { ConnectAnswer, ServiceConnections } from './service-connections.js';
 import type { ServiceRules } from './service-rules.js';
-import type { ServiceSignIn } from './service-sign-in.js';
+import type { ServiceSignIn, ServiceSignInResult } from './service-sign-in.js';
 
 /** All data is synthetic. */
 const HERE = '192.0.2.1';
 const SERVICE_ONLY = { password: false, service: SERVICE } as const;
 const GROUPS = { adminGroup: 'admins', userGroup: 'users' } as const;
+const waitingOf = (result: ServiceSignInResult): Secret | undefined =>
+  'waiting' in result ? result.waiting : undefined;
 const no = (reason: string): object => ({ ok: false, reason });
 
 describe('connecting a password account with the service', () => {
@@ -46,9 +48,9 @@ describe('connecting a password account with the service', () => {
   };
   /** The same, when they are not signed in by it. What waits then is for a cookie of this browser. */
   const waitsAfter = async (connects?: AccountId): Promise<Secret> => {
-    const result = await visit(connects);
-    if (result.ok || result.waiting === undefined) throw new Error('Nothing waits');
-    return result.waiting;
+    const waiting = waitingOf(await visit(connects));
+    if (waiting === undefined) throw new Error('Nothing waits');
+    return waiting;
   };
   const connect = (
     waiting: Secret | undefined,
@@ -92,7 +94,7 @@ describe('connecting a password account with the service', () => {
       const before = stored();
       const result = await visit();
       expect(result).toMatchObject({ ok: false, outcome: 'address-taken' });
-      const answer = await connect(result.ok ? undefined : result.waiting);
+      const answer = await connect(waitingOf(result));
       if (!answer.ok || answer.signedIn === undefined) throw new Error('refused');
       expect(answer.signedIn.accountId).toBe(ann);
       expect(await app.sessions.find(answer.signedIn.token)).toMatchObject({
@@ -209,7 +211,7 @@ describe('connecting a password account with the service', () => {
       expect(await connect(waiting)).toEqual(no('person-has-account'));
       expect(everything()).toBe(before);
       expect(app.logger.entries.at(-1)).toMatchObject({
-        fields: { problemCode: 'SIGNIN-14', why: 'person-has-account' },
+        fields: { problemCode: 'SIGNIN-16', why: 'person-has-account' },
       });
     });
 
@@ -222,7 +224,7 @@ describe('connecting a password account with the service', () => {
       expect(await connect(waiting)).toEqual(no('account-has-service'));
       expect(everything()).toBe(before);
       expect(app.logger.entries.at(-1)).toMatchObject({
-        fields: { problemCode: 'SIGNIN-14', why: 'account-has-service' },
+        fields: { problemCode: 'SIGNIN-16', why: 'account-has-service' },
       });
     });
 
@@ -432,7 +434,7 @@ describe('connecting a password account with the service', () => {
         expect(result).toMatchObject({ ok: false, outcome: 'disconnected' });
         expect(everything()).toBe(before);
         // With the password it is connected again, with the account that it was.
-        const answer = await connect(result.ok ? undefined : result.waiting);
+        const answer = await connect(waitingOf(result));
         expect(answer).toMatchObject({ ok: true, signedIn: { accountId: ann } });
         expect(await visit()).toMatchObject({ ok: true });
         expect(app.data.accounts.size).toBe(1);

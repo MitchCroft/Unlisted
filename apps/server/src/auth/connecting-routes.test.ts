@@ -274,14 +274,14 @@ describe('[account-link] somebody who is signed in with a password', () => {
     const taken = await inBrowser(ben).connect();
     expect([refusedWith(taken), taken.json<{ problemCode?: string }>().problemCode]).toEqual([
       [409, 'person-has-account'],
-      'SIGNIN-14',
+      'SIGNIN-16',
     ]);
     service.person = { ...service.person, sub: 'person-9', email: 'eve@example.org' };
     await goToConnect(service, browser);
     const full = await inBrowser(browser).connect();
     expect([refusedWith(full), full.json<{ problemCode?: string }>().problemCode]).toEqual([
       [409, 'account-has-service'],
-      'SIGNIN-14',
+      'SIGNIN-16',
     ]);
     expect(setup.data.identities).toHaveLength(1);
   });

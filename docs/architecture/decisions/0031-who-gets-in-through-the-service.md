@@ -19,7 +19,7 @@
 - **Whoever is in neither group any more** is refused, and their open sessions end at that moment. If a group for admins is set, they also lose that right.
 - **Without a group for admins, the service changes no right.** Admins are made in the app then.
 - **The last admin who can sign in keeps the right,** and the log says so (`SIGNIN-04`). Whether they come in is another matter: the groups alone decide that.
-- **All this happens at a sign-in.** Whoever is taken out of a group keeps their open session until it ends by itself, or until they sign in again. To keep somebody out at once, disable the account in the app.
+- **All this happens at a sign-in, and about every 15 minutes while somebody is signed in** ([decision 0033](0033-sessions-follow-the-service.md)). To keep somebody out at once, disable the account in the app.
 
 ## The first admin
 

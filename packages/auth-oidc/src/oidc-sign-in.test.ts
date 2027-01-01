@@ -28,7 +28,7 @@ describe('[oidc-login] a login', () => {
       response_type: 'code',
       client_id: service.clientId,
       redirect_uri: service.redirectUri,
-      scope: 'openid profile email',
+      scope: 'openid profile email offline_access',
       state: expect.any(String) as unknown,
       nonce: expect.any(String) as unknown,
       code_challenge: expect.stringMatching(/^[\w-]{43}$/) as unknown,
@@ -76,7 +76,9 @@ describe('[oidc-login] a login', () => {
     const scopes = ['email', 'groups'];
     const { provider } = await start({ settings: { scopes } });
     const { redirectUrl } = await provider.startLogin();
-    expect(new URL(redirectUrl).searchParams.get('scope')).toBe('openid email groups');
+    expect(new URL(redirectUrl).searchParams.get('scope')).toBe(
+      'openid email groups offline_access',
+    );
   });
 
   it.each([
@@ -135,7 +137,7 @@ describe('[oidc-login] an answer that belongs to another login', () => {
     const early = await its.begin();
     const late = await its.begin();
     await timers.advance(SERVICE_LOGIN_MS - 1);
-    expect(await provider.completeLogin(early)).toMatchObject({ subject: 'person-7' });
+    expect(await provider.completeLogin(early)).toMatchObject({ who: { subject: 'person-7' } });
     await timers.advance(1);
     expect(await problemOf(provider.completeLogin(late))).toBe('login-unknown');
   });
@@ -146,7 +148,7 @@ describe('[oidc-login] an answer that belongs to another login', () => {
     const second = await its.begin();
     for (let count = 1; count < MOST_OPEN_LOGINS; count += 1) await provider.startLogin();
     expect(await problemOf(provider.completeLogin(first))).toBe('login-unknown');
-    expect(await provider.completeLogin(second)).toMatchObject({ subject: 'person-7' });
+    expect(await provider.completeLogin(second)).toMatchObject({ who: { subject: 'person-7' } });
     expect(service.asked.filter((path) => path.startsWith('/.well-known'))).toHaveLength(1);
   });
 
@@ -331,7 +333,8 @@ describe('[oidc-login] a proof', () => {
 describe('[oidc-login] when the service says no', () => {
   it.each([
     ['access_denied', 'denied', undefined],
-    ['invalid_scope', 'service-refused', 'INVALID_SCOPE'],
+    // `invalid_scope` is in ask-again.test.ts.
+    ['invalid_request', 'service-refused', 'INVALID_REQUEST'],
     ['temporarily_unavailable', 'service-refused', 'TEMPORARILY_UNAVAILABLE'],
     ['Ada_was_here', 'service-refused', undefined],
   ])('with %s', async (word, problem, code) => {
@@ -446,7 +449,7 @@ describe('[oidc-login] the description of the service', () => {
     service.metadata = { token_endpoint: `${service.issuer}gone` };
     await timers.advance(1);
     expect(await problemOf(its.signIn())).toBe('answer-unusable');
-    expect(await provider.completeLogin(early)).toMatchObject({ subject: 'person-7' });
+    expect(await provider.completeLogin(early)).toMatchObject({ who: { subject: 'person-7' } });
   });
 
   it.each([
@@ -520,8 +523,8 @@ describe('[oidc-login] the description of the service', () => {
       const provider = await startAt(same, same);
       const { login, redirectUrl } = await provider.startLogin();
       const returned = its.service.visit(redirectUrl);
-      const { issuer } = await provider.completeLogin({ login, returned });
-      expect(issuer).toBe(same(new URL(its.service.issuer).origin));
+      const { who } = await provider.completeLogin({ login, returned });
+      expect(who.issuer).toBe(same(new URL(its.service.issuer).origin));
     });
   });
 
