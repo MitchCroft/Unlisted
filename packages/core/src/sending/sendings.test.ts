@@ -180,7 +180,7 @@ describe('[review-approve] approving what is on the page', () => {
     });
     expect(await service.approve(owner, zoe, onlySecond)).toEqual(refused);
     expect(await sendings.findLast(zoe)).toBeUndefined();
-    expect(await looks.lookedMyself(zoe, NOW)).toBe(true);
+    expect(await looks.lookedMyself(zoe, asJobId('job-0'), NOW)).toBe(true);
     expect(await service.approve(owner, zoe, await page())).toMatchObject({ ok: true });
 
     // The others go once the reminder is set aside.

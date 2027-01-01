@@ -47,6 +47,8 @@ const reply = (more: Partial<ReplySummary> = {}): ReplySummary => ({
   receivedAt: daysAgo(3),
   kind: 'unclear',
   readAt: undefined,
+  origin: 'mailbox',
+  forOwnerOnly: false,
   content: 'kept',
   ...more,
 });

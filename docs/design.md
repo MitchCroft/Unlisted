@@ -513,7 +513,7 @@ Schedule: per person, default weekly, with a Run now button. Upstream writes 20 
 
 ### 5. Replies and actions
 
-After each job, the app updates the read model, compares it with what was there before, and tells people what changed, each change once ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)). What a reply was about comes from `read_replies` itself. Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
+After each job, the app updates the read model, compares it with what was there before, and tells people what changed, each change once ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)). What a reply was about comes from the record as well, so nothing is lost when the app stops in the middle of a look ([decision 0029](architecture/decisions/0029-reading-what-companies-answer.md)). Each reply class maps to an **action card** written in friendly language by the app, not copied from upstream:
 
 | Reply class | What the user sees | User choices |
 | --- | --- | --- |

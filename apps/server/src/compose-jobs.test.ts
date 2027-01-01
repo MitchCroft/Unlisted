@@ -116,12 +116,14 @@ describe('[isolation-rule-5] what the jobs are started with', () => {
     );
   });
 
-  it('[job-cycle] has no way to look into a mailbox', () => {
+  it('[job-cycle] has nothing but what the jobs use', () => {
     const { gateway } = upstreamFor({});
+    // Which job gets what of it is in `worker/writing-gateway.ts`.
     expect(Object.keys(gateway).sort()).toEqual([
       'markSent',
       'prepare',
       'readRecord',
+      'readReplies',
       'sendQueued',
       'setAside',
       'setProfile',

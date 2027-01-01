@@ -1,32 +1,41 @@
-import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
+import { FIRST_LETTERS, MOST_TRIES, asReplyId, asRequestRef, retentionStep } from '@unlisted/core';
 import type {
   ChosenReplyTexts,
+  FetchedTexts,
   PersonId,
+  ReadInLook,
   Reply,
   ReplyId,
   ReplyList,
   ReplyRepository,
   ReplyTexts,
+  ReplyWithoutText,
   RequestRef,
   RetentionLook,
   SeenMail,
 } from '@unlisted/core';
-import { and, eq, inArray, isNotNull, lt, or, sql, type Column, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, like, lt, or, sql, type Column, type SQL } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { inPortions } from '../requests/request-row.js';
 import * as schema from '../schema/postgres.js';
 import {
+  ANY_DOUBT,
   HIGHEST_NUMBER,
   chosenIn,
   contentColumns,
-  idsOf,
-  markOf,
+  firstTry,
   marksOf,
+  marksToKeep,
+  notDone,
   replyRows,
   toAge,
+  toAskFor,
   toList,
   toReply,
   toReplyTexts,
+  whatToSave,
+  withDoubt,
+  withoutText,
 } from './reply-row.js';
 
 const { person, reply, seenMail } = schema;
@@ -39,6 +48,8 @@ const SUMMARY = {
   class: reply.class,
   readAt: reply.readAt,
   noContentBecause: reply.noContentBecause,
+  origin: reply.origin,
+  forOwnerOnly: reply.forOwnerOnly,
   hasAll: sql<boolean>`(${reply.sender} is not null and ${reply.subject} is not null and ${reply.text} is not null)`,
 };
 const WHOLE = {
@@ -48,6 +59,15 @@ const WHOLE = {
   text: reply.text,
   isCut: reply.isCut,
   hasAttachments: reply.hasAttachments,
+};
+
+const MARK = { mail: seenMail.mail, tries: seenMail.tries, isDone: seenMail.isDone };
+const MAIL = [seenMail.personId, seenMail.mail];
+/** In the order of its index. */
+const LINE = [reply.personId, reply.requestRef, reply.historyLine, reply.lineHash];
+const ONE_MORE_TRY = {
+  tries: sql`${seenMail.tries} + 1`,
+  isDone: sql`${seenMail.isDone} or ${seenMail.tries} + 1 >= ${MOST_TRIES}`,
 };
 
 /**
@@ -60,17 +80,14 @@ export class PostgresReplyRepository implements ReplyRepository {
   constructor(private readonly db: PostgresDatabase) {}
 
   async notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {
-    const rows = await this.db
-      .select({ mail: seenMail.mail })
-      .from(seenMail)
-      .where(eq(seenMail.personId, personId));
-    const lookedAt = new Set(rows.map(({ mail }) => mail));
-    return mailIds.filter((mailId) => !lookedAt.has(markOf(mailId)));
+    const rows = await this.db.select(MARK).from(seenMail).where(eq(seenMail.personId, personId));
+    return toAskFor(mailIds, rows);
   }
 
   async add(
     personId: PersonId,
     mails: readonly SeenMail[],
+    read?: ReadInLook,
   ): Promise<readonly ReplyId[] | undefined> {
     return this.db.transaction(async (tx) => {
       const its = await lock(tx, personId);
@@ -84,13 +101,84 @@ export class PostgresReplyRepository implements ReplyRepository {
           .returning({ mail: seenMail.mail });
         newMarks.push(...rows.map(({ mail }) => mail));
       }
+      for (const marks of inPortions(marksToKeep(read))) {
+        await tx
+          .insert(seenMail)
+          .values(marks.map((mail) => ({ personId, mail, ...notDone })))
+          .onConflictDoNothing();
+      }
       const [last] = await tx
         .select({ number: sql<number | null>`max(${reply.number})` })
         .from(reply)
         .where(and(eq(reply.personId, personId), lt(reply.number, HIGHEST_NUMBER)));
       const rows = replyRows(personId, mails, newMarks, last?.number ?? 0, its.texts);
-      for (const portion of inPortions(rows)) await tx.insert(reply).values(portion);
-      return idsOf(rows);
+      const added: ReplyId[] = [];
+      for (const portion of inPortions(rows)) {
+        const its = await tx
+          .insert(reply)
+          .values(portion)
+          .onConflictDoNothing({ target: LINE })
+          .returning({ id: reply.id });
+        added.push(...its.map(({ id }) => asReplyId(id)));
+      }
+      const waiting = await tx
+        .select({ id: reply.id, ref: reply.requestRef })
+        .from(reply)
+        .where(waitForText(personId));
+      const doubts = await tx.select(MARK).from(seenMail).where(anyDoubt(personId));
+      for (const portion of inPortions(withDoubt(waiting, doubts))) {
+        const ids = portion.map(({ id }) => id);
+        await tx
+          .update(reply)
+          .set(contentColumns(withoutText(its.texts)))
+          .where(and(inArray(reply.id, ids), waitForText(personId)));
+      }
+      return added;
+    }, COMMITTED);
+  }
+
+  async listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {
+    const rows = await this.db
+      .select({ id: reply.id, ref: reply.requestRef, place: reply.historyLine })
+      .from(reply)
+      .where(waitForText(personId))
+      .orderBy(reply.requestRef, reply.historyLine);
+    return rows.map(({ id, ref, place }) => ({
+      id: asReplyId(id),
+      ref: asRequestRef(ref),
+      place: place ?? 0,
+    }));
+  }
+
+  async addTexts(personId: PersonId, fetched: FetchedTexts): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      const its = await lock(tx, personId);
+      if (its === undefined) return false;
+      const { done, otherwise, texts, tried } = whatToSave(personId, its.texts, fetched);
+      for (const { id, receivedAt, storedAt, content } of texts) {
+        await tx
+          .update(reply)
+          .set({ ...contentColumns(content), receivedAt, storedAt })
+          .where(and(eq(reply.id, id), waitForText(personId)));
+      }
+      for (const portion of inPortions(done)) {
+        await tx
+          .insert(seenMail)
+          .values(portion.map((mail) => ({ personId, mail, isDone: true })))
+          .onConflictDoUpdate({ target: MAIL, set: { isDone: true } });
+      }
+      for (const portion of inPortions(tried)) {
+        await tx
+          .insert(seenMail)
+          .values(portion.map((mail) => ({ personId, mail, ...firstTry })))
+          .onConflictDoUpdate({ target: MAIL, set: ONE_MORE_TRY });
+      }
+      const rows = await tx.select(MARK).from(seenMail).where(eq(seenMail.personId, personId));
+      if (toAskFor(fetched.all, rows).length === 0) {
+        await tx.update(reply).set(contentColumns(otherwise)).where(waitForText(personId));
+        await tx.delete(seenMail).where(anyDoubt(personId));
+      }
+      return true;
     }, COMMITTED);
   }
 
@@ -195,6 +283,12 @@ type Changes = Partial<typeof reply.$inferInsert>;
 /** Postgres refuses a question with the character 0 in it. Nothing that is stored has it. */
 const is = (column: Column, value: string): SQL =>
   value.includes('\0') ? sql`false` : eq(column, value);
+
+const waitForText = (personId: PersonId): SQL | undefined =>
+  and(eq(reply.personId, personId), eq(reply.noContentBecause, 'not-yet'));
+
+const anyDoubt = (personId: PersonId): SQL | undefined =>
+  and(eq(seenMail.personId, personId), like(seenMail.mail, ANY_DOUBT));
 
 /** Both have to fit: an id alone may be somebody else's. */
 const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>

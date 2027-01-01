@@ -3,6 +3,7 @@ import type { Happened } from '../events/raise-events.js';
 import type { RequestRef } from '../ids.js';
 import type { StoredRequests } from '../ports/request-repository.js';
 import type { LetterId, WaitingLetter } from '../ports/upstream.js';
+import { whatReplyNeeds } from '../replies/reply.js';
 import type { ReadRequests, WhatWent } from '../requests/from-record.js';
 import type { KnownRequest } from '../requests/request.js';
 
@@ -16,11 +17,14 @@ import type { KnownRequest } from '../requests/request.js';
  * - A letter went only when the record says that it was mailed. One that no longer waits can also have been
  *   refused, set aside, answered before it went, or sent by the person.
  *
- * What a company wrote is not told here. The job that reads mail knows that (`JobResult.happened`).
+ * That a company answered is told by the lines that upstream writes for each reply, so it is told also when
+ * the app ended before the job that read the mail had stored anything. Of a request about which something
+ * else is told already, such as a letter that answers the company, there is no `reply_received`: that one says
+ * that nothing has to be done.
  */
 export function whatHappened(
   before: StoredRequests | undefined,
-  after: Pick<ReadRequests, 'requests' | 'waiting' | 'went'>,
+  after: Pick<ReadRequests, 'requests' | 'waiting' | 'went' | 'replied'>,
 ): readonly Happened[] {
   if (before === undefined) return [];
   const news = new News();
@@ -37,6 +41,14 @@ export function whatHappened(
     if (isNews(now.ref)) tellOfRequest(news, known.get(now.ref), now);
   }
   for (const { ref } of after.requests) {
+    if (!isNews(ref)) continue;
+    const seen = known.get(ref)?.log.length ?? 0;
+    const kinds = (after.replied.get(ref) ?? []).flatMap(({ line, kind }) =>
+      line >= seen ? [kind] : [],
+    );
+    tellOfReplies(news, ref, kinds);
+  }
+  for (const { ref } of after.requests) {
     const went = after.went.get(ref);
     if (went === undefined || !isNews(ref)) continue;
     const gone = before.waiting.filter(
@@ -46,6 +58,14 @@ export function whatHappened(
       news.add('batch_sent', SENT[what], ref);
   }
   return news.all();
+}
+
+/** After everything else that the same replies led to. */
+function tellOfReplies(news: News, ref: RequestRef, kinds: readonly string[]): void {
+  const needs = new Set(kinds.map(whatReplyNeeds));
+  if (needs.has('link')) news.add('action_needed', 'links', ref);
+  if (needs.has('reading')) news.add('action_needed', 'unclear', ref);
+  if (kinds.length > 0 && !news.isAbout(ref)) news.add('reply_received', 'requests', ref);
 }
 
 type What = WhatWent['wentLines'][number]['what'];
@@ -143,6 +163,12 @@ class News {
     if (!isEventRequest(ref)) return;
     const lists = this.lists.get(kind) ?? new Map<string, Set<RequestRef>>();
     this.lists.set(kind, lists.set(name, (lists.get(name) ?? new Set()).add(ref)));
+  }
+
+  isAbout(ref: RequestRef): boolean {
+    return [...this.lists.values()].some((lists) =>
+      [...lists.values()].some((its) => its.has(ref)),
+    );
   }
 
   all(): readonly Happened[] {

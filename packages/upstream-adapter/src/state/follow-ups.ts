@@ -1,5 +1,12 @@
-import type { AnswerProgress, ReminderProgress, WaitingLetter, WentLine } from '@unlisted/core';
+import type {
+  AnswerProgress,
+  ReminderProgress,
+  ReplyLogLine,
+  WaitingLetter,
+  WentLine,
+} from '@unlisted/core';
 import { DamagedStateError } from './errors.js';
+import { readHistoryLine } from './history-line.js';
 import { flag, isRecord, isString, isStrings, own, type JsonRecord } from './json.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
 
@@ -184,6 +191,13 @@ function wasRecordedAlong(lines: readonly string[], at: number): boolean {
   while (before >= 0 && FOLLOW_UP_SENT.test(lines[before] ?? '')) before -= 1;
   return REQUEST_SENT.test(lines[before] ?? '');
 }
+
+/** The lines that say that a reply was read. */
+export const replyLines = (log: readonly string[]): readonly ReplyLogLine[] =>
+  log.flatMap((text, line) => {
+    const { day, replyKind: kind } = readHistoryLine(text);
+    return kind === undefined ? [] : [{ line, kind, ...(day === undefined ? {} : { day }) }];
+  });
 
 /**
  * The lines that say that a letter or a follow-up went. A form that was submitted counts as the first

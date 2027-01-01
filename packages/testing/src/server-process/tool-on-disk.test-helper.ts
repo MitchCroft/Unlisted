@@ -1,14 +1,17 @@
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import {
   areSameLetters,
   asRequestRef,
   UpstreamError,
   type JobHold,
   type LetterId,
+  type MailboxLogin,
   type PersonFolders,
   type PersonId,
+  type ReadRepliesResult,
+  type ReplyTextReader,
   type SendOptions,
   type SendResult,
   type ShownLetter,
@@ -22,7 +25,8 @@ import type { ServerGateway } from '../../../../apps/server/src/worker/writing-g
 /**
  * A made-up removal tool that keeps what it knows in the folder of the person, so that it is still there
  * after its process was killed, as with the real one. Its mail server is a file: whatever is in there has
- * gone. It knows only what sending needs. All data is synthetic.
+ * gone. Another file beside it is the mailbox of the person. It knows only what sending and the look for
+ * replies need. All data is synthetic.
  */
 export interface OnDisk {
   readonly folders: Pick<PersonFolders, 'open'>;
@@ -37,6 +41,15 @@ interface Company {
   readonly ref: string;
   readonly name: string;
   readonly letters: readonly OneLetter[];
+  /** What it has read of this company. */
+  readonly replies?: readonly Omit<MailOfCompany, 'ref' | 'text'>[];
+}
+/** A mail in the mailbox of the person. */
+export interface MailOfCompany {
+  readonly mailId: string;
+  readonly ref: string;
+  readonly kind: string;
+  readonly text: string;
 }
 interface OneLetter {
   readonly followUp?: string;
@@ -68,6 +81,41 @@ export const writeCompanies = (folder: string, all: readonly Company[]): void =>
   writeFileSync(join(folder, 'state.new'), JSON.stringify(all));
   renameSync(join(folder, 'state.new'), join(folder, 'state.json'));
 };
+
+const mailboxBeside = (delivered: string): string => join(dirname(delivered), 'mailbox.json');
+export const writeMailbox = (delivered: string, mails: readonly MailOfCompany[]): void => {
+  writeFileSync(mailboxBeside(delivered), JSON.stringify(mails));
+};
+const mailsBeside = (delivered: string): readonly MailOfCompany[] =>
+  JSON.parse(readFileSync(mailboxBeside(delivered), 'utf8')) as readonly MailOfCompany[];
+
+/** Gives the texts of the made-up mailbox. */
+export const textsOnDisk = (
+  delivered: string,
+  step: OnDisk['step'],
+): Pick<ReplyTextReader, 'read'> => ({
+  read: async (_mailbox, { mailIds }) => {
+    await step('before a text is read');
+    return {
+      foldersNotFound: [],
+      mails: mailsBeside(delivered).flatMap(({ mailId, ref, text }, index) =>
+        mailIds.includes(mailId)
+          ? [
+              {
+                ...{ mailId, withThisId: 1, outcome: 'read', ref: asRequestRef(ref) },
+                ...{ receivedAt: SENT_AT, place: [0, index] as const },
+                senderAddress: `privacy@${ref}.example.org`,
+                content: {
+                  ...{ sender: 'Privacy team', subject: `Re: [${ref}]`, text },
+                  ...{ isCut: false, hasAttachments: false },
+                },
+              },
+            ]
+          : [],
+      ),
+    };
+  },
+});
 
 export const lettersIn = (file: string): readonly WaitingLetter[] =>
   existsSync(file)
@@ -143,6 +191,34 @@ export class ToolOnDisk implements ServerGateway {
     });
   }
 
+  /** As upstream: each mail once, and its record after each. */
+  readReplies(
+    personId: PersonId,
+    _mailbox: MailboxLogin,
+    hold: JobHold,
+  ): Promise<ReadRepliesResult> {
+    return this.change(personId, async (folder) => {
+      for (const { text: _text, ref, ...mail } of mailsBeside(this.parts.delivered)) {
+        const all = read(folder);
+        if (all.some(({ replies = [] }) => replies.some(({ mailId }) => mailId === mail.mailId))) {
+          continue;
+        }
+        if (!(await hold.confirm())) return { ...NOTHING_READ, stopped: 'interrupted' };
+        await this.parts.step('before a reply is written down');
+        writeCompanies(
+          folder,
+          all.map((company) =>
+            company.ref === ref
+              ? { ...company, replies: [...(company.replies ?? []), mail] }
+              : company,
+          ),
+        );
+        await this.parts.step('after a reply is written down');
+      }
+      return NOTHING_READ;
+    });
+  }
+
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
     return recordOf(read(await this.parts.folders.open(personId)));
   }
@@ -184,6 +260,10 @@ export class ToolOnDisk implements ServerGateway {
   }
 }
 
+const NOTHING_READ: ReadRepliesResult = {
+  ...{ replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] },
+};
+
 const read = (folder: string): readonly Company[] =>
   JSON.parse(readFileSync(join(folder, 'state.json'), 'utf8')) as readonly Company[];
 
@@ -215,7 +295,7 @@ const SENT_AT = new Date('2026-12-30T00:00:00Z');
 function recordOf(all: readonly Company[]): UpstreamRecord {
   const requests = all
     .filter(({ letters }) => letters.some(({ state }) => state !== 'left-out'))
-    .map(({ letters, name, ref }): UpstreamRequest => {
+    .map(({ letters, name, ref, replies = [] }): UpstreamRequest => {
       const sent = letters.filter(({ state }) => state === 'sent');
       const first = letters.find(({ followUp }) => followUp === undefined);
       const hasGone = first?.state === 'sent';
@@ -229,7 +309,15 @@ function recordOf(all: readonly Company[]): UpstreamRecord {
         answer: answerOf(letters),
         reminder: 'not_written',
         sendRefused: false,
-        log: sent.map(({ followUp }) => `2026-12-30 ${followUp ?? 'letter'} sent`),
+        log: [
+          ...sent.map(({ followUp }) => `2026-12-30 ${followUp ?? 'letter'} sent`),
+          ...replies.map(({ kind }) => `2026-12-30 reply ${kind}`),
+        ],
+        replyLines: replies.map(({ kind }, index) => ({ line: sent.length + index, kind })),
+        answersFrom: {
+          address: `privacy@${ref}.example.org`,
+          domains: [`${ref}.example.org`],
+        },
         wentLines: sent.map(({ followUp }, line) => ({
           line,
           what: followUp === undefined ? 'first-letter' : 'answer',
@@ -248,6 +336,6 @@ function recordOf(all: readonly Company[]): UpstreamRecord {
     fingerprint: createHash('sha256').update(JSON.stringify(all)).digest('hex'),
     requests,
     waiting,
-    mailRead: [],
+    mailRead: all.flatMap(({ replies = [] }) => replies.map(({ mailId }) => mailId)),
   };
 }

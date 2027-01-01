@@ -49,7 +49,7 @@ export async function wholeApp(
     appVersion: '0.0.0-test',
   });
   undo(() => repositories.close());
-  const { createFolders, createGateway, createMailboxTester } = jobAdaptersFor(config);
+  const { createFolders, ...forWorker } = jobAdaptersFor(config);
   const folders = createFolders(repositories.knownPeople);
   const allowed = new FakeAllowedMailServers();
   const parts = { clock, timers, logger, ids: new RandomUuidGenerator(), folders };
@@ -60,11 +60,12 @@ export async function wholeApp(
     ...(listInDatabase ? {} : { allowedMailServers: allowed }),
     names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
   });
-  const { access, lettersSoFar, mailServers, secretBox } = container;
+  const { access, lettersSoFar, mailServers, secretBox, unclearMail } = container;
   const newWorker = () =>
     composeWorker({
       ...parts,
-      ...{ createGateway, createMailboxTester, access, mailServers, secretBox, repositories },
+      ...forWorker,
+      ...{ access, mailServers, secretBox, repositories, unclearMail },
       ...{ daily: config.daily, lettersSoFar },
     });
   const { worker: first, ...fromJobs } = newWorker();

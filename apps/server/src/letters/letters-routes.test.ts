@@ -446,7 +446,7 @@ describe('[review-approve] approving', () => {
     const look = { jobId: asJobId('job-0'), startedAt: at(1), gotToEnd: false, whyNot: undefined };
     await it.looks.save(ZOE, { ...look, newReplies: 0, unclearMail: 0, hadMore: false });
     const seen = await page(it);
-    expect(seen).toMatchObject({ remindersWait: true });
+    expect(seen).toMatchObject({ remindersWait: true, failedLook: 'job-0' });
     expect(seen).not.toHaveProperty('whyNotSend');
     const shown = approval(seen);
     expect(refusal(await send(it, shown))).toEqual(refused('look-failed'));
@@ -461,11 +461,43 @@ describe('[review-approve] approving', () => {
     expect((await send(other, without)).statusCode).toBe(200);
 
     const looked = `/api/people/${ZOE}/replies/looked-myself`;
-    expect(await it.ask(manager, 'POST', looked)).toMatchObject({ statusCode: 403 });
+    const body = { look: seen.failedLook };
+    expect(await it.ask(manager, 'POST', looked, body)).toMatchObject({ statusCode: 403 });
+    expect((await it.ask(owner, 'POST', looked)).statusCode).toBe(400);
+    // Another look has failed since the page was opened.
+    expect(refusal(await it.ask(owner, 'POST', looked, { look: 'job-9' }))).toEqual(
+      refused('another-look'),
+    );
     expect(refusal(await send(it, shown))).toEqual(refused('look-failed'));
-    expect(await it.ask(owner, 'POST', looked)).toMatchObject({ statusCode: 204, body: '' });
-    expect(await page(it)).toMatchObject({ remindersWait: false });
+    expect(await it.ask(owner, 'POST', looked, body)).toMatchObject({ statusCode: 204, body: '' });
+    const after = await page(it);
+    expect(after).toMatchObject({ remindersWait: false });
+    expect(after).not.toHaveProperty('failedLook');
     expect((await send(it, shown)).statusCode).toBe(200);
+  });
+
+  it('[replies] says of no look that is still on that it failed', async () => {
+    const it = await ready();
+    const jobId = asJobId('job-look');
+    await it.jobRepository.add({
+      ...{ id: jobId, personId: ZOE, kind: 'read_replies', arguments: {} },
+      ...{ requestedBy: owner.accountId, createdAt: at(1) },
+    });
+    await it.jobRepository.claimNext({ mark: 'mark', startedAt: at(1), except: [] });
+    await it.looks.save(ZOE, {
+      ...{ jobId, startedAt: at(1), gotToEnd: false, whyNot: undefined },
+      ...{ newReplies: 0, unclearMail: 0, hadMore: false },
+    });
+    const seen = await page(it);
+    expect(seen).toMatchObject({ remindersWait: true });
+    expect(seen).not.toHaveProperty('failedLook');
+    const answer = (await send(it, approval(seen))).json<{ readonly message: string }>();
+    expect(answer).toMatchObject({ reason: 'look-failed' });
+    expect(answer.message).not.toMatch(/did not work|failed/);
+    const looked = `/api/people/${ZOE}/replies/looked-myself`;
+    const pressed = await it.ask(owner, 'POST', looked, { look: jobId });
+    expect(refusal(pressed)).toEqual(refused('another-look'));
+    expect(await page(it)).toMatchObject({ remindersWait: true });
   });
 
   it('asks first what became of a letter', async () => {

@@ -173,10 +173,12 @@ async function world(settings: Environment = {}) {
         setAside: (id, ...rest) => telling(id, () => upstream.setAside(id, ...rest)),
         markSent: (id, ...rest) => telling(id, () => upstream.markSent(id, ...rest)),
         sendQueued: (id, ...rest) => telling(id, () => upstream.sendQueued(id, ...rest)),
+        readReplies: (id, ...rest) => telling(id, () => upstream.readReplies(id, ...rest)),
         readRecord: (id) => upstream.readRecord(id),
       } satisfies ServerGateway);
     },
     createMailboxTester: () => ({ mailCheck, reader }),
+    createReplyReader: () => reader,
     stopLimits: { requestsMs: 100, closeMs: 100 },
   };
   const start = async (its = parts): Promise<RunningServer> => {

@@ -13,6 +13,7 @@ import {
   CredentialStore,
   fingerprintOf,
   letterName,
+  type LastLook,
   NewPersonFolders,
   RecordCheck,
   RemindersWait,
@@ -90,6 +91,14 @@ export interface Across {
   readonly steps: () => readonly string[];
   readonly output: () => string;
   readonly waiting: () => Promise<readonly WaitingLetter[]>;
+  /** The owner presses "Check now". */
+  readonly look: () => Promise<void>;
+  /** What the app knows of the replies, and what it told the owner of them. */
+  readonly answers: () => Promise<{
+    readonly replies: readonly string[];
+    readonly told: readonly string[];
+    readonly look: LastLook | undefined;
+  }>;
   /** The folder of the person. */
   readonly home: string;
   readonly close: () => Promise<void>;
@@ -276,6 +285,42 @@ export async function across(needs: Needs): Promise<Across> {
     await useWhatIsThere();
   };
 
+  const look: Across['look'] = async () => {
+    await people.noteSetUpFinished(zoe);
+    await jobs.add({
+      ...{ id: asJobId(randomUUID()), personId: zoe, kind: 'read_replies', arguments: {} },
+      ...{ requestedBy: owner.accountId, createdAt: clock.now() },
+    });
+  };
+  const answers: Across['answers'] = async () => {
+    const { replies } = repositories;
+    const found = await Promise.all(
+      (await replies.list(zoe)).replies.map(({ id }) => replies.find(zoe, id)),
+    );
+    const wanted = { onlyUnread: false, after: undefined, atMost: 50 };
+    const { messages } = (await repositories.events.list(owner.accountId, [zoe], wanted)) ?? {
+      messages: [],
+    };
+    return {
+      replies: found
+        .map((reply) => {
+          const { content = 'gone', kind, ref } = reply ?? {};
+          const text = typeof content === 'string' ? content : content.text;
+          return `${String(ref)} ${String(kind)}: ${text}`;
+        })
+        .sort(),
+      told: messages
+        .flatMap(({ kind, payload }) =>
+          Object.entries(payload).flatMap(([what, refs]) =>
+            // Not for the event that the work of the person is on hold, which is about no request.
+            Array.isArray(refs) ? refs.map((ref) => `${kind} ${what} ${String(ref)}`) : [],
+          ),
+        )
+        .sort(),
+      look: await repositories.looks.find(zoe),
+    };
+  };
+
   /** Of everything that was ever shown here, by its name. */
   const known = new Map<string, WaitingLetter>();
   const learn = async (): Promise<void> => {
@@ -355,7 +400,7 @@ export async function across(needs: Needs): Promise<Across> {
 
   return {
     connect,
-    ...{ approve, compare, finish, home, last, recover, runUntil, waiting },
+    ...{ answers, approve, compare, finish, home, last, look, recover, runUntil, waiting },
     steps,
     output: () => written.join(''),
     close: async () => {

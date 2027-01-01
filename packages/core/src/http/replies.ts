@@ -1,5 +1,10 @@
 import type { FormProblem } from '../ports/upstream.js';
-import type { NoContentBecause, ReplyContent, ReplySummary } from '../replies/reply.js';
+import type {
+  ForOwnerOnly,
+  NoContentBecause,
+  ReplyContent,
+  ReplySummary,
+} from '../replies/reply.js';
 import type { RunAnswer } from './requests.js';
 import { route, type IsoTime } from './route.js';
 import { id, object, oneOf, optional, text, type Meant, type Shape } from './shape.js';
@@ -14,24 +19,31 @@ export interface ReplyLine {
   readonly isRead: boolean;
   /** Nobody can tell what it asks for, so somebody has to read it. */
   readonly waitsToBeRead: boolean;
-  readonly text: 'kept' | 'pasted' | NoContentBecause;
+  /**
+   * `for-owner-only`: what it says can be about anything, so nobody but the owner gets it (#474). A helper
+   * also gets no subject of it.
+   */
+  readonly text: 'kept' | 'pasted' | NoContentBecause | ForOwnerOnly;
 }
 
 /** A stranger wrote it: show it as plain text, and follow no link in it. */
 export interface ReplyAnswer extends ReplyLine {
   readonly content: ReplyContent | undefined;
-  /** The removal tool wrote an answer, and knows no address for it. The person can send it. */
+  /** The removal tool wrote an answer, and knows no address for it. The person can send it. Not told yet. */
   readonly answerToSendByHand: { readonly subject: string; readonly text: string } | undefined;
 }
 
 export interface RepliesAnswer {
   /** The newest first. */
   readonly replies: readonly ReplyLine[];
-  /** The last look into the mailbox, or the one that is on. */
+  /** Replies that are there and cannot be read. */
+  readonly damagedReplies: number;
+  /** The newest look into the mailbox, also one that is on. Undefined when there was none lately. */
   readonly look: RunAnswer | undefined;
   /**
-   * Mail that changed nothing. It can be about anything, so only whoever may manage the person gets the
-   * subjects, to find it in the mailbox.
+   * Mail that changed nothing in the last look. It can be about anything, so only the owner of the person gets
+   * the subjects, to find it in the mailbox. They are kept for a day at most, and not when the app starts
+   * again, so there can be a number without them.
    */
   readonly unclearMail: {
     readonly count: number;
@@ -66,14 +78,16 @@ export const replyRoutes = {
     access: { person: 'manage' },
   }),
   /**
-   * "I looked myself, there is no answer": reminders do not wait any more for a look that failed
-   * (`LettersToCheck.remindersWait`). The next look that fails ends that.
+   * "I looked myself, there is no answer": reminders do not wait any more for this look, which failed
+   * (`LettersToCheck.failedLook`). The next look that fails ends that. Refused with `another-look` when it is
+   * not the last look any more, or still on.
    */
   lookedMyself: route<undefined>()({
     method: 'POST',
     url: '/api/people/:personId/replies/looked-myself',
     access: { person: 'manage' },
     ownerOnly: true,
+    body: object({ look: id }),
   }),
   reply: route<ReplyAnswer>()({ method: 'GET', url, access: { person: 'view' } }),
   markReplyRead: route<undefined>()({

@@ -691,7 +691,10 @@ export const seenMail = sqliteTable(
     personId: text('person_id')
       .notNull()
       .references(() => person.id, { onDelete: 'cascade' }),
-    /** A hash of its id, which can be too long for an index and is a text of the sender. */
+    /**
+     * A hash of its id, which can be too long for an index and is a text of the sender. Or that upstream
+     * doubted a mail about a request (`doubtOf` in `replies/reply-row.ts`), as long as a mail is not done.
+     */
     mail: text('mail').notNull(),
     /** How often its text was asked for and could not be had. */
     tries: integer('tries').notNull().default(0),

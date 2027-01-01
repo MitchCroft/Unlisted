@@ -3,7 +3,7 @@ import {
   type KeptLetter,
   type KnownRequest,
   type ReplyLine,
-  type ReplySummary,
+  type ShownSummary,
   type TimelineEntry,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
@@ -13,7 +13,7 @@ export interface Happened {
   /** Oldest first. */
   readonly sent: readonly (KeptLetter | 'unreadable')[];
   /** Oldest first. */
-  readonly replies: readonly ReplySummary[];
+  readonly replies: readonly ShownSummary[];
   /** The lines of the request's log. */
   readonly history: readonly HistoryLine[];
 }
@@ -45,7 +45,7 @@ export function timelineOf(happened: Happened): TimelineEntry[] {
 }
 
 /** That a reply is there, and nothing of what it says. */
-export const replyLine = (reply: ReplySummary, company: string): ReplyLine => ({
+export const replyLine = (reply: ShownSummary, company: string): ReplyLine => ({
   id: reply.id,
   ref: reply.ref,
   company,
@@ -53,7 +53,7 @@ export const replyLine = (reply: ReplySummary, company: string): ReplyLine => ({
   kind: reply.kind,
   isRead: reply.readAt !== undefined,
   waitsToBeRead: waitsToBeRead(reply),
-  text: reply.content,
+  text: reply.origin === 'pasted' && reply.content === 'kept' ? 'pasted' : reply.content,
 });
 
 interface Placed {
@@ -114,7 +114,7 @@ const DAY_IN_MS = 24 * 60 * 60 * 1000;
  */
 function linesOfReplies(
   history: readonly HistoryLine[],
-  replies: readonly ReplySummary[],
+  replies: readonly ShownSummary[],
 ): ReadonlySet<HistoryLine> {
   const left = [...replies];
   return new Set(

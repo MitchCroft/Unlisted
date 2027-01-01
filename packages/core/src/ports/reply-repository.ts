@@ -21,9 +21,63 @@ export interface NewReply {
   /** The time for which the content is kept begins here. */
   readonly storedAt: Date;
   readonly kind: string;
-  /** Undefined when the mail could not be read, or when nobody wants its content. */
-  readonly content: ReplyContent | undefined;
+  /**
+   * Undefined when the mail could not be read, or when nobody wants its content. `later` when it is fetched
+   * after this (`addTexts`).
+   */
+  readonly content: ReplyContent | 'later' | undefined;
+  /**
+   * The line of upstream's history that tells of it. Each line has one reply at most: one that is there
+   * already is left alone. Undefined for a reply that upstream does not know.
+   */
+  readonly line?: LineOfReply;
 }
+
+export interface LineOfReply {
+  /** Its place in the history of the request. */
+  readonly place: number;
+  /** The whole line. Only a hash of it is stored here. */
+  readonly text: string;
+}
+
+/** What the app knows of a look that has just read the mailbox, and that no later look can know. */
+export interface ReadInLook {
+  /**
+   * Mails whose text may be asked for from now on (`notLookedAt`). Of any other mail, nobody knows whether the
+   * removal tool doubted it, so remember that as looked at.
+   */
+  readonly toFetch: readonly string[];
+  /**
+   * Requests about which it named a mail that it did not act on, for example because the sender is not who
+   * they claim to be. It does not say which mail that is. So until no mail is left to ask for, no reply to such
+   * a request gets a text, whichever look brings the reply.
+   */
+  readonly doubted: readonly RequestRef[];
+}
+
+/** A reply of which the app knows that it came, and not yet what it says. */
+export interface ReplyWithoutText extends Pick<ReplySummary, 'id' | 'ref'> {
+  readonly place: number;
+}
+
+/** What came of looking for texts. */
+export interface FetchedTexts {
+  readonly texts: readonly {
+    readonly id: ReplyId;
+    readonly receivedAt: Date;
+    readonly storedAt: Date;
+    readonly content: ReplyContent;
+  }[];
+  /** Mails that nobody has to be asked for again. */
+  readonly done: readonly string[];
+  /** Mails that could not be had, or not be told apart yet. After `MOST_TRIES`, one is done. */
+  readonly tried: readonly string[];
+  /** All mails that upstream has read. */
+  readonly all: readonly string[];
+}
+
+/** So often a mail is asked for that the mail server does not give. */
+export const MOST_TRIES = 3;
 
 /** A stored reply that cannot be read: where the damage is, and never what is there. */
 export interface ReplyDamage {
@@ -77,7 +131,8 @@ export type ChosenReplyTexts =
  */
 export interface ReplyRepository {
   /**
-   * Those of these mails that nobody has looked at yet, in the same order. The app never forgets one, also
+   * Those of these mails that are not done. First those that nobody has asked for yet, in the same order, so
+   * that what does not work never keeps the others from their turn. The app never forgets one, also
    * not after the content of its reply was deleted, because upstream never forgets one either.
    */
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]>;
@@ -90,11 +145,28 @@ export interface ReplyRepository {
    * Two of these mails with the same id are one mail if they say the same, as when it is in two folders.
    * Otherwise the sender gave two mails the same id, and both replies are stored.
    *
+   * `read` is saved in the same step. Without it, nothing is known about the mails of which the replies tell.
+   *
    * Answers with the ids of the replies that were stored now, or undefined when there is no such person.
    * Fails with an `UnreadableReplyError` when there is content to store, and nobody can tell whether the
    * person wants it to be kept. That a company answered is stored in any case.
    */
-  add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined>;
+  add(
+    personId: PersonId,
+    mails: readonly SeenMail[],
+    read?: ReadInLook,
+  ): Promise<readonly ReplyId[] | undefined>;
+  /** Those that wait for their text (`later`), by request and then by their line. */
+  listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]>;
+  /**
+   * Stores these texts with their replies, and remembers the mails, in one step. Only a reply that waits for
+   * its text gets one. Once no mail of `all` is left to ask for, no reply waits any more.
+   *
+   * Unless the app is to read the texts (`ReplyTexts`), none is stored, and all mails are done. What counts
+   * is what the person wants at this moment. Fails with an `UnreadableReplyError` when that is damaged. Then
+   * nothing has changed, and the same mails are asked for the next time. False when there is no such person.
+   */
+  addTexts(personId: PersonId, fetched: FetchedTexts): Promise<boolean>;
   /** All replies of a person, or those to one request, without their content. */
   list(personId: PersonId, ref?: RequestRef): Promise<ReplyList>;
   /**
