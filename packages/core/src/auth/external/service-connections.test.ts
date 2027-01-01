@@ -1,14 +1,19 @@
 import { inspect } from 'node:util';
-import { FakeServiceAuthProvider, SERVICE, SignInSetup } from '@unlisted/testing';
+import { SERVICE, SignInSetup, type FakeServiceAuthProvider } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Secret } from '../../credentials/secret.js';
 import type { AccountId } from '../../ids.js';
 import type { Account, WaysToSignIn } from '../../ports/account-repository.js';
 import { SERVICE_LOGIN_MS } from '../../ports/auth-provider.js';
+import { DEFAULT_SESSION_LIMITS } from '../sessions.js';
 import { TRIES } from '../sign-in-limits.js';
 import type { ConnectAnswer, ServiceConnections } from './service-connections.js';
 import type { ServiceRules } from './service-rules.js';
-import type { ServiceSignIn, ServiceSignInResult } from './service-sign-in.js';
+import {
+  TRIES_WITHOUT_ACCOUNT,
+  type ServiceSignIn,
+  type ServiceSignInResult,
+} from './service-sign-in.js';
 
 /** All data is synthetic. */
 const HERE = '192.0.2.1';
@@ -30,7 +35,7 @@ describe('connecting a password account with the service', () => {
   };
   beforeEach(async () => {
     app = new SignInSetup();
-    provider = new FakeServiceAuthProvider();
+    provider = app.service;
     withRules({});
     ann = await app.addAccount('ada@example.org');
   });
@@ -329,7 +334,8 @@ describe('connecting a password account with the service', () => {
       const starts = vi.spyOn(provider, 'startLogin');
       await visit();
       await visit(ann);
-      expect(starts.mock.calls).toEqual([[], [{ fresh: true }]]);
+      // No session begins with that one, so it needs nothing to ask the service with later.
+      expect(starts.mock.calls).toEqual([[], [{ fresh: true, withoutRefresh: true }]]);
     });
 
     it('is only for the account that it began with', async () => {
@@ -361,6 +367,17 @@ describe('connecting a password account with the service', () => {
     it('leads to no sign-in when it fails at the service', async () => {
       provider.failsWith = 'denied';
       expect(await visit(ann)).toEqual({ ok: false, outcome: 'denied' });
+      // Another login would be one to sign in with.
+      provider.failsWith = 'refresh-not-given';
+      expect(await visit(ann)).toEqual({ ok: false, outcome: 'not-possible' });
+    });
+
+    it('never takes the password of another account that has the same address', async () => {
+      const bea = await comesFromService('person-8', 'bea@example.org');
+      const other = await app.addAccount('bea@example.org');
+      expect(await connect(await waitsAfter(bea), { accountId: bea })).toEqual(no('refused'));
+      expect(app.data.identities).toMatchObject([{ accountId: bea, subject: 'person-8' }]);
+      expect(await connections.connectionOf(other)).toMatchObject({ connectedWith: undefined });
     });
   });
 
@@ -441,6 +458,15 @@ describe('connecting a password account with the service', () => {
       },
     );
 
+    it('tells whoever may not come in any more only that', async () => {
+      await disconnect();
+      withRules(GROUPS);
+      person({ groups: ['staff'] });
+      expect(await visit()).toEqual({ ok: false, outcome: 'no-access' });
+      person({ groups: undefined });
+      expect(await visit()).toEqual({ ok: false, outcome: 'no-access' });
+    });
+
     it('does nothing the second time', async () => {
       const answers = await Promise.all([disconnect(), disconnect()]);
       expect(answers).toMatchObject([{ ok: true }, { ok: true }]);
@@ -455,6 +481,148 @@ describe('connecting a password account with the service', () => {
       person({ subject: 'person-7' });
       expect(await visit()).toMatchObject({ ok: false, outcome: 'disconnected' });
     });
+  });
+
+  describe('[service-sessions] a session of somebody who had to give their password', () => {
+    const MINUTE = 60_000;
+    /** Somebody else is an admin, so that whoever is none any more is not the last one. */
+    beforeEach(async () => {
+      withRules(GROUPS);
+      await app.addAccount('eva@example.org', 'admin');
+      person({ groups: ['admins'] });
+    });
+    const pass = async (milliseconds: number): Promise<void> => {
+      app.clock.advanceMs(milliseconds);
+      await app.timers.advance(milliseconds);
+    };
+    const rowOf = (token: Secret) => app.data.sessions.get(app.tokens.hashOf(token));
+    const connected = async (waiting: Secret | undefined): Promise<Secret> => {
+      const answer = await connect(waiting);
+      if (!answer.ok || answer.signedIn === undefined) throw new Error('refused');
+      return answer.signedIn.token;
+    };
+    /** Looks at the session as each request does. */
+    const roleOf = async (token: Secret): Promise<string | undefined> => {
+      const asks = app.serviceSessionsWith(GROUPS);
+      const ways = { password: true, service: SERVICE };
+      return (await app.sessionsWith(DEFAULT_SESSION_LIMITS, ways, asks).find(token))?.role;
+    };
+
+    it('has the refresh token of the login before, sealed for it', async () => {
+      const token = await connected(await waitsAfter());
+      const row = rowOf(token);
+      if (row?.refreshToken === undefined) throw new Error('There is no refresh token');
+      expect(app.refreshTokens.open(row.refreshToken, row)).toMatchObject({ subject: 'person-7' });
+      expect(app.logger.entries).toEqual([]);
+      person({ groups: ['users'] });
+      await pass(15 * MINUTE - 1);
+      expect(await roleOf(token)).toBe('admin');
+      await pass(1);
+      expect(await roleOf(token)).toBe('user');
+      expect(provider.askedWith).toEqual(['refresh-1']);
+      // And it goes on for longer than one that follows nothing.
+      await pass(9 * 60 * MINUTE);
+      expect(await roleOf(token)).toBe('user');
+    });
+
+    it('goes by when the service spoke, and not by when the password came', async () => {
+      const waiting = await waitsAfter();
+      person({ groups: ['users'] });
+      await pass(14 * MINUTE);
+      // Nobody can make the answer younger with the clock.
+      app.clock.advanceMs(-5 * MINUTE);
+      const token = await connected(waiting);
+      expect(await roleOf(token)).toBe('admin');
+      await pass(MINUTE);
+      expect(await roleOf(token)).toBe('user');
+    });
+
+    it('has the hour without an answer from then on too', async () => {
+      const waiting = await waitsAfter();
+      await pass(10 * MINUTE);
+      const token = await connected(waiting);
+      provider.asksFailWith = 'not-reached';
+      await pass(50 * MINUTE - 1);
+      expect(await roleOf(token)).toBe('admin');
+      await pass(1);
+      expect(await roleOf(token)).toBeUndefined();
+    });
+
+    it('gives no right back that a newer answer has taken', async () => {
+      const [first, second] = [await waitsAfter(), await waitsAfter()];
+      await connected(first);
+      expect(stored()?.role).toBe('admin');
+      person({ groups: ['users'] });
+      expect(await visit()).toMatchObject({ ok: true });
+      await connected(second);
+      expect(stored()?.role).toBe('user');
+    });
+
+    it.each(['gives none', 'refuses the login for it'])(
+      'ends after 8 hours when the service %s, and the log says so',
+      async (how) => {
+        provider.givesRefreshTokens = how !== 'gives none';
+        provider.refusesRefresh = how !== 'gives none';
+        let result = await visit();
+        if (!result.ok && result.outcome === 'begin-again') {
+          const { login, redirectUrl } = result.begun;
+          const returned = provider.visit(redirectUrl);
+          result = await signIn.finish({ login, returned, from: HERE, session: undefined });
+        }
+        const token = await connected(waitingOf(result));
+        expect(app.logger.entries).toMatchObject([{ fields: { problemCode: 'SIGNIN-14' } }]);
+        await pass(8 * 60 * MINUTE - 1);
+        expect(await roleOf(token)).toBe('admin');
+        await pass(1);
+        expect(await roleOf(token)).toBeUndefined();
+        expect(provider.askedWith).toEqual([]);
+      },
+    );
+
+    it('does not follow the service when it began with the password', async () => {
+      const typed = await app.signIn('ada@example.org');
+      if (!typed.ok) throw new Error('refused');
+      await connect(await waitsAfter(ann), { accountId: ann });
+      person({ groups: ['staff'] });
+      await pass(60 * MINUTE);
+      expect(await roleOf(typed.token)).toBe('admin');
+      const result = await disconnect();
+      expect(result).toEqual({ ok: true, token: undefined });
+      await pass(60 * MINUTE);
+      expect(await roleOf(typed.token)).toBe('admin');
+      expect(provider.askedWith).toEqual([]);
+    });
+
+    it('is over with its refresh token when the account is disconnected, also during a question', async () => {
+      const token = await connected(await waitsAfter());
+      let answer: () => void = () => undefined;
+      provider.waitsFor = new Promise((resolve) => {
+        answer = resolve;
+      });
+      await pass(15 * MINUTE);
+      const used = roleOf(token);
+      await pass(1);
+      const result = await disconnect(ann, app.password, token);
+      answer();
+      expect(await used).toBeUndefined();
+      const next = result.ok ? result.token : undefined;
+      if (next === undefined) throw new Error('refused');
+      expect([...app.data.sessions.values()]).toEqual([
+        expect.objectContaining({ tokenHash: app.tokens.hashOf(next), method: 'local' }),
+      ]);
+      expect(rowOf(next)?.refreshToken).toBeUndefined();
+      // The password has begun this one.
+      person({ groups: ['staff'] });
+      await pass(60 * MINUTE);
+      expect(await roleOf(next)).toBe('admin');
+      expect(provider.askedWith).toHaveLength(1);
+    });
+  });
+
+  it('[abuse-limits] keeps nobody waiting who came back a few times before they were connected', async () => {
+    for (let times = 1; times < TRIES_WITHOUT_ACCOUNT.tries; times += 1) await visit();
+    expect(await connect(await waitsAfter())).toMatchObject({ ok: true });
+    expect(await visit()).toMatchObject({ ok: true });
   });
 
   it('[audit-trail] writes both down, with who did it and without what was typed', async () => {

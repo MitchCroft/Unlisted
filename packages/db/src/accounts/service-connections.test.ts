@@ -237,6 +237,30 @@ describe.each(accountHarnesses())(
         expect(await isSignedIn('ann-service')).toBe(false);
       });
 
+      it('[service-sessions] leaves nothing that an answer could still come for', async () => {
+        const { sessions, serviceAccounts } = harness;
+        const { session: added, ...rest } = begun('new', ann, 'service');
+        await connect(ofAnn, who('of-ann'), {
+          session: { ...rest, session: { ...added, refreshToken: 'sealed', answerAgeMs: 400 } },
+        });
+        const read = await sessions.find('new', BOTH);
+        if (read?.answeredAt === undefined) throw new Error('There is no such session');
+        expect(read.refreshToken).toBe('sealed');
+        expect(read.startedAt.getTime() - read.answeredAt.getTime()).toBe(400);
+        const question = await sessions.beginQuestion(read);
+        if (question === undefined) throw new Error('Something else asks');
+        await disconnect({ session: begun('next', ann, 'local') });
+        const answer = { ...question, accountId: ann, refreshToken: 'sealed-2' };
+        expect(
+          await serviceAccounts.takeAnswer(answer, who('of-ann'), BOTH, () => ({
+            ...{ answer: 'taken', vouches: true, role: 'admin' },
+          })),
+        ).toBeUndefined();
+        expect((await harness.accounts.find(ann))?.role).toBe('user');
+        expect(await isSignedIn('new')).toBe(false);
+        expect(await sessions.find('next', BOTH)).toMatchObject({ refreshToken: undefined });
+      });
+
       it('does nothing unless the password is still that of an active account', async () => {
         const wrong = { ...ofAnn, passwordHash: 'hash-of-ben' };
         expect(await disconnect({ proven: wrong })).toBe('not-proven');

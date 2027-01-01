@@ -329,6 +329,36 @@ describe
         });
       });
 
+      it('[service-sessions] leave no session while an answer about it comes', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withAccount(one, 'ann');
+          const who = fromService('ann', 'users');
+          for (const round of rounds) {
+            await one.service.connect(who, account, {
+              ...NO_RIGHT,
+              sessionOf: (accountId) => ({
+                session: {
+                  ...{ tokenHash: round, accountId, method: 'service' },
+                  ...{ refreshToken: 'sealed', answerAgeMs: 1000 },
+                },
+                entry: entry(),
+                over: undefined,
+              }),
+            });
+            const read = await two.sessions.find(round);
+            const question = read && (await two.sessions.beginQuestion(read));
+            if (question === undefined) throw new Error('There is no session');
+            const answer = { ...question, accountId: account.accountId, refreshToken: 'next' };
+            const [, disconnected] = await Promise.all([
+              two.service.follow(who, answer),
+              one.service.disconnect(account),
+            ]);
+            expect(disconnected).toBe('disconnected');
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
       it('keep an admin when one is connected and the other one loses the right', async () => {
         await withProcesses(isolation, async (one, two) => {
           for (const round of rounds) {
