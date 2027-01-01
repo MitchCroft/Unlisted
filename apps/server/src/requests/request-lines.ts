@@ -79,7 +79,7 @@ export function lineOf(
   waiting: readonly WaitingNote[],
   replies: readonly ShownSummary[],
   context: StatusContext,
-  damagedReplies: readonly Pick<ReplyDamage, 'isRead'>[] = [],
+  damagedReplies: readonly Pick<ReplyDamage, 'id' | 'isRead'>[] = [],
   putAway: PutAway = new Map(),
 ): RequestLine {
   const facts = statusOf(request, context);
@@ -88,7 +88,9 @@ export function lineOf(
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
   const toDo = first?.toDo ?? toDoOf(request, facts, waiting);
-  const isPutAway = toDo === 'complain' && putAway.get(ref) === complaintOf(request, replies);
+  const before = toDo === 'complain' ? putAway.get(ref) : undefined;
+  const isPutAway =
+    before !== undefined && !hasNews(before, complaintOf(request, replies, damagedReplies));
   return {
     ref,
     company,
@@ -104,17 +106,55 @@ export function lineOf(
   };
 }
 
+/** What is known about a complaint, as it is kept when somebody puts it away. */
+type Complaint = readonly [standing: string, replies: number, ids: readonly string[]];
+
 /**
- * What a complaint about this request is about: where it stands, and everything that happened last. Another
- * one is a new complaint, so that one that was put away does not hide it.
+ * What a complaint about this request is about: where it stands, and the replies that are there, by their ids.
+ * The dates of those say nothing: the sender writes them, and a text that comes later brings another one.
  */
 export function complaintOf(
   { state, sentAt, remindedAt, noticeDueAt }: RequestSummary,
-  replies: readonly ShownSummary[],
+  replies: readonly Pick<ShownSummary, 'id'>[],
+  damaged: readonly Pick<ReplyDamage, 'id'>[],
 ): string {
-  const newest = replies.map(({ receivedAt }) => receivedAt.toISOString()).sort();
-  return JSON.stringify([state, sentAt, remindedAt, noticeDueAt, newest.at(-1)]);
+  const all = [...replies, ...damaged];
+  const complaint: Complaint = [
+    JSON.stringify([state, sentAt, remindedAt, noticeDueAt]),
+    all.length,
+    all.flatMap(({ id }) => id ?? []),
+  ];
+  return JSON.stringify(complaint);
 }
+
+/**
+ * Whether there is something new since it was put away, so that it shows again. That is another standing of the
+ * request, or another reply. One that is gone, or that is read or damaged by now, is not new. Of a reply
+ * whose id is damaged only the number tells that it came.
+ */
+function hasNews(putAway: string, now: string): boolean {
+  const [before, after] = [readComplaint(putAway), readComplaint(now)];
+  if (before === undefined || after === undefined) return true;
+  const [standing, replies, ids] = before;
+  const known = new Set(ids);
+  return after[0] !== standing || after[1] > replies || after[2].some((id) => !known.has(id));
+}
+
+/** Undefined when it is damaged. */
+function readComplaint(text: string): Complaint | undefined {
+  try {
+    const said: unknown = JSON.parse(text);
+    if (!Array.isArray(said)) return undefined;
+    const [standing, replies, ids] = said as readonly unknown[];
+    return typeof standing === 'string' && typeof replies === 'number' && isTexts(ids)
+      ? [standing, replies, ids]
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+const isTexts = (value: unknown): value is readonly string[] =>
+  Array.isArray(value) && value.every((each) => typeof each === 'string');
 
 type ReplyFirst = Pick<RequestLine, 'status' | 'toDo'>;
 const TO_READ: ReplyFirst = {

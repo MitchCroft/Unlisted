@@ -175,7 +175,7 @@ describe('[dashboard] a complaint that somebody put away', () => {
     expect((await one(it)).complaintPutAway).toBe(true);
     it.replies.damage(asReplyId('reply-2'));
     expect((await one(it)).complaintPutAway).toBe(true);
-    expect(await toDo(it)).toEqual([]);
+    expect(await toDo(it)).toEqual(['Company b']);
   });
 
   it('stays away when somebody pastes the text of a reply that was there', async () => {

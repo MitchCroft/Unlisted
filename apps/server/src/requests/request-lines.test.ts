@@ -122,7 +122,7 @@ describe('[dashboard] what a request asks somebody to do', () => {
 });
 
 describe('[dashboard] a reply that cannot be read', () => {
-  const damaged = [{}];
+  const damaged = [{ id: undefined }];
   const lineWith = (more: Partial<RequestSummary>, waiting: readonly WaitingNote[] = []) =>
     lineOf(request(more), waiting, [], context, damaged);
 
@@ -177,7 +177,7 @@ describe('[dashboard] a reply that cannot be read', () => {
   });
 
   it('asks for nothing when somebody has read it before', () => {
-    expect(lineOf(request(), [], [], context, [{ isRead: true }])).toEqual(line({}));
+    expect(lineOf(request(), [], [], context, [{ id: undefined, isRead: true }])).toEqual(line({}));
   });
 
   it('belongs to its own request', () => {

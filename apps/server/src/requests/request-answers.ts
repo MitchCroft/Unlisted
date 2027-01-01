@@ -211,7 +211,8 @@ export class RequestAnswers {
     const { request, waiting } = found;
     const { toDo } = lineOf(request, waiting, received.replies, this.context(), received.damaged);
     if (toDo !== 'complain') return { ok: false, reason: 'changed-since' };
-    const isKept = await requests.putAway(personId, ref, complaintOf(request, received.replies));
+    const about = complaintOf(request, received.replies, received.damaged);
+    const isKept = await requests.putAway(personId, ref, about);
     return isKept ? { ok: true } : { ok: false, reason: 'no_such_person' };
   }
 

@@ -230,7 +230,7 @@ export interface RequestRepository {
   removeNews(ids: readonly number[]): Promise<void>;
   /**
    * The complaints that somebody has put away, by their request, each with what `putAway` was told that it is
-   * about. One whose words differ by now is another complaint. What is damaged is left out, so it shows again.
+   * about. Whoever asks compares that with how it is now. What is damaged is left out, so it shows again.
    */
   listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>>;
   /**

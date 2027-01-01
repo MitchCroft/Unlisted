@@ -497,7 +497,7 @@ export const complaintPutAway = sqliteTable(
       .notNull()
       .references(() => person.id, { onDelete: 'cascade' }),
     requestRef: text('request_ref').notNull(),
-    /** Upstream's state and the times that it goes by. A complaint about others is a new one. */
+    /** Upstream's state, the times that it goes by, and the ids of the replies that were there. */
     about: text('about').notNull(),
   },
   (table) => [
