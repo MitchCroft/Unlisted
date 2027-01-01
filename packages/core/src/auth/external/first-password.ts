@@ -4,12 +4,13 @@ import type { WaysToSignIn } from '../../ports/account-repository.js';
 import { TooManyPasswordsError, type PasswordHasher } from '../../ports/password-hasher.js';
 import type { Connection } from '../../ports/service-account-repository.js';
 import type { Timers } from '../../ports/timers.js';
+import type { TokenGenerator } from '../../ports/token-generator.js';
 import { passwordProblems, type AccountProblem } from '../new-login.js';
 import { SECONDS_WHEN_BUSY } from '../password-check.js';
 import type { Sessions } from '../sessions.js';
 import type { ForAWhile } from './for-a-while.js';
 import type { ServiceAccounts } from './service-accounts.js';
-import type { SignedInAnew } from './service-sign-in.js';
+import type { InSession, SignedInAnew } from './service-sign-in.js';
 
 /** Why this account gets none by this, whoever asks. */
 export type NoFirstPassword = 'passwords-off' | 'has-password' | 'not-connected';
@@ -31,9 +32,8 @@ export type FirstPasswordAnswer =
   | Refused<'address-taken'>
   | Refused<NoFirstPassword>;
 
-export interface ChooseAsks {
-  /** Who is signed in. */
-  readonly accountId: AccountId;
+/** Who is signed in, and what they bring. */
+export interface ChooseAsks extends InSession {
   /** From the cookie of this browser, see `ServiceSignInResult`. */
   readonly signedIn: Secret | undefined;
   readonly password: Secret;
@@ -46,6 +46,7 @@ export interface FirstPasswordParts {
   readonly sessions: Pick<Sessions, 'prepare'>;
   readonly hasher: Pick<PasswordHasher, 'hash'>;
   readonly timers: Pick<Timers, 'now'>;
+  readonly tokens: Pick<TokenGenerator, 'hashOf'>;
   readonly ways: WaysToSignIn;
 }
 
@@ -54,7 +55,7 @@ export interface FirstPasswordParts {
  * without the service (docs/architecture/decisions/0035-connecting-accounts.md, #542).
  *
  * There is no old password to ask for, and a browser that was left open must never be enough. So they sign in
- * at the service once more. What that allows is for one account, one browser, this one thing, one time and a
+ * at the service once more. What that allows is for one account, one session, this one thing, one time and a
  * few minutes.
  */
 export class FirstPassword {
@@ -65,11 +66,11 @@ export class FirstPassword {
    * none to choose.
    */
   next(
-    { accountId, signedIn }: Omit<ChooseAsks, 'password'>,
+    asks: Omit<ChooseAsks, 'password'>,
     connection: Connection,
   ): 'after-sign-in' | 'now' | undefined {
     if (this.whyNone(connection) !== undefined) return undefined;
-    return this.find(signedIn, accountId) === undefined ? 'after-sign-in' : 'now';
+    return this.find(asks) === undefined ? 'after-sign-in' : 'now';
   }
 
   /**
@@ -81,11 +82,12 @@ export class FirstPassword {
     return this.whyNone(await this.parts.service.connectionOf(accountId));
   }
 
-  async choose({ accountId, signedIn, password }: ChooseAsks): Promise<FirstPasswordAnswer> {
+  async choose(asks: ChooseAsks): Promise<FirstPasswordAnswer> {
+    const { accountId, signedIn, password } = asks;
     const { service, sessions, hasher, signedInAnew } = this.parts;
     const why = await this.whyNot(accountId);
     if (why !== undefined) return { ok: false, reason: why };
-    const person = this.find(signedIn, accountId);
+    const person = this.find(asks);
     if (signedIn === undefined || person === undefined) {
       return { ok: false, reason: 'sign-in-again' };
     }
@@ -116,10 +118,17 @@ export class FirstPassword {
     return { ok: false, reason: reasons[added] };
   }
 
-  private find(signedIn: Secret | undefined, accountId: AccountId): SignedInAnew | undefined {
-    const person = this.parts.signedInAnew.find(signedIn);
-    const counts = person?.accountId === accountId && this.parts.timers.now() < person.until;
-    return counts ? person : undefined;
+  private find({
+    accountId,
+    session,
+    signedIn,
+  }: Omit<ChooseAsks, 'password'>): SignedInAnew | undefined {
+    const { signedInAnew, timers, tokens } = this.parts;
+    const person = signedInAnew.find(signedIn);
+    if (person?.accountId !== accountId || person.sessionHash !== tokens.hashOf(session)) {
+      return undefined;
+    }
+    return timers.now() < person.until ? person : undefined;
   }
 
   private whyNone({ hasPassword, connectedWith }: Connection): NoFirstPassword | undefined {

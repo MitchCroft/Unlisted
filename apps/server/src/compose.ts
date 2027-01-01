@@ -355,14 +355,14 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     fromService &&
     serviceSignIn &&
     new ServiceConnections({
-      ...{ ...forPasswords, waiting, ways, signIn: serviceSignIn },
+      ...{ ...forPasswords, waiting, tokens, ways, signIn: serviceSignIn },
       ...{ service: fromService.accounts, refreshTokens: fromService.refreshTokens },
     });
   const firstPassword =
     fromService &&
     new FirstPassword({
       ...{ service: fromService.accounts, signedInAnew },
-      ...{ sessions, hasher, timers, ways },
+      ...{ sessions, hasher, timers, tokens, ways },
     });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });

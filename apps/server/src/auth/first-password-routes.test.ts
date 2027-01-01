@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import { PAGE_HEADER } from '@unlisted/core';
+import { PAGE_HEADER, ROUTES, asAccountId } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { FakeBrowser, origin } from '../test-support.js';
@@ -248,6 +248,53 @@ describe('choosing a first password', () => {
     ]);
   });
 
+  it('[own-password] is over when they sign out, also for a copy of the cookie', async () => {
+    const its = await world();
+    const { app, browser, hasPassword } = its;
+    await goThere(its, browser);
+    const waiting = browser.cookies.get(WAITING_COOKIE);
+    if (waiting === undefined) throw new Error('Nothing waits');
+    // The same person in another browser, which stays signed in.
+    const other = new FakeBrowser(app);
+    await comeIn(its, other);
+    other.cookies.set(WAITING_COOKIE, waiting);
+    expect(refusedWith(await choose(other))).toEqual([409, 'sign-in-again']);
+    expect((await browser.ask('DELETE', ROUTES.signOut.url)).statusCode).toBe(204);
+    expect(browser.cookies.has(WAITING_COOKIE)).toBe(false);
+    await comeIn(its, browser);
+    for (const each of [browser, other]) {
+      each.cookies.set(WAITING_COOKIE, waiting);
+      expect(await own(each)).toMatchObject({ firstPassword: 'after-sign-in' });
+      expect(refusedWith(await choose(each))).toEqual([409, 'sign-in-again']);
+    }
+    expect(hasPassword()).toBe(false);
+  });
+
+  it('[own-password] is over when this browser gets another session, or the old one ends elsewhere', async () => {
+    const its = await world();
+    const { browser, container, id, hasPassword } = its;
+    await goThere(its, browser);
+    await comeIn(its, browser);
+    expect(browser.cookies.has(WAITING_COOKIE)).toBe(true);
+    expect(refusedWith(await choose(browser))).toEqual([409, 'sign-in-again']);
+    await goThere(its, browser);
+    await container.sessions.endAll(asAccountId(id));
+    await comeIn(its, browser);
+    expect(refusedWith(await choose(browser))).toEqual([409, 'sign-in-again']);
+    expect(hasPassword()).toBe(false);
+  });
+
+  it('[own-password] is not there for whoever signs out while they are at the service', async () => {
+    const its = await world();
+    const { browser, service } = its;
+    const returned = visit(service, await browser.ask('POST', BEGIN));
+    await browser.ask('DELETE', ROUTES.signOut.url);
+    expect(sentTo(await comeBack(browser, returned))).toEqual([303, '/?service=again']);
+    expect(browser.cookies.has(WAITING_COOKIE)).toBe(false);
+    await comeIn(its, browser);
+    expect(refusedWith(await choose(browser))).toEqual([409, 'sign-in-again']);
+  });
+
   it('[own-password] says what has to change about the password, and can be tried again', async () => {
     const its = await world();
     await goThere(its, its.browser);
@@ -313,10 +360,12 @@ describe('choosing a first password', () => {
     // Their session does not follow the service any more, so this has to count from the start.
     expect(await whoIs(ben)).toMatchObject({ role: 'user' });
 
-    const ada = { sub: 'person-7', email: ADA, groups: ['guests'] };
+    const ada = { sub: 'person-7', email: ADA, groups: ['admins'] };
     its.service.person = { ...its.service.person, ...ada };
+    await goThere(its, browser);
+    its.service.person = { ...its.service.person, groups: ['guests'] };
     expect(sentTo(await goThere(its, browser))).toEqual([303, '/?service=no-access']);
-    expect(await browser.status()).toBe(401);
+    expect([await browser.status(), browser.cookies.has(WAITING_COOKIE)]).toEqual([401, false]);
     expect(its.setup.data.logins.size).toBe(1);
   });
 

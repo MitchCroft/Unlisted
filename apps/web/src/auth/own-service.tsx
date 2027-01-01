@@ -54,7 +54,11 @@ export function OwnService(): ReactElement {
 function waysOf(service: Service | undefined): string {
   if (service?.connectedWith === undefined) return texts.withPassword;
   const name = texts.theService(service.name);
-  return service.canDisconnect ? texts.withBoth(name) : texts.withService(name);
+  if (service.canDisconnect) return texts.withBoth(name);
+  // They can choose a password here, so nothing is said about the one that they have there.
+  return service.firstPassword === undefined
+    ? texts.withServiceOnly(name)
+    : texts.withService(name);
 }
 
 function WithService(props: { readonly service: Service; readonly again: Again }): ReactElement {

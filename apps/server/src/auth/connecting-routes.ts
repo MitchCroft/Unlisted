@@ -6,6 +6,7 @@ import {
   type ConnectAnswer,
   type DisconnectAnswer,
   type FirstPassword,
+  type InSession,
   type ServiceConnections,
   type ServiceSignIn,
   type Sessions,
@@ -153,17 +154,17 @@ export function installConnectingRoutes(
     handler: async (request, reply) => {
       const { service, waysToSignIn } = config;
       if (serviceConnections === undefined) return reply.send({});
-      const accountId = asking(request);
-      const connection = await serviceConnections.connectionOf(accountId);
+      const asks = askingHere(request, signInCookies);
+      const connection = await serviceConnections.connectionOf(asks.accountId);
       const { connectedWith, hasPassword } = connection;
       const canDisconnect = connectedWith !== undefined && hasPassword && waysToSignIn.password;
       const waiting = signInCookies.waitingOf(request);
-      const waits = serviceConnections.waitingFor(waiting, accountId);
+      const waits = serviceConnections.waitingFor(waiting, asks);
       return reply.send({
         service: {
           ...{ name: service?.name, canDisconnect, waits },
           connectedWith: connectedWith && { email: connectedWith.email },
-          firstPassword: firstPassword?.next({ accountId, signedIn: waiting }, connection),
+          firstPassword: firstPassword?.next({ ...asks, signedIn: waiting }, connection),
         },
       });
     },
@@ -173,7 +174,10 @@ export function installConnectingRoutes(
     ...optionsOf(ROUTES.beginToConnect),
     handler: async (request, reply) => {
       if (serviceSignIn === undefined) return refuse(reply, NO_SERVICE);
-      const begun = await serviceSignIn.begin(request.visitorAddress, asking(request));
+      const begun = await serviceSignIn.begin(
+        request.visitorAddress,
+        askingHere(request, signInCookies),
+      );
       if (!begun.ok) {
         return begun.reason === 'wait' ? askToWait(reply, begun.seconds) : refuse(reply, NOT_READY);
       }
@@ -190,9 +194,8 @@ export function installConnectingRoutes(
       const answer = await serviceConnections.connect({
         ...typedIn(request, password),
         waiting: signInCookies.waitingOf(request),
-        accountId: asking(request),
+        ...askingHere(request, signInCookies),
         withoutAdminRight,
-        session: undefined,
       });
       if (!answer.ok) return refuseFor(reply, answer);
       signInCookies.dropWaiting(reply);
@@ -222,6 +225,14 @@ export function installConnectingRoutes(
 export function asking({ actor }: FastifyRequest): AccountId {
   if (actor === null) throw withStatus(401);
   return actor.accountId;
+}
+
+/** The same with their session, for what only that one can use. */
+export function askingHere(request: FastifyRequest, cookies: SignInCookies): InSession {
+  const accountId = asking(request);
+  const session = cookies.sessionOf(request);
+  if (session === undefined) throw withStatus(401);
+  return { accountId, session };
 }
 
 const refuseFor = (

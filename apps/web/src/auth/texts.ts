@@ -180,7 +180,8 @@ export const texts = {
   withPassword: 'You sign in with your email address and a password.',
   withBoth: (service: string) =>
     `You sign in with ${service}, or with your email address and a password.`,
-  withService: (service: string) =>
+  withService: (service: string) => `You sign in with ${service}.`,
+  withServiceOnly: (service: string) =>
     `You sign in with ${service}. Your password is changed there, and not here.`,
   accountAt: (service: string) => `Your account at ${service}`,
   notConnected: (service: string) =>

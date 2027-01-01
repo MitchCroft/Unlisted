@@ -148,10 +148,11 @@ export class SignInSetup {
       signIn,
       connections: new ServiceConnections({
         ...{ accounts: accountRepository, service, sessions, refreshTokens, waiting, ways },
+        tokens,
         ...{ signIn, hasher, browsers, limits, failed, logger, timers },
       }),
       firstPassword: new FirstPassword({
-        ...{ service, signedInAnew, sessions, hasher, timers, ways },
+        ...{ service, signedInAnew, sessions, hasher, timers, tokens, ways },
       }),
     };
   }

@@ -20,6 +20,7 @@
 ## Who is connected never comes from the page
 
 - **The server remembers whom the service has just proven,** in memory, for 15 minutes. The browser has only a random key to it, in a cookie of its own (`unlisted-waiting`, `HttpOnly`, as that for the login). After a restart, they sign in there again.
+- **Signing out ends it:** the cookie goes, and the server forgets what it has, so a copy of the cookie is no use either. What somebody began under "Your account" belongs to their session as well. So it is also over when that session ends in another way, such as with a new password, or when somebody else signs in.
 - **What a login is for is on the server too,** by the key of that login. So a login that began under "Your account" can connect only that account, and can sign nobody in.
 - **For a login from "Your account", the app asks the service to have somebody sign in anew** (`prompt=login`, and with `max_age` one that is a minute old at most). Otherwise it would be whoever used the service last in this browser. The page shows who it is before it asks for the password.
 
@@ -62,7 +63,7 @@ An account that the service made has no password. So it could never be disconnec
 - **Both times are of the service:** the app takes how far `auth_time` is before `iat`, and compares that with how long the login took here. So it does not matter whether the two clocks are the same. 5 seconds are allowed for the rounding.
 - **It has to be the person of this account.** Somebody else who signs in there gets nothing, and no account either.
 - **It is a sign-in like any other,** so the groups count: whoever may not use the app any more is signed out, and whoever is no admin any more loses that right first.
-- **What it allows is for this account, this browser, this one thing and one time.** It is only in memory, with the key in the cookie `unlisted-waiting`. It is kept apart from those who wait to be connected, so neither can be used for the other.
+- **What it allows is for this account, this session, this one thing and one time.** Whoever signs out has ended it, [as for connecting](#who-is-connected-never-comes-from-the-page). It is only in memory, with the key in the cookie `unlisted-waiting`. It is kept apart from those who wait to be connected, so neither can be used for the other.
 
 **Then it is one step,** as when somebody changes their password ([decision 0017](0017-passwords-and-sessions.md#changing-ones-own-password)): the password, the end of all sessions, the entry in the audit trail, and a new session for this browser, which began with the password. The step looks at everything again. Nothing happens if the account has got a password in the meantime, was disabled, or is not connected with this person any more. It never replaces a password.
 
@@ -86,7 +87,7 @@ The audit trail has `service-connected`, `service-disconnected` and `first-passw
 
 - **For connecting, `prompt=login` is only a request.** A service can ignore it, and the app does not check that there. The page shows the name and the address there, and the password is asked for after that.
 - **What counts as signing in is up to the service.** The app sees when it was, and not how: with a password, a passkey or a second factor.
-- **For 5 minutes at most, the browser is enough** after somebody has signed in there for it and not chosen a password yet.
+- **For 5 minutes at most, the browser is enough** after somebody has signed in there for it, and has neither chosen a password nor signed out.
 - **After choosing one, the session began with the password,** so the groups at the service reach it only with the next sign-in there.
 - **Somebody who is taken out of a group can still sign in with their password** while passwords are on, and a session that began with it does not end. Only the service looks at the groups. The guide and the page "Signing in" say so.
 

@@ -9,7 +9,7 @@ import {
 import type { FastifyInstance } from 'fastify';
 import { askToWait } from '../http/ask-to-wait.js';
 import { optionsOf, refuse, type HttpRefusal } from '../http/shared-route.js';
-import { asking } from './connecting-routes.js';
+import { askingHere } from './connecting-routes.js';
 import { NOT_READY, NO_SERVICE } from './service-sign-in-routes.js';
 import type { SessionActorSource } from './session-actor-source.js';
 import type { SignInCookies } from './sign-in-cookies.js';
@@ -73,10 +73,10 @@ export function installFirstPasswordRoutes(
       if (serviceSignIn === undefined || firstPassword === undefined) {
         return refuse(reply, NO_SERVICE);
       }
-      const accountId = asking(request);
-      const why = await firstPassword.whyNot(accountId);
+      const asks = askingHere(request, signInCookies);
+      const why = await firstPassword.whyNot(asks.accountId);
       if (why !== undefined) return refuse(reply, REFUSALS[why]);
-      const begun = await serviceSignIn.begin(request.visitorAddress, accountId, 'sign-in-anew');
+      const begun = await serviceSignIn.begin(request.visitorAddress, asks, 'sign-in-anew');
       if (!begun.ok) {
         return begun.reason === 'wait' ? askToWait(reply, begun.seconds) : refuse(reply, NOT_READY);
       }
@@ -90,7 +90,7 @@ export function installFirstPasswordRoutes(
     handler: async (request, reply) => {
       if (firstPassword === undefined) return refuse(reply, NO_SERVICE);
       const answer = await firstPassword.choose({
-        accountId: asking(request),
+        ...askingHere(request, signInCookies),
         signedIn: signInCookies.waitingOf(request),
         password: new Secret(request.body.password),
       });

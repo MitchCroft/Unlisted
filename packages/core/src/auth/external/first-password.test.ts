@@ -10,6 +10,7 @@ import { LOGINS, SIGNED_IN_ANEW, type ServiceSignIn } from './service-sign-in.js
 const HERE = '192.0.2.1';
 const PASSWORD = 'marker horse battery staple';
 const MINUTE = 60_000;
+const SESSION = new Secret('of-this-browser');
 
 describe('[own-password] the first password of an account from the service', () => {
   let app: SignInSetup;
@@ -29,12 +30,12 @@ describe('[own-password] the first password of an account from the service', () 
 
   /** To the service and back. `takesMs` is how long they are there. */
   const goThere = async (takesMs = 0) => {
-    const begun = await signIn.begin(HERE, ada, 'sign-in-anew');
+    const begun = await signIn.begin(HERE, { accountId: ada, session: SESSION }, 'sign-in-anew');
     if (!begun.ok) throw new Error(begun.reason);
     const { login, redirectUrl } = begun;
     await app.timers.advance(takesMs);
     const returned = provider.visit(redirectUrl);
-    return signIn.finish({ login, returned, from: HERE, session: undefined });
+    return signIn.finish({ login, returned, from: HERE, session: SESSION });
   };
   const signedIn = async (takesMs?: number): Promise<Secret> => {
     const result = await goThere(takesMs);
@@ -47,7 +48,12 @@ describe('[own-password] the first password of an account from the service', () 
     return result.ok || result.outcome;
   };
   const choose = (key: Secret | undefined, password = PASSWORD) =>
-    firstPassword.choose({ accountId: ada, signedIn: key, password: new Secret(password) });
+    firstPassword.choose({
+      accountId: ada,
+      session: SESSION,
+      signedIn: key,
+      password: new Secret(password),
+    });
   const hashes = () => [...app.data.logins.values()].map(({ passwordHash }) => passwordHash);
 
   describe('when they signed in there', () => {
@@ -102,13 +108,45 @@ describe('[own-password] the first password of an account from the service', () 
   it('is worth nothing to anybody else, and the key is the only way to it', async () => {
     const key = await signedIn();
     const ben = await app.addAccount('ben@example.org');
-    const asBen = { accountId: ben, signedIn: key, password: new Secret(PASSWORD) };
+    const asBen = {
+      accountId: ben,
+      session: SESSION,
+      signedIn: key,
+      password: new Secret(PASSWORD),
+    };
     app.data.logins.delete('ben@example.org');
     app.data.connect(ben, { issuer: SERVICE, subject: 'person-8' });
     expect(await firstPassword.choose(asBen)).toEqual({ ok: false, reason: 'sign-in-again' });
     expect(await choose(undefined)).toEqual({ ok: false, reason: 'sign-in-again' });
     expect(await choose(new Secret('made-up'))).toEqual({ ok: false, reason: 'sign-in-again' });
     expect(hashes()).toEqual([]);
+  });
+
+  it('is over with the session in which it was asked for, and nobody is at the service for another', async () => {
+    const key = await signedIn();
+    const session = new Secret('of-another-browser');
+    const asks = { accountId: ada, session, signedIn: key };
+    expect(await firstPassword.choose({ ...asks, password: new Secret(PASSWORD) })).toEqual({
+      ...{ ok: false, reason: 'sign-in-again' },
+    });
+    const connection = await app.serviceAccountsWith().connectionOf(ada);
+    expect(firstPassword.next(asks, connection)).toBe('after-sign-in');
+    for (const now of [session, undefined]) {
+      const begun = await signIn.begin(HERE, { accountId: ada, session: SESSION }, 'sign-in-anew');
+      if (!begun.ok) throw new Error(begun.reason);
+      const returned = provider.visit(begun.redirectUrl);
+      expect(
+        await signIn.finish({ login: begun.login, returned, from: HERE, session: now }),
+      ).toEqual({ ok: false, outcome: 'again' });
+    }
+    expect(await choose(key)).toMatchObject({ ok: true });
+  });
+
+  it('is over when they sign out in this browser', async () => {
+    const key = await signedIn();
+    signIn.forgetWaiting(undefined);
+    signIn.forgetWaiting(key);
+    expect(await choose(key)).toEqual({ ok: false, reason: 'sign-in-again' });
   });
 
   describe('does nothing when something has happened in between', () => {
@@ -146,12 +184,12 @@ describe('[own-password] the first password of an account from the service', () 
     });
 
     it('while the service had them sign in', async () => {
-      const begun = await signIn.begin(HERE, ada, 'sign-in-anew');
+      const begun = await signIn.begin(HERE, { accountId: ada, session: SESSION }, 'sign-in-anew');
       if (!begun.ok) throw new Error(begun.reason);
       app.data.identities.splice(0);
       const result = await signIn.finish({
         ...{ login: begun.login, returned: provider.visit(begun.redirectUrl) },
-        ...{ from: HERE, session: undefined },
+        ...{ from: HERE, session: SESSION },
       });
       expect(result).toEqual({ ok: false, outcome: 'another-person' });
       // And nobody was connected again by it, or got an account.
@@ -192,7 +230,9 @@ describe('[own-password] the first password of an account from the service', () 
     for (let time = 0; time <= LOGINS.perVisitor; time += 1) await signedIn();
     provider.signedInAgoMs = undefined;
     for (let time = 0; time < LOGINS.perVisitor; time += 1) await outcome();
-    expect(await signIn.begin(HERE, ada, 'sign-in-anew')).toMatchObject({
+    expect(
+      await signIn.begin(HERE, { accountId: ada, session: SESSION }, 'sign-in-anew'),
+    ).toMatchObject({
       ok: false,
       reason: 'wait',
     });
@@ -227,13 +267,20 @@ describe('[own-password] the first password of an account from the service', () 
   it('is not there while nobody signs in with a password', async () => {
     const off = app.serviceWith(provider, {}, { password: false, service: SERVICE }).firstPassword;
     const connection = await app.serviceAccountsWith().connectionOf(ada);
-    expect(firstPassword.next({ accountId: ada, signedIn: undefined }, connection)).toBe(
-      'after-sign-in',
-    );
-    expect(off.next({ accountId: ada, signedIn: undefined }, connection)).toBeUndefined();
+    expect(
+      firstPassword.next({ accountId: ada, session: SESSION, signedIn: undefined }, connection),
+    ).toBe('after-sign-in');
+    expect(
+      off.next({ accountId: ada, session: SESSION, signedIn: undefined }, connection),
+    ).toBeUndefined();
     expect(await off.whyNot(ada)).toBe('passwords-off');
     expect(await firstPassword.whyNot(ada)).toBeUndefined();
-    const asks = { accountId: ada, signedIn: undefined, password: new Secret(PASSWORD) };
+    const asks = {
+      accountId: ada,
+      session: SESSION,
+      signedIn: undefined,
+      password: new Secret(PASSWORD),
+    };
     expect(await off.choose(asks)).toEqual({ ok: false, reason: 'passwords-off' });
   });
 });

@@ -20,7 +20,7 @@ import { describeSignIn } from './sign-in-settings.js';
 export interface ServiceSignInRoutesDependencies {
   readonly accounts: Pick<Accounts, 'countOfOtherServices'>;
   /** Undefined when nobody signs in through a service. */
-  readonly serviceSignIn: Pick<ServiceSignIn, 'begin' | 'finish'> | undefined;
+  readonly serviceSignIn: Pick<ServiceSignIn, 'begin' | 'finish' | 'forgetWaiting'> | undefined;
   readonly sessions: Pick<Sessions, 'end'>;
   readonly signInCookies: SignInCookies;
   readonly config: Pick<AppConfig, 'service' | 'waysToSignIn'>;
@@ -149,7 +149,11 @@ export function installServiceSignInRoutes(
         return reply.redirect(PAGE_OF_ACCOUNT, 303);
       }
       // Whoever may not use the app is not to stay in it as somebody else.
-      if (result.outcome === 'no-access') signInCookies.dropSession(reply);
+      if (result.outcome === 'no-access') {
+        serviceSignIn.forgetWaiting(signInCookies.waitingOf(request));
+        signInCookies.dropWaiting(reply);
+        signInCookies.dropSession(reply);
+      }
       return reply.redirect(pageAfterService(result.outcome), 303);
     },
   });

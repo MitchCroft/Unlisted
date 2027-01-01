@@ -65,12 +65,24 @@ export type WaitingPerson = { readonly who: ExternalIdentity } & (
       readonly since: number;
     }
   /** Somebody who is signed in wanted to connect this account of theirs. */
-  | { readonly of: 'account'; readonly accountId: AccountId }
+  | ({ readonly of: 'account' } & OfSession)
 );
 
-/** Somebody who is signed in, and has just signed in at the service again to choose a first password. */
-export interface SignedInAnew {
+/** Somebody who is signed in, and the token of the session in which they ask. */
+export interface InSession {
   readonly accountId: AccountId;
+  readonly session: Secret;
+}
+
+/** What only this session of the account can use. So it is over with the session, however that ends. */
+export interface OfSession {
+  readonly accountId: AccountId;
+  /** See `TokenGenerator.hashOf`. */
+  readonly sessionHash: string;
+}
+
+/** Somebody who is signed in, and has just signed in at the service again to choose a first password. */
+export interface SignedInAnew extends OfSession {
   /** Who it was there, in the word of the service. */
   readonly subject: string;
   /** When this is over, in the time of `Timers`. */
@@ -82,8 +94,7 @@ export interface SignedInAnew {
  * `SignedInAnew`, and nothing else.
  */
 export type OwnPurpose = 'connect' | 'sign-in-anew';
-interface OwnLogin {
-  readonly accountId: AccountId;
+interface OwnLogin extends OfSession {
   readonly isFor: OwnPurpose;
   /** When it began, in the time of `Timers`. */
   readonly since: number;
@@ -117,7 +128,7 @@ export interface ServiceSignInParts {
   readonly provider: ServiceAuthProvider;
   readonly accounts: Pick<ServiceAccounts, 'accountFor' | 'isUsable' | 'accountOf'>;
   readonly sessions: Pick<Sessions, 'prepare'>;
-  readonly tokens: Pick<TokenGenerator, 'newToken'>;
+  readonly tokens: Pick<TokenGenerator, 'newToken' | 'hashOf'>;
   /** The same one as that of `ServiceConnections`. */
   readonly waiting: ForAWhile<WaitingPerson>;
   /** The same one as that of `FirstPassword`. Apart from the others, so that neither works for the other. */
@@ -237,12 +248,12 @@ export class ServiceSignIn {
   }
 
   /**
-   * `from` is as in `TypedLogin`. With `accountId`, it is for the account of somebody who is signed in. What
-   * it is for stays here, so that nobody can finish it as something else.
+   * `from` is as in `TypedLogin`. With `asks`, it is for the account of somebody who is signed in, and only
+   * in that session. What it is for stays here, so that nobody can finish it as something else.
    */
   async begin(
     from: string | undefined,
-    accountId?: AccountId,
+    asks?: InSession,
     isFor: OwnPurpose = 'connect',
   ): Promise<Begun> {
     const now = this.parts.timers.now();
@@ -252,12 +263,14 @@ export class ServiceSignIn {
     // Also counts when it fails: each can make the app ask the service.
     this.perVisitor.take(visitor, now);
     try {
-      const { provider } = this.parts;
-      if (accountId === undefined) return { ok: true, ...(await provider.startLogin()) };
+      const { provider, tokens } = this.parts;
+      if (asks === undefined) return { ok: true, ...(await provider.startLogin()) };
       // So that it is not whoever was at the service last in this browser. No session begins with it, so there
       // is nobody to ask about later.
       const begun = await provider.startLogin({ fresh: true, withoutRefresh: true });
-      this.own.keep(begun.login, { accountId, isFor, since: now });
+      const { accountId, session } = asks;
+      const sessionHash = tokens.hashOf(session);
+      this.own.keep(begun.login, { accountId, sessionHash, isFor, since: now });
       return { ok: true, ...begun };
     } catch (error) {
       this.log(error);
@@ -266,7 +279,7 @@ export class ServiceSignIn {
   }
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
-    const { provider, accounts, sessions, refreshTokens, timers } = this.parts;
+    const { provider, accounts, sessions, refreshTokens, timers, tokens } = this.parts;
     const own = this.own.find(login);
     if (login !== undefined) this.own.forget(login);
     let finished;
@@ -283,6 +296,10 @@ export class ServiceSignIn {
     }
     const { who, refreshToken, signedInAgoMs } = finished;
     const { subject } = who;
+    // They have signed out since, or somebody else has signed in.
+    if (own !== undefined && (!session || tokens.hashOf(session) !== own.sessionHash)) {
+      return { ok: false, outcome: 'again' };
+    }
     if (own?.isFor === 'sign-in-anew') {
       const result = await this.signedInFor(own, who, signedInAgoMs);
       if (result.outcome === 'sign-in-anew') {
@@ -291,12 +308,13 @@ export class ServiceSignIn {
       return result;
     }
     if (own !== undefined) {
+      const { accountId, sessionHash } = own;
       if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
       this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
       return {
         ok: false,
         outcome: 'connect',
-        waiting: this.letWait({ who, of: 'account', accountId: own.accountId }),
+        waiting: this.letWait({ who, of: 'account', accountId, sessionHash }),
       };
     }
     const now = timers.now();
@@ -336,7 +354,7 @@ export class ServiceSignIn {
    * in there hours ago, so only one counts that the service says is a new one, by the person of this account.
    */
   private async signedInFor(
-    { accountId, since }: OwnLogin,
+    { accountId, sessionHash, since }: OwnLogin,
     who: ExternalIdentity,
     agoMs: number | undefined,
   ): Promise<Extract<ServiceSignInResult, { readonly waiting?: Secret }>> {
@@ -355,7 +373,8 @@ export class ServiceSignIn {
     }
     if (result.accountId !== accountId) return this.notAnew('another-person');
     const waiting = tokens.newToken();
-    signedInAnew.keep(waiting, { accountId, subject: who.subject, until: now - agoMs + withinMs });
+    const until = now - agoMs + withinMs;
+    signedInAnew.keep(waiting, { accountId, sessionHash, subject: who.subject, until });
     return { ok: false, outcome: 'sign-in-anew', waiting };
   }
 
@@ -367,6 +386,16 @@ export class ServiceSignIn {
       });
     });
     return { ok: false, outcome: why };
+  }
+
+  /**
+   * They sign out in this browser, so what waits in it is over, whatever it is for. `waiting` is from its
+   * cookie, see `ServiceSignInResult`.
+   */
+  forgetWaiting(waiting: Secret | undefined): void {
+    if (waiting === undefined) return;
+    this.parts.waiting.forget(waiting);
+    this.parts.signedInAnew.forget(waiting);
   }
 
   /** Somebody is connected with an account now. From then on no answer tells them who else has one. */

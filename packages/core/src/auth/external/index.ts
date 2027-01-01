@@ -32,6 +32,8 @@ export type { ServiceSessionsParts } from './service-sessions.js';
 export { SIGNED_IN_ANEW, ServiceSignIn, problemCodeOfService } from './service-sign-in.js';
 export type {
   Begun,
+  InSession,
+  OfSession,
   OwnPurpose,
   Returned,
   ServiceSignInParts,

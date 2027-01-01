@@ -302,6 +302,41 @@ describe('[account-link] somebody who is signed in with a password', () => {
     expect(setup.data.identities).toEqual([]);
   });
 
+  it('[sessions] has to go there again after signing out, or after the password has changed', async () => {
+    const { browser, service, setup } = await world();
+    const nothing = [409, 'nothing-to-connect'];
+    await browser.signIn(ADA, setup.password);
+    await goToConnect(service, browser);
+    const waiting = browser.cookies.get(WAITING_COOKIE);
+    if (waiting === undefined) throw new Error('Nothing waits');
+    await browser.ask('DELETE', ROUTES.signOut.url);
+    expect(browser.cookies.has(WAITING_COOKIE)).toBe(false);
+    await browser.signIn(ADA, setup.password);
+    browser.cookies.set(WAITING_COOKIE, waiting);
+    expect(await inBrowser(browser).service()).not.toHaveProperty('waits');
+    expect(refusedWith(await inBrowser(browser).connect())).toEqual(nothing);
+
+    await goToConnect(service, browser);
+    const password = 'another long password';
+    const change = { oldPassword: setup.password, newPassword: password };
+    expect((await browser.ask('POST', ROUTES.changePassword.url, change)).statusCode).toBe(204);
+    expect(await inBrowser(browser).service()).not.toHaveProperty('waits');
+    expect(refusedWith(await inBrowser(browser).connect({ password }))).toEqual(nothing);
+    expect(setup.data.identities).toEqual([]);
+  });
+
+  it('forgets whoever waits to sign in when somebody signs out in this browser', async () => {
+    const { browser, service, setup } = await world();
+    await signInAtService(service, browser);
+    const waiting = browser.cookies.get(WAITING_COOKIE);
+    if (waiting === undefined) throw new Error('Nothing waits');
+    await browser.signIn(ADA, setup.password);
+    await browser.ask('DELETE', ROUTES.signOut.url);
+    expect(browser.cookies.has(WAITING_COOKIE)).toBe(false);
+    browser.cookies.set(WAITING_COOKIE, waiting);
+    expect(await inBrowser(browser).waits()).toBeUndefined();
+  });
+
   it('is told when they have another account here, and when this one is connected already', async () => {
     const { app, browser, service, setup } = await world();
     await signInAtService(service, browser);

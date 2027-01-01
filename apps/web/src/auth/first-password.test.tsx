@@ -1,9 +1,10 @@
 import { fireEvent, screen, within } from '@testing-library/react';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
 import { ROUTES } from '@unlisted/core';
 import { AT_THE_SERVICE } from '../server/pretend/account-answers.js';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
+import frame from '../ui/frame.css?raw';
 
 /** All data is synthetic. */
 const NAME = 'Our home';
@@ -46,6 +47,7 @@ describe('[own-password] the first password, for an account from the service', (
     expect(yours()).toHaveTextContent(/has none.*when Our home does not work/);
     expect(yours()).toHaveTextContent(/sign in at Our home once more.*found this page open/);
     expect(field()).toBeNull();
+    expect(screen.queryByText(/password is changed there/)).toBeNull();
     // The way out of the only way is next to it.
     expect(region(`Your account at ${NAME}`)).toHaveTextContent(
       'It cannot be disconnected, because Our home is the only way to sign in to this account. ' +
@@ -166,6 +168,38 @@ describe('[own-password] the first password, for an account from the service', (
     expect(region(`Your account at ${NAME}`)).not.toHaveTextContent(/SIGNIN|APP-01/);
     expect(button('Choose a password')).toBeInTheDocument();
     expect(yours()).not.toHaveTextContent('connected');
+  });
+
+  it('keeps each message on the page away from what is below it', async () => {
+    const style = document.createElement('style');
+    style.textContent = frame;
+    document.head.append(style);
+    onTestFinished(() => {
+      style.remove();
+    });
+    const space = (role: 'status' | 'alert') => {
+      const [shown] = screen.getAllByRole(role).filter((one) => one.textContent !== '');
+      if (shown === undefined) throw new Error('There is no message');
+      return getComputedStyle(shown).marginBottom;
+    };
+    window.sessionStorage.setItem('unlisted-back-to', '/account');
+    const refused = await openApp('/?service=not-anew', world());
+    expect(space('status')).toBe('12px');
+    refused.unmount();
+    const pretend = justSignedIn();
+    pretend.behave(
+      { kind: 'refuses', refusal: { reason: 'wait', details: { seconds: 5 } } },
+      'chooseFirstPassword',
+    );
+    const waits = await openApp('/account', pretend);
+    type();
+    await press('Save the password');
+    expect(space('alert')).toBe('12px');
+    waits.unmount();
+    await openApp('/account', justSignedIn());
+    type();
+    await press('Save the password');
+    expect(space('status')).toBe('12px');
   });
 
   it.each([
