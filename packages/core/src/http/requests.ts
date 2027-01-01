@@ -1,5 +1,5 @@
 import type { JobKind, JobState } from '../jobs/job.js';
-import type { WaitingForm } from '../ports/upstream.js';
+import type { FormProblem, WaitingForm } from '../ports/upstream.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { RecordProblem } from '../record-check/index.js';
 import type { RequestSummary } from '../requests/request.js';
@@ -185,6 +185,8 @@ export interface FormAnswer extends Pick<WaitingForm, 'page' | 'asksFor' | 'inst
   readonly text: string | undefined;
   /** False when "it demands an identity document" was said already: a second time ends the request. */
   readonly canDemandId: boolean;
+  /** What the company was written about this form already. The removal tool takes each only once. */
+  readonly toldThem: readonly Extract<FormProblem, 'broken' | 'asks-for-more'>[];
 }
 
 export const requestRoutes = {

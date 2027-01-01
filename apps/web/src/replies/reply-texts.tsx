@@ -93,7 +93,7 @@ export function ReplyTextsChoice(props: {
         options={ways.map((value) => ({
           value,
           label: texts.way[value].label,
-          small: isByHand ? texts.smallByHand(mailbox) : texts.way[value].small(mailbox),
+          small: isByHand ? texts.way[value].smallByHand() : texts.way[value].small(mailbox),
           disabled: !mayChoose && value !== person.replyTexts,
         }))}
         onChange={(way) => {

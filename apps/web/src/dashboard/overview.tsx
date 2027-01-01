@@ -1,6 +1,6 @@
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 import { ROUTES, type Overview as OverviewAnswer, type PersonLine } from '@unlisted/core';
-import { useAskAbout } from '../navigation/account.js';
+import { useAccount, useAskAbout } from '../navigation/account.js';
 import { pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
 import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
@@ -47,6 +47,18 @@ export function Overview(props: {
     // The letters are written within seconds, once the companies are known.
     overview?.running?.kind === 'prepare' ? EACH_SECOND : undefined,
   );
+  const { people } = useAccount();
+  const onlyLooks = people.find(({ id }) => id === personId)?.mayDo === 'view';
+  const { things, ifYouLike } = thingsToDo(onlyLooks ? [] : (overview?.toDo ?? []));
+  const all = [...things, ...ifYouLike];
+  const first = all[0]?.open;
+  // What comes first is another one as soon as something is done. So what stood here first stays, as if
+  // somebody had chosen it, until they choose: a press or a text is about the company that they see.
+  const [stays, setStays] = useState<string>();
+  if (open !== undefined) {
+    if (stays !== undefined) setStays(undefined);
+  } else if (stays === undefined && first !== undefined && !narrow) setStays(first);
+  const shown = open ?? stays ?? first;
   return (
     <PersonFrame
       personId={personId}
@@ -54,11 +66,7 @@ export function Overview(props: {
       known={overview === undefined ? undefined : knownFromOverview(overview)}
     >
       {(person) => {
-        const onlyLooks = person.mayDo === 'view';
-        const { things, ifYouLike } = thingsToDo(onlyLooks ? [] : (overview?.toDo ?? []));
-        const all = [...things, ...ifYouLike];
         const isEmpty = overview !== undefined && countAll(overview) === 0;
-        const shown = open ?? all[0]?.open;
         const list = (
           <>
             {/* It is there while the rest is loading, because the focus is on it. */}
@@ -115,7 +123,7 @@ export function Overview(props: {
             </WhenLoaded>
           </>
         );
-        if (isEmpty && open === undefined) return <Columns list={list} />;
+        if (isEmpty && open === undefined && stays === undefined) return <Columns list={list} />;
         return (
           <>
             <Columns
@@ -127,13 +135,13 @@ export function Overview(props: {
                 open: open !== undefined,
               }}
             >
-              {/* A phone shows nothing here until somebody opens it, so nothing is loaded for it. */}
-              {narrow && open === undefined ? null : shown === undefined ? (
+              {/* A phone shows nothing here until somebody opens it, so nothing is loaded for it. What a wide
+                  window had here stays, with the words in it. */}
+              {narrow && open === undefined && stays === undefined ? null : shown === undefined ? (
                 overview === undefined ? null : (
                   <RestPane overview={overview} />
                 )
               ) : (
-                // Another thing can come into its place when this one is done.
                 <KeepKeys>
                   <OpenThing
                     key={shown}

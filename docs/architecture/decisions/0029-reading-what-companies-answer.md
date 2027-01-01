@@ -130,6 +130,7 @@ A helper still sees what the removal tool made of the mail, such as the state of
 
 - **"I submitted it"** marks the form as sent, **"it does not work"** and **"it asks for more"** put it on hold, and **"try again"** takes that back. Each is about the form that was on the screen.
 - **"It asks for my ID" can be said once for a request.** The second time could bring a final notice, as if the company had asked twice. The app knows it from the history.
+- **"It does not work" and "it asks for more" can each be told once.** Upstream refuses the same one again after the letter about it went, also when the company asks for its form again. So the page does not offer it then, and says that the company was told.
 - **What the person says is no reply of the company.** When the request went before and the company has an address, upstream also notes a "Reply: …" for it. The app leaves that line out: it is no stored reply, it counts as no new one and it raises no message. The history shows only that the form demands an ID.
 
 **Not chosen**

@@ -1,5 +1,6 @@
 import type {
   ForOwnerOnly,
+  FormAnswer,
   JobKind,
   NoContentBecause,
   RequestLine,
@@ -39,9 +40,46 @@ export const texts = {
     'Unlisted does not write to this address by itself. Look at the company first, and see whether the address is theirs.',
   byHandNoted: (company: string) => `Letter to ${company} sent by you`,
   formTitle: 'Fill in their form',
-  formText: 'They take requests only through a form on their own page.',
-  formPage: 'Page',
-  formAsks: 'It asks for',
+  formOpenTitle: 'Open their form',
+  formDomain: (domain: string) =>
+    `They take requests through a form. Its page is on ${domain}. Look first whether that belongs to the company. Unlisted sends nothing there.`,
+  openForm: 'Open their form',
+  formNoPage:
+    'Unlisted knows no page for this form that is safe to open. Look for the form on the page of the company.',
+  formCopyTitle: 'Copy what it asks for',
+  yourRequest: 'Your request',
+  nothingToCopy: 'Unlisted has nothing to copy for this form.',
+  leaveOut:
+    'Leave out whatever else it asks for. If it wants to know that you are no robot, you do that part yourself.',
+  formSayTitle: 'Say how it went',
+  formSayText: 'Unlisted cannot see what happens on their page.',
+  submitted: 'I submitted it',
+  asksId: 'It asks for my ID',
+  asksIdOther: 'It asks for an ID',
+  asksMore: 'It asks for more than I want to give',
+  broken: 'It does not work',
+  noting: 'Noting it',
+  noIdNeeded: 'You do not have to show an ID. Say so here, and Unlisted looks for another way.',
+  idNoted: 'It is noted already that this form asks for ID.',
+  toldThem: {
+    broken: 'They were told already that this form does not work. Unlisted tells them only once.',
+    'asks-for-more':
+      'They were told already that this form asks for too much. Unlisted tells them only once.',
+  } satisfies Record<FormAnswer['toldThem'][number], string>,
+  formNoted: 'It is noted that the form was submitted.',
+  formSaid: 'It is noted. This page shows what comes next.',
+  formNotNoted: 'It is not noted',
+  formNotNotedText: 'The form still waits here. Try it again.',
+  formNotKnown: 'Unlisted does not know whether that is noted',
+  formNotKnownText:
+    'The answer got lost. If the form still waits here, press again: it counts once.',
+  formHeld: 'This form is on hold',
+  formHeldText:
+    'Somebody said that it does not work or asks for too much. Nothing more happens with this company until you try it again.',
+  tryForm: 'Try the form again',
+  formGone: 'The form cannot be shown right now',
+  formGoneText:
+    'This company takes requests through a form, and Unlisted does not have it at hand. It looks for it again when it next works for this person.',
   readTitle: 'Read what they wrote',
   readText: (mailbox: string) =>
     `Unlisted cannot tell what they mean. If they want something, answer them from ${mailbox}.`,
@@ -71,6 +109,8 @@ export const texts = {
   complainTitle: 'You can complain, if you like',
   complainText:
     'They had their time, and gave no result or refused. The office for your place can take a complaint. Unlisted sends nothing there.',
+  didAnswer: 'They did answer? Add it',
+  addAnswer: 'Add an answer',
   complainLater: 'What you need for it is not listed here yet.',
   complainDone: 'Done, or not worth it to you?',
   putThisAway: 'Put this away',
@@ -87,7 +127,6 @@ export const texts = {
   lookTitle: 'Look at this request',
   lookText:
     'It is in a state that this version of Unlisted does not know. Ask your admin whether there is a newer version.',
-  notHere: 'You cannot do this here yet. This part of the page is still being built.',
 
   // What a company wrote
   wroteOn: (day: string) => `What they wrote on ${day}`,
@@ -101,7 +140,7 @@ export const texts = {
   noText: {
     'not-yet': 'Unlisted has not fetched the text yet. It tries again with the next look.',
     'not-fetched': 'A reply is there. Its text is not in Unlisted. It may still be in the mailbox.',
-    'switched-off': 'A reply is there. The texts are not kept for this person.',
+    'switched-off': 'A reply is there. Its text was not kept, as was chosen for this person.',
     'too-old': 'A reply is there. Its text was taken out after the time for which texts are kept.',
     'for-owner-only': 'A reply is there. Only whoever added this person can read what it says.',
   } satisfies Record<NoContentBecause | ForOwnerOnly, string>,
@@ -110,6 +149,8 @@ export const texts = {
   linksLeadTo: (domains: string, more: number) =>
     `Links in it lead to: ${domains}${more === 0 ? '' : `, and ${String(more)} more`}. You cannot open them here.`,
   notChecked: 'Nobody has checked who wrote this. It can look different in the mailbox.',
+  byHand: 'Somebody added this text by hand.',
+  mayBeTwice: 'This may be the same answer as another one here. Then it counts twice.',
   noTextHere: 'A reply is there. Its text is not shown here.',
 
   // The history

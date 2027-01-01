@@ -145,7 +145,10 @@ export const replyRoutes = {
     access: { person: 'manage' },
     body: object({ fingerprint: id }),
   }),
-  /** `demands-id` only while `FormAnswer.canDemandId`, and `try-again` with `RequestAnswer.formOnHold`. */
+  /**
+   * `demands-id` only while `FormAnswer.canDemandId`, `try-again` with `RequestAnswer.formOnHold`, and the
+   * others unless they are in `FormAnswer.toldThem`.
+   */
   reportForm: route<RunAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/requests/:ref/form-problem',

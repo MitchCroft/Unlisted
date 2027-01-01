@@ -1,4 +1,4 @@
-import type { ReactElement } from 'react';
+import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type PersonLine, type RequestAnswer } from '@unlisted/core';
 import { useSaving, useServer } from '../server/use-server.js';
 import { Button, Card, Problem, SmallText } from '../ui/index.js';
@@ -13,8 +13,10 @@ export function Complaint(props: {
   readonly request: RequestAnswer;
   /** With what there is to say about it. */
   readonly onChanged: (says: string) => void;
+  /** What else can be done while it is not put away. */
+  readonly children?: ReactNode;
 }): ReactElement {
-  const { person, request, onChanged } = props;
+  const { person, request, onChanged, children } = props;
   const { company, ref } = request;
   const isPutAway = request.complaintPutAway === true;
   const server = useServer();
@@ -35,6 +37,7 @@ export function Complaint(props: {
     <Card look="soft" title={isPutAway ? texts.putAwayTitle : texts.complainTitle}>
       <p>{isPutAway ? texts.putAwayText : texts.complainText}</p>
       {isPutAway ? null : <SmallText>{texts.complainLater}</SmallText>}
+      {isPutAway ? null : children}
       <p>
         {isPutAway ? null : <>{texts.complainDone} </>}
         <Button look="link" onClick={press}>
