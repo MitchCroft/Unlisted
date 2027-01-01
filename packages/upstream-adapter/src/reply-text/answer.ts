@@ -5,6 +5,8 @@ import type {
   MailProblem,
   NotReadBecause,
   ReplyContent,
+  RequestRef,
+  TextOfMail,
 } from '@unlisted/core';
 import { MAIL_WORDS } from '../gateway/failures.js';
 import { isRecord, own, type JsonRecord } from '../state/json.js';
@@ -145,28 +147,32 @@ function readMail(
   const withThisId = Math.max(0, Math.min(MOST_WITH_ONE_ID, Math.trunc(different)));
   const ref = at(letters, own(said, 'request'))?.ref;
   const about = { mailId, withThisId };
-  if (is !== 'read') {
-    const because = REASONS.get(is);
-    if (because === undefined) return undefined;
-    const names = ref === undefined || because === 'names-no-request' ? {} : { ref };
-    return { place, mail: { ...about, outcome: 'not-read', because, ...names } };
+  const text = is === 'read' || is === 'only-in-text' ? readText(said, ref) : undefined;
+  if (text !== undefined) {
+    return {
+      place,
+      mail: { ...about, outcome: is === 'read' ? 'read' : 'named-in-text', ...text },
+    };
   }
+  const because = REASONS.get(is);
+  if (because === undefined) return undefined;
+  const names = ref === undefined || because === 'names-no-request' ? {} : { ref };
+  return { place, mail: { ...about, outcome: 'not-read', because, ...names } };
+}
+
+/** The text and what goes with it, or undefined when any of that is not as it should be. */
+function readText(said: JsonRecord, ref: RequestRef | undefined): TextOfMail | undefined {
   const content = readContent(said);
   const senderAddress = own(said, 'address');
   if (ref === undefined || content === undefined || typeof senderAddress !== 'string') {
     return undefined;
   }
   return {
-    place,
-    mail: {
-      ...about,
-      outcome: 'read',
-      ref,
-      receivedAt: readTime(own(said, 'arrived')),
-      ...readPlace(own(said, 'at')),
-      senderAddress: oneLine(senderAddress),
-      content,
-    },
+    ref,
+    receivedAt: readTime(own(said, 'arrived')),
+    ...readPlace(own(said, 'at')),
+    senderAddress: oneLine(senderAddress),
+    content,
   };
 }
 

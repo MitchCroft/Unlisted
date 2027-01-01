@@ -170,6 +170,7 @@ export interface RequestAnswer extends RequestLine {
   readonly expert: {
     readonly state: string;
     readonly law: string | undefined;
+    /** Left out for a helper when it can be from a mail whose text only the owner gets. */
     readonly theirRef: string | undefined;
     readonly bouncedTo: string | undefined;
   };

@@ -49,12 +49,15 @@ export function answersFromReader(
     const home = domainIn(ADDRESS.exec(address)?.[1] ?? '');
     if (home === undefined) return undefined;
     const sites = ['website', 'rights_url'].flatMap((key) => hostsIn(own(broker, key)));
-    const domains = [
+    const ownDomains = [
       ...(SHARED_MAIL.includes(home) ? [] : [home]),
       ...sites.filter((site) => !NOT_ITS_OWN.some((base) => isUnder(site, base))),
-      ...PLATFORMS,
     ];
-    return { address, domains: [...new Set(domains)] };
+    return {
+      address,
+      ownDomains: [...new Set(ownDomains)],
+      domains: [...new Set([...ownDomains, ...PLATFORMS])],
+    };
   };
 }
 
