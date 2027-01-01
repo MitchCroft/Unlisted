@@ -55,6 +55,20 @@ async function withComplaints(): Promise<World> {
   return it;
 }
 
+/** A reply of the first company, which somebody has read. */
+async function reply(
+  it: World,
+  id: string,
+  day: number,
+  { isRead = true, content }: { readonly isRead?: boolean; readonly content?: 'later' } = {},
+): Promise<void> {
+  const about = { ref: COMPANY, kind: 'unclear', receivedAt: at(day), storedAt: at(day), content };
+  const line = { place: day, text: `Reply of ${id}` };
+  const mail = { mailId: undefined, reply: { id: asReplyId(id), ...about, line } };
+  expect(await it.replies.add(ZOE, [mail])).toEqual([id]);
+  if (isRead) await it.replies.markRead(ZOE, asReplyId(id), at(25));
+}
+
 const url = (path: string, person = ZOE) => `/api/people/${person}/${path}`;
 const say = (it: World, who: Actor, isPutAway: boolean, path = COMPANY as string, person = ZOE) =>
   it.ask(who, 'PUT', url(`requests/${path}/complaint`, person), { isPutAway });
@@ -121,17 +135,68 @@ describe('[dashboard] a complaint that somebody put away', () => {
     expect(await one(it)).not.toHaveProperty('complaintPutAway');
   });
 
-  it('shows again after another reply, once somebody has read that one', async () => {
+  it.each([
+    ['after the last one', 22],
+    // The sender writes the date, and mail can be late.
+    ['before the last one', 18],
+  ])('shows again after another reply that says it came %s', async (_case, day) => {
+    const it = await withComplaints();
+    await reply(it, 'reply-1', 20);
+    await say(it, owner, true);
+    expect((await one(it)).complaintPutAway).toBe(true);
+    await reply(it, 'reply-2', day, { isRead: false });
+    expect((await one(it)).toDo).toBe('read-reply');
+    await it.ask(owner, 'POST', url('replies/reply-2/read'));
+    expect((await one(it)).toDo).toBe('complain');
+    expect(await toDo(it)).toContain('Company a');
+  });
+
+  it('shows again after another reply that cannot be read', async () => {
     const it = await withComplaints();
     await say(it, owner, true);
-    const id = asReplyId('reply-1');
-    const came = { receivedAt: at(20), storedAt: at(20), content: undefined } as const;
-    await it.replies.add(ZOE, [
-      { mailId: '<1@example.org>', reply: { id, ref: COMPANY, kind: 'unclear', ...came } },
-    ]);
-    expect((await one(it)).toDo).toBe('read-reply');
-    await it.ask(owner, 'POST', url(`replies/${id}/read`));
+    await reply(it, 'reply-1', 20);
+    it.replies.damage(asReplyId('reply-1'));
     expect((await one(it)).toDo).toBe('complain');
+  });
+
+  it('stays away when a reply that was there gets its text, or is damaged', async () => {
+    const it = await withComplaints();
+    await reply(it, 'reply-1', 20, { content: 'later' });
+    await reply(it, 'reply-2', 21);
+    await say(it, owner, true);
+    // The text brings the date of the mail, in place of when the app looked.
+    const content = {
+      ...{ sender: 'a@example.org', subject: 'Re: request', text: 'We will see.' },
+      ...{ isCut: false, hasAttachments: false },
+    };
+    const text = { id: asReplyId('reply-1'), receivedAt: at(23), storedAt: at(24), content };
+    await it.replies.addTexts(ZOE, { texts: [text], done: [], tried: [], all: [] });
+    expect((await it.replies.find(ZOE, asReplyId('reply-1')))?.receivedAt).toEqual(at(23));
+    expect((await one(it)).complaintPutAway).toBe(true);
+    it.replies.damage(asReplyId('reply-2'));
+    expect((await one(it)).complaintPutAway).toBe(true);
+    expect(await toDo(it)).toEqual([]);
+  });
+
+  it('stays away when somebody pastes the text of a reply that was there', async () => {
+    const it = await withComplaints();
+    await reply(it, 'reply-1', 20);
+    await say(it, owner, true);
+    const text = { text: 'We will see.' };
+    const pasted = await it.ask(owner, 'PUT', url('replies/reply-1/text'), text);
+    expect(pasted.statusCode).toBe(200);
+    expect((await one(it)).complaintPutAway).toBe(true);
+  });
+
+  it('is not put away when what is stored about it is damaged', async () => {
+    const it = await withComplaints();
+    for (const about of ['', '{', 'null', '[]', '{"stands":5}', '{"replies":"marker"}']) {
+      await it.requests.putAway(ZOE, COMPANY, about);
+      expect((await one(it)).toDo, about).toBe('complain');
+      expect(await toDo(it), about).toEqual(['Company a', 'Company b']);
+    }
+    expect((await say(it, owner, true)).statusCode).toBe(204);
+    expect(await toDo(it)).toEqual(['Company b']);
   });
 
   it('hides nothing else that there is to do', async () => {

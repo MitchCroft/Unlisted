@@ -1,6 +1,7 @@
 import {
   asReplyId,
   asRequestRef,
+  type ReplyDamage,
   type ReplySummary,
   type RequestSummary,
   type StatusContext,
@@ -8,7 +9,7 @@ import {
   type WhatToDo,
 } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
-import { filtered, lineOf, linesOf, sorted, summaryOf } from './request-lines.js';
+import { complaintOf, filtered, lineOf, linesOf, sorted, summaryOf } from './request-lines.js';
 
 const NOW = new Date('2026-12-31T08:00:00.000Z');
 const daysAgo = (days: number): Date => new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000);
@@ -237,6 +238,35 @@ describe('[dashboard] the times of a request', () => {
     expect(last.remindedAt).toBe(daysAgo(2).toISOString());
     expect(last.next).toBeUndefined();
     expect(line({ reminder: 'none', remindedAt: daysAgo(2) }).remindedAt).toBeUndefined();
+  });
+});
+
+describe('[dashboard] what brings a complaint back that was put away', () => {
+  const read = (id: string) => reply({ id: asReplyId(id), readAt: daysAgo(1) });
+  const broken = (id?: string) => ({
+    ...{ id: id === undefined ? undefined : asReplyId(id), ref, place: 'reply.class' },
+    isRead: true as const,
+  });
+  const refused = request({ state: 'refused' });
+  type Replies = readonly [read?: readonly ReplySummary[], damaged?: readonly ReplyDamage[]];
+  const isAway = ([before = [], brokenBefore = []]: Replies, [now = [], broken = []]: Replies) => {
+    const putAway = new Map([[ref, complaintOf(refused, before, brokenBefore)]]);
+    return lineOf(refused, [], now, context, broken, putAway).complaintPutAway === true;
+  };
+  const two = [read('1'), read('2')];
+
+  it.each<[string, Replies, Replies, boolean]>([
+    ['nothing new', [two], [[...two].reverse()], true],
+    ['another one', [two], [[...two, read('3')]], false],
+    ['one that was deleted', [two], [[read('2')]], true],
+    ['one that came after another was deleted', [two], [[read('2'), read('3')]], false],
+    ['one that is damaged now', [two], [[read('1')], [broken('2')]], true],
+    ['one that is damaged now, also its id', [two], [[read('1')], [broken()]], true],
+    ['one that can be read again', [[read('1')], [broken('2')]], [two], true],
+    ['another one that is damaged', [two], [two, [broken('3')]], false],
+    ['another one that is damaged, also its id', [two], [two, [broken()]], false],
+  ])('%s', (_case, before, now, expected) => {
+    expect(isAway(before, now)).toBe(expected);
   });
 });
 
