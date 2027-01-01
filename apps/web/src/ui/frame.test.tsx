@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { OpenPage } from './app-link.js';
 import { setNarrow } from './narrow.test-helper.js';
 import { Columns, DoorFrame, Frame, type Place } from './frame.js';
+import frame from './frame.css?raw';
 import { PageTitle } from './page-title.js';
 import { Section } from './rows.js';
 
@@ -137,5 +138,41 @@ describe('[ui-parts] the frame of a page', () => {
     expect(within(screen.getByRole('main')).getByRole('heading', { level: 1 })).toHaveTextContent(
       'Sign in',
     );
+  });
+});
+
+describe('[ui-parts] the frame on a phone', () => {
+  const block = (width: number) => {
+    const found = new RegExp(
+      `@media \\(max-width: ${String(width)}px\\) \\{\\n(.*?)\\n\\}`,
+      's',
+    ).exec(frame);
+    if (found?.[1] === undefined) throw new Error('Expected styles for a narrow screen');
+    return found[1];
+  };
+
+  it('leaves a question in the middle, with no margin of the list', () => {
+    const { container } = render(
+      <>
+        <style>{block(700)}</style>
+        <div className="ui-list">
+          <p>Text</p>
+          <dialog open>Take it back?</dialog>
+        </div>
+      </>,
+    );
+    const margin = (name: string) =>
+      getComputedStyle(container.querySelector(name) ?? container).getPropertyValue(
+        'margin-inline',
+      );
+    expect([margin('p'), margin('dialog')]).toEqual(['16px', '']);
+  });
+
+  it('leaves out the word "Unlisted" when the name of the person needs its room', () => {
+    // No layout here. The word goes to a second line, which is out of sight, and the name shrinks first.
+    expect(block(1080)).toMatch(
+      /\.ui-top > \.ui-brand \{\s*flex-wrap: wrap;\s*min-width: 22px;\s*height: 26px;\s*overflow: hidden;/,
+    );
+    expect(block(1080)).toMatch(/\.ui-top-person \{[^}]*flex-shrink: 1000;/);
   });
 });

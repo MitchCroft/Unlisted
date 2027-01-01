@@ -390,13 +390,16 @@ interface RowProps {
   readonly current?: boolean;
 }
 
-/** One line of a list. It leads on (`href`), does something (`onPress`), or only tells. */
+/**
+ * One line of a list. It leads on (`href`), does something (`onPress`), or only tells. One that tells can have
+ * a small button at its end (`action`), for what can be done with it.
+ */
 export function Row(
   props: RowProps &
     (
-      | { readonly href: string; readonly onPress?: never }
-      | { readonly onPress: () => void; readonly href?: never }
-      | { readonly href?: never; readonly onPress?: never }
+      | { readonly href: string; readonly onPress?: never; readonly action?: never }
+      | { readonly onPress: () => void; readonly href?: never; readonly action?: never }
+      | { readonly href?: never; readonly onPress?: never; readonly action?: ReactNode }
     ),
 ): ReactElement {
   const {
@@ -413,6 +416,7 @@ export function Row(
     current = false,
     href,
     onPress,
+    action,
   } = props;
   const leads = href !== undefined || onPress !== undefined;
   const className = `ui-row${compact ? ' ui-row-compact' : ''}${leads ? ' ui-row-leads' : ''}${needsYou ? ' ui-row-needs-you' : ''}${out ? ' ui-row-out' : ''}${told ? ' ui-row-told' : ''}${quiet ? ' ui-row-quiet' : ''}`;
@@ -456,5 +460,10 @@ export function Row(
       </li>
     );
   }
-  return <li className={className}>{inside}</li>;
+  return (
+    <li className={className}>
+      {inside}
+      {action}
+    </li>
+  );
 }

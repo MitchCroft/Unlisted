@@ -120,6 +120,13 @@
       "when": 1798774231682,
       "tag": "0016_accounts_from_the_service",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1798780246662,
+      "tag": "0017_allowed_mail_servers",
+      "breakpoints": true
     }
   ]
 }

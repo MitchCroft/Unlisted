@@ -33,6 +33,7 @@ import {
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
+ * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
  * the page with the settings (`/admin/start-check`), and `check=limits` something that could be safer.
  * With `damaged`, the reply to one of her requests cannot be read, no answer went to another one, and jobs say
@@ -114,6 +115,17 @@ if (reasons !== null) {
         : { id: `made-up-${String(at)}`, name: `Person ${String(at + 1)} Example` }),
     });
   });
+}
+if (asked.has('servers')) {
+  const host = 'mail.example.org';
+  pretend.world.allowedServers = {
+    servers: [
+      { number: 1, host, port: 587, use: 'sending', mailboxes: 2 },
+      { number: 2, host, port: 993, use: 'reading', mailboxes: 2 },
+      { number: 4, host: '192.168.1.10', port: 1025, use: 'sending', mailboxes: 0 },
+    ],
+    unreadable: [3],
+  };
 }
 const letters = asked.get('letters');
 if (letters !== null && zoe !== undefined) giveLetters(zoe, Number(letters));

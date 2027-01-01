@@ -1,5 +1,6 @@
 import { CONSENT_WORDINGS, PROBLEM_CODES, REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
+  AllowedServersAnswer,
   ChannelAnswer,
   ConsentAnswer,
   LetterName,
@@ -566,6 +567,8 @@ export class World {
   role: WhoIsSignedIn['role'] = 'admin';
   /** Ben's is an older copy, for the page of the admins. */
   onHold: readonly OnHoldAnswer[] = [onHold()];
+  /** The mail servers that an admin has allowed, each with the number of mailboxes that use it. */
+  allowedServers: AllowedServersAnswer = { servers: [], unreadable: [] };
   /** What each look at the settings finds, and the last one stays. */
   checks: Checked[] = [{}];
   readonly people = new Map([

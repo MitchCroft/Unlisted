@@ -1553,6 +1553,11 @@ describe('[send-result] what came of them', () => {
     expect(main()).not.toHaveTextContent('All of them went');
   });
 
+  it('says for a server that cannot be used to try again later first, in case it worked before', async () => {
+    await ended(stoppedBy('server-not-usable'));
+    expect(main()).toHaveTextContent('If it worked before, try again later. If this stays so,');
+  });
+
   it('says that sending stopped for a reason that this page does not know', async () => {
     await ended(stoppedBy('something-new' as SendStop));
     expect(main()).toHaveTextContent('This page does not know the reason.');

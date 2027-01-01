@@ -27,6 +27,8 @@ export type QuestionProps = {
       readonly onYes: () => void;
       /** What was asked for is still going on, so the button is off. Going back is still possible. */
       readonly busy?: boolean;
+      /** The button that goes back, when "Go back" can be taken for what `yes` does. */
+      readonly no?: string;
       /** Another answer that does something too. Going back does nothing. */
       readonly other?: { readonly label: string; readonly onPress: () => void };
     }
@@ -34,6 +36,7 @@ export type QuestionProps = {
       readonly yes?: never;
       readonly onYes?: never;
       readonly busy?: never;
+      readonly no?: never;
       readonly other?: never;
     }
 );
@@ -52,6 +55,7 @@ export function Question(props: QuestionProps): ReactElement {
     yes,
     onYes,
     busy = false,
+    no = texts.goBack,
     other,
   } = props;
   const id = useId();
@@ -126,7 +130,7 @@ export function Question(props: QuestionProps): ReactElement {
             </Button>
           )}
           <Button size={size} onClick={onClose}>
-            {yes === undefined ? texts.close : texts.goBack}
+            {yes === undefined ? texts.close : no}
           </Button>
         </div>
       </div>

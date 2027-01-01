@@ -449,7 +449,7 @@ export const texts = {
     },
     'server-not-usable': {
       title: 'Unlisted cannot use this mail server',
-      text: 'Its name is not known, or an admin has to allow it. Look at the settings of the mailbox, or ask your admin.',
+      text: 'If it worked before, try again later. If this stays so, its name is not known, or an admin has to allow it: look at the settings of the mailbox, or ask your admin.',
       way: 'mailbox',
     },
     'bad-certificate': {

@@ -85,7 +85,8 @@ export function Frame(props: FrameProps): ReactElement {
               setChoosing(true);
             }}
           >
-            <span className="ui-unseen">{texts.requestsOf}</span> {person.name}
+            <span className="ui-unseen">{texts.requestsOf}</span>{' '}
+            <span className="ui-top-name">{person.name}</span>
             <Icon name="down" />
           </button>
           {foot
