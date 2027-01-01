@@ -34,10 +34,12 @@ describe('[endpoint-coverage] routes open to anyone', () => {
     const open = app.declaredRoutes.filter((route) => route.access === 'public');
     expect(open.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
       'GET /api/door',
+      'GET /api/oidc/callback',
       'GET /healthz',
       'HEAD /api/door',
       'HEAD /healthz',
       'POST /api/first-admin',
+      'POST /api/oidc/login',
       'POST /api/session',
     ]);
   });

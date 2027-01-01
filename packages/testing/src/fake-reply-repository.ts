@@ -67,7 +67,7 @@ export class FakeReplyRepository implements ReplyRepository {
     return this;
   }
 
-  /** As one whose text can be about anything. Nothing in the app stores one yet (#474). */
+  /** As one whose text can be about anything (#474). */
   makeForOwnerOnly(id: ReplyId): this {
     const stored = this.stored.get(id);
     if (stored === undefined) throw new Error('There is no such reply');
@@ -160,10 +160,12 @@ export class FakeReplyRepository implements ReplyRepository {
     const texts = await this.replyTexts(personId);
     if (texts === undefined) return false;
     const isWanted = texts === 'read-by-the-app';
-    for (const { id, receivedAt, storedAt, content } of isWanted ? fetched.texts : []) {
+    for (const { id, receivedAt, storedAt, content, forOwnerOnly = false } of isWanted
+      ? fetched.texts
+      : []) {
       const its = this.waiting(personId).find(({ reply }) => reply.id === id);
       if (its === undefined) continue;
-      const reply = { ...its.reply, receivedAt, content: structuredClone(content) };
+      const reply = { ...its.reply, receivedAt, forOwnerOnly, content: structuredClone(content) };
       this.stored.set(id, { ...its, storedAt, reply });
     }
     const lookedAt = new Map(this.lookedAt.get(personId));

@@ -4,7 +4,7 @@ import { eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/sqlite.js';
-import { isAdminWhoCanSignIn } from './account-row.js';
+import { isActiveAdmin, isAdminWhoCanSignIn } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
@@ -33,6 +33,9 @@ export const adminsWhoCanSignIn = (
     .where(isAdminWhoCanSignIn(ways))
     .all()
     .map(({ id }) => asAccountId(id));
+
+export const hasAdmin = (db: Pick<Database, 'select'>): boolean =>
+  db.select({ id: account.id }).from(account).where(isActiveAdmin).limit(1).all().length > 0;
 
 /** Whether nobody could manage the app without this account. */
 export function isLastAdmin(tx: Transaction, accountId: AccountId, ways: WaysToSignIn): boolean {

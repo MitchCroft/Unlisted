@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { NoContentBecause, ReplyAnswer, RequestAnswer } from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
@@ -92,9 +92,9 @@ describe('[dashboard] one request', () => {
     expect(inPane().getByRole('button', { name: 'I sent it' })).toBeEnabled();
   });
 
-  it('says so where a step is not there yet: a form', async () => {
-    await openApp(address(2));
-    expect(pane()).toHaveTextContent('You cannot do this here yet.');
+  it('says so where a step is not there yet: a complaint', async () => {
+    await openApp(address(6));
+    expect(pane()).toHaveTextContent('What you need for it is not listed here yet.');
   });
 
   it('tells a helper that only the owner sends letters, and shows a watcher no step at all', async () => {
@@ -296,12 +296,6 @@ describe('[untrusted-content] what a company wrote', () => {
     expect(pane()).toHaveTextContent('There was an attachment. It is only in the mailbox.');
   });
 
-  it('shows the address of a form without a link', async () => {
-    await openApp(address(2));
-    expect(pane()).toHaveTextContent('https://example.org/made-up-form');
-    expect(pane().querySelector('a[href^="http"]')).toBeNull();
-  });
-
   it('is loaded only when somebody opens it', async () => {
     const { asked } = await openApp(address(7), changed(7, {}, { text: 'kept', content }));
     const reads = () => asked.filter(({ url }) => url.includes('/replies/')).length;
@@ -315,9 +309,19 @@ describe('[untrusted-content] what a company wrote', () => {
     expect(reply).toHaveTextContent('<script>x()</script>');
   });
 
+  it('says so when nothing but its text names the request', async () => {
+    const says = 'Only the text of this mail names the request';
+    await openApp(address(5), changed(5, {}, { text: 'kept', content, namedOnlyInText: true }));
+    expect(pane()).toHaveTextContent(says);
+    expect(pane()).toHaveTextContent(content.sender);
+    cleanup();
+    await openApp(address(5), changed(5, {}, { text: 'kept', content }));
+    expect(pane()).not.toHaveTextContent(says);
+  });
+
   it.each<[NoContentBecause | 'not-for-you', RegExp]>([
     ['not-fetched', /A reply is there.*not in Unlisted.*mailbox/],
-    ['switched-off', /A reply is there.*texts are not kept/],
+    ['switched-off', /A reply is there.*text was not kept, as was chosen/],
     ['too-old', /A reply is there.*taken out/],
     // Such as one that a later version keeps from helpers.
     ['not-for-you', /A reply is there\. Its text is not shown here\./],

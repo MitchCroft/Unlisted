@@ -72,7 +72,7 @@ A content security policy that allows only what the app itself serves, and no sc
 
 - Every new address of the server begins with `/api/`, so that it is never taken for a page.
 - A route that changes something is never a `GET`.
-- The return address of a sign-in service (#158) is a `GET` from another website. It needs a check of its own, with `state`, and starts its session through the same `Sessions` and `SignInCookies`.
+- The return address of a sign-in service is a `GET` from another website. It has a check of its own, with `state` and a cookie, and starts its session through the same `Sessions` and `SignInCookies` ([decision 0032](0032-the-way-through-the-service.md)).
 - Whoever serves the pages (#457 and later) keeps to the policy: pictures come from files, and not from `data:` addresses inside a page.
 
 **Alternatives considered.**

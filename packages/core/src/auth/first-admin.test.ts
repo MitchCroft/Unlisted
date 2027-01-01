@@ -99,6 +99,27 @@ describe('[first-run] the code for the first admin', () => {
     expect(await setUp(code, { email: 'cem@example.org' })).toEqual(CLOSED);
   });
 
+  it('is needed only when there is no admin at all, though the code works longer than that', async () => {
+    const service = 'https://id.example.org';
+    const { firstAdmin } = app;
+    expect(await firstAdmin.isNeeded()).toBe(false);
+    await firstAdmin.open(undefined);
+    expect(await firstAdmin.isNeeded()).toBe(true);
+
+    const both = app.firstAdminWith({ password: true, service });
+    await both.open(undefined);
+    expect([await both.isNeeded(), await both.isOpen()]).toEqual([true, true]);
+    const accountId = await app.addAccount('ben@example.org', 'admin');
+    app.data.logins.clear();
+    // With another service nobody can sign in, so that one is no admin here.
+    app.data.connect(accountId, { issuer: 'https://before.example.org' });
+    expect([await both.isNeeded(), await both.isOpen()]).toEqual([true, true]);
+    app.data.connect(accountId, { issuer: service });
+    expect([await both.isNeeded(), await both.isOpen()]).toEqual([false, false]);
+    await both.open(undefined);
+    expect([await both.isNeeded(), await both.isOpen()]).toEqual([false, true]);
+  });
+
   it('is not made while nobody can sign in with a password, and nothing opens the setup', async () => {
     const off = app.firstAdminWith({ password: false, service: 'https://id.example.org' });
     expect(await off.open(undefined)).toBeUndefined();

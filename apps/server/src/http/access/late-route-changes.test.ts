@@ -370,6 +370,8 @@ describe('[isolation-rule-1] the setting for unknown query fields is the one the
     await app.ready();
     const found = app.declaredRoutes.filter((route) => route.ignoresUnknownQuery);
     expect(found.map((route) => `${route.method} ${route.url}`).sort()).toEqual([
+      // The one of the app itself.
+      'GET /api/oidc/callback',
       'GET /thing',
       'HEAD /thing',
     ]);

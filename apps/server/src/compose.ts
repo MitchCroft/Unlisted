@@ -6,6 +6,7 @@ import {
   RandomTokenGenerator,
   SignedKnownBrowsers,
 } from '@unlisted/auth-local';
+import { OidcSignIn } from '@unlisted/auth-oidc';
 import {
   AccessService,
   Accounts,
@@ -38,6 +39,8 @@ import {
   RunRecords,
   SendApproved,
   Sendings,
+  ServiceAccounts,
+  ServiceSignIn,
   Sessions,
   SignInLimits,
   StoredMailboxes,
@@ -74,6 +77,8 @@ import {
   type RequestRepository,
   type SecretBox,
   type SendingRepository,
+  type ServiceAccountRepository,
+  type ServiceAuthProvider,
   type SessionRepository,
   type Timers,
   type TokenGenerator,
@@ -96,6 +101,7 @@ import {
   createReplyRepository,
   createRequestRepository,
   createSendingRepository,
+  createServiceAccountRepository,
   createSessionRepository,
   createWaitingFormRepository,
   databasePort,
@@ -117,6 +123,7 @@ import {
   checkInstalledVersion,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
+import { connectionRule } from './auth/connection-rule.js';
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
@@ -136,6 +143,7 @@ import { SetUpEnd } from './people/set-up-end.js';
 import { AnswersByHand } from './replies/answers-by-hand.js';
 import { ReplyAnswers } from './replies/reply-answers.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
+import { lookAtService } from './start-check/sign-in-service.js';
 import { StartCheck } from './start-check/start-check.js';
 import type { WebApp } from './web/read-web-app.js';
 import { createWritingHandlers } from './worker/job-handlers.js';
@@ -167,6 +175,9 @@ export interface Container {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
+  /** The next two are undefined when nobody signs in through a service. This one only asks it. */
+  readonly signInService: ServiceAuthProvider | undefined;
+  readonly serviceSignIn: ServiceSignIn | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
@@ -253,6 +264,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     clock,
     logger,
     limits: config.sessionLimits,
+    ways,
   });
   // One of each, because they count for the whole server.
   const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
@@ -269,6 +281,26 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
         timers,
       })
     : undefined;
+  const names = adapters.names ?? new SystemNameLookup();
+  const { service } = config;
+  const signInService =
+    service &&
+    new OidcSignIn(service.connection, {
+      ...{ names, timers, tokens },
+      mayConnect: connectionRule({ ...service, issuer: service.connection.issuer }),
+    });
+  const serviceSignIn =
+    service &&
+    signInService &&
+    new ServiceSignIn({
+      ...{ provider: signInService, sessions, logger, timers },
+      accounts: new ServiceAccounts({
+        repository: adapters.serviceAccountRepository,
+        ...{ ids, logger, timers, failed: failedSignIns },
+        ways: { ...ways, service: service.connection.issuer },
+        rules: service.rules,
+      }),
+    });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
   const queue = new JobQueue(jobRepository, access, clock, ids);
@@ -286,7 +318,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   });
   const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
   const mailServers = new MailServerCheck({
-    names: adapters.names ?? new SystemNameLookup(),
+    names,
     allowed: adapters.allowedMailServers,
     timers,
     logger,
@@ -346,6 +378,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
     passwordSignIn,
+    signInService,
+    serviceSignIn,
     failedSignIns,
     signInCookies,
     sessionActors,
@@ -416,6 +450,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
 export interface Repositories {
   readonly accessRepository: AccessRepository;
   readonly accountRepository: AccountRepository;
+  readonly serviceAccountRepository: ServiceAccountRepository;
   readonly sessionRepository: SessionRepository;
   readonly auditRepository: AuditRepository;
   readonly people: PersonRepository;
@@ -441,6 +476,7 @@ export interface Repositories {
 export type UsedByRequests =
   | 'accessRepository'
   | 'accountRepository'
+  | 'serviceAccountRepository'
   | 'sessionRepository'
   | 'auditRepository'
   | 'people'
@@ -469,6 +505,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
   return {
     accessRepository: database.accessRepository,
     accountRepository: createAccountRepository(database, clock),
+    serviceAccountRepository: createServiceAccountRepository(database, clock),
     sessionRepository: createSessionRepository(database, clock),
     auditRepository: createAuditRepository(database, clock),
     people: createPersonRepository(database),
@@ -773,7 +810,7 @@ function composeMailboxTests(
 
 /** `worker` and `folders` are the ones of the jobs. */
 export function composeStartCheck(
-  { config, ids, logger, secretBox, timers }: Container,
+  { config, ids, logger, secretBox, signInService, timers }: Container,
   needs: Pick<JobAdapters, 'checkUpstream'> & {
     readonly folders: PersonFolders;
     readonly worker: Pick<Worker, 'hasSetUp'>;
@@ -783,10 +820,12 @@ export function composeStartCheck(
 ): StartCheck {
   const { checkUpstream, findJobLimits, folders, repositories, worker } = needs;
   const { credentialRepository, people } = repositories;
+  const { service } = config;
   return new StartCheck({
     ...{ checkUpstream, config, folders, logger, people, timers, worker },
     mailboxes: new CredentialStore(credentialRepository, secretBox, ids),
     findJobLimits: () => findJobLimits(config),
+    lookAtService: service && signInService && (() => lookAtService(signInService, service)),
   });
 }
 

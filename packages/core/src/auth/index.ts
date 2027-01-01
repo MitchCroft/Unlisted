@@ -8,5 +8,5 @@ export { checkNewLogin } from './new-login.js';
 export * from './once-an-hour.js';
 export * from './password-sign-in.js';
 export { DEFAULT_SESSION_LIMITS, Sessions } from './sessions.js';
-export type { SessionLimits, SessionsParts, SignedIn } from './sessions.js';
+export type { PreparedSession, SessionLimits, SessionsParts, SignedIn } from './sessions.js';
 export { SignInLimits } from './sign-in-limits.js';

@@ -313,8 +313,11 @@ describe('[replies] one answer that came on two ways', () => {
       ...more,
     },
   });
-  const markedIn = async (it: Awaited<ReturnType<typeof world>>): Promise<readonly string[]> => {
-    const list = await it.replies.list(viewer, ann);
+  const markedIn = async (
+    it: Awaited<ReturnType<typeof world>>,
+    who: Actor = viewer,
+  ): Promise<readonly string[]> => {
+    const list = await it.replies.list(who, ann);
     if (!list.ok) throw new Error('Not allowed');
     return list.replies
       .filter(({ mayBeTwice }) => mayBeTwice)
@@ -333,6 +336,19 @@ describe('[replies] one answer that came on two ways', () => {
     const beside = await it.replies.pasteText(olive, ann, asReplyId('r3'), 'the same\nwords');
     expect(beside).toMatchObject({ ok: true });
     expect(await markedIn(it)).toEqual(['r3', 'r4']);
+  });
+
+  it('[isolation-rule-6] does not tell a helper that words are those of a text only for the owner', async () => {
+    const it = await world();
+    const text = typeof content === 'object' ? content.text : '';
+    await it.repository.add(ann, [pasted('r3', text)]);
+    it.repository.makeForOwnerOnly(r1);
+    for (const who of [viewer, manager]) expect(await markedIn(it, who)).toEqual([]);
+    expect(await markedIn(it, olive)).toEqual(['r1', 'r3']);
+    // What everybody may see is marked as before.
+    await it.repository.add(ann, [pasted('r4', text)]);
+    expect(await markedIn(it, viewer)).toEqual(['r3', 'r4']);
+    expect(await markedIn(it, olive)).toEqual(['r1', 'r3', 'r4']);
   });
 
   it('is not marked when the same words answer two requests', async () => {

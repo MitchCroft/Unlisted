@@ -1,8 +1,9 @@
 """Gets the text of replies out of a person's mailbox. It only looks, and never changes anything there.
 
 Upstream reads the replies and keeps only the id of each mail. This looks those mails up again, by their
-ids, and gives the text of one only when the mail itself names a request, in its subject or by the letter
-that it answers. Mail about something else is never given out. Which mail that is, and what the id of a
+ids, and gives the text of one only when the mail itself names a request: in its subject, by the letter that
+it answers, or, marked as `only-in-text`, in the text that a person sees. Mail about something else is never
+given out. Which mail that is, and what the id of a
 mail is, goes by the rules of upstream (inbound.py, `match_header`, `read_message` and `inbox`), and a live
 test compares the two. See docs/upstream/versioning.md for what to look at in a new release.
 
@@ -25,6 +26,7 @@ import email
 import email.policy
 import email.utils
 import hashlib
+import html
 import html.parser
 import imaplib
 import json
@@ -315,6 +317,7 @@ class Requests:
     """The requests that mail can be about, by what names them."""
 
     def __init__(self, requests):
+        self.refs = [request['ref'] for request in requests]
         self.by_ref = {request['ref']: place for place, request in enumerate(requests)}
         self.by_letter = {}
         for place, request in enumerate(requests):
@@ -342,6 +345,13 @@ class Requests:
             if letter in self.by_letter:
                 return self.by_letter[letter]
         return None
+
+    def is_only_one(self, request, words, text):
+        """Whether a person can see the request in the text, and nothing in the mail names another one. One that is
+        not known here counts too: it can be that of somebody else who has this mailbox."""
+        letters = {self.by_letter[each] for each in re.findall(r'<([^<>]+)>', words) if each in self.by_letter}
+        ref = self.refs[request]
+        return set(REFERENCE.findall(words)) == {ref} and letters <= {request} and ref in text.lower()
 
 
 def parsed(raw):
@@ -381,6 +391,11 @@ def words_of(part):
         return (part.get_payload(decode=True) or b'').decode('utf-8', 'replace')
 
 
+def read_plainly(words):
+    """All words of a page, also those that nobody sees, without what stands between them."""
+    return tidy(html.unescape(re.sub(r'<[^<>]*>', '', words)))
+
+
 def text_of(mail):
     """The text that a person sees, and the part of the mail that it is from."""
     for kind in ('plain', 'html'):
@@ -402,6 +417,17 @@ def is_attachment(part):
     if part.get_content_maintype() == 'image' and part['Content-ID']:
         return False  # A picture in the text, such as a logo.
     return part.get_content_type() not in ('text/plain', 'text/html') or bool(part.get_filename())
+
+
+def is_report(mail, address):
+    """Whether it can be a report about a letter, such as that it did not arrive. That has a copy of the letter."""
+    kinds = {part.get_content_type() for part in mail.walk()}
+    return (
+        address.split('@')[0] in ('mailer-daemon', 'postmaster')
+        or mail['X-Failed-Recipients'] is not None
+        or not kinds.isdisjoint(('multipart/report', 'text/rfc822-headers'))
+        or any(kind.startswith('message/') for kind in kinds)
+    )
 
 
 def take_apart(raw, requests):
@@ -428,10 +454,19 @@ def take_apart(raw, requests):
     if request is None:
         pieces = [raw.decode('utf-8', 'replace')]
         pieces += [words_of(each) for each in parts if each.get_content_maintype() == 'text']
-        request = requests.named_in(' '.join(pieces).lower())
-        kind = 'something-else' if request is None else 'only-in-text'
+        words = ' '.join(pieces).lower()
+        request = requests.named_in(words)
         # Two copies of it are told apart from two mails by this, which stays here.
-        return {'is': kind, 'request': request, 'said': tuple(told.values())}
+        said = tuple(told.values())
+        if request is None:
+            return {'is': 'something-else', 'request': None, 'said': said}
+        # Also as a person reads it: a page can write a name with an entity, or with a tag inside of it.
+        pieces = [words, told['subject'], text]
+        pieces += [read_plainly(words_of(each)) for each in parts if each.get_content_maintype() == 'text']
+        words = ' '.join(pieces).lower()
+        is_sure = is_whole and requests.is_only_one(request, words, told['text'])
+        is_given = is_sure and not is_report(mail, told['address'])
+        return {'is': 'only-in-text', 'request': request, **(told if is_given else {}), 'said': said}
     if part is None and not is_whole:
         return {'is': 'too-large', 'request': request}
     return {'is': 'read', 'request': request, **told, 'said': (request, *told.values())}

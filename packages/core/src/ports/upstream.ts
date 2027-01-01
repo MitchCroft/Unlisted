@@ -371,6 +371,8 @@ export interface ReplyLogLine {
 /** Whose mail upstream takes for an answer of a company. Everything is in small letters. */
 export interface AnswersFrom {
   readonly address: string;
+  /** The domains of the company itself. None when it only has an address where anybody can have one. */
+  readonly ownDomains: readonly string[];
   /**
    * Mail from these and from what is below them. It has the company's own domains, and those of services that
    * answer such requests for many companies. So a mail counts only if it names the request as well.

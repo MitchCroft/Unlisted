@@ -52,6 +52,8 @@ export interface FetchedText {
   readonly receivedAt: Date | undefined;
   readonly letterSentAt: Date | undefined;
   readonly content: ReplyContent;
+  /** As in `FetchedTexts`. */
+  readonly forOwnerOnly?: boolean;
 }
 
 /** As much as upstream reads of a reply. */
@@ -101,8 +103,8 @@ export class ReplyKeeper {
     const now = this.parts.clock.now();
     return this.parts.repository.addTexts(personId, {
       ...mails,
-      texts: texts.map(({ id, receivedAt, letterSentAt, content }) => ({
-        id,
+      texts: texts.map(({ id, receivedAt, letterSentAt, content, forOwnerOnly = false }) => ({
+        ...{ id, forOwnerOnly },
         receivedAt: rightTime(receivedAt, letterSentAt, now),
         storedAt: now,
         content: toStorable(content),

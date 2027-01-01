@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  type AnswersFrom,
   areSameLetters,
   asRequestRef,
   UpstreamError,
@@ -907,9 +908,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
     ...(replyLines.length === 0 ? {} : { replyLines }),
     ...(request.log.includes(FORM_DEMANDS_ID) ? { formDemandsId: true } : {}),
-    ...(broker.email === undefined
-      ? {}
-      : { answersFrom: { address: broker.email, domains: [broker.email.split('@')[1] ?? ''] } }),
+    ...(broker.email === undefined ? {} : { answersFrom: answersFrom(broker.email) }),
     ...(request.letterIds.length === 0 ? {} : { letterIds: [...request.letterIds] }),
     sendRefused: false,
     answer: waits('answer') ? 'queued' : (request.answer ?? 'not_sent'),
@@ -924,4 +923,9 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(bouncedTo === undefined ? {} : { bouncedTo }),
     ...(via === 'form' ? { formText: request.text } : {}),
   };
+}
+
+function answersFrom(address: string): AnswersFrom {
+  const ownDomains = [address.split('@')[1] ?? ''];
+  return { address, ownDomains, domains: ownDomains };
 }

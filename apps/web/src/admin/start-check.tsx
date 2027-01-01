@@ -155,6 +155,8 @@ function rightOf(what: StartCheckPoint['what'], found: StartCheckAnswer): string
   switch (what) {
     case 'address':
       return texts.address(found.address);
+    case 'service':
+      return texts.service;
     case 'data':
       return texts.data;
     case 'key':

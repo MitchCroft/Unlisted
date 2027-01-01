@@ -15,8 +15,10 @@ export type StartCheckPoint = {
   /**
    * `address` is only whether the page was opened at the address in the settings, and whether signing in is
    * encrypted there. `limits` are those of the jobs, and `tool` is the installed program that writes the letters.
+   * `service` is whether the sign-in service answers and is the one in the settings. It is there only when one
+   * is set.
    */
-  readonly what: 'address' | 'data' | 'key' | 'limits' | 'tool';
+  readonly what: 'address' | 'service' | 'data' | 'key' | 'limits' | 'tool';
 } & (
   | { readonly state: 'right' }
   /** `weaker`: it works, with less protection than there could be. */
@@ -30,7 +32,7 @@ export interface StartCheckAnswer {
   readonly address: string;
   /** Whether there is a saved mailbox to try the key on. Without one, the app only knows that a key is set. */
   readonly hasMailboxes: boolean;
-  /** Each of them once. */
+  /** Each of them once at most. */
   readonly points: readonly StartCheckPoint[];
 }
 

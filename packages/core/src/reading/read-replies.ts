@@ -25,7 +25,7 @@ import {
 import type { ProblemCode } from '../problems/problems.js';
 import type { ReadMail, ReplyKeeper } from '../replies/reply-keeper.js';
 import type { LastLook } from './last-look.js';
-import { matchTexts } from './match-texts.js';
+import { matchTexts, type ToMatch } from './match-texts.js';
 import type { UnclearMail } from './unclear-mail.js';
 
 export interface ReadRepliesParts {
@@ -137,7 +137,10 @@ export class ReadReplies implements JobHandler {
     const newReplies = left.length + added.length;
     const texts =
       stopped === undefined
-        ? await this.getTexts(personId, mailbox, record, startedAt, hold)
+        ? await this.getTexts(personId, mailbox, record, startedAt, hold, {
+            newReplies: new Set(added),
+            newMails: new Set(record.mailRead.filter((mailId) => !isOld.has(mailId))),
+          })
         : { hadMore: false, subjects: [] };
     const subjects = [
       ...unconfirmed.flatMap(({ subject }) => (subject === undefined ? [] : [subject])),
@@ -176,6 +179,7 @@ export class ReadReplies implements JobHandler {
     record: UpstreamRecord,
     begun: Date,
     hold: JobHold,
+    brought: Pick<ToMatch, 'newReplies' | 'newMails'>,
   ): Promise<Texts> {
     const { keeper, logger } = this.parts;
     const all = record.mailRead;
@@ -198,6 +202,7 @@ export class ReadReplies implements JobHandler {
       if (found.length === 0) return { hadMore: true, subjects: [] };
       const again = new Set(found.filter(isForNextTime).map(({ mailId }) => mailId));
       const matched = matchTexts({
+        ...brought,
         waiting,
         found: found.filter(({ mailId }) => !again.has(mailId)),
         requests: record.requests,
@@ -206,8 +211,8 @@ export class ReadReplies implements JobHandler {
       });
       const sentAt = new Map(record.requests.map((request) => [request.ref, request.sentAt]));
       await keeper.addTexts(personId, {
-        texts: matched.texts.map(({ id, mail: { content, receivedAt, ref } }) => ({
-          ...{ id, content, receivedAt },
+        texts: matched.texts.map(({ id, mail: { content, receivedAt, ref }, forOwnerOnly }) => ({
+          ...{ id, content, receivedAt, forOwnerOnly },
           letterSentAt: sentAt.get(ref),
         })),
         done: matched.done,

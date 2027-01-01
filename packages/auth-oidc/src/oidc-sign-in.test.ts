@@ -1,10 +1,10 @@
 import { inspect } from 'node:util';
-import { Secret } from '@unlisted/core';
+import { SERVICE_LOGIN_MS, Secret } from '@unlisted/core';
 import { FakeTokenGenerator, sendJson } from '@unlisted/testing';
 import { allOf, refusalOf } from '@unlisted/testing/service-sign-in-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { DESCRIPTION_LIMIT_MS, OidcSignIn } from './oidc-sign-in.js';
-import { LOGIN_LIMIT_MS, MOST_OPEN_LOGINS } from './open-logins.js';
+import { MOST_OPEN_LOGINS } from './open-logins.js';
 import { setUp, settingsFor, type Setup } from './sign-in-setup.test-helper.js';
 
 let its: Setup;
@@ -125,7 +125,7 @@ describe('[oidc-login] an answer that belongs to another login', () => {
     const { provider, timers } = await start();
     const early = await its.begin();
     const late = await its.begin();
-    await timers.advance(LOGIN_LIMIT_MS - 1);
+    await timers.advance(SERVICE_LOGIN_MS - 1);
     expect(await provider.completeLogin(early)).toMatchObject({ subject: 'person-7' });
     await timers.advance(1);
     expect(await problemOf(provider.completeLogin(late))).toBe('login-unknown');
@@ -453,6 +453,24 @@ describe('[oidc-login] the description of the service', () => {
       problem: 'another-issuer',
       namedIssuer: named,
     });
+  });
+
+  it('is fetched anew for a check, which fails as a login does', async () => {
+    const { service, provider } = await start();
+    await provider.check();
+    const own = service.issuer;
+    service.metadata = { issuer: own.slice(0, -1) };
+    expect(await refusalOf(provider.check())).toMatchObject({
+      problem: 'another-issuer',
+      namedIssuer: own.slice(0, -1),
+    });
+    // So that somebody who signs in now gets no answer that a check has found wrong.
+    expect(await problemOf(provider.startLogin())).toBe('another-issuer');
+    service.metadata = {};
+    await provider.check();
+    const asked = service.asked.length;
+    expect(await its.signIn()).toMatchObject({ subject: 'person-7' });
+    expect(service.asked.slice(asked)).not.toContain('/.well-known/openid-configuration');
   });
 
   describe('at an address without a path', () => {

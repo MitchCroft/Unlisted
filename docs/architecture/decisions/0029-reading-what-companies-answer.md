@@ -65,6 +65,20 @@
 
 Everything else says "read it in your mailbox". A wrong text beside a request is worse than none, because somebody acts on it.
 
+**A mail that names the request only in its text** ([0022](0022-text-of-replies.md), [#474](https://github.com/MitchCroft/Unlisted/issues/474)) has to fit more than that, and only the owner of the person gets its text (`reply.for_owner_only`):
+
+- One reply of the request waits for a text, and this look brought it and the mail. So there is no second try when the text could not be fetched at once.
+- No other mail that the app looked for names the request, whoever wrote it, and the app got to all mail.
+- Its sender is at a domain of the company itself (`AnswersFrom.ownDomains`). A service that answers for many companies does not count, and neither does an address where anybody can have one.
+- No letter of the request ever came back.
+
+The server leaves the text out of every answer to a helper, in `Replies`, through which all of them go. The owner sees who wrote it, and that only the text names the request. Two more things could tell a helper something of it:
+
+- **The company's own number for the request.** The removal tool takes it from the mail, and the record does not say from which one. So no helper gets it, in the history or under "Details for experts", while there is such a reply to the request, or a damaged one that can be such a reply.
+- **"These two may be the same answer"** is worked out for a helper only from the texts that they may see.
+
+A helper still sees what the removal tool made of the mail, such as the state of the request or a new address of the company. When an answer is added whose words are those of such a text, the app refuses it also for a helper, because the tool would count it twice. That tells the helper that the words are the same. When the text of such a mail was not fetched, the app does not know that it is one, and the number stays ([#379](https://github.com/MitchCroft/Unlisted/issues/379)).
+
 **A doubt counts for every later look as well.** Upstream names a mail that it does not take for an answer only in the look that reads it, and the texts can come later: after a lost connection, or because there are more than 300. So step 3 stores the doubt together with the replies, as a row in `seen_mail` ([0013](0013-stored-replies.md)), and the replies of that request which wait for a text get none any more. When upstream stopped early, or the app ended between step 2 and step 3, nobody knows whether there was a doubt. Then none of the mails that upstream read in that look is ever shown.
 
 **This gives fewer texts than the plan.** The plan compared only senders and numbers. Here, any other mail of the same company in the same look, such as a newsletter, takes the text away from the replies of that company for good, and so does a stranger who names the request. The person reads these answers in their mailbox.
@@ -116,6 +130,7 @@ Everything else says "read it in your mailbox". A wrong text beside a request is
 
 - **"I submitted it"** marks the form as sent, **"it does not work"** and **"it asks for more"** put it on hold, and **"try again"** takes that back. Each is about the form that was on the screen.
 - **"It asks for my ID" can be said once for a request.** The second time could bring a final notice, as if the company had asked twice. The app knows it from the history.
+- **"It does not work" and "it asks for more" can each be told once.** Upstream refuses the same one again after the letter about it went, also when the company asks for its form again. So the page does not offer it then, and says that the company was told.
 - **What the person says is no reply of the company.** When the request went before and the company has an address, upstream also notes a "Reply: …" for it. The app leaves that line out: it is no stored reply, it counts as no new one and it raises no message. The history shows only that the form demands an ID.
 
 **Not chosen**

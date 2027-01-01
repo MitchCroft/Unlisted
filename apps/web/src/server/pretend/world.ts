@@ -69,6 +69,10 @@ export interface PersonWorld {
   sendEnds?: (letters: readonly RefusedLetter[]) => Partial<SendingEnded>;
   /** Setting letters aside, "I sent this myself" and handing over the details do not get done. */
   cannotAct?: boolean;
+  /** What a run of such work says then. */
+  actEnds?: Partial<Pick<RunAnswer, 'outcome' | 'needs'>>;
+  /** A letter waits and cannot be shown, so nobody can say that they sent exactly that one. */
+  cannotShowWaiting?: boolean;
   /** Such work goes on until `finishWork`. */
   takesLong?: boolean;
   finishWork?: (() => void) | undefined;
@@ -256,10 +260,14 @@ function requestAt(at: number): RequestAnswer {
         ? {
             fingerprint: 'form-1',
             page: 'https://example.org/made-up-form',
-            enter: [{ label: 'Name', value: 'Zoe Example' }],
-            asksFor: 'your name',
+            enter: [
+              { label: 'Name', value: 'Zoe Example' },
+              { label: 'Email address', value: 'zoe@example.org' },
+            ],
+            asksFor: 'It asks for a name and an email address.',
             text: 'Please delete what you hold about me.',
             canDemandId: true,
+            toldThem: [],
           }
         : undefined,
     expert: {
@@ -545,11 +553,11 @@ type Checked = Partial<
   Record<StartCheckPoint['what'], readonly ['weaker' | 'wrong' | 'not-known', ProblemCode]>
 >;
 
-/** Everything is right but these. */
+/** Everything is right but these. The sign-in service is there only when it is not right. */
 export const pointsWith = (wrong: Checked): readonly StartCheckPoint[] =>
-  (['address', 'data', 'key', 'limits', 'tool'] as const).map((what) => {
+  (['address', 'service', 'data', 'key', 'limits', 'tool'] as const).flatMap((what) => {
     const found = wrong[what];
-    if (found === undefined) return { what, state: 'right' };
+    if (found === undefined) return what === 'service' ? [] : { what, state: 'right' };
     const [state, code] = found;
     if (state === 'not-known') return { what, state, code };
     const detail = 'Made-up words about what to do, for whoever runs Unlisted.';

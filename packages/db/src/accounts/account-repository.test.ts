@@ -88,6 +88,21 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
     });
   });
 
+  describe('[local-accounts] accounts that have no way to sign in', () => {
+    it('are counted by what is on, without those that are disabled', async () => {
+      const { accounts } = harness;
+      for (const id of [ann, ben]) await accounts.addLocal(local(id), entry());
+      await harness.addServiceAdmin(cas, ISSUER);
+      expect(await accounts.countWithoutWay(BOTH)).toBe(0);
+      expect(await accounts.countWithoutWay(SERVICE_ONLY)).toBe(2);
+      expect(await accounts.countWithoutWay(PASSWORD_ONLY)).toBe(1);
+      const moved = { password: false, service: 'https://other.example.org' };
+      expect(await accounts.countWithoutWay(moved)).toBe(3);
+      await accounts.disable(ben, SERVICE_ONLY, entry());
+      expect(await accounts.countWithoutWay(SERVICE_ONLY)).toBe(1);
+    });
+  });
+
   describe('[local-accounts] the first admin', () => {
     it('is added only while no active admin has a password', async () => {
       const { accounts } = harness;
