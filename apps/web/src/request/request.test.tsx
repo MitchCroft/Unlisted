@@ -380,6 +380,7 @@ describe('[reply-read] saying that somebody has read it', () => {
   it('takes a reply off the things to do, and keeps its text', async () => {
     const { changes } = await openApp(address(5));
     expect(inPane().getByRole('heading', { name: 'Read what they wrote' })).toBeVisible();
+    expect(pane()).not.toHaveTextContent('still being built');
     const mark = inPane().getByRole('button', { name: 'Mark as read' });
     // As a browser does. It goes away, and the keys stay in this part.
     mark.focus();

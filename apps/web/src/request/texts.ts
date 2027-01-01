@@ -48,7 +48,6 @@ export const texts = {
   linkTitle: 'They want a link opened',
   linkText: (mailbox: string) =>
     `Unlisted opens no link. Look first whether its page belongs to the company. Then open it from ${mailbox}, if you want to.`,
-  readLater: 'Saying here what it means is still being built.',
   answerTitle: 'They asked for something',
   answerText: (mailbox: string) =>
     `No answer is known to have gone. Read what they want, and answer them from ${mailbox} if you like.`,

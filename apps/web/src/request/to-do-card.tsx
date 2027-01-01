@@ -16,8 +16,8 @@ import { hasText } from './events.js';
 import { texts } from './texts.js';
 
 /**
- * What the request asks somebody to do, and the way there. The second part of #186 puts the steps for a form
- * and what a reply means in here. Until they and those for a complaint are there, the card says so.
+ * What the request asks somebody to do, and the way there. The second part of #186 puts the steps for a form in
+ * here. Until they and those for a complaint are there, the card says so.
  */
 export function ToDoCard(props: {
   readonly person: PersonLine;
@@ -103,17 +103,14 @@ export function ToDoCard(props: {
       return card(
         wantsLink ? texts.linkTitle : texts.readTitle,
         wantsLink ? texts.linkText(mailbox) : texts.readText(mailbox),
-        <>
-          {reply === undefined || !canMarkRead(person, reply) ? null : (
-            <MarkRead
-              personId={person.id}
-              replies={[reply.id]}
-              readIn={hasText(reply) ? 'app' : 'mailbox'}
-              onRead={onChanged}
-            />
-          )}
-          <SmallText>{texts.readLater}</SmallText>
-        </>,
+        reply === undefined || !canMarkRead(person, reply) ? null : (
+          <MarkRead
+            personId={person.id}
+            replies={[reply.id]}
+            readIn={hasText(reply) ? 'app' : 'mailbox'}
+            onRead={onChanged}
+          />
+        ),
       );
     case 'answer-missing':
       return card(texts.answerTitle, texts.answerText(mailbox), null);
