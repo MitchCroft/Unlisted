@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ROUTES,
+  isNotClear,
   type PersonLine,
   type ReplyLine,
   type RequestAnswer,
@@ -134,7 +135,9 @@ function Whole(props: {
     ? ((request.toDo === 'read-reply'
         ? replies.findLast(({ waitsToBeRead }) => waitsToBeRead)
         : undefined) ?? replies.at(-1))
-    : undefined;
+    : request.toDo === 'send-by-hand'
+      ? unclearAnswerTo(request, replies)
+      : undefined;
   const words = useWords(person.id, above);
   const isMissing = replies.some((reply) => !hasText(reply));
   const whole = useAnswer(
@@ -238,6 +241,12 @@ function Whole(props: {
     </KeepKeys>
   );
 }
+
+/** The reply that a reminder does not speak of, although it came. The server says which day it was. */
+const unclearAnswerTo = ({ waiting }: RequestAnswer, replies: readonly ReplyLine[]) => {
+  const day = waiting.find((letter) => letter.answeredUnclearly)?.answeredUnclearly?.at;
+  return replies.findLast((reply) => reply.receivedAt === day && isNotClear(reply));
+};
 
 /** The words of the removal tool, as it wrote them. They are nowhere else. */
 function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElement {

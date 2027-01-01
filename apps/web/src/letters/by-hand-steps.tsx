@@ -2,6 +2,7 @@ import type { ReactElement } from 'react';
 import type { WaitingLetterAnswer } from '@unlisted/core';
 import { longDay } from '../time/dates.js';
 import { Button, MailLink, Note, Steps, ToCopy } from '../ui/index.js';
+import { DidAnswer } from './did-answer.js';
 import { didNotWorkText } from './letters.js';
 import { texts } from './texts.js';
 import { useSentByHand } from './use-sent-by-hand.js';
@@ -13,12 +14,14 @@ import { useSentByHand } from './use-sent-by-hand.js';
 export function ByHandSteps(props: {
   readonly personId: string;
   readonly letter: WaitingLetterAnswer;
+  /** The page shows what the company answered, if its meaning was not clear. */
+  readonly isAnswerHere?: boolean;
   /** The server has noted that it went. */
   readonly onSent: () => void;
   /** The letter is another one by now, or not there any more, or still waits because that did not work. */
   readonly onChanged: () => void;
 }): ReactElement {
-  const { personId, letter, onSent, onChanged } = props;
+  const { personId, letter, isAnswerHere = false, onSent, onChanged } = props;
   const { iSentIt, problem, saving } = useSentByHand({ personId, onSent, onChanged });
   const { byHandOnly, subject, text, to, wentAlready } = letter;
   const undone = didNotWorkText(letter);
@@ -33,6 +36,7 @@ export function ByHandSteps(props: {
           </p>
         </Note>
       )}
+      <DidAnswer personId={personId} letter={letter} isAnswerHere={isAnswerHere} />
       <Steps
         steps={[
           ...(byHandOnly ? [{ title: texts.look, children: <p>{texts.lookText}</p> }] : []),

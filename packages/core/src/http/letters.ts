@@ -32,9 +32,9 @@ export interface WaitingLetterAnswer
    */
   readonly didNotWork?: LetterAction;
   /**
-   * Only for a reminder in `LettersToCheck`: the company did answer, and the app could not tell what the answer
-   * means (`isNotClear`). `at` is when the newest such answer came. The letter says nothing of it, so say it
-   * beside the letter and in the last question. It can be sent all the same.
+   * Only for a reminder: the company did answer, and the app could not tell what the answer means
+   * (`isNotClear`). `at` is when the newest such answer came. The letter says nothing of it, so say it beside
+   * the letter, also where somebody sends it by hand, and in the last question. It can be sent all the same.
    */
   readonly answeredUnclearly?: { readonly at: IsoTime };
 }

@@ -4,7 +4,6 @@ import {
   consentFingerprint,
   isAbout,
   isLookOn,
-  isNotClear,
   isMailProblem,
   letterName,
   lettersToday,
@@ -58,7 +57,7 @@ import type { HoldOf } from '../requests/request-answers.js';
 import { timelineOf } from '../requests/timeline.js';
 import { lastSend, type LastSend } from './last-send.js';
 import { onlyTakesOut } from './letter-decisions.js';
-import { waitingLetterAnswer } from './waiting-letter.js';
+import { unclearAnswers, waitingLetterAnswer } from './waiting-letter.js';
 
 export interface LetterAnswersParts {
   readonly access: Pick<AccessService, 'authorise'>;
@@ -160,19 +159,16 @@ export class LetterAnswers {
       consent: mayApprove && consent ? consentFingerprint(consent, hash) : undefined,
       mailbox: mayApprove && mailbox ? connectionFingerprint(mailbox, hash) : undefined,
       ...(maySeeMailbox ? { hasMailbox: mailbox !== undefined } : {}),
-      letters: stored.waiting.map((letter) => {
-        const answeredAt = letter.kind === 'reminder' ? unclear.get(letter.ref) : undefined;
-        return {
-          ...waitingLetterAnswer(
-            this.parts,
-            letter,
-            laws.get(letter.ref),
-            stored.sent.filter(({ ref }) => ref === letter.ref),
-            undone,
-          ),
-          ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
-        };
-      }),
+      letters: stored.waiting.map((letter) =>
+        waitingLetterAnswer(
+          this.parts,
+          letter,
+          laws.get(letter.ref),
+          stored.sent.filter(({ ref }) => ref === letter.ref),
+          undone,
+          unclear,
+        ),
+      ),
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
       today: { limit, left, isOneMoreUsed },
       whyNotSend: await this.whyNotSend({ decision, person, mailbox, stored }, holdOf),
@@ -308,10 +304,7 @@ export class LetterAnswers {
     return heldBack + followUpsHeldBack;
   }
 
-  /**
-   * When the newest answer came whose meaning is not clear, by request. Only a page with a reminder says
-   * something about it.
-   */
+  /** The same by request for all letters that wait. Nothing is asked for when none is a reminder. */
   private async unclearAnswers(
     actor: Actor,
     personId: PersonId,
@@ -320,11 +313,7 @@ export class LetterAnswers {
     if (!waiting.some(({ kind }) => kind === 'reminder')) return new Map();
     const received = await this.parts.replies.list(actor, personId);
     // Somebody can have lost the right to see them a moment ago.
-    if (!received.ok) return new Map();
-    // The oldest come first.
-    return new Map(
-      received.replies.filter(isNotClear).map(({ receivedAt, ref }) => [ref, receivedAt]),
-    );
+    return received.ok ? unclearAnswers(received.replies) : new Map();
   }
 
   /**
