@@ -87,6 +87,11 @@ export class FakeOidcService {
   refusesWith: string | undefined;
   /** It refuses a login that asks for `offline_access`, and does not ignore it as others do. */
   refusesOfflineAccess = false;
+  /** How it does that: when the browser comes back, or only when the app brings the code. */
+  offlineAccessRefusal: { readonly at: 'return' | 'token'; readonly error: string } = {
+    at: 'return',
+    error: 'invalid_scope',
+  };
   /** What is different in the answer to somebody who brings a refresh token. */
   refreshed: Fields = {};
   /** The error that it answers everybody with who brings a refresh token. */
@@ -230,7 +235,7 @@ export class FakeOidcService {
     if (this.description()['authorization_response_iss_parameter_supported'] === true) {
       back.searchParams.set('iss', this.issuer);
     }
-    const error = isForRefresh && this.refusesOfflineAccess ? 'invalid_scope' : this.refusesWith;
+    const error = (isForRefresh ? this.refusalAt('return') : undefined) ?? this.refusesWith;
     if (error !== undefined) {
       back.searchParams.set('error', error);
       back.searchParams.set('error_description', `No entry for ${String(this.person['email'])}`);
@@ -329,7 +334,18 @@ export class FakeOidcService {
       sendJson(response, 400, { error: 'invalid_grant', error_description: `No code ${code}` });
       return;
     }
+    const error = open.isForRefresh ? this.refusalAt('token') : undefined;
+    if (error !== undefined) {
+      sendJson(response, 400, { error, error_description: 'No offline tokens' });
+      return;
+    }
     sendJson(response, 200, this.tokensFor(open));
+  }
+
+  /** What it says there to a login that asks for `offline_access`, if it refuses that. */
+  private refusalAt(place: 'return' | 'token'): string | undefined {
+    const { at, error } = this.offlineAccessRefusal;
+    return this.refusesOfflineAccess && at === place ? error : undefined;
   }
 
   private refresh(token: string, response: ServerResponse): void {

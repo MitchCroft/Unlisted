@@ -92,6 +92,35 @@ describe('[sessions] a session', () => {
     expect(await isOpen(other)).toBe(true);
   });
 
+  it('can be looked at and ended when nobody gets in with it at this moment', async () => {
+    const { clock, data, service } = app;
+    data.connect(accountId, { issuer: SERVICE });
+    const fromService = await app.sessions.start(accountId, 'service');
+    if (fromService === undefined) throw new Error('No session was started');
+    service.asksFailWith = 'not-reached';
+    const closed = app.sessionsWith(DEFAULT_SESSION_LIMITS, { password: false, service: undefined });
+    for (const [each, method] of [
+      [token, 'local'],
+      [fromService, 'service'],
+    ] as const) {
+      expect(await closed.find(each)).toBeUndefined();
+      expect(await closed.look(each)).toEqual({ accountId, role: 'user', method });
+    }
+    // The clock was wrong when it began, or is now.
+    clock.advanceMs(-2 * DAY);
+    expect(await isOpen()).toBe(false);
+    const before = [...data.sessions.values()];
+    expect(await app.sessions.look(token)).toMatchObject({ method: 'local' });
+    // Looking is no use of it, and asks nobody.
+    expect([...data.sessions.values()]).toEqual(before);
+    expect(service.askedWith).toEqual([]);
+    for (const each of [token, fromService]) {
+      await closed.end(each);
+      expect(await closed.look(each)).toBeUndefined();
+    }
+    expect(data.sessions.size).toBe(0);
+  });
+
   it('counts only while the way in which it began is on', async () => {
     app.data.connect(accountId, { issuer: SERVICE });
     const fromService = await app.sessions.start(accountId, 'service');

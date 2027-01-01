@@ -62,15 +62,52 @@ describe('[service-sessions] asking for a refresh token', () => {
     expect([refused.problem, refused.code]).toEqual(['service-refused', 'INVALID_SCOPE']);
   });
 
-  it('is at fault only for a login that did ask, and only when the scope was refused', async () => {
+  // Keycloak says `not_allowed` when the app brings the code.
+  it.each([
+    ['return', 'invalid_scope', 'INVALID_SCOPE'],
+    ['return', 'unauthorized_client', 'UNAUTHORIZED_CLIENT'],
+    ['return', 'consent_required', 'CONSENT_REQUIRED'],
+    ['return', 'a word of its own', undefined],
+    ['token', 'not_allowed', 'NOT_ALLOWED'],
+    ['token', 'invalid_grant', 'INVALID_GRANT'],
+    ['token', 'invalid_scope', 'INVALID_SCOPE'],
+    ['token', 'access_denied', undefined],
+  ] as const)(
+    'can be what the service refuses, whatever it calls that: at the %s, %s',
+    async (at, error, code) => {
+      const its = await start({});
+      its.service.refusesOfflineAccess = true;
+      its.service.offlineAccessRefusal = { at, error };
+      const refused = await refusalOf(its.signIn());
+      expect([refused.problem, refused.code]).toEqual(['refresh-not-given', code]);
+      const { login, redirectUrl } = await its.provider.startLogin({ withoutRefresh: true });
+      const returned = its.service.visit(redirectUrl);
+      const { who, refreshToken } = await its.provider.completeLogin({ login, returned });
+      expect([who.subject, refreshToken]).toEqual(['person-7', undefined]);
+    },
+  );
+
+  it('is at fault only for a login that did ask, and not when the person or the secret is', async () => {
     const its = await start({});
     its.service.refusesWith = 'invalid_scope';
     expect((await refusalOf(its.signIn())).problem).toBe('refresh-not-given');
     const { login, redirectUrl } = await its.provider.startLogin({ withoutRefresh: true });
     const again = its.provider.completeLogin({ login, returned: its.service.visit(redirectUrl) });
     expect((await refusalOf(again)).problem).toBe('service-refused');
-    its.service.refusesWith = 'server_error';
-    expect((await refusalOf(its.signIn())).problem).toBe('service-refused');
+    // Somebody has pressed "Cancel" there, and is not sent back to it.
+    its.service.refusesWith = 'access_denied';
+    expect((await refusalOf(its.signIn())).problem).toBe('denied');
+    its.service.refusesWith = undefined;
+    for (const status of [400, 401]) {
+      its.service.answersWith('/token', (_request, response) => {
+        sendJson(response, status, { error: 'invalid_client' });
+      });
+      expect((await refusalOf(its.signIn())).problem).toBe('client-refused');
+    }
+    its.service.answersWith('/token', (_request, response) => {
+      sendJson(response, 503, { error: 'not_allowed' });
+    });
+    expect((await refusalOf(its.signIn())).problem).toBe('answer-unusable');
   });
 });
 
@@ -165,8 +202,8 @@ describe('[service-sessions] asking the service again', () => {
     ['consent_required', 'denied'],
     // About the app or the service, so nobody knows anything about the person.
     ['invalid_client', 'client-refused'],
-    ['unauthorized_client', 'client-refused'],
-    ['unsupported_grant_type', 'service-refused'],
+    ['unauthorized_client', 'refresh-not-allowed'],
+    ['unsupported_grant_type', 'refresh-not-allowed'],
     ['invalid_scope', 'service-refused'],
     ['temporarily_unavailable', 'service-refused'],
     ['server_error', 'service-refused'],
@@ -176,6 +213,27 @@ describe('[service-sessions] asking the service again', () => {
     const code = word === 'access_denied' ? undefined : word.toUpperCase();
     expect(await problemOf()).toEqual([problem, code]);
   });
+
+  it('takes a 401 for a wrong secret, whatever the word is', async () => {
+    const { service, problemOf } = await signedIn();
+    service.answersWith('/token', (_request, response) => {
+      sendJson(response, 401, { error: 'unauthorized_client' });
+    });
+    expect(await problemOf()).toEqual(['client-refused', 'UNAUTHORIZED_CLIENT']);
+  });
+
+  it.each(['invalid_grant', 'access_denied'])(
+    'takes no word of a service that is broken for a no about the person: %s',
+    async (error) => {
+      const { service, problemOf } = await signedIn();
+      for (const status of [500, 503]) {
+        service.answersWith('/token', (_request, response) => {
+          sendJson(response, status, { error });
+        });
+        expect(await problemOf()).toEqual(['answer-unusable', expect.any(String)]);
+      }
+    },
+  );
 
   it('says nothing about the person when the service is not there, or is broken', async () => {
     const { service, ask, problemOf } = await signedIn();

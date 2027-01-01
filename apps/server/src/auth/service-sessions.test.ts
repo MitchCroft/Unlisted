@@ -1,6 +1,7 @@
 import { inspect } from 'node:util';
-import { ROUTES, SESSION_ADDRESS } from '@unlisted/core';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { PAGE_HEADER, ROUTES, SESSION_ADDRESS } from '@unlisted/core';
+import { sendJson } from '@unlisted/testing';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FakeBrowser } from '../test-support.js';
 import {
   LOGIN_COOKIE,
@@ -124,11 +125,91 @@ describe('[service-sessions] somebody who is signed in through the service', () 
   });
 });
 
+describe('[service-sessions] signing out while the service cannot be asked', () => {
+  const signOut = (browser: FakeBrowser) => browser.ask('DELETE', SESSION_ADDRESS);
+
+  it.each([20 * MINUTE, 2 * HOUR])(
+    'ends the session at once, and it is not back with the service: %i ms after the last answer',
+    async (after) => {
+      const { browser, pass, service, setup } = await world();
+      await signInAtService(service, browser);
+      const copied = browser.copy();
+      // Every question would wait for it, and no time goes by here.
+      service.hangsAt('/token');
+      await pass(after);
+      const asked = service.asked.length;
+      const out = await signOut(browser);
+      expect([out.statusCode, out.body]).toEqual([204, '']);
+      expect([...browser.cookies.keys()]).toEqual([]);
+      expect(setup.data.sessions.size).toBe(0);
+      expect(service.asked).toHaveLength(asked);
+      service.answersWith('/token', undefined);
+      await pass(MINUTE);
+      expect([await browser.status(), await copied.status()]).toEqual([401, 401]);
+    },
+  );
+
+  it('works also right after nobody was let in, and needs the page for it', async () => {
+    const { browser, pass, service, setup } = await world();
+    await signInAtService(service, browser);
+    await whoIs(browser);
+    await service.stop();
+    await pass(2 * HOUR);
+    expect(await statusOf(browser)).toBe(401);
+    expect(setup.data.sessions.size).toBe(1);
+    const forged = await browser.ask('DELETE', SESSION_ADDRESS, undefined, { [PAGE_HEADER]: 'x' });
+    expect([forged.statusCode, setup.data.sessions.size]).toEqual([403, 1]);
+    expect((await signOut(browser)).statusCode).toBe(204);
+    expect(setup.data.sessions.size).toBe(0);
+    // Now there is nothing left to end.
+    expect((await signOut(browser)).statusCode).toBe(401);
+  });
+
+  it('never says that it worked when it did not', async () => {
+    const { browser, service, setup } = await world();
+    await signInAtService(service, browser);
+    await whoIs(browser);
+    for (const step of ['find', 'remove'] as const) {
+      const fails = vi.spyOn(setup.sessionRepository, step);
+      fails.mockRejectedValue(new Error('made-up'));
+      const answer = await signOut(browser);
+      expect(answer.statusCode).toBe(500);
+      expect(answer.headers).not.toHaveProperty('set-cookie');
+      fails.mockRestore();
+    }
+    expect(await browser.status()).toBe(200);
+  });
+});
+
+describe('[service-sessions] a no of the service', () => {
+  it('ends the session, also when a question before it had no answer', async () => {
+    const { browser, pass, service, setup } = await world();
+    await signInAtService(service, browser);
+    service.answersWith('/token', (_request, response) => {
+      sendJson(response, 503, { error: 'invalid_grant' });
+    });
+    await pass(15 * MINUTE);
+    expect(await statusOf(browser)).toBe(200);
+    service.answersWith('/token', undefined);
+    service.takeBackRefreshTokens();
+    await pass(MINUTE);
+    await statusOf(browser);
+    await vi.waitFor(() => {
+      expect(setup.data.sessions.size).toBe(0);
+    });
+    expect(await statusOf(browser)).toBe(401);
+  });
+});
+
 describe('[service-sessions] a service that refuses to give a refresh token', () => {
-  it('lets people in all the same: the browser goes there once more, and nobody does anything', async () => {
+  it.each([
+    ['return', 'invalid_scope'],
+    ['token', 'not_allowed'],
+  ] as const)('lets people in all the same, in a second go by itself: at the %s, %s', async (at, error) => {
     const { browser, isIn, pass, service, setup } = await world();
     isIn('users');
     service.refusesOfflineAccess = true;
+    service.offlineAccessRefusal = { at, error };
     const back = await signInAtService(service, browser);
     const [status, address] = sentTo(back) as [number, string];
     expect(status).toBe(303);
@@ -137,6 +218,7 @@ describe('[service-sessions] a service that refuses to give a refresh token', ()
     expect(sentTo(await comeBack(browser, service.visit(address)))).toEqual([303, '/']);
     expect([...browser.cookies.keys()]).toEqual([SESSION_COOKIE]);
     expect(setup.logger.entries.map(({ fields }) => fields)).toEqual([
+      { problemCode: 'SIGNIN-14', problem: 'refresh-not-given', code: error.toUpperCase() },
       { problemCode: 'SIGNIN-14' },
     ]);
     await pass(8 * HOUR - 1);
