@@ -359,9 +359,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     });
   const firstPassword =
     fromService &&
-    serviceSignIn &&
     new FirstPassword({
-      ...{ service: fromService.accounts, signIn: serviceSignIn, signedInAnew },
+      ...{ service: fromService.accounts, signedInAnew },
       ...{ sessions, hasher, timers, ways },
     });
   const signInCookies = new SignInCookies(config);

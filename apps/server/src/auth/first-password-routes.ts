@@ -4,6 +4,7 @@ import {
   Secret,
   type FirstPassword,
   type FirstPasswordAnswer,
+  type ServiceSignIn,
 } from '@unlisted/core';
 import type { FastifyInstance } from 'fastify';
 import { askToWait } from '../http/ask-to-wait.js';
@@ -15,8 +16,9 @@ import type { SignInCookies } from './sign-in-cookies.js';
 import { NO_PASSWORDS } from './sign-in-routes.js';
 
 export interface FirstPasswordRoutesDependencies {
-  /** Undefined when nobody signs in through a service. */
-  readonly firstPassword: Pick<FirstPassword, 'begin' | 'choose'> | undefined;
+  /** Both are undefined when nobody signs in through a service. */
+  readonly serviceSignIn: Pick<ServiceSignIn, 'begin'> | undefined;
+  readonly firstPassword: Pick<FirstPassword, 'whyNot' | 'choose'> | undefined;
   readonly signInCookies: SignInCookies;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
 }
@@ -63,19 +65,23 @@ const REFUSALS = {
  */
 export function installFirstPasswordRoutes(
   app: FastifyInstance,
-  { firstPassword, signInCookies, sessionActors }: FirstPasswordRoutesDependencies,
+  { serviceSignIn, firstPassword, signInCookies, sessionActors }: FirstPasswordRoutesDependencies,
 ): void {
   app.route({
     ...optionsOf(ROUTES.beginFirstPassword),
     handler: async (request, reply) => {
-      if (firstPassword === undefined) return refuse(reply, NO_SERVICE);
-      const begun = await firstPassword.begin(request.visitorAddress, asking(request));
-      if (begun.ok) {
-        signInCookies.keepBegun(reply, begun.login);
-        return reply.send({ goTo: begun.redirectUrl });
+      if (serviceSignIn === undefined || firstPassword === undefined) {
+        return refuse(reply, NO_SERVICE);
       }
-      if (begun.reason === 'wait') return askToWait(reply, begun.seconds);
-      return refuse(reply, begun.reason === 'not-possible' ? NOT_READY : REFUSALS[begun.reason]);
+      const accountId = asking(request);
+      const why = await firstPassword.whyNot(accountId);
+      if (why !== undefined) return refuse(reply, REFUSALS[why]);
+      const begun = await serviceSignIn.begin(request.visitorAddress, accountId, 'first-password');
+      if (!begun.ok) {
+        return begun.reason === 'wait' ? askToWait(reply, begun.seconds) : refuse(reply, NOT_READY);
+      }
+      signInCookies.keepBegun(reply, begun.login);
+      return reply.send({ goTo: begun.redirectUrl });
     },
   });
 

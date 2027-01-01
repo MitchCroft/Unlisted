@@ -9,7 +9,7 @@ import { SECONDS_WHEN_BUSY } from '../password-check.js';
 import type { Sessions } from '../sessions.js';
 import type { ForAWhile } from './for-a-while.js';
 import type { ServiceAccounts } from './service-accounts.js';
-import type { Begun, ServiceSignIn, SignedInAnew } from './service-sign-in.js';
+import type { SignedInAnew } from './service-sign-in.js';
 
 /** Why this account gets none by this, whoever asks. */
 export type NoFirstPassword = 'passwords-off' | 'has-password' | 'not-connected';
@@ -41,7 +41,6 @@ export interface ChooseAsks {
 
 export interface FirstPasswordParts {
   readonly service: Pick<ServiceAccounts, 'connectionOf' | 'addFirstPassword'>;
-  readonly signIn: Pick<ServiceSignIn, 'begin'>;
   /** The same one as that of `ServiceSignIn`. */
   readonly signedInAnew: ForAWhile<SignedInAnew>;
   readonly sessions: Pick<Sessions, 'prepare'>;
@@ -73,19 +72,18 @@ export class FirstPassword {
     return this.find(signedIn, accountId) === undefined ? 'after-sign-in' : 'now';
   }
 
-  /** `from` is as in `TypedLogin`. */
-  async begin(
-    from: string | undefined,
-    accountId: AccountId,
-  ): Promise<Begun | Refused<NoFirstPassword>> {
-    const why = await this.whyNoneFor(accountId);
-    if (why !== undefined) return { ok: false, reason: why };
-    return this.parts.signIn.begin(from, accountId, 'first-password');
+  /**
+   * Why there is none to choose. Ask it before the login that is for a first password: see `ServiceSignIn`, whose
+   * `begin` knows nothing about the account.
+   */
+  async whyNot(accountId: AccountId): Promise<NoFirstPassword | undefined> {
+    if (!this.parts.ways.password) return 'passwords-off';
+    return this.whyNone(await this.parts.service.connectionOf(accountId));
   }
 
   async choose({ accountId, signedIn, password }: ChooseAsks): Promise<FirstPasswordAnswer> {
     const { service, sessions, hasher, signedInAnew } = this.parts;
-    const why = await this.whyNoneFor(accountId);
+    const why = await this.whyNot(accountId);
     if (why !== undefined) return { ok: false, reason: why };
     const person = this.find(signedIn, accountId);
     if (signedIn === undefined || person === undefined) {
@@ -122,11 +120,6 @@ export class FirstPassword {
     const person = this.parts.signedInAnew.find(signedIn);
     const counts = person?.accountId === accountId && this.parts.timers.now() < person.until;
     return counts ? person : undefined;
-  }
-
-  private async whyNoneFor(accountId: AccountId): Promise<NoFirstPassword | undefined> {
-    if (!this.parts.ways.password) return 'passwords-off';
-    return this.whyNone(await this.parts.service.connectionOf(accountId));
   }
 
   private whyNone({ hasPassword, connectedWith }: Connection): NoFirstPassword | undefined {

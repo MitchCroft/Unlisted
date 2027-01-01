@@ -29,7 +29,7 @@ describe('[own-password] the first password of an account from the service', () 
 
   /** To the service and back. `takesMs` is how long they are there. */
   const goThere = async (takesMs = 0) => {
-    const begun = await firstPassword.begin(HERE, ada);
+    const begun = await signIn.begin(HERE, ada, 'first-password');
     if (!begun.ok) throw new Error(begun.reason);
     const { login, redirectUrl } = begun;
     await app.timers.advance(takesMs);
@@ -146,7 +146,7 @@ describe('[own-password] the first password of an account from the service', () 
     });
 
     it('while the service had them sign in', async () => {
-      const begun = await firstPassword.begin(HERE, ada);
+      const begun = await signIn.begin(HERE, ada, 'first-password');
       if (!begun.ok) throw new Error(begun.reason);
       app.data.identities.splice(0);
       const result = await signIn.finish({
@@ -192,7 +192,10 @@ describe('[own-password] the first password of an account from the service', () 
     for (let time = 0; time <= LOGINS.perVisitor; time += 1) await signedIn();
     provider.signedInAgoMs = undefined;
     for (let time = 0; time < LOGINS.perVisitor; time += 1) await outcome();
-    expect(await firstPassword.begin(HERE, ada)).toMatchObject({ ok: false, reason: 'wait' });
+    expect(await signIn.begin(HERE, ada, 'first-password')).toMatchObject({
+      ok: false,
+      reason: 'wait',
+    });
   });
 
   it('[problem-codes] tells whoever runs the app why not, once an hour and without anybody in it', async () => {
@@ -228,7 +231,8 @@ describe('[own-password] the first password of an account from the service', () 
       'after-sign-in',
     );
     expect(off.next({ accountId: ada, signedIn: undefined }, connection)).toBeUndefined();
-    expect(await off.begin(HERE, ada)).toEqual({ ok: false, reason: 'passwords-off' });
+    expect(await off.whyNot(ada)).toBe('passwords-off');
+    expect(await firstPassword.whyNot(ada)).toBeUndefined();
     const asks = { accountId: ada, signedIn: undefined, password: new Secret(PASSWORD) };
     expect(await off.choose(asks)).toEqual({ ok: false, reason: 'passwords-off' });
   });

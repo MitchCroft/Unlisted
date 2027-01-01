@@ -151,7 +151,7 @@ export class SignInSetup {
         ...{ signIn, hasher, browsers, limits, failed, logger, timers },
       }),
       firstPassword: new FirstPassword({
-        ...{ service, signIn, signedInAnew, sessions, hasher, timers, ways },
+        ...{ service, signedInAnew, sessions, hasher, timers, ways },
       }),
     };
   }
