@@ -79,6 +79,8 @@ export interface FetchedTexts {
     readonly receivedAt: Date;
     readonly storedAt: Date;
     readonly content: ReplyContent;
+    /** As in `ReplySummary`. Everybody who may see the person gets it if this is left out. */
+    readonly forOwnerOnly?: boolean;
   }[];
   /** Mails that nobody has to be asked for again. */
   readonly done: readonly string[];

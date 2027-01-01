@@ -79,21 +79,13 @@ export type FoundMail = {
    */
   readonly withThisId: number;
 } & (
-  | {
-      readonly outcome: 'read';
-      /** The request that the mail names. That is no proof of who wrote it. */
-      readonly ref: RequestRef;
-      /** When the mail server got it. */
-      readonly receivedAt: Date | undefined;
-      /**
-       * Where it is: which folder, and its number there. Upstream reads the folders and the mails in this
-       * order. Left out when that is not known.
-       */
-      readonly place?: readonly [folder: number, number: number];
-      /** The address in the line of the sender, in small letters. Anybody can write anything there. */
-      readonly senderAddress: string;
-      readonly content: ReplyContent;
-    }
+  | ({ readonly outcome: 'read' } & TextOfMail)
+  /**
+   * Nothing but the text that a person can see names the request, and no other one is named anywhere in the mail
+   * (#474). The rest of it can be about anything, so it is never for helpers. A report that a letter did not
+   * arrive is not one of these.
+   */
+  | ({ readonly outcome: 'named-in-text' } & TextOfMail)
   | {
       readonly outcome: 'not-read';
       readonly because: NotReadBecause;
@@ -102,6 +94,21 @@ export type FoundMail = {
     }
 );
 
+export interface TextOfMail {
+  /** The request that the mail names. That is no proof of who wrote it. */
+  readonly ref: RequestRef;
+  /** When the mail server got it. */
+  readonly receivedAt: Date | undefined;
+  /**
+   * Where it is: which folder, and its number there. Upstream reads the folders and the mails in this
+   * order. Left out when that is not known.
+   */
+  readonly place?: readonly [folder: number, number: number];
+  /** The address in the line of the sender, in small letters. Anybody can write anything there. */
+  readonly senderAddress: string;
+  readonly content: ReplyContent;
+}
+
 export type NotReadBecause =
   /**
    * It names no request, so it is about something else, and no business of the app. Rarely it is a reply
@@ -109,9 +116,9 @@ export type NotReadBecause =
    */
   | 'names-no-request'
   /**
-   * It names a request only in its text, for example in a copy of the letter below the answer, or in a
-   * report that a letter did not arrive. The rule is that the subject names it, or that the mail answers a
-   * letter, so its text is not given (#474).
+   * It names a request in neither its subject nor by the letter that it answers, and does not fit what
+   * `named-in-text` asks for: it is a report that a letter did not arrive, it names another request as well,
+   * or nobody can see the name.
    */
   | 'only-in-text'
   /** It is in none of the folders. Somebody can have moved or deleted it. */

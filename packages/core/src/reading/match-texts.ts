@@ -6,6 +6,8 @@ import type { ReplyId } from '../replies/reply.js';
 
 export type MailWithText = Extract<FoundMail, { readonly outcome: 'read' }>;
 
+export type MailNamedInText = Extract<FoundMail, { readonly outcome: 'named-in-text' }>;
+
 export interface ToMatch {
   /**
    * The replies that have no text yet. Each is a line in the history of its request. None of a request about
@@ -18,10 +20,18 @@ export interface ToMatch {
   readonly cameBack: ReadonlyMap<RequestRef, number>;
   /** Whether `found` has all mails that are left. Otherwise another one may still belong to a request. */
   readonly isAll: boolean;
+  /** Replies and mails that the look which asks for the texts has brought itself. */
+  readonly newReplies: ReadonlySet<ReplyId>;
+  readonly newMails: ReadonlySet<string>;
 }
 
 export interface Matched {
-  readonly texts: readonly { readonly id: ReplyId; readonly mail: MailWithText }[];
+  readonly texts: readonly {
+    readonly id: ReplyId;
+    readonly mail: MailWithText | MailNamedInText;
+    /** Nothing but the text names the request, so the rest of it can be about anything (#474). */
+    readonly forOwnerOnly: boolean;
+  }[];
   /** Mails that nobody has to be asked for again. */
   readonly done: readonly string[];
   /** Mails that are needed again, together with others that were not there this time. */
@@ -40,6 +50,8 @@ export const MOST_TEXTS_OF_A_REQUEST = 20;
  * order in which it reads them, and the mails say where they are in that order. So the texts of a request
  * are given only when nothing else is possible: as many mails of the company as replies, and no sign of
  * another mail about the same request. Otherwise none is given, and the person reads the mail in the mailbox.
+ *
+ * A mail that names the request only in its text has to fit more than that (`onlyInText`).
  */
 export function matchTexts(given: ToMatch): Matched {
   const waiting = byRef(given.waiting, ({ ref }) => ref);
@@ -55,8 +67,13 @@ export function matchTexts(given: ToMatch): Matched {
       .filter((mail) => mail.outcome === 'read')
       .filter(({ senderAddress }) => isOfCompany(senderAddress, senders.get(ref)));
     sameId.push(...ofCompany.filter(({ withThisId }) => withThisId > 1));
-    // Nobody knows who wrote these. A letter that came back is usually one of them.
-    const notRead = its.filter(({ outcome }) => outcome === 'not-read').length;
+    const inText = onlyInText(given, replies, its);
+    if (inText !== undefined) {
+      texts.push(inText);
+      continue;
+    }
+    // Nobody can rely on who wrote these. A letter that came back is usually one of them.
+    const notRead = its.filter(({ outcome }) => outcome !== 'read').length;
     const inOrder = sortByPlace(ofCompany);
     const isSure =
       inOrder?.length === replies.length &&
@@ -68,7 +85,7 @@ export function matchTexts(given: ToMatch): Matched {
     }
     const pairs = replies.flatMap(({ id }, index) => {
       const mail = inOrder[index];
-      return mail === undefined ? [] : [{ id, mail }];
+      return mail === undefined ? [] : [{ id, mail, forOwnerOnly: false }];
     });
     hadMore ||= pairs.length > MOST_TEXTS_OF_A_REQUEST;
     texts.push(...pairs.slice(-MOST_TEXTS_OF_A_REQUEST));
@@ -83,6 +100,33 @@ export function matchTexts(given: ToMatch): Matched {
   };
 }
 
+/**
+ * The text of a mail that names the request nowhere else. It is given only when one reply waits, this look brought
+ * both, all mail was there, and no other mail names the request, whoever wrote that one. It has to come from
+ * the company's own domain: a service writes for many companies. If a letter of the request ever came back,
+ * nobody can rule out that the mail says so.
+ */
+function onlyInText(
+  { cameBack, isAll, newMails, newReplies, requests }: ToMatch,
+  replies: readonly ReplyWithoutText[],
+  mails: readonly FoundMail[],
+): Matched['texts'][number] | undefined {
+  const [reply, ...otherReplies] = replies;
+  const [mail, ...otherMails] = mails;
+  if (reply === undefined || mail?.outcome !== 'named-in-text') return undefined;
+  const from = requests.find(({ ref }) => ref === mail.ref)?.answersFrom;
+  const isSure =
+    otherReplies.length + otherMails.length === 0 &&
+    isAll &&
+    newReplies.has(reply.id) &&
+    newMails.has(mail.mailId) &&
+    mail.withThisId === 1 &&
+    (cameBack.get(mail.ref) ?? 0) === 0 &&
+    isOfCompany(mail.senderAddress, from) &&
+    isBelow(mail.senderAddress, from?.ownDomains ?? []);
+  return isSure ? { id: reply.id, mail, forOwnerOnly: true } : undefined;
+}
+
 /** Programs that tell that a letter came back write from these, also at the domain of a company. */
 const PROGRAMS: ReadonlySet<string> = new Set(['mailer-daemon', 'postmaster']);
 
@@ -90,11 +134,13 @@ const PROGRAMS: ReadonlySet<string> = new Set(['mailer-daemon', 'postmaster']);
 export function isOfCompany(senderAddress: string, from: AnswersFrom | undefined): boolean {
   const at = senderAddress.lastIndexOf('@');
   if (from === undefined || at < 1 || PROGRAMS.has(senderAddress.slice(0, at))) return false;
-  const domain = senderAddress.slice(at + 1);
-  return (
-    senderAddress === from.address ||
-    from.domains.some((its) => domain === its || domain.endsWith(`.${its}`))
-  );
+  return senderAddress === from.address || isBelow(senderAddress, from.domains);
+}
+
+/** Whether the address is at one of these domains, or at one below them. */
+function isBelow(senderAddress: string, domains: readonly string[]): boolean {
+  const domain = senderAddress.slice(senderAddress.lastIndexOf('@') + 1);
+  return domains.some((its) => domain === its || domain.endsWith(`.${its}`));
 }
 
 /** Undefined when nobody can tell which of several comes first. */

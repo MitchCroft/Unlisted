@@ -224,7 +224,12 @@ describe('[replies] one reply', () => {
   it('[isolation-rule-6] has no text for a helper when it can be about anything', async () => {
     const it = await withReplies();
     it.replies.makeForOwnerOnly(asReplyId('r1'));
-    expect(await body<ReplyAnswer>(it, owner, '/r1')).toMatchObject({ content: { text: MARKER } });
+    // The owner gets why as well: nothing but the text says that it belongs here.
+    expect(await body<ReplyAnswer>(it, owner, '/r1')).toMatchObject({
+      ...{ text: 'kept', content: { sender: `${MARKER}@example.org`, text: MARKER } },
+      namedOnlyInText: true,
+    });
+    expect(await body<ReplyAnswer>(it, owner, '/r2')).not.toHaveProperty('namedOnlyInText');
     const request = `/api/people/${ZOE}/requests/req-00000001`;
     for (const who of [manager, viewer]) {
       const answers = [
@@ -232,9 +237,24 @@ describe('[replies] one reply', () => {
         (await body<RepliesAnswer>(it, who)).replies.find(({ id }) => id === 'r1'),
       ];
       for (const answer of answers) expect(answer).toMatchObject({ text: 'for-owner-only' });
+      const marked = await it.ask(who, 'POST', `${REPLIES}/r1/read`);
+      expect(marked.body).not.toContain(MARKER);
       expect(JSON.stringify(answers)).not.toContain(MARKER);
       expect((await it.ask(who, 'GET', request)).body).not.toContain(MARKER);
     }
+  });
+
+  it('does not say about a pasted text what is true only of a mail', async () => {
+    const it = await withReplies();
+    it.replies.makeForOwnerOnly(asReplyId('r1'));
+    await it.replies.chooseReplyTexts(ZOE, 'nothing', 2);
+    await it.replies.chooseReplyTexts(ZOE, 'pasted', 0);
+    const pasted = await it.ask(owner, 'PUT', `${REPLIES}/r1/text`, { text: MARKER });
+    expect(pasted.statusCode).toBe(200);
+    const answer = await body<ReplyAnswer>(it, owner, '/r1');
+    expect(answer).toMatchObject({ text: 'pasted', content: { text: MARKER } });
+    expect(answer).not.toHaveProperty('namedOnlyInText');
+    expect(await body(it, viewer, '/r1')).toMatchObject({ text: 'for-owner-only' });
   });
 
   it('is not found under another id, or for somebody else', async () => {
