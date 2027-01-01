@@ -2,7 +2,9 @@ import {
   ROUTES,
   asJobId,
   asReplyId,
+  type ChooseKeptForResult,
   type ChooseTextsResult,
+  type KeptFor,
   type LookedMyselfResult,
   type MailboxLooks,
   type PasteTextResult,
@@ -15,7 +17,7 @@ import { addRoute, refuse, withStatus } from '../http/shared-route.js';
 import type { LookResult, ReplyAnswers } from './reply-answers.js';
 
 export interface RepliesRoutesDependencies {
-  readonly replies: Pick<Replies, 'chooseReplyTexts'>;
+  readonly replies: Pick<Replies, 'chooseKeptFor' | 'chooseReplyTexts'>;
   readonly replyAnswers: ReplyAnswers;
   readonly looks: Pick<MailboxLooks, 'lookedMyself'>;
 }
@@ -59,15 +61,38 @@ export function installRepliesRoutes(
     return result.ok ? { replyTexts: result.replyTexts } : no(reply, result);
   });
 
+  addRoute(app, ROUTES.chooseTextsKeptFor, async ({ actor, personId, body, reply }) => {
+    const { deletes } = body;
+    const yes = deletes === undefined ? undefined : { replies: deletes };
+    const result = await replies.chooseKeptFor(actor, personId, keptForIn(body), yes);
+    return result.ok ? { textsKeptFor: result.keptFor } : no(reply, result);
+  });
+
   addRoute(app, ROUTES.lookedMyself, async ({ actor, personId, body, reply }) => {
     const result = await looks.lookedMyself(actor, personId, asJobId(body.look));
     return result.ok ? reply.code(204).send() : no(reply, result);
   });
 }
 
+/** What does not fit together is refused, and never guessed: it decides what is deleted. */
+function keptForIn(body: {
+  readonly keep: 'for-days' | 'until-deleted';
+  readonly days?: number;
+}): KeptFor {
+  const { days, keep } = body;
+  if (keep === 'for-days' && days !== undefined) return days;
+  if (keep === 'until-deleted' && days === undefined) return keep;
+  throw withStatus(400);
+}
+
 type No = Exclude<
   Extract<
-    PasteTextResult | ChooseTextsResult | LookedMyselfResult | LookResult | ReplyResult,
+    | PasteTextResult
+    | ChooseKeptForResult
+    | ChooseTextsResult
+    | LookedMyselfResult
+    | LookResult
+    | ReplyResult,
     { readonly ok: false }
   >,
   { readonly reason: 'too-often' }

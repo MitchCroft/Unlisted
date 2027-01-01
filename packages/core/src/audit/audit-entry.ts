@@ -113,6 +113,15 @@ export const AUDIT_ACTIONS = {
     texts: ['read-by-the-app', 'pasted', 'nothing'],
     deleted: 'count',
   },
+  /**
+   * How long the texts are kept from now on. `days` is 0 with `until-deleted`. So many `texts` were older than
+   * that, and go with one of the next looks unless somebody chooses a longer time before.
+   */
+  'reply-texts-time-chosen': {
+    keep: ['for-days', 'until-deleted'],
+    days: 'count',
+    texts: 'count',
+  },
   'autopilot-switched': { on: 'yes-or-no' },
   /** `account` is the one that the person is shared with. */
   'sharing-granted': { account: 'app-id' },

@@ -5,6 +5,7 @@ import {
   checkProfile,
   countMoreCompanies,
   isSameProfile,
+  isShorter,
   placeListOf,
   wordingAsText,
   type AddsCompanies,
@@ -78,6 +79,7 @@ export const peopleAnswers: Answers<
   | 'testMailbox'
   | 'removeMailbox'
   | 'chooseReplyTexts'
+  | 'chooseTextsKeptFor'
 > = {
   places: () => PLACES,
 
@@ -238,5 +240,25 @@ export const peopleAnswers: Answers<
     of.person.replyTexts = body.replyTexts;
     of.choiceIsDamaged = false;
     return { replyTexts: body.replyTexts };
+  },
+
+  chooseTextsKeptFor: ({ of, asks: { body } }) => {
+    const { days, deletes } = body;
+    const textsKeptFor = body.keep === 'until-deleted' ? body.keep : days;
+    if (textsKeptFor === undefined) throw new Refused(400);
+    if (isShorter(textsKeptFor, of.person.textsKeptFor)) {
+      const from = Date.parse(NOW) - Number(textsKeptFor) * 24 * 60 * 60 * 1000;
+      const texts = of.replies.filter(
+        ({ text, receivedAt }) =>
+          (text === 'kept' || text === 'pasted') && Date.parse(receivedAt) < from,
+      ).length;
+      if (texts > 0 && deletes !== texts) {
+        throw new Refused(409, {
+          refusal: { reason: 'confirm-delete-replies', details: { texts } },
+        });
+      }
+    }
+    of.person.textsKeptFor = textsKeptFor;
+    return { textsKeptFor };
   },
 };

@@ -1,5 +1,8 @@
-/** 12 months, as docs/design.md says. */
+/** 12 months, as docs/design.md says. Each person can choose another time. */
 export const DEFAULT_KEPT_FOR_DAYS = 365;
+
+/** For how many days the texts of replies are kept, or for as long as nobody deletes them. */
+export type KeptFor = number | 'until-deleted';
 
 /** Upstream is younger than this, so nobody answered one of its letters before. */
 export const FIRST_LETTERS = new Date('2026-01-01T00:00:00Z');
@@ -10,30 +13,60 @@ const NOTED_BEFORE_DAYS = 8;
 /** Content goes only when this much time lies between the look that noted it and a later one. */
 const NOTED_FOR_DAYS = 3;
 /** No shorter, or the time between the two looks would decide and not the setting. */
-const FEWEST_DAYS = 7;
-const MOST_DAYS = 36_500;
+export const FEWEST_KEPT_FOR_DAYS = 7;
+export const MOST_KEPT_FOR_DAYS = 36_500;
 
 /** One look for content that is too old. */
 export interface RetentionLook {
   readonly now: Date;
-  /** What was stored before this is too old. */
-  readonly oldBefore: Date;
-  /** What was stored before this is too old soon. */
-  readonly oldSoonBefore: Date;
+  /** When something is too old. Undefined when nothing ever is. */
+  readonly old:
+    | {
+        /** What was stored before this is too old. */
+        readonly before: Date;
+        /** What was stored before this is too old soon. */
+        readonly soonBefore: Date;
+      }
+    | undefined;
   /** What was noted no later than this can go. */
   readonly notedUntil: Date;
 }
 
 const daysBefore = (time: Date, days: number): Date => new Date(time.getTime() - days * DAY_MS);
 
-export const isKeptFor = (days: number): boolean =>
-  Number.isSafeInteger(days) && days >= FEWEST_DAYS && days <= MOST_DAYS;
+/** Whether this is a time that somebody can choose, and not something damaged. */
+export const isKeptFor = (value: unknown): value is KeptFor =>
+  value === 'until-deleted' ||
+  (Number.isSafeInteger(value) &&
+    Number(value) >= FEWEST_KEPT_FOR_DAYS &&
+    Number(value) <= MOST_KEPT_FOR_DAYS);
 
-export const lookAt = (now: Date, keptForDays: number): RetentionLook => ({
+/** Texts can go with this time that stayed with the one before. Undefined when nobody can tell what that was. */
+export const isShorter = (keptFor: KeptFor, before: KeptFor | undefined): boolean =>
+  keptFor !== 'until-deleted' && (typeof before !== 'number' || keptFor < before);
+
+export const lookAt = (now: Date, keptFor: KeptFor): RetentionLook => ({
   now,
-  oldBefore: daysBefore(now, keptForDays),
-  oldSoonBefore: daysBefore(now, keptForDays - NOTED_BEFORE_DAYS),
+  old:
+    keptFor === 'until-deleted'
+      ? undefined
+      : {
+          before: daysBefore(now, keptFor),
+          soonBefore: daysBefore(now, keptFor - NOTED_BEFORE_DAYS),
+        },
   notedUntil: daysBefore(now, NOTED_FOR_DAYS),
+});
+
+/**
+ * Which texts somebody is asked about who chooses a shorter time: those stored from `from` on and before
+ * `before`. What is older than `from` was stored by a wrong clock, and its time begins again.
+ */
+export const olderThan = (
+  days: number,
+  now: Date,
+): { readonly from: Date; readonly before: Date } => ({
+  from: FIRST_LETTERS,
+  before: daysBefore(now, days),
 });
 
 /** The two times by which a look decides. Undefined where there is none, or what is stored is no time. */
@@ -55,7 +88,7 @@ export interface ContentAge {
  */
 export function retentionStep(
   { storedAt, notedAt }: ContentAge,
-  { now, oldBefore, oldSoonBefore, notedUntil }: RetentionLook,
+  { now, old, notedUntil }: RetentionLook,
 ):
   | 'delete'
   /** Write down that its time is nearly over. */
@@ -71,7 +104,9 @@ export function retentionStep(
   // This look cannot tell how old it is. Some computers start with such a clock each time: if that took the
   // note back, there would never be 3 days between a note and a later look, and nothing would ever go.
   if (storedAt > now) return 'leave';
-  if (storedAt >= oldSoonBefore) return notedAt === undefined ? 'leave' : 'forget-note';
+  if (old === undefined || storedAt >= old.soonBefore) {
+    return notedAt === undefined ? 'leave' : 'forget-note';
+  }
   if (notedAt === undefined || notedAt > now) return 'note';
-  return storedAt < oldBefore && notedAt <= notedUntil ? 'delete' : 'leave';
+  return storedAt < old.before && notedAt <= notedUntil ? 'delete' : 'leave';
 }

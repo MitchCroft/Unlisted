@@ -17,6 +17,7 @@ import {
   type PersonId,
   type PersonLine,
   type RecordedConsent,
+  type KeptFor,
   type Replies,
   type ReplyTexts,
   type RequestRef,
@@ -31,7 +32,7 @@ export interface PersonAnswersParts {
   readonly accounts: Pick<Accounts, 'find'>;
   readonly people: Pick<People, 'listConsents'>;
   readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
-  readonly replies: Pick<Replies, 'list' | 'replyTexts'>;
+  readonly replies: Pick<Replies, 'keptFor' | 'list' | 'replyTexts'>;
   readonly requests: Pick<RequestRepository, 'list'>;
   readonly places: KnownPlaces;
   readonly clock: Clock;
@@ -68,6 +69,7 @@ export class PersonAnswers {
       workContacts,
       hasLetters: this.parts.places.of(profile)?.hasLetters ?? false,
       replyTexts: await this.replyTexts(actor, person.id),
+      textsKeptFor: await this.textsKeptFor(actor, person.id),
     };
   }
 
@@ -143,5 +145,11 @@ export class PersonAnswers {
   private async replyTexts(actor: Actor, personId: PersonId): Promise<ReplyTexts> {
     const chosen = await this.parts.replies.replyTexts(actor, personId);
     return chosen.ok ? chosen.replyTexts : 'nothing';
+  }
+
+  /** When nobody can tell, no text goes. The log has it. */
+  private async textsKeptFor(actor: Actor, personId: PersonId): Promise<KeptFor | undefined> {
+    const chosen = await this.parts.replies.keptFor(actor, personId);
+    return chosen.ok ? chosen.keptFor : undefined;
   }
 }

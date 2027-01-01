@@ -5,7 +5,7 @@
 **Decision.** `reply` has one row for each answer of a company, with two parts:
 
 - **The fact:** to which request, when the mail came, what upstream took it to mean, and when somebody first said that it is read. It stays for as long as the person does.
-- **The content:** the sender, the subject and the text, whether the text is cut, and whether there was an attachment. It goes when the person switches the storing off (after a question, by the owner's decision on #172), and after 12 months. It is also missing when the mail could not be fetched. The row says which of the three it was. While the switch is off, that is always the reason, also when nobody tried to fetch the mail.
+- **The content:** the sender, the subject and the text, whether the text is cut, and whether there was an attachment. It goes when the person switches the storing off (after a question, by the owner's decision on #172), and after the time that each person chooses: 12 months if they choose nothing (#426). It is also missing when the mail could not be fetched. The row says which of the three it was. While the switch is off, that is always the reason, also when nobody tried to fetch the mail.
 
 **Why the fact stays.** The timeline of a company would have gaps without it, and an answer that upstream did not understand would no longer be shown as waiting although nobody had read it. Upstream's record keeps the same line in its history, so to remove it here would hide it and not delete it.
 
@@ -27,6 +27,22 @@ A look asks which mails have no mark (`notLookedAt`), fetches those, and saves r
 
 **The switch.** Since #459 it has three positions, `person.reply_texts` ([0029](0029-reading-what-companies-answer.md)). Only `nothing` is "off" on this page. It is read in the same step in which a reply is saved, and on Postgres a save and a change of the switch take turns. So no text can be left behind by a look that began before the switch went off. The question names how many replies lose their text, and the answer counts only for that many. If one more has come since, the app asks again.
 
+**How long each person keeps them.** `person.reply_texts_kept_for` is a number of days, from 7 to 36,500, or `NULL`: until somebody deletes them (#426). It is 365 for a new person, and was 365 for everybody at the upgrade, as it had been before. Only the owner of the person changes it, and only for them. What counts is the value at the moment of a look, for all texts that are there. So a longer time also keeps a text that is nearly over.
+
+A shorter time lets texts go that would have stayed. So the app asks first, and names how many are older than the new time. As with the switch, the answer counts only for that many, and nothing is saved before it. It asks for a shorter time only: no text that is there goes earlier because of a longer one.
+
+Unlike the switch, **the yes deletes nothing by itself.** What the question names depends on the clock, and the clock can be wrong by years. So a choice takes back every note that the last looks made, and notes the texts that it named. A look deletes them 3 days later at the earliest, as in the next part. Until then a longer time saves them all. Without this, a wrong clock and one yes could delete every text at once.
+
+Nothing is deleted when nobody can tell what was chosen:
+
+| What happens                                            | What the app does                                                                                                                                                                                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The value is damaged: another type, or a number outside | No look deletes a text of that person. The log says so ([JOB-10](../../wiki/troubleshooting.md#job-10-unlisted-cannot-tell-for-how-long-it-keeps-the-texts-of-replies)). Choosing again repairs it, and asks as if all had been kept |
+| A look runs at the moment in which somebody chooses     | The two take turns. On Postgres, the look leaves out a person whose row is in use, and the next one comes back to them. Once a longer time is saved, nothing goes that it keeps                                                      |
+| One more text is too old by the time of the answer      | The app asks again, with the new number                                                                                                                                                                                              |
+| The clock is ahead at the question                      | It names too many. They only go if looks with that clock come for 3 days or more. A look with the right clock takes the note back                                                                                                    |
+| The clock is behind at the question                     | It names too few. The others go later, when they are older than what was chosen                                                                                                                                                      |
+
 **When a reply waits to be read.** Nothing stores that. `waitsToBeRead` works it out from the class and from `read_at`: the classes `unclear` and `click_link` wait, and so does any class that a later upstream release brings. That somebody has read a reply counts for everybody who sees the person, because it says that the matter is dealt with.
 
 **What is taken from a mail.** A mail is written by strangers, so `ReplyKeeper` makes it fit first:
@@ -35,25 +51,26 @@ A look asks which mails have no mark (`notLookedAt`), fetches those, and saves r
 - Characters that Postgres does not store become the usual sign for an unreadable one, as in [decision 0011](0011-stored-requests.md).
 - A date that cannot be right becomes the time of the look: none, one in the future, or one more than a day before the letter went. The order of the timeline would be wrong otherwise.
 
-**When 12 months are over.** They count from the moment the app stored the reply, not from the date in the mail, which the sender chooses. The app looks after each reading of a mailbox and at each start (`removeOld`).
+**When the time is over.** It counts from the moment the app stored the reply, not from the date in the mail, which the sender chooses. The app looks after each reading of a mailbox and at each start (`removeOld`).
 
 Deleting cannot be undone, and the clock of a computer can be wrong by years. So one look alone deletes nothing. From 8 days before the end, a look notes that the time is nearly over. Only a look at least 3 days later, and after the end, deletes the content. A look that finds such a note too early takes it back, because the clock was wrong before. A look whose clock is before the time of storing leaves everything as it is: it cannot tell how old the reply is.
 
 | What happens                                                                                   | When the content goes                                                                                        |
 | ---------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| The app looks at least once a week                                                             | At the first look after 12 months                                                                            |
-| It does not look for a long time, or the operator has chosen a shorter time                    | 3 days or more after the first look                                                                          |
+| The app looks at least once a week                                                             | At the first look after the time that was chosen, 12 months for example                                      |
+| It does not look for a long time                                                               | 3 days or more after the first look                                                                          |
+| Somebody has chosen a shorter time, and the text is older than that                            | At the first look that comes 3 days or more after the choice                                                 |
 | One look comes while the clock is far ahead                                                    | Not because of that. In the last 8 days, when the note is there already, it can go at once                   |
-| Each start has a clock from before the reply was stored, until the time comes from the network | At the first look after 12 months, if the app also looks with the right clock                                |
+| Each start has a clock from before the reply was stored, until the time comes from the network | At the first look after the time, if the app also looks with the right clock                                 |
 | Each start has a clock that falls back to a day after the reply was stored                     | Not until that ends, if there are never 3 days without such a start: each of these looks takes the note back |
 | Looks come for 3 days or more while the clock is far ahead                                     | Too early                                                                                                    |
 | A reply is stored while the clock is ahead                                                     | Later, by as much as the clock was ahead                                                                     |
-| A reply is stored while the clock is at a time before 2026, as after a start without a battery | 12 months after the first look with the right clock                                                          |
+| A reply is stored while the clock is at a time before 2026, as after a start without a battery | The whole time after the first look with the right clock                                                     |
 | A reply is stored while the clock is behind, but not that far                                  | Earlier, by as much as the clock was behind, but at least 3 days after the clock is right again              |
 
 The last two differ because nobody wrote a letter with upstream before 2026, so an earlier time is certainly wrong. Any other time could be right. To take a time back whenever it is before one that the database knows would be wrong the other way round: a clock that was ahead once would then keep every text for years.
 
-**Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply with content is saved until somebody sets the switch again. The next look then brings what was left out. If the time of storing is damaged, the 12 months begin again.
+**Damaged rows.** As in decision 0011, one damaged row hides no other. The list names it, and the reply itself is refused. The error has the table and the column, and never the value. Its content can still be deleted. If nobody can tell whether the person wants content to be kept, no reply with content is saved until somebody sets the switch again. The next look then brings what was left out. If the time of storing is damaged, the time that was chosen begins again.
 
 **Where a deleted text can still be.** "Deleted" means that the app cannot show it any more. Whoever gets hold of the disk can still find it in these places (#409, #384):
 

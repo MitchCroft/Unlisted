@@ -57,7 +57,8 @@ import {
  * `behind=now` shows them being put in.
  * `look=failed` has a look for replies that did not work, so reminders wait, and with `look=on` a look that
  * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
- * what is stored of the choice about the texts cannot be read.
+ * what is stored of the choice about the texts cannot be read. With `old-texts`, her replies came in November, so
+ * a shorter time for the texts asks first.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -250,6 +251,10 @@ if (asked.has('link') && zoe !== undefined) {
         : entry,
     ),
   }));
+}
+if (asked.has('old-texts') && zoe !== undefined) {
+  const receivedAt = '2026-11-20T08:00:00.000Z';
+  zoe.replies = zoe.replies.map((reply) => ({ ...reply, receivedAt }));
 }
 if (asked.has('damaged-choice') && zoe !== undefined) {
   zoe.person.replyTexts = 'nothing';

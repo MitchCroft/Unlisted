@@ -1,4 +1,16 @@
-import type { ReplyTexts } from '@unlisted/core';
+import type { KeptFor, ReplyTexts } from '@unlisted/core';
+
+/** The times that can be chosen beside 12 months and "until I delete them", in days. */
+export const OTHER_TIMES: readonly number[] = [30, 91, 182, 730, 1825];
+const TIMES: Readonly<Record<number, string>> = {
+  30: '30 days',
+  91: '3 months',
+  182: '6 months',
+  365: '12 months',
+  730: '2 years',
+  1825: '5 years',
+};
+const time = (days: number): string => TIMES[days] ?? `${String(days)} days`;
 
 /** What the pages say about looking for replies and about their texts, in one place for a translation. */
 export const texts = {
@@ -184,4 +196,39 @@ export const texts = {
     'This cannot be undone. The mails in the mailbox stay, and so does what Unlisted knows about each request.',
   moreNow: 'There are more now than a moment ago.',
   yesTakeOut: (count: number) => (count === 1 ? 'Take it out' : 'Take them out'),
+
+  // How long they are kept
+  timeQuestion: 'How long the texts are kept',
+  timeText:
+    'Replies can hold personal details. The longer they are kept, the more there is if somebody gets into Unlisted or a backup of it.',
+  time,
+  forTime: (days: number) => `For ${time(days)}`,
+  forOtherTime: 'For another time',
+  howLong: 'How long',
+  chooseTime: 'Choose a time',
+  asBefore: (keptFor: KeptFor) =>
+    keptFor === 'until-deleted'
+      ? 'Until you choose one, they are kept until you delete them, as before.'
+      : `Until you choose one, they are kept for ${time(keptFor)}, as before.`,
+  untilDeleted: 'Until I delete them',
+  untilDeletedSmall: 'They go when you choose that no text is kept.',
+  whatStays:
+    'Your letters to the companies stay, and so does the fact that they answered. Attachments are never kept.',
+  timeForHelper: (keptFor: KeptFor) =>
+    keptFor === 'until-deleted'
+      ? 'The texts are kept until the owner of these requests deletes them.'
+      : `The texts are kept for ${time(keptFor)}.`,
+  timeDamagedText: 'No text goes until the owner of these requests chooses again.',
+  savedTime: (keptFor: KeptFor, before: KeptFor | undefined) =>
+    keptFor === 'until-deleted'
+      ? 'Saved. All texts that are still there stay until you delete them.'
+      : typeof before === 'number' && keptFor > before
+        ? `Saved. All texts that are still there are kept for ${time(keptFor)}.`
+        : `Saved. Texts are kept for ${time(keptFor)}.`,
+  tooOld: (count: number, days: number) =>
+    count === 1
+      ? `It is older than ${time(days)}. It goes in 3 days at the earliest, when Unlisted next looks for replies or starts again. Until then you can choose a longer time, and it stays.`
+      : `They are older than ${time(days)}. They go in 3 days at the earliest, when Unlisted next looks for replies or starts again. Until then you can choose a longer time, and they stay.`,
+  goneText:
+    'What is gone does not come back. The mails in the mailbox stay, and so does what Unlisted knows about each request.',
 } as const;

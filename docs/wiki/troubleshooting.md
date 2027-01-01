@@ -569,6 +569,16 @@ If you have to stay with the older version, whoever looks after the person can c
 
 If somebody looked for replies with a version that does not have this message yet, after another place was chosen: the answers to the earlier requests count as read, and the newer version does not note them afterwards. Look into the mailbox, and add those answers by hand once the newer version runs.
 
+### JOB-10: Unlisted cannot tell for how long it keeps the texts of replies
+
+**What it means.** Each person chooses for how long the texts of replies are kept. For one person, that choice is damaged in the database, so nobody can tell what it was. To be safe, Unlisted deletes none of their texts because of their age. New replies are still kept, and everybody else goes on as before.
+
+**How to check.** The log has the id of the person, and `person.reply_texts_kept_for` as the place. It does not say what stands there. The part "How long the texts are kept" on the page of that person's mailbox says that the choice cannot be read any more.
+
+**How to fix it.** The owner of that person chooses again there. Unlisted asks first if texts would go because of it, and says how many.
+
+If it comes back, or more than one person has it, something else changed the database, or the disk fails. Put back a backup from before that.
+
 ## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
