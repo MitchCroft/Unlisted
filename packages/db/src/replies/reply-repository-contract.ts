@@ -579,6 +579,9 @@ export function describeReplyRepositoryContract(
       const without = (its: string) => mail(reply(its, 'alpha', { content: undefined }));
       const paste = (its: string, text: string, on = START, personId = ann) =>
         repository.pasteText(personId, id(its), words(text), on);
+      /** In place of the words that the page showed. */
+      const change = (its: string, before: string, text: string) =>
+        repository.pasteText(ann, id(its), words(text), START, before);
 
       it('is kept with a new reply unless the person wants no text', async () => {
         const pasted = (its: string) =>
@@ -596,8 +599,12 @@ export function describeReplyRepositoryContract(
 
       it('stands beside a reply that has no text, and can be written again', async () => {
         await repository.add(ann, [without('r1'), without('r2')]);
-        for (const text of ['One', 'Two']) {
-          expect(await paste('r1', text)).toBe('saved');
+        for (const [before, text] of [
+          [undefined, 'One'],
+          ['One', 'Two'],
+        ] as const) {
+          const saved = before === undefined ? paste('r1', text) : change('r1', before, text);
+          expect(await saved).toBe('saved');
           expect(await repository.find(ann, id('r1'))).toMatchObject({
             ...{ origin: 'pasted', kind: 'wants_id', content: words(text) },
           });
@@ -607,9 +614,38 @@ export function describeReplyRepositoryContract(
         });
       });
 
+      it('never takes the place of other words than the page showed', async () => {
+        await repository.add(ann, [without('r1')]);
+        await paste('r1', 'One');
+        expect(await paste('r1', 'Two')).toBe('changed');
+        expect(await change('r1', 'Older', 'Two')).toBe('changed');
+        expect(await contentOf('r1')).toEqual(words('One'));
+        // Its answer got lost, so the same comes once more.
+        expect(await paste('r1', 'One')).toBe('saved');
+        expect(await change('r1', 'Older', 'One')).toBe('saved');
+      });
+
+      it('takes one of two changes at the same moment, and tells the other one', async () => {
+        await repository.add(ann, [without('r1'), without('r2')]);
+        await paste('r1', 'One');
+        for (const both of [
+          [change('r1', 'One', 'Two'), change('r1', 'One', 'Three')],
+          [paste('r2', 'Two'), paste('r2', 'Three')],
+        ]) {
+          expect((await Promise.all(both)).sort()).toEqual(['changed', 'saved']);
+        }
+      });
+
+      it('can be written when the words that the page showed are gone by now', async () => {
+        await repository.add(ann, [without('r1')]);
+        expect(await change('r1', 'One', 'Two')).toBe('saved');
+        expect(await contentOf('r1')).toEqual(words('Two'));
+      });
+
       it('never takes the place of a text from the mailbox, or of "nothing"', async () => {
         await repository.add(ann, [mail(reply('r1')), without('r2')]);
         expect(await paste('r1', 'One')).toBe('has-text');
+        expect(await change('r1', content().text, 'One')).toBe('has-text');
         expect(await contentOf('r1')).toEqual(content());
         await repository.chooseReplyTexts(ann, 'nothing', 1);
         for (const [its, still] of [

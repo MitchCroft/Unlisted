@@ -157,6 +157,7 @@ const REMINDERS: Readonly<Record<ReminderProgress, true>> = {
   not_written: true,
   queued: true,
   sent: true,
+  never_went: true,
   none: true,
   no_further: true,
   unknown: true,

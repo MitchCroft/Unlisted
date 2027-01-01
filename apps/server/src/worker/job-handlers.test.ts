@@ -4,6 +4,8 @@ import {
   asPersonId,
   asRequestRef,
   JOB_KINDS,
+  KeptBackReminders,
+  NOTHING_KEPT_BACK,
   RemindersWait,
   UnreadablePersonError,
   UpstreamError,
@@ -21,6 +23,7 @@ import {
   FakeFolderDetails,
   FakeMailboxLookRepository,
   FakePersonRepository,
+  FakeRequestRepository,
   HELD,
   heldUntil,
   RecordingLogger,
@@ -91,9 +94,12 @@ async function world() {
     looks,
     mailboxes: { listMailConnections: () => Promise.resolve(mailboxes) },
   });
+  const requests = new FakeRequestRepository();
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const lettersSoFar = new LettersSoFar();
   const handlers = createWritingHandlers({
     ...{ people, folderDetails, gateway, questions, remindersWait, lettersSoFar, logger },
+    keptBackReminders,
   });
   const run = (
     kind: 'update_profile' | 'prepare',
@@ -102,7 +108,7 @@ async function world() {
   ) => handlers[kind].run(jobOf(kind, about), hold);
   return {
     ...{ people, folderDetails, logger, asked, signals, during, inDoubt, handlers, run },
-    ...{ lettersSoFar, looks, mailboxes },
+    ...{ lettersSoFar, looks, mailboxes, requests },
   };
 }
 
@@ -124,6 +130,12 @@ const jobOf = (kind: JobKind, about: JobArguments): Job => ({
 const yesTimes = (times: number): JobHold => {
   let left = times;
   return { ...HELD, confirm: () => Promise.resolve((left -= 1) >= 0) };
+};
+
+/** What upstream is asked for her when nothing stands against it. */
+const EVERYBODY = {
+  ...{ brokers: 'all', workContacts: true, mayHaveGone: [] },
+  keptBack: NOTHING_KEPT_BACK,
 };
 
 const both = ['update_profile', 'prepare'] as const;
@@ -238,9 +250,7 @@ describe('[job-cycle] prepare', () => {
     await folderDetails.noteVersion(ann, 1);
     const about = { atMostLetters: 5, atMostForms: 0 };
     expect(await run('prepare', HELD, about)).toEqual({ outcome: 'done' });
-    expect(asked).toEqual([
-      ['prepare', { brokers: 'all', workContacts: true, mayHaveGone: [], letters: 5, forms: 0 }],
-    ]);
+    expect(asked).toEqual([['prepare', { ...EVERYBODY, letters: 5, forms: 0 }]]);
   });
 
   it('[dashboard] counts the letters while it writes them', async () => {
@@ -269,7 +279,7 @@ describe('[job-cycle] prepare', () => {
     await folderDetails.noteVersion(ann, 1);
     const look = { jobId: asJobId('job-0'), startedAt: new Date(0), whyNot: undefined };
     const found = { newReplies: 0, unclearMail: 0, hadMore: false };
-    const all = { brokers: 'all', workContacts: true, mayHaveGone: [] };
+    const all = EVERYBODY;
     await looks.save(ann, { ...look, ...found, gotToEnd: false });
     expect(await run('prepare')).toEqual({ outcome: 'done' });
     expect(asked.at(-1)).toEqual(['prepare', { ...all, withoutReminders: true }]);
@@ -284,6 +294,37 @@ describe('[job-cycle] prepare', () => {
     await run('prepare');
     expect(asked.at(-1)).toEqual(['prepare', all]);
     expect(logger.entries.at(-1)?.fields).not.toHaveProperty('remindersWait');
+  });
+
+  it('[review-approve] says which reminders somebody left out, and none goes while that is not clear', async () => {
+    const { asked, folderDetails, logger, requests, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    const ref = asRequestRef('req-00000001');
+    requests.keepBack(ann, [ref], new Date(1));
+    await run('prepare');
+    const kept = new Map([[ref, { reason: 'left-out', since: new Date(1) }]]);
+    expect(asked.at(-1)).toMatchObject(['prepare', { keptBack: { requests: kept, damaged: [] } }]);
+
+    requests.damageKeptBack(ann, ref);
+    await run('prepare');
+    expect(asked.at(-1)).toMatchObject([
+      'prepare',
+      { keptBack: { damaged: [expect.any(String)] } },
+    ]);
+    expect(logger.entries).toContainEqual(
+      expect.objectContaining({
+        level: 'error',
+        fields: expect.objectContaining({ problemCode: 'JOB-10' }) as unknown,
+      }),
+    );
+  });
+
+  it('[review-approve] writes nothing when it cannot read which reminders somebody left out', async () => {
+    const { asked, folderDetails, requests, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    requests.listKeptBack = () => Promise.reject(new Error('It is away'));
+    await expect(run('prepare')).rejects.toThrow('It is away');
+    expect(asked).toEqual([]);
   });
 
   // A job before it was cut off, or never ran. The letters would have the old name.
@@ -338,7 +379,7 @@ describe('[job-cycle] prepare', () => {
     await run('prepare');
     expect(asked[1]).toEqual([
       'prepare',
-      { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
+      { ...EVERYBODY, brokers: 'people-search', workContacts: false },
     ]);
   });
 

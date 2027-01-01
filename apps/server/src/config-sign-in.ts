@@ -5,6 +5,7 @@ import {
   type OidcSettings,
 } from '@unlisted/auth-oidc';
 import {
+  ASK_AGAIN_MINUTES,
   ProblemError,
   SERVICE_RETURN_ADDRESS,
   SIGNED_OUT_ADDRESS,
@@ -23,6 +24,8 @@ export interface ServiceSettings {
   /** Only for the host in the address of the service. */
   readonly allowsPrivateAddress: boolean;
   readonly rules: ServiceRules;
+  /** When somebody is signed in and the service has said nothing about them for so long, it is asked again. */
+  readonly askAgainAfterMs: number;
 }
 
 export interface SignInSettings {
@@ -58,6 +61,7 @@ const NAMES: ReadonlySet<string> = new Set([
   'OIDC_USER_GROUP',
   'OIDC_AUTO_ACCOUNTS',
   'OIDC_ALLOWED_DOMAINS',
+  'OIDC_ASK_AGAIN_MINUTES',
 ]);
 
 const PASSWORDS = 'PASSWORD_SIGN_IN';
@@ -213,7 +217,20 @@ function readService(read: SettingsReader): ServiceSettings | undefined {
     }),
     allowsPrivateAddress: yesOrNo(read, 'OIDC_ALLOW_PRIVATE_ADDRESS') ?? false,
     rules,
+    askAgainAfterMs: readAskAgain(optional('OIDC_ASK_AGAIN_MINUTES')) * 60_000,
   };
+}
+
+function readAskAgain(value: string | undefined): number {
+  const { usual, least, most } = ASK_AGAIN_MINUTES;
+  if (value === undefined) return usual;
+  const minutes = /^\d{1,3}$/.test(value) ? Number(value) : NaN;
+  if (minutes >= least && minutes <= most) return minutes;
+  throw fault(
+    'OIDC_ASK_AGAIN_MINUTES says after how many minutes the service is asked again about somebody who is ' +
+      `signed in, so it has to be a whole number from ${String(least)} to ${String(most)}. Without it, ` +
+      `that is ${String(usual)}`,
+  );
 }
 
 function readClaims(optional: SettingsReader['optional'], rules: ServiceRules): ClaimNames {

@@ -1,3 +1,4 @@
+import type { NewSession, SessionQuestion, StoredSession } from '@unlisted/core';
 import { SERVICE } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -52,6 +53,7 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
         role: 'user',
         startedAt: later(5),
         lastSeenAt: later(5),
+        answeredAt: later(5),
       });
       expect((await harness.entries()).at(-1)).toEqual({
         id: idOf('one'),
@@ -129,6 +131,126 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
       expect(await open()).toEqual(['a1', 'b']);
       expect(await sessions.removeOlder({ startedBefore: START, seenBefore: never })).toBe(1);
       expect(await open()).toEqual(['b']);
+    });
+  });
+
+  describe('[service-sessions] a session that the service is asked about', () => {
+    const fromService = (tokenHash: string, refreshToken?: string): NewSession => ({
+      ...session(tokenHash, ann),
+      method: 'service',
+      refreshToken,
+    });
+    const read = async (tokenHash: string): Promise<StoredSession> => {
+      const found = await harness.sessions.find(tokenHash);
+      if (found === undefined) throw new Error('There is no such session');
+      return found;
+    };
+    const ask = async (stored: StoredSession): Promise<SessionQuestion> => {
+      const question = await harness.sessions.beginQuestion(stored);
+      if (question === undefined) throw new Error('Something else asks');
+      return question;
+    };
+
+    it('has its refresh token and the time of the last answer, which one with a password has not', async () => {
+      const { clock, sessions } = harness;
+      clock.advanceMs(7);
+      await sessions.add(fromService('a1', 'sealed-1'), entry());
+      await sessions.add(fromService('a2'), entry());
+      await sessions.add(session('b', ben), entry());
+      expect(await read('a1')).toMatchObject({ refreshToken: 'sealed-1', answeredAt: later(7) });
+      expect((await read('a1')).askedAt).toBeUndefined();
+      // The service has vouched for somebody who signs in, whether or not it gave a token.
+      for (const [other, time] of [
+        ['a2', later(7)],
+        ['b', undefined],
+      ] as const) {
+        const { refreshToken, answeredAt, askedAt } = await read(other);
+        expect([refreshToken, answeredAt, askedAt]).toEqual([undefined, time, undefined]);
+      }
+    });
+
+    it('has the time at which the service spoke when that was a while before it began', async () => {
+      const { clock, sessions } = harness;
+      clock.advanceMs(900);
+      await sessions.add({ ...fromService('a1', 'sealed-1'), answerAgeMs: 600 }, entry());
+      expect(await read('a1')).toMatchObject({ startedAt: later(900), answeredAt: later(300) });
+      // Also without a token, because the time for that counts from there too.
+      await sessions.add({ ...fromService('a2'), answerAgeMs: 600 }, entry());
+      expect(await read('a2')).toMatchObject({ startedAt: later(900), answeredAt: later(300) });
+    });
+
+    it('is asked about once by those who read the same', async () => {
+      const { clock, sessions } = harness;
+      await sessions.add(fromService('a1', 'sealed-1'), entry());
+      await sessions.add(fromService('a2', 'sealed-2'), entry());
+      const before = await read('a1');
+      clock.advanceMs(1000);
+      const both = await Promise.all([
+        sessions.beginQuestion(before),
+        sessions.beginQuestion(before),
+      ]);
+      expect(both.filter((each) => each !== undefined)).toEqual([
+        { tokenHash: 'a1', askedAt: later(1000) },
+      ]);
+      expect(await read('a1')).toEqual({ ...before, askedAt: later(1000) });
+      expect((await read('a2')).askedAt).toBeUndefined();
+      // The one who knows of that question can begin the next one.
+      clock.advanceMs(1000);
+      expect(await sessions.beginQuestion(before)).toBeUndefined();
+      expect(await ask(await read('a1'))).toEqual({ tokenHash: 'a1', askedAt: later(2000) });
+    });
+
+    it('is not asked about when it has ended, has no token or another one', async () => {
+      const { clock, sessions } = harness;
+      await sessions.add(fromService('a1', 'sealed-1'), entry());
+      await sessions.add(fromService('a2'), entry());
+      const [first, without] = [await read('a1'), await read('a2')];
+      clock.advanceMs(1000);
+      expect(await sessions.beginQuestion(without)).toBeUndefined();
+      expect(await sessions.beginQuestion({ ...first, refreshToken: 'sealed-2' })).toBeUndefined();
+      expect(await sessions.beginQuestion({ ...first, answeredAt: later(1) })).toBeUndefined();
+      expect(await sessions.beginQuestion({ ...first, answeredAt: undefined })).toBeUndefined();
+      await sessions.remove('a1');
+      expect(await sessions.beginQuestion(first)).toBeUndefined();
+      expect(await open()).toEqual(['a2']);
+    });
+
+    it('keeps another token only for its last question', async () => {
+      const { clock, sessions } = harness;
+      await sessions.add(fromService('a1', 'sealed-1'), entry());
+      await sessions.add(fromService('a2', 'sealed-2'), entry());
+      const before = await read('a1');
+      const old = await ask(before);
+      clock.advanceMs(1000);
+      const question = await ask(await read('a1'));
+      await ask(await read('a2'));
+      await sessions.keepRefreshToken(old, 'sealed-old');
+      await sessions.keepRefreshToken({ ...question, tokenHash: 'gone' }, 'sealed-old');
+      const after = { ...before, askedAt: later(1000) };
+      expect(await read('a1')).toEqual(after);
+      await sessions.keepRefreshToken(question, 'sealed-3');
+      // It is still a question without an answer.
+      expect(await read('a1')).toEqual({ ...after, refreshToken: 'sealed-3' });
+      expect((await read('a2')).refreshToken).toBe('sealed-2');
+    });
+
+    it('says whether the last one came without a token', async () => {
+      const { clock, sessions } = harness;
+      const isWithout = () => sessions.cameWithoutRefreshToken();
+      expect(await isWithout()).toBe(false);
+      await sessions.add(session('b', ben), entry());
+      expect(await isWithout()).toBe(false);
+      for (const [name, token] of [
+        ['a1', undefined],
+        ['a2', 'sealed-2'],
+        ['a3', undefined],
+      ] as const) {
+        clock.advanceMs(1000);
+        await sessions.add(fromService(name, token), entry());
+        expect(await isWithout()).toBe(token === undefined);
+      }
+      await sessions.remove('a3');
+      expect(await isWithout()).toBe(false);
     });
   });
 

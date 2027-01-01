@@ -127,6 +127,44 @@ describe('[review-approve] the letters that wait', () => {
     await press('Send 50 letters…');
     expect(dialog().getByRole('button', { name: 'Send 50 letters to 50 companies' })).toBeEnabled();
     expect(screen.getByRole('dialog')).toHaveTextContent('47 companies get these details');
+    expect(screen.getByRole('dialog')).toHaveTextContent('Some of them may have had no details');
+  });
+
+  it('says that all of them go together only when that is so', async () => {
+    const { pretend, of } = withLetters(40, (one) => {
+      one.today = { limit: 50, left: 4, isOneMoreUsed: false };
+    });
+    const first = await openApp(page(), pretend);
+    expect(main()).not.toHaveTextContent('All of them go together');
+    expect(main()).toHaveTextContent('Not all of them can go today. Set aside the ones');
+    first.unmount();
+    of.today = { limit: 50, left: 0, isOneMoreUsed: true };
+    const second = await openApp(page(), pretend);
+    expect(main()).not.toHaveTextContent(/All of them go together|Not all of them can go today/);
+    second.unmount();
+    delete of.today;
+    const third = await openApp(page(), pretend);
+    expect(main()).toHaveTextContent('All of them go together. Set aside the ones');
+    third.unmount();
+    // Somebody without a mailbox sends each of them alone.
+    of.whyNotSend = 'no-mailbox';
+    const fourth = await openApp(page(), pretend);
+    expect(main()).not.toHaveTextContent('go together');
+    fourth.unmount();
+    delete of.whyNotSend;
+    of.letters = of.letters.slice(0, 1);
+    await openApp(page(), pretend);
+    expect(main()).toHaveTextContent('Read it, and set it aside if it should not go.');
+    expect(main()).not.toHaveTextContent('All of them');
+  });
+
+  it('says of one company that it learns something new, and not of some of them', async () => {
+    const { pretend } = withLetters(4);
+    await openApp(page(), pretend);
+    await press('Send all 4 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '1 company gets these details for the first time. It may have had no details until now.',
+    );
   });
 
   it('says so when the day has no room, and offers no press', async () => {
@@ -187,6 +225,83 @@ describe('[review-approve] the letters that wait', () => {
   });
 });
 
+describe('[review-approve] a reminder to a company that did answer', () => {
+  const answered = (...companies: readonly string[]) =>
+    withLetters(12, (of) => {
+      of.letters = of.letters.map((letter) =>
+        companies.includes(letter.company)
+          ? { ...letter, answeredUnclearly: { at: '2026-12-12T10:00:00.000Z' } }
+          : letter,
+      );
+    });
+  const SAYS =
+    'did answer, on 12 December. Read the answer, and check whether the reminder is still right.';
+
+  it('says so beside the letter, with the way to the answer and to set it aside', async () => {
+    const { pretend } = answered(COMPANY.reminder);
+    await openApp(page(), pretend);
+    await follow(new RegExp(`^${COMPANY.reminder}`));
+    expect(main()).toHaveTextContent(`This company ${SAYS}`);
+    expect(button('Set this one aside')).toBeEnabled();
+    expect(screen.getByRole('link', { name: 'Read the answer' })).toHaveAttribute(
+      'href',
+      `/people/${ZOE}/${refOf(1)}`,
+    );
+    await follow(new RegExp(`^${COMPANY.other}`));
+    expect(main()).not.toHaveTextContent(/did answer/);
+    expect(screen.queryByRole('link', { name: 'Read the answer' })).toBeNull();
+  });
+
+  it('says so in the last question, and sends it all the same after a yes', async () => {
+    const { pretend, of } = answered(COMPANY.reminder);
+    const app = await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    const question = screen.getByRole('dialog');
+    expect(question).toHaveTextContent(`${COMPANY.reminder} ${SAYS}`);
+    expect(question).not.toHaveTextContent(`${COMPANY.other} did answer`);
+    const all = of.letters.length;
+    await answer(/^Send/);
+    expect(sentBody(app)?.letters).toHaveLength(all);
+  });
+
+  it('names each of several, and none that is set aside', async () => {
+    const { pretend } = answered(COMPANY.reminder, COMPANY.other);
+    await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      `${COMPANY.reminder} did answer, on 12 December. ${COMPANY.other} did answer, on 12 December. ` +
+        'Read the answers, and check whether the reminders are still right.',
+    );
+    await answer('Go back');
+    await setAside(COMPANY.reminder);
+    await press(/^Send .*…$/);
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(`${COMPANY.reminder} did answer`);
+    expect(screen.getByRole('dialog')).toHaveTextContent(`${COMPANY.other} ${SAYS}`);
+  });
+
+  it('names five at most, and says how many more did', async () => {
+    const { pretend } = withLetters(12, (of) => {
+      of.letters = of.letters.map((letter, index) =>
+        index < 7
+          ? { ...letter, kind: 'reminder', answeredUnclearly: { at: '2026-12-12T10:00:00.000Z' } }
+          : letter,
+      );
+    });
+    await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    const said = screen.getByRole('dialog').textContent;
+    expect(said.match(/did answer, on 12 December/g)).toHaveLength(5);
+    expect(said).toContain('So did 2 more.');
+  });
+
+  it('asks nothing about it when no company has answered like that', async () => {
+    const { pretend } = withLetters();
+    await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent(/did answer/i);
+  });
+});
+
 describe('[review-approve] leaving one out', () => {
   it('asks first, and says that the company is not written to from then on', async () => {
     const { pretend } = withLetters();
@@ -211,7 +326,7 @@ describe('[review-approve] leaving one out', () => {
 
   it.each([
     [COMPANY.answer, 'gets no answer. The request stays open'],
-    [COMPANY.reminder, 'gets no reminder this time.'],
+    [COMPANY.reminder, 'gets no reminder until you undo that, on the page of this company.'],
   ])('says what it means for %s', async (company, says) => {
     const { pretend } = withLetters();
     await openApp(page(), pretend);
@@ -434,7 +549,7 @@ describe('[review-approve] sending', () => {
     for (const says of [
       '1 answer, 1 reminder and 8 first letters, to 10 companies, from zoe@example.org.',
       '8 companies get these details for the first time.',
-      `${COMPANY.reminder} gets no reminder this time. Unlisted does not write to ${COMPANY.first} from now on.`,
+      `${COMPANY.reminder} gets no reminder until you undo that. Unlisted does not write to ${COMPANY.first} from now on.`,
       'nobody can stop it, and no letter can be called back.',
     ]) {
       expect(question).toHaveTextContent(says);
@@ -489,6 +604,126 @@ describe('[review-approve] sending', () => {
     expect(main()).not.toHaveTextContent('Still wait');
   });
 
+  /** An answer, two reminders and 37 first letters, of which one can go. */
+  const fourOfForty = () =>
+    withLetters(40, (of) => {
+      of.today = { limit: 50, left: 4, isOneMoreUsed: false };
+    });
+
+  it('counts against those that may go today, and says of the others that they wait', async () => {
+    const { pretend, of } = fourOfForty();
+    await openApp(page(), pretend);
+    await press('Send 4 letters…');
+    const going = { state: 'running', id: 'send-1', went: [], of: 4, forAnotherDay: 36 } as const;
+    pretend.behave({ kind: 'answers', status: 200, body: going }, 'sendLetters');
+    pretend.behave({ kind: 'answers', status: 200, body: going }, 'sending');
+    await answer('Send 4 letters to 4 companies');
+    expect(heading('Sending 4 letters')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('0 of 4 have gone');
+    expect(main()).toHaveTextContent('36 letters wait for another day, and for another press');
+    // It does not know which ones go, so it says of none that it has not gone yet.
+    expect(main()).not.toHaveTextContent(/not yet|40/);
+    expect(of.sending.state).toBe('none');
+  });
+
+  const sendFour = async (change: (of: PersonWorld) => void = () => undefined) => {
+    const { pretend, of } = fourOfForty();
+    const app = await openApp(page(), pretend);
+    await press('Send 4 letters…');
+    change(of);
+    await answer('Send 4 letters to 4 companies');
+    await later(2);
+    return { app, of, pretend };
+  };
+
+  it('says afterwards that the others had no turn and wait, and not that they did not go', async () => {
+    await sendFour();
+    expect(heading('4 letters went')).toBeInTheDocument();
+    expect(heading('4 letters went', 2)).toBeInTheDocument();
+    expect(rows(/^Went/)).toHaveLength(4);
+    expect(rows(/^Still wait/)).toHaveLength(36);
+    expect(main()).toHaveTextContent(
+      '36 letters were not sent yet and still wait, for another press on Send. Only so many can go in one day.',
+    );
+    expect(main()).not.toHaveTextContent(/did not go|of 40|every letter|All of them went/);
+    expect(button('Check the 36 letters that wait')).toBeEnabled();
+    expect(main()).toHaveTextContent('No more can go today, so look again on another day.');
+  });
+
+  it.each([0, 2, 500])(
+    'says the same of that send when %i more can go at a later time',
+    async (left) => {
+      const { app, of, pretend } = await sendFour();
+      const says = () =>
+        [
+          ...screen.getAllByRole('heading').map(({ textContent }) => textContent),
+          ...rows(/^Still wait/),
+          /36 letters were not sent yet.*?one day\./.exec(main().textContent)?.[0],
+        ].filter((text) => text !== undefined);
+      const before = says();
+      app.unmount();
+      of.today = { limit: 500, left, isOneMoreUsed: false };
+      await openApp(page(), pretend);
+      await press('What came of the last letters');
+      expect(says()).toEqual(before);
+    },
+  );
+
+  it('names another day only while no more can go today', async () => {
+    const { app, of, pretend } = await sendFour();
+    of.today = { limit: 50, left: 0, isOneMoreUsed: false };
+    const open = async () => {
+      app.unmount();
+      cleanup();
+      await openApp(page(), pretend);
+      await press('What came of the last letters');
+    };
+    await open();
+    expect(main()).toHaveTextContent(
+      'Nothing happened to them. No more can go today, so look again on another day.',
+    );
+    // That day has come.
+    of.today = { limit: 50, left: 50, isOneMoreUsed: false };
+    await open();
+    expect(main()).toHaveTextContent(
+      'Nothing happened to them. Look again, then press Send once more.',
+    );
+    expect(main()).not.toHaveTextContent('another day');
+  });
+
+  it.each([0, 50])(
+    'asks a helper, who cannot send them, for nothing when %i more can go',
+    async (left) => {
+      const { app, of, pretend } = await sendFour();
+      app.unmount();
+      of.person.mayDo = 'view';
+      of.today = { limit: 50, left, isOneMoreUsed: false };
+      await openApp(page(), pretend);
+      await press('What came of the last letters');
+      expect(main()).toHaveTextContent(
+        'Nothing happened to them. Only whoever added this person can send them.',
+      );
+      expect(main()).not.toHaveTextContent(/look again|press Send/i);
+    },
+  );
+
+  it('counts only what really did not go among those of today', async () => {
+    const { pretend, of } = fourOfForty();
+    await openApp(page(), pretend);
+    await press('Send 4 letters…');
+    of.sendEnds = (letters) => ({
+      went: letters.slice(0, 3).map(nameOf),
+      refused: letters.slice(3, 4),
+      stillWait: letters.slice(4).map(nameOf),
+    });
+    await answer('Send 4 letters to 4 companies');
+    await later(2);
+    expect(heading('3 of 4 letters went')).toBeInTheDocument();
+    expect(heading('One letter did not go', 2)).toBeInTheDocument();
+    expect(main()).toHaveTextContent('3 letters went. Nothing is sent again by itself.');
+    expect(main()).toHaveTextContent('36 letters were not sent yet and still wait');
+  });
+
   it('counts only those that have gone, and lets nobody stop them', async () => {
     const { pretend, of } = withLetters(12, (one) => {
       one.sending = {
@@ -510,7 +745,11 @@ describe('[review-approve] sending', () => {
     // Without an answer the page keeps asking, and says so.
     pretend.behave({ kind: 'no-connection' }, 'sending');
     await later();
-    expect(main()).toHaveTextContent('Unlisted does not answer right now.');
+    expect(main()).toHaveTextContent(
+      'Unlisted does not answer right now. The letters may still be going, and this page looks again.',
+    );
+    // It knows neither whether they go on, nor how long that takes.
+    expect(document.body).not.toHaveTextContent(/letters go on|They go on|The rest takes about/);
   });
 
   it('starts nothing twice, however often somebody presses', async () => {
@@ -626,7 +865,7 @@ describe('[review-approve] when nothing was sent', () => {
     expect(sends(app)).toBe(1);
     expect(
       screen.getByRole('dialog', { name: `Send the reminder to ${COMPANY.other} again?` }),
-    ).toHaveTextContent('gets no reminder this time');
+    ).toHaveTextContent('gets no reminder until you undo that');
     // This was the last question, so the answer sends the others.
     expect(screen.getByRole('dialog')).toHaveTextContent('the other 11 letters go.');
     await answer('Leave it out, and send the other 11');
@@ -1225,7 +1464,7 @@ describe('[send-result] what came of them', () => {
 
   it('asks what became of the one that nobody knows about, and nothing goes before that', async () => {
     const { app, of } = await ended(ENDS.stopped);
-    expect(heading('6 of 12 letters went')).toBeInTheDocument();
+    expect(heading('6 letters went, and nobody knows about 1')).toBeInTheDocument();
     expect(main()).toHaveTextContent(
       '6 letters went and 5 still wait. For one, nobody knows. (MAILBOX-03)',
     );
@@ -1263,8 +1502,70 @@ describe('[send-result] what came of them', () => {
       mayHaveGone: 'any',
     }));
     expect(heading('Nobody knows whether they went')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('Nobody knows whether 2 letters went. 10 still wait.');
+    expect(main()).not.toHaveTextContent('No letter went');
     expect(screen.getAllByRole('button', { name: 'It went' })).toHaveLength(2);
     expect(screen.queryByRole('button', { name: /all/i })).toBeNull();
+  });
+
+  /** Unlisted was stopped while it sent: so many are known to have gone, and nobody knows of the others. */
+  const cutOff =
+    (
+      went: number,
+      more: (letters: readonly RefusedLetter[]) => Partial<SendingEnded> = () => ({}),
+    ) =>
+    (letters: readonly RefusedLetter[]): Partial<SendingEnded> => ({
+      ...stoppedBy('cut-off', 'APP-01')(letters),
+      went: letters.slice(0, went).map(nameOf),
+      open: letters.slice(went).map((letter) => ({ ...nameOf(letter), said: 'nothing' })),
+      stillWait: [],
+      mayHaveGone: 'any',
+      ...more(letters),
+    });
+
+  it('never says that no letter went when nobody knows that', async () => {
+    await ended(cutOff(0));
+    expect(heading('Nobody knows whether they went')).toBeInTheDocument();
+    expect(main()).toHaveTextContent('Nobody knows whether 12 letters went. (APP-01)');
+    expect(main()).not.toHaveTextContent(/No letter went|Nothing went|letters? did not go/);
+    expect(main()).toHaveTextContent('Unlisted was stopped in the middle of its work');
+  });
+
+  it('says after a send that was cut off how many went, and of how many nobody knows', async () => {
+    await ended(cutOff(3));
+    // "3 of 12" alone would sound as if the other 9 had not gone.
+    expect(heading('3 letters went, and nobody knows about 9')).toBeInTheDocument();
+    expect(main()).not.toHaveTextContent('3 of 12');
+    expect(main()).toHaveTextContent('3 letters went. For 9, nobody knows. (APP-01)');
+    expect(rows(/^Went/)).toHaveLength(3);
+    expect(rows(/^Nobody knows/)).toHaveLength(9);
+  });
+
+  it.each([
+    [
+      'is still being noted',
+      (letters: readonly RefusedLetter[]) => ({
+        open: [],
+        toTell: letters.map((letter) => ({ ...nameOf(letter), said: 'went' as const })),
+      }),
+    ],
+    [
+      'only counts as sent',
+      (letters: readonly RefusedLetter[]) => ({
+        open: [],
+        went: letters.map(nameOf),
+        saidToHaveGone: letters.map((letter) => ({
+          ...nameOf(letter),
+          said: 'count-as-sent' as const,
+        })),
+      }),
+    ],
+  ])('does not say that no letter went when one %s', async (_what, more) => {
+    await ended(cutOff(0, more), (of) => {
+      of.letters = of.letters.slice(0, 2);
+      of.cannotBeTold = true;
+    });
+    expect(main()).not.toHaveTextContent(/No letter went|Nothing went/);
   });
 
   it('offers to try again or to close it when it cannot be noted', async () => {
@@ -1408,7 +1709,7 @@ describe('[send-result] what came of them', () => {
     pretend.behave({ kind: 'answers', status: 200, body }, 'sending');
     app.unmount();
     await openApp(page(), pretend);
-    expect(heading('6 of 12 letters went')).toBeInTheDocument();
+    expect(heading('6 letters went')).toBeInTheDocument();
     expect(rows(/^Being noted, as somebody said/)).toEqual(['Grovefield Finder First letter']);
     expect(rows(/^Went/)).toHaveLength(6);
     expect(heading('Noting that the letter to Grovefield Finder went', 3)).toBeInTheDocument();
@@ -1447,7 +1748,7 @@ describe('[send-result] what came of them', () => {
     await say(COMPANY.reminder, 'I cannot tell');
     await say(COMPANY.reminder, 'Count it as sent');
     await later(3);
-    expect(heading('1 of 2 letters went')).toBeInTheDocument();
+    expect(heading('1 letter went')).toBeInTheDocument();
     expect(rows(/^Went/)).toEqual([`${COMPANY.answer} Answer`]);
     expect(rows(/^Counted as sent/)).toEqual([`${COMPANY.reminder} Reminder`]);
     expect(main()).toHaveTextContent('the company may never have got it.');

@@ -1,18 +1,30 @@
-import type {
-  Bucket,
-  LetterName,
-  NamedLetter,
-  RequestAnswer,
-  RequestLine,
-  RunAnswer,
-  SaidToHaveGone,
-  SendingEnded,
-  SentLine,
-  WhatToDo,
-  WhyNotSend,
+import {
+  DAYS_AFTER_REMINDER,
+  mapStatus,
+  mayGoToday,
+  type Bucket,
+  type KeptBackReason,
+  type LetterName,
+  type LettersToCheck,
+  type NamedLetter,
+  type RequestAnswer,
+  type RequestLine,
+  type RunAnswer,
+  type SaidToHaveGone,
+  type SendingEnded,
+  type SentLine,
+  type WhatToDo,
+  type WhyNotSend,
 } from '@unlisted/core';
 import type { Answers } from './answers.js';
-import { checkAnswer, checkForm, noteAnswer, noteForm, pasteBeside } from './by-hand-answers.js';
+import {
+  checkAnswer,
+  checkForm,
+  noteAnswer,
+  noteForm,
+  pasteBeside,
+  withMark,
+} from './by-hand-answers.js';
 import { Refused, refuse } from './refused.js';
 import {
   NOW,
@@ -21,6 +33,7 @@ import {
   nameOf,
   run,
   sameLetter,
+  trailPage,
   type PersonWorld,
   type World,
 } from './world.js';
@@ -31,6 +44,9 @@ interface Shown extends LetterName {
 
 const bucketOf = ({ status }: PersonWorld['requests'][number]): Bucket | 'unknown' =>
   status.kind === 'mapped' ? status.bucket : 'unknown';
+
+const todayOf = ({ today }: PersonWorld): LettersToCheck['today'] =>
+  today ?? { limit: 50, left: 50, isOneMoreUsed: false };
 
 function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   const { mailbox, person, sending } = of;
@@ -139,6 +155,65 @@ function takeOut(of: PersonWorld, letters: readonly LetterName[]): void {
   of.listVersion += 1;
 }
 
+const DAY_IN_MS = 24 * 60 * 60 * 1000;
+/** How long the removal tool waits before a reminder. */
+const WAIT_DAYS = 30;
+type ShownRequest = PersonWorld['requests'][number];
+
+/** What the page of a request without a reminder says, made as on the real server. */
+function withoutReminder(one: ShownRequest, isOwner: boolean): ShownRequest {
+  const { reminderKeptBack: why, sentAt } = one;
+  const dueAt =
+    sentAt === undefined ? undefined : new Date(Date.parse(sentAt) + WAIT_DAYS * DAY_IN_MS);
+  const now = new Date(NOW);
+  const status = mapStatus({
+    ...{ upstreamState: 'sent', hasFormSheet: false, ownPhoneCompany: false, byHandOnly: false },
+    ...{ answer: 'not_sent', reminderAfterDays: WAIT_DAYS, regulator: 'the Example Commissioner' },
+    ...(why === undefined
+      ? { reminder: 'not_written', dueAt, now }
+      : { reminder: 'kept_back', keptBackBecause: why, isOwner, dueAt, now }),
+  });
+  const canComplain = bucketOf({ ...one, status }) === 'needs_escalation';
+  const complainAt = dueAt && new Date(dueAt.getTime() + DAYS_AFTER_REMINDER * DAY_IN_MS);
+  const isToCome = why === undefined && dueAt !== undefined && now <= dueAt;
+  const next = isToCome
+    ? ({ what: 'reminder', at: dueAt.toISOString() } as const)
+    : complainAt && ({ what: 'complain', at: complainAt.toISOString() } as const);
+  const isPutAway = one.complaintPutAway === true;
+  return {
+    ...one,
+    status,
+    toDo: canComplain && !isPutAway ? 'complain' : undefined,
+    next: canComplain ? undefined : next,
+  };
+}
+
+/** As the real server, which writes no reminder to a company again after somebody set one aside. */
+export function keepRemindersBack(
+  of: PersonWorld,
+  letters: readonly LetterName[],
+  why: KeptBackReason = 'left-out',
+): void {
+  const refs = letters.filter(({ followUp }) => followUp === 'reminder').map(({ ref }) => ref);
+  of.requests = of.requests.map((one) =>
+    !refs.includes(one.ref)
+      ? one
+      : withoutReminder(
+          {
+            ...one,
+            waiting: [],
+            reminderKeptBack: why,
+            // Where nobody can tell whether the person did it, the history does not say that they did.
+            timeline:
+              why === 'left-out'
+                ? [...one.timeline, { kind: 'reminder-left-out', at: NOW }]
+                : one.timeline,
+          },
+          true,
+        ),
+  );
+}
+
 function notDone(
   of: PersonWorld,
   letters: readonly LetterName[],
@@ -183,7 +258,9 @@ export const requestAnswers: Answers<
   | 'requests'
   | 'request'
   | 'putComplaintAway'
+  | 'letReminderGo'
   | 'runs'
+  | 'personTrail'
   | 'letters'
   | 'sendLetters'
   | 'sending'
@@ -231,6 +308,8 @@ export const requestAnswers: Answers<
       hold: undefined,
       damaged: 0,
       damagedReplies: 0,
+      canFindReplies:
+        of.mailbox.state !== 'none' && of.requests.some(({ sentAt }) => sentAt !== undefined),
       ...of.work,
     };
   },
@@ -256,7 +335,12 @@ export const requestAnswers: Answers<
     };
   },
 
-  request: ({ of, asks: { params } }) => found(of.requests.find(({ ref }) => ref === params.ref)),
+  request: ({ of, asks: { params } }) => {
+    const shown = found(of.requests.find(({ ref }) => ref === params.ref));
+    return shown.reminderKeptBack === undefined
+      ? shown
+      : withoutReminder(shown, of.person.mayDo === 'everything');
+  },
 
   putComplaintAway: ({ of, asks: { params, body } }) => {
     const shown = found(of.requests.find(({ ref }) => ref === params.ref));
@@ -271,7 +355,19 @@ export const requestAnswers: Answers<
     of.requests = of.requests.map((one) => (one === shown ? now : one));
   },
 
+  letReminderGo: ({ of, asks: { params } }) => {
+    if (of.person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
+    const shown = found(of.requests.find(({ ref }) => ref === params.ref));
+    const { reminderKeptBack, ...rest } = shown;
+    if (reminderKeptBack === undefined) return;
+    const timeline = rest.timeline.filter(({ kind }) => kind !== 'reminder-left-out');
+    const now = withoutReminder({ ...rest, timeline }, true);
+    of.requests = of.requests.map((one) => (one === shown ? now : one));
+  },
+
   runs: ({ of }) => ({ runs: of.runs }),
+
+  personTrail: ({ world, of, asks: { query } }) => trailPage(world, of.trail, query?.after),
 
   letters: ({ of }) => ({
     listVersion: String(of.listVersion),
@@ -281,7 +377,7 @@ export const requestAnswers: Answers<
     consent: consentOf(of),
     mailbox: mailboxOf(of),
     ...(of.person.mayDo === 'view' ? {} : { hasMailbox: of.mailbox.state !== 'none' }),
-    today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
+    today: todayOf(of),
     whyNotSend: whyNotSend(of),
     remindersWait: of.remindersWait === true,
     failedLook: of.remindersWait === true && openLook(of) === undefined ? FAILED_LOOK : undefined,
@@ -322,26 +418,45 @@ export const requestAnswers: Answers<
     }
     const isIn = (names: readonly LetterName[]) =>
       list.filter((letter) => names.some((one) => sameLetter(one, letter))).map(nameOf);
-    const [went, setAside] = [isIn(body.letters), isIn(body.setAside)];
+    const [approved, setAside] = [isIn(body.letters), isIn(body.setAside)];
+    // The day has a limit. Answers and reminders go first, as the real server has it.
+    const { firstLetters, followUpsHeldBack } = mayGoToday(
+      todayOf(of),
+      approved.map((one) => ({ ...one, byHandOnly: false })),
+    );
+    const isFirst = ({ followUp }: LetterName) => followUp === undefined;
+    const went = [
+      ...(followUpsHeldBack > 0 ? [] : approved.filter((one) => !isFirst(one))),
+      ...approved.filter(isFirst).slice(0, firstLetters),
+    ];
+    const later = approved.length - went.length;
+    const held = later === 0 ? {} : { forAnotherDay: later };
+    const noTurn = later === 0 ? {} : { hadNoTurn: later };
     if (of.folderBehind === true) {
       ended.set(of, { went: [], setAside: [], stopped: FOLDER_BEHIND });
-    } else if (went.some((letter) => isAmong(of.notChosen, letter))) {
+    } else if (approved.some((letter) => isAmong(of.notChosen, letter))) {
       ended.set(of, { went: [], setAside: [], stopped: NOT_CHOSEN });
     } else if (of.sendEnds !== undefined) {
-      const approved = list
-        .filter((one) => isAmong(went, one))
+      const those = list
+        .filter((one) => isAmong(approved, one))
         .map((one) => ({ ...nameOf(one), fingerprint: one.fingerprint }));
-      const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(approved) };
+      keepRemindersBack(of, setAside);
+      const result = { went: [], setAside, stopped: undefined, ...of.sendEnds(those) };
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
-      ended.set(of, result);
+      ended.set(of, result.stopped === undefined ? { ...result, ...noTurn } : result);
     } else {
+      keepRemindersBack(of, setAside);
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
-      takeOut(of, named);
-      ended.set(of, { went, setAside, stopped: undefined });
+      takeOut(of, [...went, ...setAside]);
+      ended.set(of, { went, setAside, stopped: undefined, ...noTurn });
     }
-    of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length };
+    if (of.sendEnds === undefined && of.folderBehind !== true) {
+      const today = todayOf(of);
+      of.today = { ...today, left: Math.max(0, today.left - went.length) };
+    }
+    of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length, ...held };
     return of.sending;
   },
 
@@ -363,7 +478,7 @@ export const requestAnswers: Answers<
         canCloseAnyway: false,
         mayHaveGone: 'none',
         saidToHaveGone: [],
-        of: of.sending.of,
+        of: of.sending.of + (of.sending.forAnotherDay ?? 0),
         ...result,
       };
       of.answers = [];
@@ -443,6 +558,7 @@ export const requestAnswers: Answers<
     const letters = shownLetters(of, body.letters);
     return work(world, of, 'act', {
       done: () => {
+        keepRemindersBack(of, letters);
         takeOut(of, letters);
       },
       failed: () => {
@@ -521,7 +637,8 @@ export const requestAnswers: Answers<
     return undefined;
   },
 
-  reply: ({ of, asks: { params } }) => found(of.replies.find(({ id }) => id === params.replyId)),
+  reply: ({ of, asks: { params } }) =>
+    withMark(found(of.replies.find(({ id }) => id === params.replyId))),
 
   markReplyRead: ({ of, asks: { params } }) => {
     const isDamaged = of.requests.some(({ damagedToRead }) =>
@@ -541,7 +658,8 @@ export const requestAnswers: Answers<
     return start(world, of, 'act');
   },
 
-  pasteReplyText: ({ of, asks: { params, body } }) => pasteBeside(of, params.replyId, body.text),
+  pasteReplyText: ({ of, asks: { params, body } }) =>
+    pasteBeside(of, params.replyId, body.text, body.insteadOf),
 
   addReply: ({ world, of, asks: { params, body } }) => {
     const given = { ref: params.ref, text: body.text, sentMyself: body.sentMyself };
@@ -591,13 +709,15 @@ const answersAbout = (
 /** The last send, without the letters that somebody has taken out since. */
 function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
   if (sending.state !== 'ended') return sending;
-  const { refused, refusedWhenAsked, stillWait } = sending;
+  const { hadNoTurn = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
   const waits = (one: LetterName) => isAmong(letters, one);
+  const noTurn = Math.min(hadNoTurn, stillWait.filter(waits).length);
   return {
-    ...sending,
+    ...rest,
     refused: refused.filter(waits),
     refusedWhenAsked: refusedWhenAsked.filter(waits),
     stillWait: stillWait.filter(waits),
+    ...(noTurn === 0 ? {} : { hadNoTurn: noTurn }),
   };
 }
 

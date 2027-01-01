@@ -9,9 +9,9 @@ export type Failure =
   /** Nothing came back: no connection, or no server. */
   | { readonly kind: 'no-answer' };
 
-/** A sentence and the code of the problem. */
+/** A sentence and the code of the problem. There can be a link in the sentence. */
 export interface SentenceWithCode {
-  readonly sentence: string;
+  readonly sentence: ReactNode;
   readonly code: string;
 }
 

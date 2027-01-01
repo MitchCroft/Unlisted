@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import {
   ROUTES,
   outcomeOfService,
@@ -8,6 +16,7 @@ import {
 } from '@unlisted/core';
 import { Server, type Fetch, type Sent } from '../server/send.js';
 import type { Failure } from '../ui/index.js';
+import { ACCOUNT } from './address.js';
 import type { OtherTabs } from './tabs.js';
 import { arriveFromService, forgetPlace } from './way-back.js';
 import { arriveFromSignOut, type AtTheService } from './way-out.js';
@@ -51,11 +60,28 @@ export interface UseWho {
   readonly signedIn: () => Promise<void>;
   /** After signing out. */
   readonly signedOut: () => void;
+  readonly ownSession: OwnSession;
 }
 
 /** What the button to sign out calls once the session has ended. */
 export const SignedOutContext = createContext<() => void>(() => undefined);
 export const useSignedOut = (): (() => void) => useContext(SignedOutContext);
+
+/** What the page about one's own account has to know of this. */
+export interface OwnSession {
+  /** When the browser has got another session for the same account. */
+  readonly renewed: () => Promise<void>;
+  /** How connecting it with the service ended, for somebody who has just come back from there. */
+  readonly cameBack: () => ServiceOutcome | undefined;
+  /** Nobody has to be told that again. */
+  readonly seen: () => void;
+}
+export const OwnSessionContext = createContext<OwnSession | undefined>(undefined);
+export function useOwnSession(): OwnSession {
+  const session = useContext(OwnSessionContext);
+  if (session === undefined) throw new Error('This has to be inside SignedIn');
+  return session;
+}
 
 /** Who is signed in. Only the server says so: neither the browser nor another tab is believed. */
 export function useWho({
@@ -105,6 +131,8 @@ export function useWho({
         forgetPlace();
         // Before the screens are there, which look at the address.
         back?.();
+        // Only the page about the account says it to somebody who is signed in, and not on another day.
+        if (window.location.pathname !== ACCOUNT) cameBack.current = undefined;
       }
       setWho((before) => next(before, sent, { hasJustSignedIn, cameBack: ended, leftTo }));
       if (sent.ok && back !== undefined) tabs.tell('signed-in');
@@ -162,7 +190,18 @@ export function useWho({
     leave();
   }, [leave, tabs]);
 
-  return { server, who, startAgain, signedIn, signedOut };
+  const [readCameBack, seen] = [
+    useCallback(() => cameBack.current, []),
+    useCallback(() => {
+      cameBack.current = undefined;
+    }, []),
+  ];
+  const ownSession = useMemo(
+    () => ({ renewed: signedIn, cameBack: readCameBack, seen }),
+    [signedIn, readCameBack, seen],
+  );
+
+  return { server, who, startAgain, signedIn, signedOut, ownSession };
 }
 
 function next(

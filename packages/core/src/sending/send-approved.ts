@@ -20,12 +20,13 @@ import type { RequestRepository } from '../ports/request-repository.js';
 import type { SendingRepository } from '../ports/sending-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
 import type { RemindersWait } from '../reading/reminders-wait.js';
+import type { KeptBackReminders } from '../requests/kept-back-reminders.js';
+import { isKeptBack, type KeptBack } from '../requests/kept-back.js';
 import {
   UpstreamError,
   type ChosenCompanies,
   type LetterId,
   type MailboxLogin,
-  type MailProblem,
   type SendResult,
   type UpstreamGateway,
   type WaitingLetter,
@@ -59,6 +60,7 @@ export interface SendApprovedParts {
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly mailboxes: MailboxesToSendFrom;
   readonly remindersWait: Pick<RemindersWait, 'of'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly gateway: Pick<UpstreamGateway, 'readRecord' | 'setAside' | 'sendQueued'>;
   readonly daily: DailyLimit;
   readonly hash: TextHash;
@@ -129,6 +131,7 @@ interface Fits {
   readonly login: MailboxLogin;
   /** All that waits in the removal tool. */
   readonly waiting: readonly WaitingLetter[];
+  readonly keptBack: KeptBack;
 }
 
 class OneSend {
@@ -168,7 +171,7 @@ class OneSend {
     if (approved !== this.sending.fingerprint || atMostLetters !== undefined) {
       throw new NotNow('damaged');
     }
-    await this.leaveOut((await this.look('start')).waiting);
+    await this.leaveOut(await this.look('start'));
 
     const tries = await sendings.listTries(personId, triesSince(clock.now()));
     // From here to the first letter, everything is as late as it can be.
@@ -209,8 +212,8 @@ class OneSend {
 
   /** Asks everything anew. Throws the reason when something does not fit any more. */
   private async look(stage: SendingNow['stage']): Promise<Fits> {
-    const { folderDetails, gateway, hash, mailboxes, people, remindersWait, requests, sendings } =
-      this.parts;
+    const { folderDetails, gateway, hash, keptBackReminders, mailboxes, people } = this.parts;
+    const { remindersWait, requests, sendings } = this.parts;
     const { personId } = this;
     const sending = await sendings.findByJob(personId, this.job.id);
     if (sending === undefined) throw new NotNow('no-such-person');
@@ -225,6 +228,7 @@ class OneSend {
       listVersion: stage === 'start' ? ((await requests.load(personId))?.lettersVersion ?? '') : '',
       inDoubt: await sendings.listInDoubt(personId),
       remindersWait: await remindersWait.of(personId),
+      keptBack: await keptBackReminders.of(personId),
       // Last, because it is what goes.
       waiting: (await gateway.readRecord(personId)).waiting,
     };
@@ -233,7 +237,8 @@ class OneSend {
     // Both are there after a yes.
     if (person === undefined) throw new NotNow('no-such-person');
     if (mailbox === undefined) throw new NotNow('mailbox-changed');
-    return { yes: answer.yes, person, login: mailbox.login, waiting: now.waiting };
+    const { keptBack, waiting } = now;
+    return { yes: answer.yes, person, login: mailbox.login, waiting, keptBack };
   }
 
   /**
@@ -251,15 +256,19 @@ class OneSend {
   /**
    * Has the removal tool leave out what the person left out. It sends everything that waits, so nothing
    * goes unless all of these are gone from there.
+   *
+   * So does a reminder that they left out some other time. It can wait here when a job ended right after the
+   * removal tool wrote it. That is no part of this approval, so nothing is said of it there.
    */
-  private async leaveOut(waiting: readonly WaitingLetter[]): Promise<void> {
+  private async leaveOut({ keptBack, waiting }: Pick<Fits, 'keptBack' | 'waiting'>): Promise<void> {
     const { gateway, logger } = this.parts;
     const names = new Set(
       this.sending.letters.filter(({ part }) => part === 'set-aside').map(letterName),
     );
+    const isApproved = (letter: LetterId): boolean => names.has(letterName(letter));
     // The removal tool does not leave out a company while another letter waits for it.
     const letters = waiting
-      .filter((letter) => names.has(letterName(letter)))
+      .filter((letter) => isApproved(letter) || isKeptBack(keptBack, letter))
       .sort((a, b) => Number(a.followUp === undefined) - Number(b.followUp === undefined));
     if (letters.length === 0) return;
     let stopped: SendStop | undefined;
@@ -270,8 +279,10 @@ class OneSend {
       }
       try {
         await gateway.setAside(this.personId, letter, this.hold.stop);
-        this.leftOut = [...this.leftOut, idOf(letter)];
+        if (isApproved(letter)) this.leftOut = [...this.leftOut, idOf(letter)];
       } catch (error) {
+        // It is so for every letter, and has a reason that says more.
+        if (isPlaceUnknown(error)) throw error;
         stopped = 'not-set-aside';
         const { id: jobId } = this.job;
         logger.warn('A letter could not be set aside, so none goes', {
@@ -283,8 +294,17 @@ class OneSend {
     }
     // What the removal tool has now is what counts, whatever it answered.
     const now = (await gateway.readRecord(this.personId)).waiting.map(letterName);
-    this.leftOut = letters.filter((letter) => !now.includes(letterName(letter))).map(idOf);
-    if (stopped === undefined && this.leftOut.length < letters.length) stopped = 'not-set-aside';
+    const gone = letters.filter((letter) => !now.includes(letterName(letter)));
+    this.leftOut = gone.filter(isApproved).map(idOf);
+    const fromBefore = gone.length - this.leftOut.length;
+    if (fromBefore > 0) {
+      const { id: jobId } = this.job;
+      logger.info('Reminders that must not go still waited, and were set aside', {
+        jobId,
+        letters: fromBefore,
+      });
+    }
+    if (stopped === undefined && gone.length < letters.length) stopped = 'not-set-aside';
     if (stopped !== undefined) throw new NotNow(stopped);
   }
 
@@ -394,7 +414,7 @@ class OneSend {
 }
 
 /** These say what to do about it, which is more than that nothing was sent. */
-const SAYS_MORE: readonly JobFailure[] = ['folder', 'system'];
+const SAYS_MORE: readonly JobFailure[] = ['folder', 'system', 'unknown-place', 'unknown-law'];
 
 /** Whether the app or the removal tool gave this in place of sending. */
 const isCalledOff = (error: unknown): boolean =>
@@ -403,7 +423,12 @@ const isCalledOff = (error: unknown): boolean =>
   error instanceof PersonFolderError ||
   error instanceof DatabaseError;
 
-function stopOf(error: unknown): MailProblem {
+const isPlaceUnknown = (error: unknown): boolean =>
+  error instanceof UpstreamError && error.problem === 'unknown-place';
+
+function stopOf(error: unknown): SendStop {
+  if (isPlaceUnknown(error)) return 'unknown-place';
+  if (error instanceof UpstreamError && error.problem === 'unknown-law') return 'unknown-law';
   if (error instanceof UpstreamError && error.problem === 'busy') return 'busy';
   if (error instanceof UpstreamError && error.problem === 'disk') return 'disk-full';
   if (error instanceof PersonFolderError && error.problem === 'disk') return 'disk-full';

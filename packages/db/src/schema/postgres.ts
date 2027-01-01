@@ -92,6 +92,9 @@ export const session = pgTable(
     method: text('method').$type<SignInMethod>().notNull(),
     startedAt: time('started_at').notNull(),
     lastSeenAt: time('last_seen_at').notNull(),
+    encryptedRefreshToken: text('encrypted_refresh_token'),
+    answeredAt: time('answered_at'),
+    askedAt: time('asked_at'),
   },
   (table) => [
     index('session_account_idx').on(table.accountId),
@@ -132,7 +135,28 @@ export const identity = pgTable(
   },
   (table) => [
     uniqueIndex('identity_issuer_subject_idx').on(table.issuer, table.subject),
-    index('identity_account_idx').on(table.accountId),
+    /** One person of a service for each account. */
+    uniqueIndex('identity_account_issuer_idx').on(table.accountId, table.issuer),
+  ],
+);
+
+/**
+ * Whom somebody has disconnected from their account, so that the next sign-in there makes no other account.
+ * It is a table of its own, and no mark on the identity: whatever looks for a way to sign in does not find it
+ * there, whether or not it knows of this.
+ */
+export const disconnectedIdentity = pgTable(
+  'disconnected_identity',
+  {
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issuer, table.subject] }),
+    index('disconnected_identity_account_idx').on(table.accountId),
   ],
 );
 
@@ -403,6 +427,25 @@ export const complaintPutAway = pgTable(
   },
   (table) => [
     primaryKey({ name: 'complaint_put_away_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
+
+export const reminderKeptBack = pgTable(
+  'reminder_kept_back',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    reason: text('reason').notNull(),
+    since: time('since').notNull(),
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'reminder_kept_back_pk',
+      columns: [table.personId, table.requestRef, table.reason],
+    }),
   ],
 );
 

@@ -28,7 +28,7 @@ describe('[oidc-login] a login', () => {
       response_type: 'code',
       client_id: service.clientId,
       redirect_uri: service.redirectUri,
-      scope: 'openid profile email',
+      scope: 'openid profile email offline_access',
       state: expect.any(String) as unknown,
       nonce: expect.any(String) as unknown,
       code_challenge: expect.stringMatching(/^[\w-]{43}$/) as unknown,
@@ -42,6 +42,32 @@ describe('[oidc-login] a login', () => {
       displayName: 'Ada Example',
       groups: undefined,
     });
+  });
+
+  it('[account-link] asks for a fresh sign-in only when it is told to', async () => {
+    const { provider } = await start();
+    const promptOf = async (...how: Parameters<OidcSignIn['startLogin']>) =>
+      new URL((await provider.startLogin(...how)).redirectUrl).searchParams.get('prompt');
+    expect(await promptOf()).toBeNull();
+    expect(await promptOf({ fresh: false })).toBeNull();
+    expect(await promptOf({ fresh: true })).toBe('login');
+  });
+
+  it('[own-password] also says how old the last sign-in may be, so that the service says when it was', async () => {
+    const { provider } = await start();
+    const ageOf = async (...how: Parameters<OidcSignIn['startLogin']>) =>
+      new URL((await provider.startLogin(...how)).redirectUrl).searchParams.get('max_age');
+    expect(await ageOf()).toBeNull();
+    expect(await ageOf({ fresh: true })).toBe('60');
+  });
+
+  it('[account-link] asks for no refresh token when it is told so, also when the scope is set', async () => {
+    const scopes = ['openid', 'offline_access', 'email'];
+    const { provider } = await start({ settings: { scopes } });
+    const scopeOf = async (...how: Parameters<OidcSignIn['startLogin']>) =>
+      new URL((await provider.startLogin(...how)).redirectUrl).searchParams.get('scope');
+    expect(await scopeOf()).toBe('openid offline_access email');
+    expect(await scopeOf({ withoutRefresh: true, fresh: true })).toBe('openid email');
   });
 
   it('does not give away the verifier, the cookie or the client secret in the address', async () => {
@@ -67,7 +93,9 @@ describe('[oidc-login] a login', () => {
     const scopes = ['email', 'groups'];
     const { provider } = await start({ settings: { scopes } });
     const { redirectUrl } = await provider.startLogin();
-    expect(new URL(redirectUrl).searchParams.get('scope')).toBe('openid email groups');
+    expect(new URL(redirectUrl).searchParams.get('scope')).toBe(
+      'openid email groups offline_access',
+    );
   });
 
   it.each([
@@ -154,12 +182,50 @@ describe('[oidc-login] an answer that belongs to another login', () => {
 
   it('is refused when the code is that of another login', async () => {
     const { provider } = await start();
-    const mine = await its.begin();
-    const other = await its.begin();
-    const returned = { ...mine.returned, code: other.returned['code'] ?? '' };
-    // The service sees it, because the verifier does not fit the code.
-    const refused = await refusalOf(provider.completeLogin({ login: mine.login, returned }));
-    expect(refused).toMatchObject({ problem: 'code-refused', code: 'INVALID_GRANT' });
+    for (const withoutRefresh of [true, false]) {
+      const mine = await its.begin({ withoutRefresh });
+      const other = await its.begin({ withoutRefresh });
+      const returned = { ...mine.returned, code: other.returned['code'] ?? '' };
+      // The service sees it, because the verifier does not fit the code.
+      const refused = await refusalOf(provider.completeLogin({ login: mine.login, returned }));
+      const problem = withoutRefresh ? 'code-refused' : 'refresh-not-given';
+      expect(refused).toMatchObject({ problem, code: 'INVALID_GRANT' });
+    }
+  });
+});
+
+describe('[own-password] how long ago they signed in at the service', () => {
+  const NOW = Math.floor(Date.now() / 1000);
+  const agoWith = async (
+    idToken: Readonly<Record<string, unknown>>,
+    userInfo: Readonly<Record<string, unknown>> = {},
+  ): Promise<number | undefined> => {
+    const { service, provider } = await start();
+    Object.assign(service, { idToken, userInfo });
+    return (await provider.completeLogin(await its.begin({ fresh: true }))).signedInAgoMs;
+  };
+
+  it('is what the signed proof says, by the clock of the service alone', async () => {
+    expect(await agoWith({ iat: NOW, auth_time: NOW - 90 })).toBe(90_000);
+    // Its clock is an hour behind, and nobody can tell from here. The two times still fit together.
+    expect(await agoWith({ iat: NOW - 3600, auth_time: NOW - 3602 })).toBe(2_000);
+    expect(await agoWith({})).toBe(0);
+  });
+
+  it('is not known without it, and nothing else counts', async () => {
+    expect(await agoWith({ auth_time: undefined })).toBeUndefined();
+    expect(await agoWith({ auth_time: undefined }, { auth_time: NOW, iat: NOW })).toBeUndefined();
+    // A time that has not come yet, as with milliseconds in place of seconds.
+    expect(await agoWith({ iat: NOW, auth_time: NOW * 1000 })).toBeUndefined();
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 31 })).toBeUndefined();
+    // A service can have several clocks.
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 30 })).toBe(0);
+  });
+
+  it.each([null, 'a minute ago', -1])('is no number: %s', async (signedIn) => {
+    await expect(agoWith({ auth_time: signedIn })).rejects.toMatchObject({
+      problem: 'answer-unusable',
+    });
   });
 });
 
@@ -322,16 +388,21 @@ describe('[oidc-login] a proof', () => {
 describe('[oidc-login] when the service says no', () => {
   it.each([
     ['access_denied', 'denied', undefined],
-    ['invalid_scope', 'service-refused', 'INVALID_SCOPE'],
+    ['invalid_request', 'service-refused', 'INVALID_REQUEST'],
     ['temporarily_unavailable', 'service-refused', 'TEMPORARILY_UNAVAILABLE'],
     ['Ada_was_here', 'service-refused', undefined],
   ])('with %s', async (word, problem, code) => {
     const { service } = await start();
     service.refusesWith = word;
-    const refused = await refusalOf(its.signIn());
-    expect(refused.problem).toBe(problem);
-    expect(refused.code).toBe(code);
-    expect(allOf(refused)).not.toMatch(/ada/i);
+    // The first one can have been refused because it asked for a refresh token (ask-again.test.ts).
+    for (const [withoutRefresh, expected] of [
+      [true, problem],
+      [false, problem === 'denied' ? problem : 'refresh-not-given'],
+    ] as const) {
+      const refused = await refusalOf(its.signIn({ withoutRefresh }));
+      expect([refused.problem, refused.code]).toEqual([expected, code]);
+      expect(allOf(refused)).not.toMatch(/ada/i);
+    }
     expect(service.asked).not.toContain('/token');
   });
 
@@ -511,8 +582,8 @@ describe('[oidc-login] the description of the service', () => {
       const provider = await startAt(same, same);
       const { login, redirectUrl } = await provider.startLogin();
       const returned = its.service.visit(redirectUrl);
-      const { issuer } = (await provider.completeLogin({ login, returned })).who;
-      expect(issuer).toBe(same(new URL(its.service.issuer).origin));
+      const { who } = await provider.completeLogin({ login, returned });
+      expect(who.issuer).toBe(same(new URL(its.service.issuer).origin));
     });
   });
 

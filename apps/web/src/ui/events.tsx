@@ -134,8 +134,15 @@ export function DayList(props: {
       readonly look?: string | undefined;
     }[];
   }[];
+  /** The key of a line that took the place of the button that asked for it. The focus goes there. */
+  readonly startAt?: string | undefined;
 }): ReactElement {
   const { Section: Heading } = useHeadings();
+  const { startAt } = props;
+  const first = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (startAt !== undefined) first.current?.focus();
+  }, [startAt]);
   return (
     <div className="ui-days">
       {props.days.map(({ name, lines }) => (
@@ -143,7 +150,7 @@ export function DayList(props: {
           <Heading>{name}</Heading>
           <ul>
             {lines.map(({ key, time, says, look }) => (
-              <li key={key}>
+              <li key={key} {...(key === startAt ? { ref: first, tabIndex: -1 } : {})}>
                 <time>{time}</time>{' '}
                 <div>
                   {look === undefined ? null : (

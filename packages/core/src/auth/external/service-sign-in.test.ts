@@ -1,4 +1,4 @@
-import { FakeServiceAuthProvider, SignInSetup } from '@unlisted/testing';
+import { SignInSetup, type FakeServiceAuthProvider } from '@unlisted/testing';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Secret } from '../../credentials/secret.js';
 import {
@@ -7,17 +7,16 @@ import {
   type ServiceSignInProblem,
   type StartedLogin,
 } from '../../ports/auth-provider.js';
-import { DEFAULT_SESSION_LIMITS } from '../sessions.js';
 import type { ServiceRules } from './service-rules.js';
 import {
   LOGINS,
-  ServiceSignIn,
   TRIES_WITHOUT_ACCOUNT,
   problemCodeOfService,
   type Begun,
+  type ServiceSignIn,
   type ServiceSignInResult,
 } from './service-sign-in.js';
-import { ServiceSignOut } from './service-sign-out.js';
+import type { ServiceSignOut } from './service-sign-out.js';
 
 /** All data is synthetic. */
 const HERE = '192.0.2.1';
@@ -30,19 +29,13 @@ describe('signing in through the service', () => {
   let signIn: ServiceSignIn;
 
   const withRules = (rules: Partial<ServiceRules>): ServiceSignIn => {
-    const { sessions, logger, timers } = app;
-    return new ServiceSignIn({
-      ...{ provider, sessions, logger, timers },
-      accounts: app.serviceAccountsWith(rules),
-      signOut,
-    });
+    const all = app.serviceWith(provider, rules);
+    ({ signOut } = all);
+    return all.signIn;
   };
   beforeEach(() => {
     app = new SignInSetup();
-    provider = new FakeServiceAuthProvider();
-    const { tokens, timers, logger } = app;
-    const limits = DEFAULT_SESSION_LIMITS;
-    signOut = new ServiceSignOut({ provider, tokens, timers, logger, limits });
+    provider = app.service;
     signIn = withRules({});
   });
 
@@ -74,8 +67,8 @@ describe('signing in through the service', () => {
       expect(app.data.accounts.size).toBe(1);
       expect(app.data.entries.map(({ action }) => action)).toEqual([
         'account-added',
-        'login',
-        'login',
+        'login-with-service',
+        'login-with-service',
       ]);
     });
 
@@ -164,7 +157,8 @@ describe('signing in through the service', () => {
       denied: 'denied',
     };
 
-    it.each(SERVICE_SIGN_IN_PROBLEMS)(
+    // The one that is left out is no failure: another login begins at once, see below.
+    it.each(SERVICE_SIGN_IN_PROBLEMS.filter((problem) => problem !== 'refresh-not-given'))(
       'is in the log with a code, and the page gets to know little: %s',
       async (problem) => {
         provider.failsWith = problem;
@@ -220,6 +214,54 @@ describe('signing in through the service', () => {
       await expect(
         signIn.finish({ login, returned, from: HERE, session: undefined }),
       ).rejects.toThrow('made-up');
+    });
+  });
+
+  describe('[oidc-login] a service that refuses a login with a refresh token', () => {
+    it('is asked without one at once, and the person comes in', async () => {
+      provider.refusesRefresh = true;
+      const refused = await comeIn();
+      if (refused.ok || refused.outcome !== 'begin-again') throw new Error('It did not begin');
+      const { login, redirectUrl } = refused.begun;
+      const returned = provider.visit(redirectUrl);
+      const result = await signIn.finish({ login, returned, from: HERE, session: undefined });
+      expect(result).toMatchObject({ ok: true });
+      expect([...app.data.sessions.values()]).toEqual([
+        expect.not.objectContaining({ refreshToken: expect.anything() as unknown }),
+      ]);
+      // The first one says that it was refused, and the second one what follows from it.
+      expect(app.logger.entries.map(({ fields }) => fields)).toEqual([
+        { problemCode: 'SIGNIN-14', problem: 'refresh-not-given' },
+        { problemCode: 'SIGNIN-14' },
+      ]);
+    });
+
+    it('has every other word that it uses for it in the log, also within the hour', async () => {
+      const completes = vi.spyOn(provider, 'completeLogin');
+      for (const code of ['NOT_ALLOWED', 'INVALID_GRANT', 'NOT_ALLOWED', undefined]) {
+        completes.mockRejectedValueOnce(new ServiceSignInError('refresh-not-given', code));
+        expect(await comeIn()).toMatchObject({ ok: false, outcome: 'begin-again' });
+      }
+      expect(app.logger.entries.map(({ fields }) => fields['code'])).toEqual([
+        'NOT_ALLOWED',
+        'INVALID_GRANT',
+        undefined,
+      ]);
+    });
+
+    it('can be at fault for the second one too', async () => {
+      provider.refusesRefresh = true;
+      const { redirectUrl, login } = began(await signIn.begin(HERE));
+      const returned = provider.visit(redirectUrl);
+      vi.spyOn(provider, 'startLogin').mockRejectedValue(new ServiceSignInError('not-reached'));
+      expect(await signIn.finish({ login, returned, from: HERE, session: undefined })).toEqual({
+        ok: false,
+        outcome: 'not-possible',
+      });
+      expect(app.logger.entries.map(({ fields }) => fields['problemCode'])).toEqual([
+        'SIGNIN-14',
+        'SIGNIN-07',
+      ]);
     });
   });
 

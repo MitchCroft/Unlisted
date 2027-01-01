@@ -3,6 +3,7 @@ import type { PersonId, RequestRef } from '../ids.js';
 import type { JobHold, StopSignal } from '../jobs/job-handler.js';
 import type { MailSettings } from '../mail/mail-settings.js';
 import { ProblemError, type ProblemCode } from '../problems/problems.js';
+import type { KeptBack } from '../requests/kept-back.js';
 import type { AnswerProgress, ReminderProgress } from '../status/status-mapping.js';
 
 /**
@@ -62,7 +63,7 @@ export interface UpstreamGateway {
   /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
    * an answer the request stays, and no new one comes before the broker writes again. A reminder is
-   * written again by the next `prepare`.
+   * written again by the next `prepare`, unless that is told to keep it back (`PrepareOptions.keptBack`).
    *
    * `refused` if it does not wait, or not as it was `shown`. Also for what upstream has no way to set
    * aside: a letter that goes again (its request has a `sentAt`), a form that the broker asked for or
@@ -175,6 +176,11 @@ export interface PrepareOptions extends ChosenCompanies {
   readonly forms?: number;
   /** Write none for now. Those that wait already stay. See `RemindersWait`. */
   readonly withoutReminders?: boolean;
+  /**
+   * The reminders that must not go. Upstream writes them all the same, so each of them is set aside before
+   * this ends, also one that waits from a job that was cut off. None of them is counted.
+   */
+  readonly keptBack?: KeptBack;
 }
 
 /** Is told how many new first letters one `prepare` has written so far. Forms and reminders are not among them. */
@@ -677,6 +683,18 @@ export type UpstreamProblem =
    * settings from the app alone, so none can run until somebody takes that file away.
    */
   | 'other-mail-settings'
+  /**
+   * This version does not know the place of the person, most likely because they chose it in a newer one.
+   * Upstream was not started and the mail server was not asked, so nothing changed. It is so for every job
+   * until the newer version runs again, or `setProfile` gets a place that is on the list. `JOB-09`.
+   */
+  | 'unknown-place'
+  /**
+   * The same for the law of a request, once the person has another place: only for a send while the first
+   * letter of such a request waits, and for a look for replies while such a request that went is open. Until
+   * the newer version runs again, no other place changes that. `JOB-09`.
+   */
+  | 'unknown-law'
   /**
    * The system did not read or save something, for example because the disk is full. Part of the work
    * may be saved.

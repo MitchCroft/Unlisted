@@ -45,6 +45,8 @@ export const PROBLEM_CODES = {
   'JOB-06': 'A setting for the jobs is not a full path',
   'JOB-07': 'What people see of their requests is out of date, or a message to them is late',
   'JOB-08': 'Unlisted cannot tell whether it may keep the text of replies',
+  'JOB-09': 'This version of Unlisted does not know the place that somebody chose',
+  'JOB-10': 'Unlisted cannot tell which reminders somebody set aside',
 
   // The mailbox that a person has connected, and its two servers. See mail-problems.ts.
   'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
@@ -95,6 +97,8 @@ export const PROBLEM_CODES = {
   'START-34': 'With these settings, nobody could sign in or become an admin',
   'START-35': 'The sign-in service is asked without encryption',
   'START-36': 'Passwords are switched off, and some accounts have no other way to sign in',
+  'START-37': 'Some accounts belong to another sign-in service than the one that is set',
+  'START-38': 'AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use',
 
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
@@ -123,6 +127,10 @@ export const PROBLEM_CODES = {
   'SIGNIN-11': 'An answer of the sign-in service cannot be used',
   'SIGNIN-12': 'The sign-in service refused somebody, or what Unlisted asked for',
   'SIGNIN-13': 'A sign-in through the service could not be finished',
+  'SIGNIN-14': 'The sign-in service gives Unlisted no refresh token',
+  'SIGNIN-15': 'The sign-in service does not vouch for somebody any more',
+  'SIGNIN-16': 'An account could not be connected with somebody from the sign-in service',
+  'SIGNIN-17': 'Somebody could not choose a first password',
 
   // The pages that the browser shows.
   'WEB-01': 'The pages of Unlisted are missing or cannot be read',

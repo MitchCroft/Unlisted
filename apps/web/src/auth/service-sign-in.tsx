@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
-import { ROUTES } from '@unlisted/core';
+import { ROUTES, type Reason } from '@unlisted/core';
 import { useSaving, useServer } from '../server/use-server.js';
 import { Button, Buttons, Note, WithCode } from '../ui/index.js';
 import { useLeaveTo } from './leave-to.js';
@@ -10,17 +10,24 @@ import { keepPlace } from './way-back.js';
 /** How long the button stays off after the service was opened, in milliseconds. */
 const WAITS_FOR_SERVICE = 10_000;
 
+const GONE: ReadonlySet<Reason> = new Set([
+  ...(['no-service', 'has-password', 'not-connected', 'passwords-off'] as const),
+]);
+
 /** The button that leads to the sign-in service. Why it did not work stands right above it. */
 export function ServiceSignIn(props: {
+  /** What it is for: signing in, or something with the account of whoever is signed in. */
+  readonly route?:
+    typeof ROUTES.beginAtService | typeof ROUTES.beginToConnect | typeof ROUTES.beginFirstPassword;
   /** What whoever runs the app calls the service. */
   readonly name: string | undefined;
   readonly look: 'main' | 'plain';
   /** In place of the usual words. */
   readonly label: string | undefined;
-  /** There is no service any more. */
+  /** There is no service any more, or nothing for the account to go there for. */
   readonly onGone: () => Promise<void>;
 }): ReactElement {
-  const { name, look, label, onGone } = props;
+  const { name, look, label, onGone, route = ROUTES.beginAtService } = props;
   const server = useServer();
   const leaveTo = useLeaveTo();
   const { save, saving } = useSaving();
@@ -37,7 +44,7 @@ export function ServiceSignIn(props: {
   const begin = () => {
     save(async () => {
       setNo(undefined);
-      const sent = await server.send(ROUTES.beginAtService, {});
+      const sent = await server.send(route, {});
       if (sent.ok) {
         keepPlace();
         leaveTo(sent.answer.goTo);
@@ -49,7 +56,7 @@ export function ServiceSignIn(props: {
           }, WAITS_FOR_SERVICE);
         });
       }
-      if (sent.error?.reason === 'no-service') await onGone();
+      if (sent.error?.reason !== undefined && GONE.has(sent.error.reason)) await onGone();
       else setNo(sent);
       return undefined;
     });

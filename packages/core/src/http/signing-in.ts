@@ -12,6 +12,8 @@ export const DOOR_ADDRESS = '/api/door';
 export const SESSION_ADDRESS = '/api/session';
 /** POST makes the first admin. */
 export const FIRST_ADMIN_ADDRESS = '/api/first-admin';
+/** POST changes the password of whoever is signed in. */
+export const OWN_PASSWORD_ADDRESS = '/api/account/password';
 /** POST begins to sign in through the sign-in service, and says where the browser has to go for it. */
 export const SERVICE_LOGIN_ADDRESS = '/api/oidc/login';
 /**
@@ -60,8 +62,10 @@ export interface WhoIsSignedIn {
   readonly displayName: string;
   readonly email: string;
   readonly role: AccountRole;
-  /** How this session began. An account that the service made has no password that anybody could change. */
+  /** How this session began. */
   readonly signedInWith: SignInMethod;
+  /** The account has a password, and people sign in with one here. An account that the service made has none. */
+  readonly canChangePassword: boolean;
 }
 
 /** Where the page has to send the browser. It is at the sign-in service, and for this browser only. */
@@ -101,6 +105,14 @@ export const SERVICE_OUTCOMES = [
    * it may be the account of somebody else.
    */
   'address-taken',
+  /** They have disconnected their account from the service. With its password it can be connected again. */
+  'disconnected',
+  /** They wanted to choose a first password, and the service does not say when they signed in there. */
+  'time-unknown',
+  /** The same, and the service let them through without signing in again. A minute later it can work. */
+  'not-anew',
+  /** The same, and somebody else signed in there than the one whose account this is. */
+  'another-person',
   /** Something is wrong that they cannot change. The log says what. */
   'not-possible',
 ] as const;
@@ -124,6 +136,11 @@ export interface SignInSettingsAnswer {
   /** Without the client secret. The names are those of the service. */
   readonly service?:
     | {
+        /**
+         * How many active accounts belong to another sign-in service than this one, and not to this one. Above
+         * 0 after a move to another service, or when its address has changed.
+         */
+        readonly accountsOfOthers: number;
         readonly name?: string | undefined;
         /** What it calls itself, as in the settings. */
         readonly address: string;
@@ -148,6 +165,8 @@ export interface SignInSettingsAnswer {
         readonly allowedDomains?: readonly string[] | undefined;
         readonly allowsHttp: boolean;
         readonly allowsPrivateAddress: boolean;
+        /** After how long the service is asked again about somebody who is signed in. */
+        readonly askAgainMinutes: number;
       }
     | undefined;
 }
@@ -161,6 +180,14 @@ export interface FirstAdminRequest extends SignInRequest {
   /** From the log, or the one that the operator has chosen. */
   readonly code: string;
   readonly displayName: string;
+  /** After `will-be-second-account`. */
+  readonly evenIfSecond?: boolean;
+}
+
+export interface PasswordChangeRequest {
+  /** It is asked for so that nobody can do this at a browser that was left open. */
+  readonly oldPassword: string;
+  readonly newPassword: string;
 }
 
 /** Why the server says no, for the page to go on from. The sentence for the person is beside it. */
@@ -171,7 +198,17 @@ export type SignInRefusal =
   | { readonly reason: 'wait'; readonly details: { readonly seconds: number } }
   /** Nobody signs in with a password here. */
   | { readonly reason: 'passwords-off'; readonly details: Readonly<Record<string, never>> }
+  /** This account has no password, so there is none to change. */
+  | { readonly reason: 'no-password'; readonly details: Readonly<Record<string, never>> }
   | { readonly reason: 'wrong-code'; readonly details: Readonly<Record<string, never>> }
+  /**
+   * With the right code only, which is not used up by it: an account from the sign-in service has this
+   * address. Ask, and then send the same again with `evenIfSecond`.
+   */
+  | {
+      readonly reason: 'will-be-second-account';
+      readonly details: Readonly<Record<string, never>>;
+    }
   /** An admin has a password already, or nobody signs in with one. */
   | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> }
   /** Nobody signs in through a service here. */

@@ -245,11 +245,6 @@ describe('[oidc-login] coming back from the service', () => {
     ['no-access', 'You do not have access', /Your sign-in worked.*Ask your admin/],
     ['no-account', 'There is no account for you yet', /\(SIGNIN-06\).*Ask your admin/],
     [
-      'address-taken',
-      'Your email address is taken already',
-      /cannot tell whether it is yours \(SIGNIN-03\).*Ask your admin/,
-    ],
-    [
       'not-possible',
       'Signing in did not work',
       /Our home does not work at the moment \(APP-01\).*ask your admin/,
@@ -278,15 +273,11 @@ describe('[oidc-login] coming back from the service', () => {
     }
   });
 
-  it('does not say why somebody has no access, nor whose the address is or how that one signs in', async () => {
-    const first = await openApp('/?service=no-access', signedOut());
+  it('does not say why somebody has no access', async () => {
+    await openApp('/?service=no-access', signedOut());
     expect(said()).not.toMatch(/SIGNIN|group|disabled|switched off/);
     expect(button('Sign in with another account')).toBeInTheDocument();
     expect(said()).toContain(`sign out of ${NAME} first`);
-    first.unmount();
-    await openApp('/?service=address-taken', signedOut());
-    expect(said()).not.toMatch(/password|somebody|belongs/);
-    expect(button('Sign in with another account')).toBeInTheDocument();
   });
 
   it.each(['', 'made-up', 'no-access%20', 'https://elsewhere.example.org'])(
@@ -455,13 +446,19 @@ describe('[oidc-login] coming back from the service', () => {
 describe('[oidc-login] the own account', () => {
   const signedInWith = (way: 'local' | 'service', service?: { readonly name?: string }) => {
     const pretend = new PretendServer();
-    Object.assign(pretend.world, { signedInWith: way, service });
+    const fromThere = { connectedWith: { email: 'zoe@example.org' }, canDisconnect: false };
+    Object.assign(pretend.world, {
+      ...{ signedInWith: way, service },
+      ...(way === 'service' ? fromThere : {}),
+    });
     return pretend;
   };
   const way = () => screen.getByRole('region', { name: 'How you sign in' });
 
   it('says how somebody signs in, and offers no password to an account without one', async () => {
-    const first = await openApp('/account', signedInWith('service', { name: NAME }));
+    const onlyThere = signedInWith('service', { name: NAME });
+    onlyThere.world.takesPasswords = false;
+    const first = await openApp('/account', onlyThere);
     expect(way()).toHaveTextContent(
       `You sign in with ${NAME}. Your password is changed there, and not here.`,
     );
@@ -469,6 +466,8 @@ describe('[oidc-login] the own account', () => {
     first.unmount();
     const second = await openApp('/account', signedInWith('service', {}));
     expect(way()).toHaveTextContent('You sign in with the sign-in service.');
+    // They can choose one here, so nothing is said about another one.
+    expect(way()).not.toHaveTextContent(/password/);
     second.unmount();
     await openApp('/account', signedInWith('local', { name: NAME }));
     expect(way()).toHaveTextContent('You sign in with your email address and a password.');

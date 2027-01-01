@@ -143,11 +143,15 @@ export function endingOf(ended: SendingEnded): Ending {
   const known = ended.went.length + waits + doubts + notDelivered.length;
   const all = Math.max(ended.of ?? known, known);
   const elsewhere = all - known;
-  const didNotGo = waits + notDelivered.length + elsewhere;
+  const noTurn = Math.min(ended.hadNoTurn ?? 0, stillWait.length);
+  const withTurn = all - noTurn;
+  const didNotGo = waits - noTurn + notDelivered.length + elsewhere;
   const reason = stopped && stopTextOf(stopped.why);
   // Without the number from the server, some can be missing.
   const serverTookAll = ended.of !== undefined && went === all && asSaid === 0;
   const nothingWent = ended.went.length === 0 && doubts === 0 && notDelivered.length === 0;
+  // Of those that only count as sent nobody knows it either.
+  const isSure = doubts + counted === 0;
   const isEveryOneWaiting = waits === all;
   const more = [
     ...(asSaid === 0 ? [] : [texts.asSaid(asSaid)]),
@@ -155,6 +159,7 @@ export function endingOf(ended: SendingEnded): Ending {
     ...(toTell.length === 0 ? [] : [texts.beingNoted(toTell.length)]),
     ...(elsewhere === 0 ? [] : [texts.elsewhere(elsewhere)]),
   ];
+  const others = noTurn === 0 ? [] : [texts.hadNoTurn(noTurn)];
   const lead = (...first: readonly string[]) => [...first, ...more].join(' ');
   const says = (): Pick<Ending, 'headline' | 'lead' | 'reasonTitle'> => {
     const reasonTitle = reason?.title ?? '';
@@ -176,14 +181,14 @@ export function endingOf(ended: SendingEnded): Ending {
           };
     }
     if (reason !== undefined || open.length > 0) {
-      const sums = texts.sums(went, waits, open.length);
+      const sums = texts.sums(went, waits, open.length, isSure);
       return { headline: texts.halfway, lead: lead(sums), reasonTitle };
     }
     if (didNotGo > 0) {
-      const others = doubts + counted === 0 ? texts.othersWent(went) : texts.theseWent(went);
-      return { headline: texts.didNotGo(didNotGo), lead: lead(others), reasonTitle };
+      const gone = isSure && noTurn === 0 ? texts.othersWent(went) : texts.theseWent(went, isSure);
+      return { headline: texts.didNotGo(didNotGo), lead: lead(gone, ...others), reasonTitle };
     }
-    return { headline: title, lead: lead(), reasonTitle };
+    return { headline: title, lead: lead(...others), reasonTitle };
   };
   const title =
     went === 0
@@ -194,13 +199,15 @@ export function endingOf(ended: SendingEnded): Ending {
           : texts.noneWent
       : serverTookAll
         ? texts.allWent(went)
-        : went === all
-          ? texts.onlyWent(went)
-          : texts.someWent(went, all);
+        : open.length > 0
+          ? texts.wentAndOpen(went, open.length)
+          : went === withTurn || !isSure
+            ? texts.onlyWent(went)
+            : texts.someWent(went, withTurn);
   return {
     ...{ all, waits, elsewhere, title },
     ...says(),
-    everythingWent: went === all && stopped === undefined,
+    everythingWent: went > 0 && went === withTurn && stopped === undefined,
     reason,
   };
 }

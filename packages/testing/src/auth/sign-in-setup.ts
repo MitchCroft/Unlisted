@@ -3,9 +3,17 @@ import {
   DEFAULT_SESSION_LIMITS,
   FailedSignIns,
   FirstAdmin,
+  FirstPassword,
+  ForAWhile,
+  OwnPassword,
   PasswordSignIn,
+  RefreshTokens,
   Secret,
   ServiceAccounts,
+  ServiceConnections,
+  ServiceSessions,
+  ServiceSignIn,
+  ServiceSignOut,
   Sessions,
   SignInLimits,
   asAccountId,
@@ -15,15 +23,21 @@ import type {
   AccountRole,
   NewAuditEntry,
   NewLogin,
+  ServiceAuthProvider,
   ServiceRules,
+  ServiceSessionsParts,
   SessionLimits,
   SignInResult,
+  SignedInAnew,
+  VouchesForSessions,
+  WaitingPerson,
   WaysToSignIn,
 } from '@unlisted/core';
 import { FakeAuditRepository } from '../fake-audit-repository.js';
 import { FakeClock } from '../fake-clock.js';
 import { FakeTimers } from '../fake-timers.js';
-import { SERVICE } from '../oidc/fake-service-auth-provider.js';
+import { TestBox } from '../mailbox-world.js';
+import { FakeServiceAuthProvider, SERVICE } from '../oidc/fake-service-auth-provider.js';
 import { RecordingLogger } from '../recording-logger.js';
 import {
   FakeAccountData,
@@ -71,9 +85,13 @@ export class SignInSetup {
   readonly tokens = new FakeTokenGenerator();
   readonly browsers = new FakeKnownBrowsers(this.clock);
   readonly audit = new RecordingAudit(this.clock);
+  readonly service = new FakeServiceAuthProvider();
+  readonly refreshTokens = new RefreshTokens(new TestBox(), SERVICE);
 
   readonly limits = new SignInLimits(this.timers);
   readonly failed = new FailedSignIns(this);
+  /** Of an app in which a service can be asked again. Without other rules, everybody may stay. */
+  readonly serviceSessions = this.serviceSessionsWith();
   readonly sessions = this.sessionsWith(DEFAULT_SESSION_LIMITS);
   readonly accounts = new Accounts({
     repository: this.accountRepository,
@@ -108,6 +126,66 @@ export class SignInSetup {
     });
   }
 
+  /** Signing in through this service, and what somebody who is signed in does with it. */
+  serviceWith(
+    provider: ServiceAuthProvider,
+    rules: Partial<ServiceRules> = {},
+    ways: WaysToSignIn = { password: true, service: SERVICE },
+  ): {
+    readonly signIn: ServiceSignIn;
+    readonly connections: ServiceConnections;
+    readonly firstPassword: FirstPassword;
+    readonly signOut: ServiceSignOut;
+  } {
+    const { sessions, tokens, hasher, browsers, limits, failed, logger, timers } = this;
+    const { accountRepository, refreshTokens } = this;
+    const service = this.serviceAccountsWith(rules, ways);
+    const waiting = new ForAWhile<WaitingPerson>(timers);
+    const signedInAnew = new ForAWhile<SignedInAnew>(timers);
+    const signOut = new ServiceSignOut({
+      ...{ provider, tokens, timers, logger, limits: DEFAULT_SESSION_LIMITS },
+    });
+    const signIn = new ServiceSignIn({
+      ...{ provider, accounts: service, sessions, refreshTokens, tokens, logger, timers },
+      ...{ waiting, signedInAnew, signOut },
+    });
+    return {
+      ...{ signIn, signOut },
+      connections: new ServiceConnections({
+        ...{ accounts: accountRepository, service, sessions, refreshTokens, waiting, ways },
+        tokens,
+        ...{ signIn, hasher, browsers, limits, failed, logger, timers },
+      }),
+      firstPassword: new FirstPassword({
+        ...{ service, signedInAnew, sessions, hasher, timers, tokens, ways },
+      }),
+    };
+  }
+
+  /** Who stays in from the made-up service, which is asked again after 15 minutes. */
+  serviceSessionsWith(
+    rules: Partial<ServiceRules> = {},
+    parts: Partial<ServiceSessionsParts> = {},
+  ): ServiceSessions {
+    const { service: provider, sessionRepository: repository } = this;
+    const { refreshTokens, clock, timers, logger } = this;
+    return new ServiceSessions({
+      ...{ provider, repository, refreshTokens, clock, timers, logger },
+      accounts: this.serviceAccountsWith(rules),
+      askAgainAfterMs: 15 * 60_000,
+      ...parts,
+    });
+  }
+
+  /** Changing the own password when these are the ways to sign in. */
+  ownPasswordWith(ways: WaysToSignIn = { password: true, service: SERVICE }): OwnPassword {
+    const { accountRepository: accounts, sessions, hasher, browsers, limits, failed } = this;
+    const { logger, timers, ids } = this;
+    return new OwnPassword({
+      ...{ accounts, sessions, hasher, browsers, limits, failed, logger, timers, ids, ways },
+    });
+  }
+
   /** What somebody types to get an account with this address. */
   typed(email: string): NewLogin {
     return { displayName: 'Ann Example', email, password: new Secret(this.password) };
@@ -117,9 +195,10 @@ export class SignInSetup {
   sessionsWith(
     limits: SessionLimits,
     ways: WaysToSignIn = { password: true, service: SERVICE },
+    service: VouchesForSessions = this.serviceSessions,
   ): Sessions {
     const { sessionRepository: repository, tokens, ids, clock, logger } = this;
-    return new Sessions({ repository, tokens, ids, clock, logger, limits, ways });
+    return new Sessions({ repository, tokens, ids, clock, logger, limits, ways, service });
   }
 
   /** An account that signs in with this address. */

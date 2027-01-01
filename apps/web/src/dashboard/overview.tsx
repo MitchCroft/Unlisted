@@ -1,7 +1,8 @@
 import { useState, type ReactElement } from 'react';
 import { ROUTES, type Overview as OverviewAnswer, type PersonLine } from '@unlisted/core';
+import { texts as auditTexts } from '../audit/texts.js';
 import { useAccount, useAskAbout } from '../navigation/account.js';
-import { pageOf } from '../navigation/people.js';
+import { isOwner, pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
 import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import { useAnswer } from '../server/use-server.js';
@@ -84,7 +85,13 @@ export function Overview(props: {
                 <>
                   <WhenUpdated person={person} readAt={answer.readAt} now={now} />
                   {isEmpty || loaded.state !== 'there' ? null : (
-                    <CheckNow person={person} overview={answer} again={loaded.again} now={now} />
+                    <CheckNow
+                      person={person}
+                      overview={answer}
+                      again={loaded.again}
+                      now={now}
+                      canFindReplies={answer.canFindReplies}
+                    />
                   )}
                   <WhyStuck person={person} overview={answer} now={now} />
                   <SetUpNotFinished person={person} stuck={answer.stuck} />
@@ -217,6 +224,12 @@ function WhenUpdated(props: {
     <SmallText>
       {readAt === undefined ? null : <>{texts.lastUpdated(moment(readAt, now))} </>}
       <AppLink href={pageOf.history(person.id)}>{texts.history}</AppLink>
+      {isOwner(person) ? (
+        <>
+          {' '}
+          <AppLink href={pageOf.whoDidWhat(person.id)}>{auditTexts.title}</AppLink>
+        </>
+      ) : null}
       {person.mayDo === 'view' ? null : (
         <>
           {' '}

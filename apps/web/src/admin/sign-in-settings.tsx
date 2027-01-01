@@ -1,12 +1,13 @@
 import type { ReactElement } from 'react';
 import { ROUTES, type SignInSettingsAnswer } from '@unlisted/core';
+import { RefusedSignIns } from '../audit/refused-sign-ins.js';
 import { useAccount } from '../navigation/account.js';
 import { OwnFrame } from '../navigation/person-frame.js';
 import { SIGN_IN, START_CHECK } from '../navigation/places.js';
 import { UnknownPage } from '../pages/unknown-page.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
-import { AppLink, Card, Columns, Facts, PageTitle, Section, WithCode } from '../ui/index.js';
+import { AppLink, Card, Columns, Facts, Note, PageTitle, Section, WithCode } from '../ui/index.js';
 import { texts } from './sign-in-settings-texts.js';
 
 type Service = NonNullable<SignInSettingsAnswer['service']>;
@@ -32,6 +33,7 @@ export function SignInSettings(): ReactElement {
                 ) : (
                   <WithService service={service} takesPasswords={takesPasswords} />
                 )}
+                <RefusedSignIns />
               </>
             )}
           </WhenLoaded>
@@ -47,9 +49,18 @@ function WithService(props: {
 }): ReactElement {
   const { service, takesPasswords } = props;
   const name = texts.theService(service.name);
-  const { adminGroup, userGroup, allowedDomains, makesAccounts } = service;
+  const { adminGroup, userGroup, allowedDomains, makesAccounts, accountsOfOthers } = service;
   return (
     <>
+      {accountsOfOthers === 0 ? null : (
+        <Note
+          kind="warning"
+          isQuiet
+          title={<WithCode sentence={texts.ofOthers(accountsOfOthers)} code="START-37" />}
+        >
+          <p>{texts.ofOthersText(accountsOfOthers, name, takesPasswords)}</p>
+        </Note>
+      )}
       <Section title={texts.whoGetsIn}>
         <Card look="soft">
           {takesPasswords ? '' : texts.alone(name)}
@@ -67,8 +78,12 @@ function WithService(props: {
           ]}
         />
         {adminGroup === undefined && userGroup === undefined ? null : (
-          <p className="ui-below">{texts.groupsWhen}</p>
+          <p className="ui-below">
+            {texts.groupsWhen(service.askAgainMinutes)}{' '}
+            {takesPasswords ? texts.groupsNotFor(name) : null}
+          </p>
         )}
+        <p className="ui-below">{texts.connecting(name)}</p>
       </Section>
       <Section title={texts.whoIsAdmin}>
         <p>

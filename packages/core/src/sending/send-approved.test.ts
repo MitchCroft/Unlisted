@@ -8,6 +8,7 @@ import {
   testHash,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
+import { asAuditEntryId } from '../audit/audit-entry.js';
 import { asJobId, asSendId } from '../ids.js';
 import type { JobHold } from '../jobs/job-handler.js';
 import {
@@ -289,6 +290,27 @@ describe('[review-approve] letters that the person set aside', () => {
     expect(entries.filter(({ action }) => action === 'letter-skipped')).toHaveLength(1);
   });
 
+  it('stay where they are for a place that this version does not know, and that is the reason', async () => {
+    const it = await sendJob();
+    const waiting = await setAsideFirst(it);
+    const error = new UpstreamError('unknown-place', 'Another version knows it', 'JOB-09');
+    const gateway = { ...bound(it.gateway), setAside: () => Promise.reject(error) };
+    expect(await it.run({ parts: { gateway } })).toMatchObject({
+      outcome: 'failed',
+      failure: 'unknown-place',
+    });
+    await expectNothingWent(it, 'unknown-place');
+    expect(await it.waiting()).toEqual(waiting);
+    expect(it.logger.entries).toContainEqual(
+      expect.objectContaining({
+        fields: expect.objectContaining({
+          failure: 'unknown-place',
+          problemCode: 'JOB-09',
+        }) as unknown,
+      }),
+    );
+  });
+
   it('keep everything from going when the removal tool says yes and still has one', async () => {
     const it = await sendJob();
     await setAsideFirst(it);
@@ -339,6 +361,147 @@ describe('[review-approve] letters that the person set aside', () => {
     await expectNothingWent(it, 'interrupted');
     expect(await it.waiting()).toEqual(waiting);
   });
+});
+
+describe('[review-approve] a reminder that somebody left out', () => {
+  const LATE_MS = 40 * 24 * 3_600_000;
+
+  /** Two companies did not answer in time, and a reminder to each waits. */
+  async function twoReminders(): Promise<{
+    it: SendJob;
+    one: WaitingLetter;
+    other: WaitingLetter;
+  }> {
+    const it = await sendJob({ first: 2 });
+    await it.approved();
+    await it.run();
+    it.clock.advanceMs(LATE_MS);
+    await written(it);
+    const [one, other] = await it.waiting();
+    if (one === undefined || other === undefined) throw new Error('Expected two reminders');
+    it.gateway.delivered.length = 0;
+    return { it, one, other };
+  }
+  /** As a `prepare` leaves it that ended right after the removal tool wrote them. */
+  const written = async (it: SendJob): Promise<void> => {
+    await it.gateway.prepare(zoe, EVERY_BROKER, NEVER_STOPS);
+    await it.readModel.rebuild(zoe);
+  };
+  const texts = (it: SendJob) => it.gateway.delivered.map(({ letter }) => letter.ref);
+
+  it('never goes, also when a job ended right after it was written again, and all others go', async () => {
+    const { it, one, other } = await twoReminders();
+    await it.approved({ letters: [shown(other)], setAside: [shown(one)] });
+    expect(await it.run()).toMatchObject({ outcome: 'done' });
+    expect(texts(it)).toEqual([other.ref]);
+
+    await written(it);
+    it.gateway.brokers = [
+      ...it.gateway.brokers,
+      { key: 'new', name: 'Company 3', email: 'privacy@company-3.example.org' },
+    ];
+    await written(it);
+    expect((await it.waiting()).map(({ ref }) => ref)).toContain(one.ref);
+    await it.approved();
+    expect(await it.run()).toMatchObject({ outcome: 'done' });
+    expect(companies(it.gateway.delivered.map(({ letter }) => letter))).toEqual([
+      other.brokerName,
+      'Company 3',
+    ]);
+    expect(await it.waiting()).toEqual([]);
+
+    // It is no part of this approval, so neither the result nor the audit trail has it again.
+    expect(await it.states()).toEqual({ 'Company 3': 'went' });
+    const { entries } = await it.audit.list(zoe);
+    expect(entries.filter(({ action }) => action === 'letter-skipped')).toHaveLength(1);
+    expect(it.logger.entries).toContainEqual(
+      expect.objectContaining({
+        message: 'Reminders that must not go still waited, and were set aside',
+        fields: { jobId: expect.any(String) as string, letters: 1 },
+      }),
+    );
+  });
+
+  /** The reminder to the first company waits although it was left out, and the other one is approved. */
+  async function waitsAgain() {
+    const all = await twoReminders();
+    const { it, one, other } = all;
+    it.requests.keepBack(zoe, [one.ref], it.clock.now());
+    await it.approved({ letters: [shown(other)], setAside: [] });
+    return all;
+  }
+
+  it('keeps everything from going while the removal tool does not set it aside', async () => {
+    for (const setAside of [
+      () => Promise.reject(new UpstreamError('refused', 'It does not take this')),
+      () => Promise.resolve(),
+    ]) {
+      const { it } = await waitsAgain();
+      const gateway = { ...bound(it.gateway), setAside };
+      expect(await it.run({ parts: { gateway } })).toMatchObject(NOTHING_SENT);
+      await expectNothingWentSince(it, 'not-set-aside');
+    }
+  });
+
+  it('keeps everything from going when it waits again right before the first letter', async () => {
+    const { it, one } = await waitsAgain();
+    let reads = 0;
+    const readRecord: UpstreamGateway['readRecord'] = async (...given) => {
+      const record = await it.gateway.readRecord(...given);
+      reads += 1;
+      // The first read is that of the start, the second that after it was set aside.
+      return reads <= 2 ? record : { ...record, waiting: [one, ...record.waiting] };
+    };
+    const gateway = { ...bound(it.gateway), readRecord };
+    expect(await it.run({ parts: { gateway } })).toMatchObject(NOTHING_SENT);
+    expect(reads).toBe(3);
+    await expectNothingWentSince(it, 'letters-differ');
+  });
+
+  it('is left alone, and nothing goes, when somebody undid it after the approval', async () => {
+    const { it, one, other } = await waitsAgain();
+    const entry = {
+      id: asAuditEntryId(it.ids.newId()),
+      ...{ personId: zoe, accountId: owner.accountId, action: 'reminder-wanted-again' as const },
+      details: { request: one.ref },
+    };
+    await it.requests.letReminderGo(zoe, one.ref, [other.ref], { entry, at: it.clock.now() });
+    expect(await it.run()).toMatchObject(NOTHING_SENT);
+    await expectNothingWentSince(it, 'letters-differ');
+    expect(await it.waiting()).toHaveLength(2);
+  });
+
+  it('keeps everything from going while nobody can tell what was left out', async () => {
+    const { it } = await waitsAgain();
+    const of = () => Promise.reject(new Error('The database does not answer'));
+    expect(await it.run({ parts: { keptBackReminders: { of } } })).toMatchObject(NOTHING_SENT);
+    await expectNothingWentSince(it, 'interrupted');
+  });
+
+  it('is every reminder once what is stored is damaged, also those that were approved before', async () => {
+    const { it, one } = await waitsAgain();
+    it.requests.damageKeptBack(zoe, one.ref);
+    expect(await it.run()).toMatchObject(NOTHING_SENT);
+    await expectNothingWentSince(it, 'letters-differ');
+    expect(it.logger.entries).toContainEqual({
+      level: 'error',
+      message: expect.stringContaining('which reminders of a person were set aside') as string,
+      fields: {
+        personId: zoe,
+        problemCode: 'JOB-10',
+        places: ['reminder_kept_back.request_ref'],
+      },
+    });
+  });
+
+  const expectNothingWentSince = async (it: SendJob, stopped: string): Promise<void> => {
+    expect(it.gateway.delivered).toEqual([]);
+    const { beganAt, ended } = await it.last();
+    expect({ beganAt, ended }).toMatchObject({
+      beganAt: undefined,
+      ended: { stopped, mayHaveGone: 'none' },
+    });
+  };
 });
 
 describe('[replies] reminders after a look that failed', () => {
@@ -801,6 +964,18 @@ describe('[failure-contract] a send that does not get to its end', () => {
         error: new UpstreamError('busy', 'Another one'),
         failure: 'nothing-sent',
         stopped: 'busy',
+        inDoubt: 0,
+      },
+      {
+        error: new UpstreamError('unknown-place', 'Another version knows it', 'JOB-09'),
+        failure: 'unknown-place',
+        stopped: 'unknown-place',
+        inDoubt: 0,
+      },
+      {
+        error: new UpstreamError('unknown-law', 'Another version knows it', 'JOB-09'),
+        failure: 'unknown-law',
+        stopped: 'unknown-law',
         inDoubt: 0,
       },
       // A mistake in the app. Nobody can say what it did before.

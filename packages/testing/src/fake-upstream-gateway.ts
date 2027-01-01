@@ -3,6 +3,8 @@ import {
   type AnswersFrom,
   areSameLetters,
   asRequestRef,
+  isKeptBack,
+  NOTHING_KEPT_BACK,
   UpstreamError,
   type AddReplyResult,
   type AnswerProgress,
@@ -105,6 +107,14 @@ export class FakeUpstreamGateway implements UpstreamGateway {
    * recorded, and this is what the gateway can say about it.
    */
   cutOff: 'one' | 'any' | undefined;
+  /** Whether this version has the place of somebody. Without it, no job does anything for them. */
+  knowsPlace: (place: string) => boolean = (place) =>
+    place !== 'atlantis' && /^[a-z_]+$/.test(place);
+  /**
+   * The requests with a law that this version does not have. Nothing goes while the first letter of one
+   * waits, and nothing is read while one is open that went.
+   */
+  readonly unknownLaws = new Set<RequestRef>();
   /** What the next look for replies says about mail that changed nothing. */
   readonly unconfirmed: UnconfirmedMail[] = [];
   /** Called by every job once it has begun, before it changes anything. */
@@ -134,7 +144,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   }
 
   async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
-    const person = await this.begin('setProfile', personId, stop);
+    const person = await this.begin('setProfile', personId, stop, profile);
     checkProfile(profile);
     person.profile = profile;
     for (const request of person.requests) {
@@ -190,10 +200,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       ? []
       : person.requests.filter((request) => isLate(request, this.clock.now()));
     for (const request of late) remind(person, request, this.clock.now());
+    const { keptBack = NOTHING_KEPT_BACK } = what;
+    const keptBackNow = person.followUps.filter((letter) => isKeptBack(keptBack, letter));
+    for (const letter of keptBackNow) setAside(person, letter);
     return {
       letters: letters.length,
       forms: forms.length,
-      reminders: late.length,
+      reminders: late.filter(({ ref }) => !keptBackNow.some((letter) => letter.ref === ref)).length,
       takenOut: takenOut.length,
       notTakenOut: inDoubt.map(({ ref }) => ref),
     };
@@ -338,6 +351,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       heldForConsent: 0,
     } as const;
     if (limit < 1) throw refused();
+    this.checkPlace(person.profile, hold.stop);
+    this.checkLaws(waitingFor(person).filter(isToGo), hold.stop);
     if (await this.hasEnded(hold)) {
       return { ...nothing, stopped: 'interrupted', mayHaveGone: 'none' };
     }
@@ -348,9 +363,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     if (!areSameLetters(waiting, approved)) {
       return { ...nothing, stopped: 'letters-changed', mayHaveGone: 'none' };
     }
-    const first = waiting.filter(
-      ({ followUp, byHandOnly }) => followUp === undefined && !byHandOnly,
-    );
+    const first = waiting.filter(isToGo);
     const isWanted = ({ ref }: LetterId): boolean => {
       const request = requestOf(person, ref);
       return !isUnsent(request) || isChosen(request.broker, chosen);
@@ -434,6 +447,11 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   ): Promise<ReadRepliesResult> {
     const person = await this.arrive('readReplies', personId);
     const nothing = { replies: [], unconfirmed: [], takenAsSent: [], foldersNotFound: [] };
+    this.checkPlace(person.profile, hold.stop);
+    const unanswered = person.requests.filter(
+      (request) => request.sentAt && request.state !== 'bounced' && !hasResult(request),
+    );
+    this.checkLaws(unanswered, hold.stop);
     if (await this.hasEnded(hold)) return { ...nothing, stopped: 'interrupted' };
     profileOf(person);
     if (this.mailProblem !== undefined) return { ...nothing, stopped: this.mailProblem };
@@ -488,6 +506,16 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     return this.person(personId);
   }
 
+  private checkPlace(profile: PersonProfile | undefined, stop: StopSignal): void {
+    if (stop.aborted || profile === undefined || this.knowsPlace(profile.place)) return;
+    throw new UpstreamError('unknown-place', 'This version does not know the place', 'JOB-09');
+  }
+
+  private checkLaws(those: readonly Pick<LetterId, 'ref'>[], stop: StopSignal): void {
+    if (stop.aborted || !those.some(({ ref }) => this.unknownLaws.has(ref))) return;
+    throw new UpstreamError('unknown-law', 'This version does not know the law', 'JOB-09');
+  }
+
   /** Whether the job was told to stop before it began, or before it did anything. */
   private async wasStopped(stop: StopSignal): Promise<boolean> {
     if (!stop.aborted) await this.whileRunning?.();
@@ -509,8 +537,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     method: keyof UpstreamGateway,
     personId: PersonId,
     stop: StopSignal,
+    given?: PersonProfile,
   ): Promise<FakePerson> {
     const person = await this.arrive(method, personId);
+    this.checkPlace(given ?? person.profile, stop);
     if (await this.wasStopped(stop)) {
       throw new UpstreamError('not-finished', 'Upstream was told to stop');
     }
@@ -587,6 +617,10 @@ const TOO_LATE: readonly string[] = ['wants_id', 'use_form', 'refused', 'suppres
 const hasResult = ({ state, via }: FakeRequest): boolean =>
   ['done', 'no_record'].includes(state) || (state === 'suppressed' && via === 'form');
 
+/** A first letter that a send takes. */
+const isToGo = ({ followUp, byHandOnly }: WaitingLetter): boolean =>
+  followUp === undefined && !byHandOnly;
+
 const refused = (): UpstreamError =>
   new UpstreamError('refused', 'Upstream does not accept what it was given');
 
@@ -633,7 +667,6 @@ function checkProfile({ otherEmails = [], ...profile }: PersonProfile): void {
     [email, ...otherEmails].every(isAddress) &&
     !otherEmails.some((other) => other.toLowerCase() === email.toLowerCase()) &&
     (otherEmails.length > 0 || profile.replyOnly !== true) &&
-    /^[a-z_]+$/.test(profile.place) &&
     ![name, city, region, country].some((text) => /\p{Cc}/u.test(text));
   if (!isGood) throw refused();
 }
@@ -886,7 +919,7 @@ function reminderOf(request: FakeRequest): ReminderProgress {
   if (reminderSent) return 'sent';
   // It is a form. That waits, or the person has a problem with it, or nothing sends it any more.
   const isOnHold = ['form_blocked', 'form_followup'].includes(state) && stateBefore === 'form';
-  return state === 'form' || isOnHold ? 'queued' : 'none';
+  return state === 'form' || isOnHold ? 'queued' : 'never_went';
 }
 
 function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {

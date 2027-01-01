@@ -19,6 +19,7 @@ import type {
   ReplyAnswer,
   RequestAnswer,
   RequestLine,
+  RefusedSignInsAnswer,
   RunAnswer,
   SaidToHaveGone,
   Sending,
@@ -29,9 +30,12 @@ import type {
   SignOutAtService,
   StartCheckPoint,
   StatusView,
+  TrailAnswer,
+  TrailLine,
   WaitingLetterAnswer,
   WhatToDo,
   WhoIsSignedIn,
+  WhoIsToBeConnected,
   WhyNotSend,
 } from '@unlisted/core';
 
@@ -96,6 +100,8 @@ export interface PersonWorld {
   requests: readonly RequestAnswer[];
   replies: readonly ReplyAnswer[];
   runs: readonly RunAnswer[];
+  /** Who did what, the newest first. */
+  trail: readonly TrailLine[];
   /** What the overview says of the work, apart from what follows from the rest. */
   work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies'>;
 }
@@ -350,6 +356,7 @@ const zoe = (): PersonWorld => ({
     run('run-2', 'read_replies', day(20)),
     run('run-1', 'prepare', day(1)),
   ],
+  trail: [],
 });
 
 /** Somebody who has only been added. The account helps them, and may not do everything. */
@@ -385,6 +392,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
     requests: [],
     replies: [],
     runs: [],
+    trail: [],
   };
 }
 
@@ -573,16 +581,32 @@ export class World {
   needsFirstAdmin = false;
   /** Undefined for the same as `needsFirstAdmin`. */
   takesCode: boolean | undefined;
+  /** An account from the sign-in service has it, so the first admin would be a second account. */
+  addressFromService: string | undefined;
   takesPasswords = true;
   /** The sign-in service, with what its button calls it. */
   service: { readonly name?: string } | undefined;
   /** How whoever is signed in did it. */
   signedInWith: SignInMethod = 'local';
+  /** Who has just signed in at the service and is to be connected with an account. */
+  waits: WhoIsToBeConnected | undefined;
+  /** With whom from the service the account of this person is connected. */
+  connectedWith: { readonly email: string } | undefined;
+  /** The account has a password as well. */
+  canDisconnect = true;
+  /** They have just signed in at the service once more, to choose a first password. */
+  hasSignedInAnew = false;
+  /** Whoever waits is in no group for admins at the service. */
+  losesAdminRight = false;
   /** What somebody gets who signs out and came through the service. */
   signOutAtService: SignOutAtService | undefined;
   /** For the page of the admins. */
   signInSettings: SignInSettingsAnswer = { takesPasswords: true };
   needsHttps = false;
+  /** What the signed-in account did, and what was done to it, the newest first. */
+  ownTrail: readonly TrailLine[] = [];
+  refusedSignIns: RefusedSignInsAnswer = { lastWeek: 0, all: 0, damaged: 0 };
+  auditKeptForDays: number | undefined;
   accountId = 'account-1';
   displayName = 'Zoe';
   role: WhoIsSignedIn['role'] = 'admin';
@@ -615,3 +639,19 @@ export class World {
     return `${what}-new-${String(this.count)}`;
   }
 }
+
+/** One page of a trail. The cursor says how many entries are older, so that new ones change nothing. */
+export function trailPage(
+  { auditKeptForDays: keptForDays }: World,
+  all: readonly TrailLine[],
+  after: string | undefined,
+): TrailAnswer {
+  const begin = after === undefined ? 0 : all.length - Number(after);
+  const older = all.length - begin - TRAIL_PAGE;
+  return {
+    lines: all.slice(begin, begin + TRAIL_PAGE),
+    next: older > 0 ? String(older) : undefined,
+    keptForDays,
+  };
+}
+const TRAIL_PAGE = 50;

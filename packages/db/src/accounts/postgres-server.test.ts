@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { asAccountId } from '@unlisted/core';
 import type {
   AccountId,
@@ -8,12 +9,22 @@ import type {
 import { FakeServiceAuthProvider, RecordingLogger, SERVICE } from '@unlisted/testing';
 import { TransactionRollbackError } from 'drizzle-orm';
 import pg from 'pg';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
+import { processOn, signInAgo, storedAbout } from './asking-test-support.js';
 import { createAccountRepository, createServiceAccountRepository } from './index.js';
-import { PASSWORD_ONLY, ann, entry, local, serviceAccountsOn, session } from './test-support.js';
+import {
+  PASSWORD_ONLY,
+  ann,
+  entry,
+  firstPassword,
+  local,
+  passwordChange,
+  serviceAccountsOn,
+  session,
+} from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -171,6 +182,42 @@ describe
       });
     });
 
+    it('[local-accounts] makes one account for an address that an admin adds while its owner comes', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const round of rounds) {
+          // A little later each time, so that each of the two is the first one now and then.
+          const wait = (Number(round) % 8) / 2;
+          const [answer, added] = await Promise.all([
+            one.service.accountFor(fromService(round, 'users')),
+            after(wait).then(() => two.accounts.addLocal(named(round), entry())),
+          ]);
+          expect([answer, added]).toEqual(
+            answer.ok
+              ? [answer, 'address-has-account']
+              : [{ ok: false, reason: 'address-has-account' }, 'added'],
+          );
+          const { db, schema } = one.database;
+          expect(await db.$count(schema.account)).toBe(Number(round) + 1);
+        }
+      });
+    });
+
+    it('[local-accounts] does not overlook an account from the service that is being made', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        const id = randomUUID();
+        let adding: Promise<unknown> | undefined;
+        await one.database.db.transaction(async (tx) => {
+          await tx.execute('lock table account in share row exclusive mode');
+          await tx.execute(
+            `insert into account values ('${id}', 'Ann Example', 'Ann@Example.org', 'user', 'active', now(), now())`,
+          );
+          adding = two.accounts.addLocal(local(ann), entry());
+          await after(300);
+        });
+        expect(await adding).toBe('address-has-account');
+      });
+    });
+
     it('[first-start] adds one first admin, with the one-time code or from the service', async () => {
       await withProcesses(isolation, async (one, two) => {
         for (const round of rounds) {
@@ -213,6 +260,171 @@ describe
       });
     });
 
+    describe('[account-link] two at the same moment', () => {
+      /** An account with the password that `named` gives all of them. */
+      const withAccount = async (app: App, name: string) => {
+        // As the app makes them, because the audit trail takes no other id.
+        const added = { ...named(name), id: asAccountId(randomUUID()) };
+        await app.accounts.addLocal(added, entry());
+        return { accountId: added.id, passwordHash: added.passwordHash };
+      };
+      const NO_RIGHT = { withoutAdminRight: true };
+      const identities = async ({ database: { db, schema } }: App): Promise<number> =>
+        db.$count(schema.identity);
+
+      it('connect once', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withAccount(one, round);
+            const answers = await Promise.all(
+              [one, two, one].map((app) =>
+                app.service.connect(fromService(round, 'users'), account, NO_RIGHT),
+              ),
+            );
+            expect(answers).toEqual([{ ok: true }, { ok: true }, { ok: true }]);
+            expect(await identities(one)).toBe(Number(round) + 1);
+          }
+          const { db, schema } = one.database;
+          // Two entries for each: one for the account, and one for connecting it.
+          expect(await db.$count(schema.auditEvent)).toBe(2 * rounds.length);
+        });
+      });
+
+      it('never connect one person with two accounts, or one account with two people', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const [first, second] = [
+              await withAccount(one, `${round}-a`),
+              await withAccount(one, `${round}-b`),
+            ];
+            const who = fromService(round, 'users');
+            const ofTwo = await Promise.all([
+              one.service.connect(who, first, NO_RIGHT),
+              two.service.connect(who, second, NO_RIGHT),
+            ]);
+            expect(ofTwo.filter(({ ok }) => ok)).toHaveLength(1);
+            expect(ofTwo).toContainEqual({ ok: false, reason: 'person-has-account' });
+            const free = ofTwo[0].ok ? second : first;
+            const withTwo = await Promise.all([
+              one.service.connect(fromService(`${round}-x`, 'users'), free, NO_RIGHT),
+              two.service.connect(fromService(`${round}-y`, 'users'), free, NO_RIGHT),
+            ]);
+            expect(withTwo.filter(({ ok }) => ok)).toHaveLength(1);
+            expect(withTwo).toContainEqual({ ok: false, reason: 'account-has-service' });
+            expect(await identities(one)).toBe(2 * (Number(round) + 1));
+          }
+        });
+      });
+
+      it('give somebody one account who connects it and comes from the service', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withAccount(one, `${round}-a`);
+            const who = fromService(round, 'users');
+            const [connected, came] = await Promise.all([
+              one.service.connect(who, account, NO_RIGHT),
+              two.service.accountFor(who),
+            ]);
+            if (!came.ok) throw new Error(came.reason);
+            expect(connected).toEqual(
+              came.accountId === account.accountId
+                ? { ok: true }
+                : { ok: false, reason: 'person-has-account' },
+            );
+            expect(await identities(one)).toBe(Number(round) + 1);
+          }
+        });
+      });
+
+      it('take nothing with a password that is replaced', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withAccount(one, round);
+            const [answer] = await Promise.all([
+              one.service.connect(fromService(round, 'users'), account, NO_RIGHT),
+              two.accounts.setPassword(account.accountId, 'hash-of-another', entry()),
+            ]);
+            // It came first, or it was not its password any more.
+            expect(answer).toEqual(
+              (await identities(two)) === 1 ? { ok: true } : { ok: false, reason: 'not-proven' },
+            );
+            await one.database.db.execute('delete from identity');
+          }
+        });
+      });
+
+      it('leave no session from the service at an account that is disconnected', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withAccount(one, 'ann');
+          const who = fromService('ann', 'users');
+          for (const round of rounds) {
+            await one.service.connect(who, account, NO_RIGHT);
+            const [came, disconnected] = await Promise.all([
+              two.service.accountFor(who, (accountId) => ({
+                session: { tokenHash: round, accountId, method: 'service' },
+                entry: entry(),
+                over: undefined,
+              })),
+              one.service.disconnect(account),
+            ]);
+            expect(disconnected).toBe('disconnected');
+            expect(came.ok || came.reason).toBeOneOf([true, 'was-disconnected']);
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
+      it('[service-sessions] leave no session while an answer about it comes', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withAccount(one, 'ann');
+          const who = fromService('ann', 'users');
+          for (const round of rounds) {
+            await one.service.connect(who, account, {
+              ...NO_RIGHT,
+              sessionOf: (accountId) => ({
+                session: {
+                  ...{ tokenHash: round, accountId, method: 'service' },
+                  ...{ refreshToken: 'sealed', answerAgeMs: 1000 },
+                },
+                entry: entry(),
+                over: undefined,
+              }),
+            });
+            const read = await two.sessions.find(round);
+            const question = read && (await two.sessions.beginQuestion(read));
+            if (question === undefined) throw new Error('There is no session');
+            const answer = { ...question, accountId: account.accountId, refreshToken: 'next' };
+            const [, disconnected] = await Promise.all([
+              two.service.follow(who, answer),
+              one.service.disconnect(account),
+            ]);
+            expect(disconnected).toBe('disconnected');
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
+      it('keep an admin when one is connected and the other one loses the right', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const [a, b] = [`${round}-a`, `${round}-b`];
+            const account = await withAccount(one, a);
+            await one.accounts.setRole(account.accountId, 'admin', BOTH_WAYS, entry());
+            await one.accounts.addLocal(named(b, 'admin'), entry());
+            await Promise.all([
+              one.service.connect(fromService(round, 'users'), account, NO_RIGHT),
+              two.accounts.disable(idOf(b), BOTH_WAYS, entry()),
+            ]);
+            const admins = await one.database.db.execute(
+              `select id from account where role = 'admin' and status = 'active'`,
+            );
+            expect((admins as pg.QueryResult).rows).toHaveLength(1);
+            await one.database.db.execute(`update account set role = 'user'`);
+          }
+        });
+      });
+    });
+
     it('[sessions] leaves no session of a sign-in while the account is disabled or gets a password', async () => {
       await withProcesses(isolation, async (one, two) => {
         await one.accounts.addLocal(local(ann), entry());
@@ -237,6 +449,161 @@ describe
           ]);
           expect(await stored()).toBe(0);
           await one.accounts.enable(ann, entry());
+        }
+      });
+    });
+
+    it('[own-password] takes one of two changes at once, and leaves one session', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        let hash = 'hash-of-ann';
+        for (const round of rounds) {
+          // Both have looked at the same password before.
+          const change = (app: App, name: string) =>
+            app.accounts.changePassword(passwordChange(hash, `${round}-${name}`));
+          const both = await Promise.all([change(one, 'one'), change(two, 'two')]);
+          expect([...both].sort()).toEqual([false, true]);
+          hash = `${round}-${both[0] ? 'one' : 'two'}`;
+          expect(await two.accounts.findLogin('ann@example.org')).toMatchObject({
+            passwordHash: hash,
+          });
+          expect(await count(two)).toBe(1);
+          expect(await two.sessions.find(hash)).toMatchObject({ accountId: ann });
+        }
+      });
+    });
+
+    it('[own-password] leaves no session of a sign-in with the old one, and no old password', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        for (const round of rounds) {
+          const hash = `hash-${round}`;
+          await one.accounts.setPassword(ann, hash, entry());
+          const [changed] = await Promise.all([
+            one.accounts.changePassword(passwordChange(hash, `${round}-new`)),
+            ...['a', 'b', 'c'].map((each) =>
+              two.sessions.add(session(`${round}-${each}`, ann), entry(), hash),
+            ),
+          ]);
+          expect(changed).toBe(true);
+          expect(await count(two)).toBe(1);
+          expect(await two.sessions.find(`${round}-new`)).toMatchObject({ accountId: ann });
+          // Somebody sets another one at the same moment: what they set is there in the end.
+          const [again] = await Promise.all([
+            one.accounts.changePassword(passwordChange(`${round}-new`, `${round}-newer`)),
+            two.accounts.setPassword(ann, `${round}-set`, entry()),
+          ]);
+          expect(typeof again).toBe('boolean');
+          expect(await one.accounts.findLogin('ann@example.org')).toMatchObject({
+            passwordHash: `${round}-set`,
+          });
+          expect(await count(two)).toBe(0);
+        }
+      });
+    });
+
+    describe('[own-password] a first password', () => {
+      /** Somebody whose account the service made, with the name that they have there. */
+      const withServiceAccount = async (app: App, name: string) => {
+        const came = await app.service.accountFor(fromService(name, 'users'));
+        if (!came.ok) throw new Error(came.reason);
+        return came.accountId;
+      };
+      const add = (app: App, accountId: AccountId, subject: string, hash: string) =>
+        createServiceAccountRepository(app.database, APP.clock).addFirstPassword(
+          firstPassword(accountId, subject, hash),
+        );
+
+      it('is given once, and leaves one session', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          for (const round of rounds) {
+            const account = await withServiceAccount(one, round);
+            await one.sessions.add(
+              { ...session(`${round}-s`, account), method: 'service' },
+              entry(),
+            );
+            const both = await Promise.all([
+              add(one, account, round, `${round}-one`),
+              add(two, account, round, `${round}-two`),
+            ]);
+            expect([...both].sort()).toEqual(['added', 'has-password']);
+            const winner = `${round}-${both[0] === 'added' ? 'one' : 'two'}`;
+            expect(await two.accounts.findLogin(`${round}@example.org`)).toEqual({
+              ...{ accountId: account, passwordHash: winner },
+            });
+            expect(await count(two)).toBe(1);
+            expect(await two.sessions.find(winner)).toMatchObject({ accountId: account });
+            await one.database.db.execute('delete from session');
+          }
+        });
+      });
+
+      it('leaves no session of an account that somebody disables at the same moment', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          // Somebody else is an admin all the time.
+          await one.accounts.addLocal(named('admin', 'admin'), entry());
+          for (const round of rounds) {
+            const account = await withServiceAccount(one, round);
+            const [added, disabled] = await Promise.all([
+              add(one, account, round, `${round}-new`),
+              two.accounts.disable(account, BOTH_WAYS, entry()),
+            ]);
+            expect(disabled).toBe('changed');
+            const login = await one.accounts.findLogin(`${round}@example.org`);
+            expect(added).toBe(login === undefined ? 'not-theirs' : 'added');
+            expect(await count(one)).toBe(0);
+          }
+        });
+      });
+
+      it('leaves no session from before of somebody who comes in at the same moment', async () => {
+        await withProcesses(isolation, async (one, two) => {
+          const account = await withServiceAccount(one, 'ann');
+          for (const round of rounds) {
+            await one.sessions.add(
+              { ...session(`${round}-s`, account), method: 'service' },
+              entry(),
+            );
+            const [added, came] = await Promise.all([
+              add(one, account, 'ann', `${round}-new`),
+              two.service.accountFor(fromService('ann', 'users'), (accountId) => ({
+                session: { tokenHash: `${round}-t`, accountId, method: 'service' },
+                entry: entry(),
+                over: undefined,
+              })),
+            ]);
+            expect([added, came.ok]).toEqual(['added', true]);
+            expect(await two.sessions.find(`${round}-new`)).toMatchObject({ method: 'local' });
+            expect(await two.sessions.find(`${round}-s`)).toBeUndefined();
+            await one.database.db.execute('delete from session');
+            await one.database.db.execute('delete from local_login');
+          }
+        });
+      });
+    });
+
+    it('[service-sessions] asks the service once about a session that both use at the same moment', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        const [here, there] = [processOn(one.database), processOn(two.database)];
+        await one.service.accountFor(fromService('other', 'admins'));
+        for (const round of rounds.slice(0, 20)) {
+          // With the older one nobody gets in without an answer, so all wait for it.
+          const needsAnswer = Number(round) % 2 === 0;
+          await signInAgo(one.database, round, (needsAnswer ? 120 : 20) * 60_000);
+          const group = Number(round) % 4 < 2 ? 'users' : 'admins';
+          const all = await Promise.all(
+            [here, there, here, there].map((each) => each.use(round, [group])),
+          );
+          expect(all.flatMap(({ asked }) => asked)).toEqual([round]);
+          expect(all.flatMap(({ problems }) => problems)).toEqual([]);
+          const role = group === 'users' ? 'user' : 'admin';
+          if (needsAnswer) expect(all.map((each) => each.role)).toEqual(all.map(() => role));
+          const isStored = { token: `${round}-next`, isAnswered: true };
+          // One that did not have to wait can be ahead of the answer.
+          await vi.waitFor(async () => {
+            expect(await storedAbout(one.database, round)).toEqual(isStored);
+          });
+          expect(await there.use(round, [group])).toEqual({ role, asked: [], problems: [] });
         }
       });
     });
@@ -290,6 +657,28 @@ describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_0
         ]);
         expect([first, second]).toEqual([true, true]);
         expect(await count(one)).toBeLessThanOrEqual(20);
+      }
+    });
+  });
+
+  it('[service-sessions] leaves no session when it ends while an answer comes', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      const here = processOn(one.database);
+      await one.service.accountFor(fromService('other', 'admins'));
+      for (const round of rounds) {
+        await signInAgo(one.database, round, 120 * 60_000);
+        const session = await two.sessions.find(round);
+        if (session === undefined) throw new Error('There is no session');
+        const using = here.use(round, ['users']);
+        await after(18 + (Number(round) % 8));
+        const ways = { password: true, service: SERVICE };
+        await [
+          () => two.sessions.remove(round),
+          () => two.sessions.removeAll(session.accountId),
+          () => two.accounts.disable(session.accountId, ways, entry()),
+        ][Number(round) % 3]?.();
+        expect((await using).problems).toEqual([]);
+        expect(await count(one)).toBe(0);
       }
     });
   });

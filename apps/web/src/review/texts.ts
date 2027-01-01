@@ -37,6 +37,10 @@ export const texts = {
   // The list
   title: (count: number) => `${letters(count)} to check`,
   lead: 'All of them go together. Set aside the ones that should not.',
+  leadSome: 'Not all of them can go today. Set aside the ones that should not go.',
+  /** Where none can go now, or each goes alone. */
+  leadNone: 'Read them, and set aside the ones that should not go.',
+  leadOne: 'Read it, and set it aside if it should not go.',
   leadHelper: (name: string) =>
     `You can read every letter. Only whoever added ${name} can send them.`,
   none: 'No letters to check',
@@ -151,7 +155,7 @@ export const texts = {
     answer: (name) =>
       `${name} gets no answer. The request stays open, and there is a new answer only if they write again.`,
     reminder: (name) =>
-      `${name} gets no reminder this time. A new one is written the next time Unlisted looks for what is due.`,
+      `${name} gets no reminder until you undo that, on the page of this company.`,
     'final-notice': (name) => `${name} gets no final notice this time.`,
     other: (name) => `${name} does not get this letter.`,
     'first-letter': (name) =>
@@ -159,7 +163,7 @@ export const texts = {
   } as Record<LetterKind, (name: string) => string>,
   asideShort: {
     answer: (name) => `${name} gets no answer.`,
-    reminder: (name) => `${name} gets no reminder this time.`,
+    reminder: (name) => `${name} gets no reminder until you undo that.`,
     'final-notice': (name) => `${name} gets no final notice this time.`,
     other: (name) => `${name} does not get this letter.`,
     'first-letter': (name) => `Unlisted does not write to ${name} from now on.`,
@@ -179,7 +183,8 @@ export const texts = {
     `${kinds}, to ${companies(count)}, from ${email}.`,
   and: ' and ',
   whoLearns: 'Who learns something new',
-  firstTimeMore: 'Some of them may have had no details until now.',
+  firstTimeMore: (count: number) =>
+    `${count === 1 ? 'It' : 'Some of them'} may have had no details until now.`,
   whatAside: 'What you set aside',
   moreAside: (count: number) =>
     `${letters(count)} more ${count === 1 ? 'is' : 'are'} set aside too.`,
@@ -192,6 +197,13 @@ export const texts = {
   goesAnyway: (name: string) =>
     `${name} was to be set aside, and that did not work. If you send now, the letter goes.`,
   moreNotAside: (count: number) => `The same is true for ${letters(count)} more.`,
+  haveAnswered: 'Who has answered',
+  hasAnswered: (name: string, day: string) => `${name} did answer, on ${day}.`,
+  moreAnswered: (count: number) => `So did ${String(count)} more.`,
+  stillFits: (count: number) =>
+    count === 1
+      ? 'Read the answer, and check whether the reminder is still right.'
+      : 'Read the answers, and check whether the reminders are still right.',
   waits: 'What waits',
   noWayBack: 'No way back',
   noWayBackText: 'Once sending starts, nobody can stop it, and no letter can be called back.',
@@ -260,6 +272,9 @@ export const texts = {
   wasOnItsWay:
     'These letters were on their way already when you pressed Send, so your press sent nothing. Somebody pressed before you, perhaps in another window, and these can be others than the ones you chose.',
   sending: (count: number) => `Sending ${letters(count)}`,
+  /** They were approved too, and could not go because of the limit of the day. */
+  forAnotherDay: (count: number) =>
+    `${letters(count)} ${count === 1 ? 'waits' : 'wait'} for another day, and for another press on Send, because only so many can go in one day.`,
   progress: 'Letters that have gone',
   haveGone: (went: number, of: number) => `${String(went)} of ${String(of)} have gone`,
   went: 'Went',
@@ -270,13 +285,19 @@ export const texts = {
   goOn: 'They go on when you close the page. Nobody can stop them now.',
   ifWrong:
     'If something goes wrong, sending stops, and nothing is tried again before you have decided.',
-  noConnection: 'Unlisted does not answer right now. The letters go on, and this page looks again.',
+  noConnection:
+    'Unlisted does not answer right now. The letters may still be going, and this page looks again.',
+  /** Without an answer, nobody knows whether they still go. */
+  leaveNoConnection: 'Closing the page changes nothing, and nobody can stop the letters now.',
   aboutSending: 'About the sending',
 
   // What came of them
   each: 'What happened to each',
   whatHappened: 'What happened, and what now',
   allWent: (count: number) => (count === 1 ? 'The letter went' : `All ${letters(count)} went`),
+  /** Beside "3 of 12", the other 9 would sound as if they had not gone. */
+  wentAndOpen: (went: number, open: number) =>
+    `${letters(went)} went, and nobody knows about ${String(open)}`,
   someWent: (went: number, of: number) => `${String(went)} of ${letters(of)} went`,
   onlyWent: (count: number) => `${letters(count)} went`,
   noneWent: 'No letter went',
@@ -308,10 +329,17 @@ export const texts = {
     count === 0
       ? 'Nothing is sent again by itself.'
       : `The other ${count === 1 ? 'one' : String(count)} went. Nothing is sent again by itself.`,
-  theseWent: (count: number) =>
-    `${count === 0 ? 'No letter' : letters(count)} went. Nothing is sent again by itself.`,
+  /** `isSure`: each letter of which nobody knows that it went is known not to have gone. */
+  theseWent: (count: number, isSure: boolean) =>
+    [
+      ...(count === 0 && !isSure ? [] : [`${count === 0 ? 'No letter' : letters(count)} went.`]),
+      'Nothing is sent again by itself.',
+    ].join(' '),
   asSaid: (count: number) =>
     `Of ${letters(count)}, somebody said that ${count === 1 ? 'it' : 'they'} went.`,
+  /** The limit of that day is not stored, so this does not say that it was the reason. */
+  hadNoTurn: (count: number) =>
+    `${letters(count)} ${count === 1 ? 'was not sent yet and still waits' : 'were not sent yet and still wait'}, for another press on Send. Only so many can go in one day.`,
   onlyCounted: (count: number) =>
     count === 1
       ? '1 counts as sent, because somebody said so, and the company may never have got it.'
@@ -328,11 +356,17 @@ export const texts = {
   notAgain: 'Nothing is sent again by itself.',
   soNone: 'So nothing went.',
   halfway: 'Sending stopped halfway',
-  sums: (went: number, waits: number, open: number) =>
-    [
-      `${went === 0 ? 'No letter' : letters(went)} went${waits === 0 ? '.' : ` and ${wait(waits)}.`}`,
-      ...(open === 0 ? [] : [`For ${open === 1 ? 'one' : String(open)}, nobody knows.`]),
-    ].join(' '),
+  /** `isSure` as for `theseWent`. */
+  sums: (went: number, waits: number, open: number, isSure: boolean) =>
+    went === 0 && !isSure
+      ? [
+          ...(open === 0 ? [] : [`Nobody knows whether ${letters(open)} went.`]),
+          ...(waits === 0 ? [] : [`${wait(waits)}.`]),
+        ].join(' ')
+      : [
+          `${went === 0 ? 'No letter' : letters(went)} went${waits === 0 ? '.' : ` and ${wait(waits)}.`}`,
+          ...(open === 0 ? [] : [`For ${open === 1 ? 'one' : String(open)}, nobody knows.`]),
+        ].join(' '),
   nothingWent: 'Nothing went, and every letter still waits',
   soNothing: (count: number) => `So nothing went. ${these(count)}.`,
   nothingLead: (count: number) => `${these(count)}. Nothing is sent again by itself.`,
@@ -372,7 +406,7 @@ export const texts = {
   tryLater: 'Try again in a moment.',
 
   didItGo: (what: string) => `Did ${what} go?`,
-  didItGoText: 'Sending stopped in the middle of it.',
+  didItGoText: 'Sending stopped before Unlisted could note whether it went.',
   didItGoNoAnswer: 'The mail server stopped answering in the middle of it.',
   lookIntoSent: 'Look into the folder “Sent” of your mailbox.',
   ifThere:
@@ -412,8 +446,10 @@ export const texts = {
   restText: 'Nothing is sent again by itself.',
   restLater:
     'Nothing is sent again by itself. Try again when your mail works, in an hour for example.',
-  restNoTurn:
-    'They had no turn, and nothing happened to them. If the most for one day has gone, send them on another day.',
+  restNoTurn: (count: number) => `Nothing happened to ${count === 1 ? 'it' : 'them'}.`,
+  /** For who can send them: by what is left of the day on which somebody reads this. */
+  restNotToday: 'No more can go today, so look again on another day.',
+  restNow: 'Look again, then press Send once more.',
   toWaiting: (count: number) =>
     `Check the ${count === 1 ? '1 letter that waits' : `${String(count)} letters that wait`}`,
   passwordAgain: 'Enter the password again',
@@ -543,6 +579,14 @@ export const texts = {
     'look-failed': {
       title: 'The last look for replies has not got to its end',
       text: 'So a company may have answered, and a reminder would be wrong. Set the reminders aside, and the other letters can go.',
+    },
+    'unknown-place': {
+      title: 'This version of Unlisted does not know the place in the details',
+      text: 'So nothing went. Ask whoever runs Unlisted to run the newer version again, or choose another place in the details.',
+    },
+    'unknown-law': {
+      title: 'A letter was written with a newer version of Unlisted',
+      text: 'This version does not know the law in it, so nothing went: that letter could have gone twice. Ask whoever runs Unlisted to run the newer version again. Choosing another place in the details does not help.',
     },
     'not-set-aside': {
       title: 'A letter could not be set aside',

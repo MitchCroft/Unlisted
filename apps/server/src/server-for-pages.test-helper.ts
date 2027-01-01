@@ -15,6 +15,8 @@ export interface ServerForPages {
   readonly setupCode: string;
   /** One browser. Its tabs share the cookies. `at` is what stands in its address bar, without the path. */
   readonly browserAt: (at: string) => (url: string, init: RequestInit) => Promise<Response>;
+  /** Sets the clock of the server forward. */
+  readonly pass: (milliseconds: number) => void;
   /** Everything that was logged, as text. */
   readonly log: () => string;
   /** Ends it, and removes its data. */
@@ -37,11 +39,12 @@ export async function serverForPages(
     ...settings,
   });
   let setupCode = '';
+  let passed = 0;
   const server = await startServer(
     { ...config, port: 0 },
     {
       ...jobAdaptersFor(config),
-      clock: new SystemClock(),
+      clock: { now: () => new Date(new SystemClock().now().getTime() + passed) },
       timers: new FakeTimers(),
       logger,
       alwaysLogger: logger,
@@ -59,6 +62,9 @@ export async function serverForPages(
   return {
     setupCode,
     browserAt: (at) => browser(server.address, at),
+    pass: (milliseconds) => {
+      passed += milliseconds;
+    },
     log: () => JSON.stringify(logger.entries),
     stop: async () => {
       await server.stop();
@@ -68,7 +74,7 @@ export async function serverForPages(
 }
 
 /** Does what a real browser adds to the requests of a page: the cookies, and where the page is. */
-function browser(server: string, at: string) {
+export function browser(server: string, at: string) {
   const cookies = new Map<string, string>();
   return async (
     url: string,

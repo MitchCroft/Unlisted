@@ -13,6 +13,7 @@ type NotSaid = Known<
   | 'still-waits'
   | 'same-answer'
   | 'has-text'
+  | 'text-changed'
   | 'texts-off'
   // They have a sentence with the time, or a question for each letter.
   | 'wait'
@@ -20,11 +21,26 @@ type NotSaid = Known<
   // Signing in
   | 'wrong-login'
   | 'passwords-off'
+  | 'no-password'
   | 'wrong-code'
   | 'nothing-to-set-up'
   | 'no-service'
   | 'service-not-ready'
   | 'page-out-of-date'
+  // Connecting an account with the sign-in service
+  | 'wrong-password'
+  | 'nothing-to-connect'
+  | 'person-has-account'
+  | 'account-has-service'
+  | 'not-let-in'
+  | 'loses-admin-right'
+  | 'will-be-second-account'
+  | 'no-other-way'
+  // Choosing a first password
+  | 'has-password'
+  | 'not-connected'
+  | 'sign-in-again'
+  | 'address-taken'
   // People, their details and settings
   | 'changed-since'
   | 'already-added'
@@ -145,6 +161,9 @@ export const texts = {
     'The letter says something else now. If you sent the one from before, press “I sent it” once more.',
   notNotedOther: 'Unlisted could not note it. Try again in a moment.',
   notKnownNoted: 'Unlisted does not know whether it is noted. If you press again, it counts once.',
+  didAnswer: (day: string) =>
+    `This company did answer, on ${day}. Read the answer, and check whether the reminder is still right.`,
+  readAnswer: 'Read the answer',
   wentBefore: (when: string) =>
     `The same text went to this company on ${when}. If it goes again, they can get it twice.`,
   wentBeforeNoDay:

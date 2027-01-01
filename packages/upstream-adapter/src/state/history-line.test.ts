@@ -42,6 +42,16 @@ describe('[timeline] a line of the history', () => {
   });
 
   it.each([
+    ['Reminder written.', 'written'],
+    ['Reminder set aside, not sent.', 'set-aside'],
+    ['Reminder sent.', undefined],
+    ['Reminder placed on your forms page.', undefined],
+    ['Answer wants id set aside, not sent.', undefined],
+  ])('says what became of a reminder that did not go: %s', (text, reminder) => {
+    expect(readHistoryLine(`2026-12-29  ${text}`)).toEqual({ ...plain, text, reminder });
+  });
+
+  it.each([
     'no day here',
     '',
     '29.12.2026  Another way to write a day',

@@ -136,6 +136,9 @@ describe('[isolation-rule-2] what is open to anybody', () => {
         `POST ${FIRST_ADMIN_ADDRESS}`,
         `POST ${SERVICE_LOGIN_ADDRESS}`,
         `GET ${SERVICE_RETURN_ADDRESS}`,
+        `GET ${ROUTES.whoWaits.url}`,
+        `HEAD ${ROUTES.whoWaits.url}`,
+        `POST ${ROUTES.connectAndSignIn.url}`,
       ].sort(),
     );
     // What no route has: the page or a file for a GET, and otherwise nothing.

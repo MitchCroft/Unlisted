@@ -1,5 +1,8 @@
 import {
   asJobId,
+  asReplyId,
+  asRequestRef,
+  type Job,
   type AnswerOf,
   type NamedLetter,
   type ROUTES,
@@ -9,6 +12,8 @@ import {
   type SendingEnded,
   type SendStop,
   type SentLetters,
+  type LetterState,
+  UnreadableSendingError,
   storeMailTest,
 } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
@@ -24,6 +29,7 @@ import {
   world,
   type World,
 } from '../people/people-world.test-helper.js';
+import type { WentSoFar } from './letter-answers.js';
 import { ANSWERS_ABOUT_LETTERS, SENDS } from './letter-decisions.js';
 import {
   BY_HAND,
@@ -134,6 +140,77 @@ describe('[review-approve] the letters that wait', () => {
     const it = await world();
     await it.addPerson(ZOE, NO_DETAILS);
     expect(await page(it)).toMatchObject({ letters: [], hasLetters: false, listVersion: '' });
+  });
+});
+
+describe('[review-approve] a reminder to a company that did answer', () => {
+  const answers = (it: World, digit: string, kind: string, day: number) =>
+    it.replies.add(ZOE, [
+      {
+        mailId: `<${digit}-${kind}-${String(day)}@example.org>`,
+        reply: {
+          id: asReplyId(`reply-${digit}-${kind}-${String(day)}`),
+          ...{ ref: ref(digit), receivedAt: at(day), storedAt: at(28), kind },
+          content: {
+            ...{ sender: WORDS, subject: WORDS, text: WORDS, isCut: false, hasAttachments: false },
+          },
+        },
+      },
+    ]);
+  const said = async (it: World, who = owner) =>
+    (await page(it, who)).letters.map((letter) => [
+      letter.ref.slice(-1),
+      letter.answeredUnclearly?.at,
+    ]);
+  const TWO = [REMINDER, waits('5', { kind: 'reminder', followUp: 'reminder' }), waits('1')];
+
+  it('has the day of the newest answer whose meaning is not clear, for everybody who sees it', async () => {
+    const it = await ready({}, TWO);
+    await answers(it, '3', 'unclear', 12);
+    await answers(it, '3', 'unclear', 10);
+    // That one is clear, and it is newer.
+    await answers(it, '3', 'received', 14);
+    for (const who of [owner, manager, viewer]) {
+      expect(await said(it, who)).toEqual([
+        ['3', at(12).toISOString()],
+        ['5', undefined],
+        ['1', undefined],
+      ]);
+    }
+  });
+
+  it('says so too once somebody has read it', async () => {
+    const it = await ready({}, TWO);
+    await answers(it, '3', 'unclear', 12);
+    await it.replies.markRead(ZOE, asReplyId('reply-3-unclear-12'), at(13));
+    expect((await said(it))[0]).toEqual(['3', at(12).toISOString()]);
+  });
+
+  it.each(['click_link', 'a-word-of-a-later-version'])(
+    'counts %s, which waits for somebody to read it as well',
+    async (kind) => {
+      const it = await ready({}, TWO);
+      await answers(it, '5', kind, 12);
+      expect((await said(it))[1]).toEqual(['5', at(12).toISOString()]);
+    },
+  );
+
+  it('has nothing after an answer that is clear, and beside any other letter', async () => {
+    const it = await ready({}, TWO);
+    await answers(it, '3', 'received', 12);
+    await answers(it, '1', 'unclear', 12);
+    expect((await said(it)).map(([, day]) => day)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('changes nothing in what can be approved', async () => {
+    const it = await ready({}, TWO);
+    const before = await page(it);
+    await answers(it, '3', 'unclear', 12);
+    const now = await page(it);
+    expect(approval(now)).toEqual(approval(before));
+    expect(now.whyNotSend).toBeUndefined();
+    expect((await send(it, approval(before))).statusCode).toBe(200);
+    expect((await last(it)).letters.map(({ part }) => part)).toEqual(['send', 'send', 'send']);
   });
 });
 
@@ -615,6 +692,145 @@ describe('[review-approve] what became of a send', () => {
     expect(await sending(it)).toMatchObject({ state: 'ended', mayHaveGone: 'any' });
   });
 
+  describe('when more wait than may go in one day', () => {
+    const LIMIT = 50;
+    const many = (from: number, count: number) =>
+      Array.from({ length: count }, (_, at) => ({
+        ...waits('1'),
+        ref: asRequestRef(`req-${String(from + at).padStart(8, '0')}`),
+      }));
+    /** The job of the last send begins with these first letters, right before the first one goes. */
+    const starts = async (it: World, when: Date, tries: number) => {
+      const job = await begin(it);
+      const { fingerprint, id, letters } = await last(it);
+      const its = letters.filter(({ part }) => part === 'send');
+      const yes = {
+        ...{ sendId: id, fingerprint, isAnyToSetAside: false },
+        letters: its.map((one) => ({ ...waits('1'), ...one })),
+      } as unknown as Parameters<World['sendings']['begin']>[2]['yes'];
+      const begun = { jobId: job.id, at: when, yes, tries, isOneMore: false };
+      expect(await it.sendings.begin(ZOE, id, begun)).toBe(true);
+      return job;
+    };
+    const ends = async (it: World, job: Pick<Job, 'id'>, went: number, when: Date, more = {}) => {
+      const { id, letters } = await last(it);
+      const outcomes = letters
+        .filter(({ part }) => part === 'send')
+        .slice(0, went)
+        .map(({ ref: its }) => ({ ref: its, state: 'went' as const }));
+      const end = { at: when, mayHaveGone: 'none', tries: went, isOneMore: false } as const;
+      expect(await it.sendings.end(ZOE, id, { ...end, ...more, outcomes }, [])).toBe(true);
+      await store(it, many(went, letters.length - went));
+      await finish(it, job);
+    };
+
+    it('says how many may go, before the first one goes and while they do', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      const its = { went: [], of: LIMIT, forAnotherDay: 5 };
+      expect(await sending(it)).toMatchObject({ state: 'waiting', ...its });
+      const when = it.clock.now();
+      const job = await starts(it, when, LIMIT);
+      expect(await sending(it)).toMatchObject({ state: 'running', ...its });
+      // What came of them is stored a moment before the job is over.
+      it.clock.advanceMs(1000);
+      const { id, letters } = await last(it);
+      const end = { at: it.clock.now(), mayHaveGone: 'none', isOneMore: false } as const;
+      const outcomes = letters
+        .slice(0, LIMIT)
+        .map(({ ref: its }) => ({ ref: its, state: 'went' as const }));
+      // Some were tried twice, so this number says nothing about the day any more.
+      expect(await it.sendings.end(ZOE, id, { ...end, tries: 53, outcomes }, [])).toBe(true);
+      const over = await sending(it);
+      expect(over).toMatchObject({ state: 'running', of: LIMIT });
+      expect(over).not.toHaveProperty('forAnotherDay');
+      await finish(it, job);
+    });
+
+    it('names afterwards how many had no turn, and counts what went before on that day', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      await ends(it, await starts(it, it.clock.now(), LIMIT), LIMIT, it.clock.now());
+      const first = await ended(it);
+      expect([first.went.length, first.stillWait.length]).toEqual([LIMIT, 5]);
+      expect(first).toMatchObject({ of: LIMIT + 5, hadNoTurn: 5 });
+
+      // On the next day there is room again. It is still true of the send before.
+      it.clock.advanceMs(3 * 24 * 60 * 60 * 1000);
+      expect(await ended(it)).toMatchObject({ hadNoTurn: 5 });
+      await store(it, many(100, 48));
+      await approve(it);
+      expect(await sending(it)).toMatchObject({ of: 48 });
+      expect(await sending(it)).not.toHaveProperty('forAnotherDay');
+      await ends(it, await starts(it, it.clock.now(), 48), 48, it.clock.now());
+      expect(await ended(it)).not.toHaveProperty('hadNoTurn');
+      it.clock.advanceMs(1000);
+      await store(it, many(200, 6));
+      await approve(it);
+      expect(await sending(it)).toMatchObject({ of: 2, forAnotherDay: 4 });
+    });
+
+    it('does not say it of those that somebody took out since, or when something stopped it', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      await ends(it, await starts(it, it.clock.now(), LIMIT), LIMIT, it.clock.now());
+      await store(it, many(LIMIT, 2));
+      expect(await ended(it)).toMatchObject({ hadNoTurn: 2 });
+      await store(it, []);
+      expect(await ended(it)).not.toHaveProperty('hadNoTurn');
+
+      const other = await ready({}, many(0, LIMIT + 5));
+      await approve(other);
+      const job = await starts(other, other.clock.now(), LIMIT);
+      await ends(other, job, 3, other.clock.now(), { stopped: 'server-unreachable' });
+      const answer = await ended(other);
+      expect(answer.stillWait).toHaveLength(LIMIT + 2);
+      expect(answer).not.toHaveProperty('hadNoTurn');
+    });
+
+    it.each([LIMIT + 2, 2 * LIMIT, 3])(
+      'says the same of a send when the limit is %i since',
+      async (limit) => {
+        const it = await ready({}, many(0, LIMIT + 5));
+        await approve(it);
+        const job = await starts(it, it.clock.now(), LIMIT);
+        const during = await sending(it);
+        it.changeLettersADay(limit);
+        expect(await sending(it)).toEqual(during);
+        it.changeLettersADay(LIMIT);
+        await ends(it, job, LIMIT, it.clock.now());
+        const before = await ended(it);
+        expect(before).toMatchObject({ of: LIMIT + 5, hadNoTurn: 5 });
+        it.changeLettersADay(limit);
+        expect(await ended(it)).toEqual(before);
+      },
+    );
+
+    it('goes by the limit of now only until the send begins', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      it.changeLettersADay(LIMIT + 2);
+      expect(await sending(it)).toMatchObject({ of: LIMIT + 2, forAnotherDay: 3 });
+      const its = await starts(it, it.clock.now(), LIMIT + 2);
+      await ends(it, its, 1, it.clock.now(), { stopped: 'server-unreachable' });
+      expect(await ended(it)).not.toHaveProperty('hadNoTurn');
+    });
+
+    it('does not say that an answer or a reminder had no turn, because the limit holds none back', async () => {
+      const it = await ready({}, [REMINDER, ...many(0, 3)]);
+      await approve(it);
+      const job = await begin(it);
+      const { id } = await last(it);
+      const end = { at: it.clock.now(), mayHaveGone: 'none', tries: 1, isOneMore: false } as const;
+      const outcomes = [{ ref: many(0, 1)[0]?.ref ?? ref('0'), state: 'went' }] as const;
+      expect(await it.sendings.end(ZOE, id, { ...end, outcomes }, [])).toBe(true);
+      await finish(it, job);
+      const answer = await ended(it);
+      expect(answer.stillWait).toHaveLength(3);
+      expect(answer).toMatchObject({ hadNoTurn: 2 });
+    });
+  });
+
   it('goes on when the folder cannot be read at that moment', async () => {
     const it = await ready({ wentSoFar: () => Promise.reject(new Error('made up')) });
     await approve(it);
@@ -623,6 +839,55 @@ describe('[review-approve] what became of a send', () => {
     const end = { at: at(29), mayHaveGone: 'one', tries: 2, isOneMore: false } as const;
     await it.sendings.end(ZOE, (await last(it)).id, { ...end, outcomes }, []);
     expect(await sending(it)).toMatchObject({ state: 'running', went: [], of: 3 });
+  });
+
+  describe('after it was cut off', () => {
+    const HELD = { why: 'cut-off', since: undefined, adminsWereTold: true } as const;
+    const wentSoFar: WentSoFar = (_, letters) =>
+      Promise.resolve(letters.filter((each) => each.ref === ref('1')));
+    const cutOff = async (parts: Parameters<typeof ready>[0], states = OPEN) => {
+      const it = await ready({ holdOf: () => Promise.resolve(HELD), ...parts });
+      await approve(it);
+      await over(it, states, { stopped: 'cut-off', mayHaveGone: 'any' });
+      return it;
+    };
+    const OPEN: Readonly<Record<string, LetterState>> = { 1: 'open', 2: 'open', 3: 'open' };
+
+    it('says what went as the removal tool has noted it, while an admin still has to look', async () => {
+      const it = await cutOff({ wentSoFar });
+      for (const who of [owner, manager, viewer]) {
+        const answer = await sending(it, who);
+        if (answer.state !== 'ended') throw new Error('It has not ended');
+        expect(answer.went).toEqual([
+          { ref: ref('1'), company: 'Company 1', kind: 'first-letter' },
+        ]);
+        expect([digits(answer.open), answer.of]).toEqual(['32', 3]);
+        expect(answer.saidToHaveGone).toEqual([]);
+      }
+      // It is only shown. What is stored changes when the admin has looked.
+      expect((await last(it)).letters.map(({ state }) => state)).not.toContain('went');
+    });
+
+    it('does so too when what was approved cannot be read', async () => {
+      const it = await cutOff({ wentSoFar });
+      it.sendings.find = () => Promise.reject(new UnreadableSendingError(ZOE, 'sending.began_at'));
+      const answer = await ended(it);
+      expect([digits(answer.went), digits(answer.open)]).toEqual(['1', '32']);
+    });
+
+    it('takes back no answer that somebody gave, and asks about all when nobody can tell', async () => {
+      const said = await cutOff({ wentSoFar }, { ...OPEN, 1: 'to-mark' });
+      const answer = await ended(said);
+      expect([digits(answer.toTell), digits(answer.went)]).toEqual(['1', '']);
+      const none = await cutOff({ wentSoFar: () => Promise.reject(new Error('made up')) });
+      expect(digits((await ended(none)).open)).toBe('312');
+    });
+
+    it('leaves the question while nothing is on hold, because then the next work settles it', async () => {
+      const it = await cutOff({ wentSoFar, holdOf: () => Promise.resolve(undefined) });
+      const answer = await ended(it);
+      expect([digits(answer.went), digits(answer.open)]).toEqual(['', '312']);
+    });
   });
 
   it('has every letter in its place, by name', async () => {
@@ -727,6 +992,8 @@ describe('[review-approve] what became of a send', () => {
     ['not-allowed', undefined],
     ['not-set-aside', 'APP-01'],
     ['cut-off', 'APP-01'],
+    ['unknown-place', 'JOB-09'],
+    ['unknown-law', 'JOB-09'],
     ['wrong-password', 'MAILBOX-02'],
     ['addresses-refused', 'MAILBOX-07'],
   ] satisfies [SendStop, string | undefined][])(

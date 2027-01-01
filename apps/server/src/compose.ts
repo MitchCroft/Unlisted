@@ -16,7 +16,9 @@ import {
   CredentialStore,
   Events,
   FailedSignIns,
+  ForAWhile,
   FirstAdmin,
+  FirstPassword,
   HoldMessages,
   ListWaitingForms,
   MailServerCheck,
@@ -25,13 +27,16 @@ import {
   MailboxTests,
   Mailboxes,
   NewPersonFolders,
+  KeptBackReminders,
   OpenQuestions,
+  OwnPassword,
   PasswordSignIn,
   PastedAnswers,
   People,
   PeopleOnHold,
   ReadReplies,
   RecordCheck,
+  RefreshTokens,
   RemindersWait,
   Replies,
   ReplyKeeper,
@@ -40,6 +45,8 @@ import {
   SendApproved,
   Sendings,
   ServiceAccounts,
+  ServiceConnections,
+  ServiceSessions,
   ServiceSignIn,
   ServiceSignOut,
   Sessions,
@@ -85,6 +92,9 @@ import {
   type TokenGenerator,
   type UpstreamRuns,
   type WaitingFormRepository,
+  type SignedInAnew,
+  type WaitingPerson,
+  type WaysToSignIn,
 } from '@unlisted/core';
 import {
   createAccountRepository,
@@ -124,13 +134,16 @@ import {
   checkInstalledVersion,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
+import { AuditAnswers } from './audit/audit-answers.js';
 import { connectionRule } from './auth/connection-rule.js';
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
 import { AesGcmSecretBox } from './infrastructure/aes-gcm-secret-box.js';
 import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { SystemNameLookup } from './infrastructure/system-name-lookup.js';
+import type { ServiceSettings } from './config-sign-in.js';
 import type { AppConfig, JobSettings } from './config.js';
+import { DailyLook, cleanUpsFor } from './daily-look.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
@@ -176,11 +189,18 @@ export interface Container {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
-  /** The next two are undefined when nobody signs in through a service. This one only asks it. */
+  readonly ownPassword: OwnPassword;
+  /** The next six are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
-  /** As `serviceSignIn`. */
+  /** Where somebody signs out at the service, whose session began there. */
   readonly serviceSignOut: ServiceSignOut | undefined;
+  /** Connects an account that has a password with somebody from the service. */
+  readonly serviceConnections: ServiceConnections | undefined;
+  /** Lets somebody choose one whose account came from the service. */
+  readonly firstPassword: FirstPassword | undefined;
+  /** Asks the service again about those who came through it. */
+  readonly serviceSessions: ServiceSessions | undefined;
   /** Counts for the whole server. Stop it before the database is closed. */
   readonly failedSignIns: FailedSignIns;
   readonly signInCookies: SignInCookies;
@@ -211,6 +231,7 @@ export interface Container {
   readonly setUpEnd: SetUpEnd;
   /** The only way for a request to see the requests of a person, and what the app did for them. */
   readonly requestAnswers: RequestAnswers;
+  readonly auditAnswers: AuditAnswers;
   /** The job that writes them counts them, and the overview shows it. The same one for both. */
   readonly lettersSoFar: LettersSoFar;
   /** The only way for a request to see the letters of a person. */
@@ -248,6 +269,39 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly webApp?: WebApp | undefined;
 }
 
+interface ServiceParts {
+  readonly adapters: Adapters;
+  readonly names: NameLookup;
+  readonly tokens: TokenGenerator;
+  readonly secretBox: SecretBox;
+  readonly ways: WaysToSignIn;
+  readonly failed: FailedSignIns;
+}
+
+/** What people who come through the sign-in service need, without what makes a session. */
+function composeService(service: ServiceSettings, parts: ServiceParts) {
+  const { adapters, names, tokens, secretBox, ways, failed } = parts;
+  const { clock, ids, logger, timers } = adapters;
+  const { issuer } = service.connection;
+  const signInService = new OidcSignIn(service.connection, {
+    ...{ names, timers, tokens },
+    mayConnect: connectionRule({ ...service, issuer }),
+  });
+  const accounts = new ServiceAccounts({
+    repository: adapters.serviceAccountRepository,
+    ...{ ids, logger, timers, failed },
+    ways: { ...ways, service: issuer },
+    rules: service.rules,
+  });
+  const refreshTokens = new RefreshTokens(secretBox, issuer);
+  const serviceSessions = new ServiceSessions({
+    ...{ provider: signInService, accounts, refreshTokens, clock, timers, logger },
+    repository: adapters.sessionRepository,
+    askAgainAfterMs: service.askAgainAfterMs,
+  });
+  return { signInService, accounts, refreshTokens, serviceSessions };
+}
+
 /**
  * The composition root: the only place that chooses concrete implementations (manual constructor
  * injection, no container library or decorators). See docs/architecture/dependency-injection.md.
@@ -260,6 +314,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const tokens = adapters.tokens ?? new RandomTokenGenerator();
   const ways = config.waysToSignIn;
   const accounts = new Accounts({ repository: accountRepository, hasher, ids, ways });
+  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
+  const names = adapters.names ?? new SystemNameLookup();
+  // One of each, because they count for the whole server.
+  const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
+  const { service } = config;
+  const fromService =
+    service &&
+    composeService(service, {
+      ...{ adapters, names, tokens, secretBox, ways, failed: failedSignIns },
+    });
   const sessions = new Sessions({
     repository: adapters.sessionRepository,
     tokens,
@@ -268,48 +332,50 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     logger,
     limits: config.sessionLimits,
     ways,
+    service: fromService?.serviceSessions,
   });
-  // One of each, because they count for the whole server.
-  const failedSignIns = new FailedSignIns({ audit: adapters.auditRepository, ids, timers, logger });
   const limits = new SignInLimits(timers);
-  const passwordSignIn = ways.password
-    ? new PasswordSignIn({
-        accounts: accountRepository,
-        sessions,
-        hasher,
-        browsers: adapters.knownBrowsers ?? new SignedKnownBrowsers(config.masterKey, clock),
-        limits,
-        failed: failedSignIns,
-        logger,
-        timers,
-      })
-    : undefined;
-  const names = adapters.names ?? new SystemNameLookup();
-  const { service } = config;
-  const signInService =
-    service &&
-    new OidcSignIn(service.connection, {
-      ...{ names, timers, tokens },
-      mayConnect: connectionRule({ ...service, issuer: service.connection.issuer }),
-    });
+  // Also without passwords to sign in with, because connecting an account asks for its password.
+  const forPasswords = {
+    accounts: accountRepository,
+    sessions,
+    hasher,
+    browsers: adapters.knownBrowsers ?? new SignedKnownBrowsers(config.masterKey, clock),
+    limits,
+    failed: failedSignIns,
+    logger,
+    timers,
+  };
+  const passwordSignIn = ways.password ? new PasswordSignIn(forPasswords) : undefined;
+  const ownPassword = new OwnPassword({ ...forPasswords, ids, ways });
+  const waiting = new ForAWhile<WaitingPerson>(timers);
+  const signedInAnew = new ForAWhile<SignedInAnew>(timers);
   const serviceSignOut =
-    signInService &&
+    fromService &&
     new ServiceSignOut({
-      ...{ provider: signInService, tokens, timers, logger },
+      ...{ provider: fromService.signInService, tokens, timers, logger },
       limits: config.sessionLimits,
     });
   const serviceSignIn =
-    service &&
-    signInService &&
+    fromService &&
     serviceSignOut &&
     new ServiceSignIn({
-      ...{ provider: signInService, sessions, signOut: serviceSignOut, logger, timers },
-      accounts: new ServiceAccounts({
-        repository: adapters.serviceAccountRepository,
-        ...{ ids, logger, timers, failed: failedSignIns },
-        ways: { ...ways, service: service.connection.issuer },
-        rules: service.rules,
-      }),
+      ...{ provider: fromService.signInService, sessions, tokens, waiting, logger, timers },
+      ...{ accounts: fromService.accounts, refreshTokens: fromService.refreshTokens },
+      ...{ signedInAnew, signOut: serviceSignOut },
+    });
+  const serviceConnections =
+    fromService &&
+    serviceSignIn &&
+    new ServiceConnections({
+      ...{ ...forPasswords, waiting, tokens, ways, signIn: serviceSignIn },
+      ...{ service: fromService.accounts, refreshTokens: fromService.refreshTokens },
+    });
+  const firstPassword =
+    fromService &&
+    new FirstPassword({
+      ...{ service: fromService.accounts, signedInAnew },
+      ...{ sessions, hasher, timers, tokens, ways },
     });
   const signInCookies = new SignInCookies(config);
   const sessionActors = new SessionActorSource({ cookies: signInCookies, sessions, tokens });
@@ -326,7 +392,6 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ids,
     logger,
   });
-  const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
   const mailServers = new MailServerCheck({
     names,
     allowed: adapters.allowedMailServers,
@@ -364,13 +429,14 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const lettersSoFar = new LettersSoFar();
   const credentials = new CredentialStore(adapters.credentialRepository, secretBox, ids);
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const unclearMail = new UnclearMail(clock);
   const letterDecisions = new LetterDecisions({
     ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
     readHistoryLine,
     decide: new Sendings({
       ...{ access, requests, sendings, remindersWait, hash, clock, ids },
-      ...{ people: adapters.people, mailboxes: credentials },
+      ...{ people: adapters.people, mailboxes: credentials, keptBackReminders },
     }),
   });
   return {
@@ -388,9 +454,13 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
     passwordSignIn,
-    signInService,
+    ownPassword,
+    signInService: fromService?.signInService,
     serviceSignIn,
     serviceSignOut,
+    serviceConnections,
+    firstPassword,
+    serviceSessions: fromService?.serviceSessions,
     failedSignIns,
     signInCookies,
     sessionActors,
@@ -402,7 +472,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     replyAnswers: new ReplyAnswers({
       ...{ access, replies, requests, jobs: jobRepository, looks: adapters.looks },
       people,
-      ...{ unclearMail, mailboxes: credentials, jobStarts },
+      ...{ unclearMail, mailboxes: credentials, jobStarts, hash },
     }),
     answersByHand: new AnswersByHand({
       ...{ access, requests, letterDecisions, hash },
@@ -419,6 +489,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       mailboxes,
       replies,
       requests,
+      keptBackReminders,
       places,
       clock,
     }),
@@ -428,12 +499,18 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, people, mailboxes, jobStarts, places },
       repository: adapters.people,
     }),
+    auditAnswers: new AuditAnswers({
+      ...{ access, accounts, requests, clock, logger },
+      audit: adapters.auditRepository,
+      keptForDays: config.auditKeptForDays,
+    }),
     lettersSoFar,
     requestAnswers: new RequestAnswers({
       lettersSoFar,
       access,
       people,
       requests,
+      keptBackReminders,
       replies,
       jobs: jobRepository,
       sendings,
@@ -445,11 +522,12 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       readHistoryLine,
       hash,
       clock,
+      ids,
       logger,
     }),
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
-      remindersWait,
+      ...{ remindersWait, keptBackReminders, replies },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions,
@@ -652,6 +730,8 @@ export interface WorkerNeeds extends Omit<JobAdapters, 'createFolders' | 'checkU
 
 export interface JobParts {
   readonly worker: Worker;
+  /** For the daily look. The same one as for the jobs, because it remembers what it has logged. */
+  readonly keeper: Pick<ReplyKeeper, 'removeOld'>;
   /** For the overview of a person. It uses the check that guards the jobs. */
   readonly holdOf: HoldOf;
   /** For the page of a send that is on. It only reads. */
@@ -724,6 +804,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     looks: repositories.looks,
     mailboxes: credentialRepository,
   });
+  const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const keeper = new ReplyKeeper({ repository: repositories.replies, clock, ids, logger });
   const sending = withoutReadingMail(gateway);
@@ -745,11 +826,12 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
       listing({
         ...createWritingHandlers({
           ...{ people, folderDetails, questions, remindersWait, lettersSoFar, logger },
+          keptBackReminders,
           gateway: onlyWriting(gateway),
         }),
         send_approved: new SendApproved({
           ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
-          ...{ people, remindersWait, requests, sendings },
+          ...{ keptBackReminders, people, remindersWait, requests, sendings },
           mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
           daily: needs.daily,
         }),
@@ -775,7 +857,6 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
-    replies: keeper,
     pastedAnswers,
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
@@ -804,7 +885,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   };
   const wentSoFar: WentSoFar = async (personId, letters) =>
     settledBy(await gateway.readRecord(personId), letters).filter(({ state }) => state === 'went');
-  return { worker, holdOf, wentSoFar, onHold };
+  return { worker, keeper, holdOf, wentSoFar, onHold };
 }
 
 function composeMailboxTests(
@@ -816,6 +897,20 @@ function composeMailboxTests(
     ...createMailboxTester({ mailServers, logger }),
     ...{ people, credentials, clock, logger },
     store: new CredentialStore(credentialRepository, secretBox, ids),
+  });
+}
+
+/** What deletes by itself what is over. `keeper` is the one of the jobs. */
+export function composeDailyLook(
+  { config, logger, sessions, timers }: Container,
+  audit: AuditRepository,
+  keeper: JobParts['keeper'],
+): DailyLook {
+  const { auditKeptForDays } = config;
+  return new DailyLook({
+    cleanUps: cleanUpsFor({ sessions, replies: keeper, audit, auditKeptForDays, logger }),
+    timers,
+    logger,
   });
 }
 

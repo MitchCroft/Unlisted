@@ -37,6 +37,8 @@ export interface ServiceConnectionParts {
    * can add to with `NODE_EXTRA_CA_CERTS`.
    */
   readonly certificates?: string | undefined;
+  /** Ends every question as soon as it comes, in addition to the limit of each. */
+  readonly until?: AbortSignal | undefined;
 }
 
 /** From the first lookup of the name to the last byte of the answer. */
@@ -56,7 +58,7 @@ const WITHOUT_BODY: readonly number[] = [204, 205];
  * can lead to another machine.
  */
 export function fetchFromService(parts: ServiceConnectionParts): CustomFetch {
-  const { names, timers, mayConnect = onlyInternetAddresses, certificates } = parts;
+  const { names, timers, mayConnect = onlyInternetAddresses, certificates, until } = parts;
 
   return async (url, { method, headers, body, signal }) => {
     const { protocol, hostname, port: givenPort, pathname, search } = new URL(url);
@@ -68,7 +70,9 @@ export function fetchFromService(parts: ServiceConnectionParts): CustomFetch {
     const cancel = timers.after(ANSWER_LIMIT_MS, () => {
       limit.abort();
     });
-    const stop = signal === undefined ? limit.signal : AbortSignal.any([limit.signal, signal]);
+    const stop = AbortSignal.any(
+      [limit.signal, signal, until].filter((each): each is AbortSignal => each !== undefined),
+    );
     try {
       const addresses = isIP(host) ? [host] : await unlessStopped(names.addressesOf(host), stop);
       if (addresses.length === 0) throw new ServiceSignInError('not-reached', 'ENOTFOUND');
@@ -162,7 +166,10 @@ function failed(error: unknown): ServiceSignInError {
 }
 
 /** Rejects as soon as `stop` comes, also if `work` never ends. */
-async function unlessStopped<Result>(work: Promise<Result>, stop: AbortSignal): Promise<Result> {
+export async function unlessStopped<Result>(
+  work: Promise<Result>,
+  stop: AbortSignal,
+): Promise<Result> {
   let end: () => void = () => undefined;
   const stopped = new Promise<never>((_resolve, reject) => {
     end = () => {

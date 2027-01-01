@@ -4,9 +4,11 @@ import type {
   AccountId,
   AccountRepository,
   AuditEntry,
+  FirstPasswordToAdd,
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
+  PasswordChange,
   ServiceAccountRepository,
   ServiceRules,
   SessionRepository,
@@ -45,6 +47,8 @@ export interface AccountHarness {
   connect(accountId: AccountId, subject: string): Promise<void>;
   /** An active admin without a password, who signs in with the service of this issuer. */
   addServiceAdmin(accountId: AccountId, issuer: string): Promise<void>;
+  /** An active account without a password and with this address, of the person with this name at `SERVICE`. */
+  addServiceAccount(accountId: AccountId, subject: string, email: string): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -63,12 +67,14 @@ const NAMES = new Map([
 
 export function local(id: AccountId, more: Partial<NewLocalAccount> = {}): NewLocalAccount {
   const name = NAMES.get(id) ?? 'other';
+  const { loginName = `${name}@example.org` } = more;
   return {
     id,
     displayName: `${name} Example`,
-    email: `${name}@example.org`,
+    // As the app stores it: whoever has a password signs in with the address of the account.
+    email: loginName,
     role: 'user',
-    loginName: `${name}@example.org`,
+    loginName,
     passwordHash: `hash-of-${name}`,
     ...more,
   };
@@ -94,6 +100,27 @@ export const session = (tokenHash: string, accountId: AccountId): NewSession => 
   tokenHash,
   accountId,
   method: 'local',
+});
+
+/** Ann replaces the password with this hash. The name is the new hash, and that of the new session. */
+export const passwordChange = (oldHash: string, name: string): PasswordChange => ({
+  proven: { accountId: ann, passwordHash: oldHash },
+  passwordHash: name,
+  entry: entry(undefined, { action: 'password-changed', details: { account: ann } }),
+  session: { session: session(name, ann), entry: entry(), over: undefined },
+});
+
+/** Whoever has this name at `SERVICE` chooses it. `name` is the hash, and that of the new session. */
+export const firstPassword = (
+  accountId: AccountId,
+  subject: string,
+  name: string,
+): FirstPasswordToAdd => ({
+  accountId,
+  person: { issuer: SERVICE, subject },
+  passwordHash: name,
+  entry: entry(undefined, { action: 'first-password-chosen', details: { account: accountId } }),
+  session: { session: session(name, accountId), entry: entry(), over: undefined },
 });
 
 /** The app's own rules on any accounts, with ids as the app makes them. */
@@ -153,6 +180,12 @@ async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarn
       await db.insert(schema.account).values({ ...account, role: 'admin' });
       await connect(accountId, randomUUID(), issuer);
     },
+    async addServiceAccount(accountId, subject, email) {
+      const [account] = seedAccounts([accountId]);
+      if (account === undefined) throw new Error('No account was made');
+      await db.insert(schema.account).values({ ...account, email });
+      await connect(accountId, subject, SERVICE);
+    },
     close: () => database.close(),
   };
 }
@@ -185,6 +218,13 @@ function fakeHarness(): AccountHarness {
       if (account === undefined) throw new Error('No account was made');
       data.accounts.set(accountId, { ...account, role: 'admin', status: 'active' });
       data.connect(accountId, { issuer });
+      return Promise.resolve();
+    },
+    addServiceAccount: (accountId, subject, email) => {
+      const [account] = seedAccounts([accountId]);
+      if (account === undefined) throw new Error('No account was made');
+      data.accounts.set(accountId, { ...account, email, role: 'user', status: 'active' });
+      data.connect(accountId, { issuer: SERVICE, subject });
       return Promise.resolve();
     },
     close: () => Promise.resolve(),

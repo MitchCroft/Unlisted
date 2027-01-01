@@ -43,6 +43,7 @@ type Answer = (request: IncomingMessage, response: ServerResponse) => void;
 interface OpenCode {
   readonly challenge: string;
   readonly nonce: string | undefined;
+  readonly isForRefresh: boolean;
 }
 
 /**
@@ -54,6 +55,9 @@ interface OpenCode {
  * code that works once. Signing out is from OpenID Connect RP-Initiated Logout 1.0, and as strict about the
  * way back as Authentik: that needs a proof that this service has made. Its own address ends in a slash and
  * has a path, as those of Authentik have.
+ *
+ * It gives a refresh token only to a login that asks for `offline_access`. One that was used works no more,
+ * and another one comes with the answer, which has what `person` is at that moment.
  */
 export class FakeOidcService {
   readonly issuer: string;
@@ -93,6 +97,17 @@ export class FakeOidcService {
   ) => fields;
   /** The error that it answers every sign-in with. */
   refusesWith: string | undefined;
+  /** It refuses a login that asks for `offline_access`, and does not ignore it as others do. */
+  refusesOfflineAccess = false;
+  /** How it does that: when the browser comes back, or only when the app brings the code. */
+  offlineAccessRefusal: { readonly at: 'return' | 'token'; readonly error: string } = {
+    at: 'return',
+    error: 'invalid_scope',
+  };
+  /** What is different in the answer to somebody who brings a refresh token. */
+  refreshed: Fields = {};
+  /** The error that it answers everybody with who brings a refresh token. */
+  refusesRefreshWith: string | undefined;
   /** Whether a way back after signing out is registered. Without one, it takes no notice of any. */
   hasWayBack = true;
   /** What each browser brought along that came to sign out, in order. */
@@ -107,6 +122,7 @@ export class FakeOidcService {
   private readonly headers = new Map<ServicePath, IncomingHttpHeaders>();
   private readonly codes = new Map<string, OpenCode>();
   private readonly accessTokens = new Map<string, unknown>();
+  private readonly refreshTokens = new Set<string>();
   private readonly instead = new Map<ServicePath, Answer>();
   private readonly waiting: { readonly path: ServicePath; readonly seen: () => void }[] = [];
   private readonly keys: SigningKey[] = [createSigningKey('ES256', 'key-1')];
@@ -177,6 +193,11 @@ export class FakeOidcService {
     return new Promise((seen) => {
       this.waiting.push({ path, seen });
     });
+  }
+
+  /** No refresh token that it has given out works any more. */
+  takeBackRefreshTokens(): void {
+    this.refreshTokens.clear();
   }
 
   /** It signs with another key from now on, and publishes only that one. */
@@ -258,7 +279,9 @@ export class FakeOidcService {
     for (const [name, value] of Object.entries(expected)) {
       if (fields.get(name) !== value) throw new Error(`The service does not accept this ${name}`);
     }
-    if (fields.get('scope')?.split(' ').includes('openid') !== true) throw new Error('No openid');
+    const scopes = fields.get('scope')?.split(' ') ?? [];
+    if (!scopes.includes('openid')) throw new Error('No openid');
+    const isForRefresh = scopes.includes('offline_access');
 
     const back = new URL(this.redirectUri);
     const state = fields.get('state');
@@ -266,8 +289,9 @@ export class FakeOidcService {
     if (this.description()['authorization_response_iss_parameter_supported'] === true) {
       back.searchParams.set('iss', this.issuer);
     }
-    if (this.refusesWith !== undefined) {
-      back.searchParams.set('error', this.refusesWith);
+    const error = (isForRefresh ? this.refusalAt('return') : undefined) ?? this.refusesWith;
+    if (error !== undefined) {
+      back.searchParams.set('error', error);
       back.searchParams.set('error_description', `No entry for ${String(this.person['email'])}`);
       return back;
     }
@@ -275,6 +299,7 @@ export class FakeOidcService {
     this.codes.set(code, {
       challenge: fields.get('code_challenge') ?? '',
       nonce: fields.get('nonce') ?? undefined,
+      isForRefresh,
     });
     back.searchParams.set('code', code);
     return back;
@@ -345,10 +370,14 @@ export class FakeOidcService {
     response: ServerResponse,
   ): void {
     const verifier = form.get('code_verifier') ?? '';
-    this.secrets.push(verifier);
+    if (verifier !== '') this.secrets.push(verifier);
     if (!this.isTheClient(request, form)) {
       response.setHeader('www-authenticate', 'Basic realm="sign-in"');
       sendJson(response, 401, { error: 'invalid_client' });
+      return;
+    }
+    if (form.get('grant_type') === 'refresh_token') {
+      this.refresh(form.get('refresh_token') ?? '', response);
       return;
     }
     const code = form.get('code') ?? '';
@@ -363,19 +392,47 @@ export class FakeOidcService {
       sendJson(response, 400, { error: 'invalid_grant', error_description: `No code ${code}` });
       return;
     }
+    const error = open.isForRefresh ? this.refusalAt('token') : undefined;
+    if (error !== undefined) {
+      sendJson(response, 400, { error, error_description: 'No offline tokens' });
+      return;
+    }
+    sendJson(response, 200, this.tokensFor(open));
+  }
+
+  /** What it says there to a login that asks for `offline_access`, if it refuses that. */
+  private refusalAt(place: 'return' | 'token'): string | undefined {
+    const { at, error } = this.offlineAccessRefusal;
+    return this.refusesOfflineAccess && at === place ? error : undefined;
+  }
+
+  private refresh(token: string, response: ServerResponse): void {
+    const error =
+      this.refusesRefreshWith ?? (this.refreshTokens.delete(token) ? undefined : 'invalid_grant');
+    if (error !== undefined) {
+      sendJson(response, 400, { error, error_description: `No token ${token}` });
+      return;
+    }
+    const tokens = this.tokensFor({ nonce: undefined, isForRefresh: true });
+    sendJson(response, 200, { ...tokens, ...this.refreshed });
+  }
+
+  private tokensFor({ nonce, isForRefresh }: Omit<OpenCode, 'challenge'>): Fields {
     const accessToken = this.newSecret('access');
-    const claims = this.proofFor(open.nonce);
+    const claims = this.proofFor(nonce);
     this.accessTokens.set(accessToken, claims['sub']);
     const idToken = this.changesProof(this.signed(claims));
     this.secrets.push(idToken);
     this.proofs.add(idToken);
-    sendJson(response, 200, {
+    const refreshToken = isForRefresh ? this.newSecret('refresh') : undefined;
+    if (refreshToken !== undefined) this.refreshTokens.add(refreshToken);
+    return {
       access_token: accessToken,
-      refresh_token: this.newSecret('refresh'),
+      refresh_token: refreshToken,
       token_type: 'Bearer',
       expires_in: 300,
       id_token: idToken,
-    });
+    };
   }
 
   /** In the header (RFC 6749, 2.3.1), or in the form. */
@@ -400,6 +457,8 @@ export class FakeOidcService {
       aud: this.clientId,
       iat: now,
       exp: now + 300,
+      // They have signed in right before.
+      auth_time: now,
       nonce,
       ...this.person,
       ...this.idToken,

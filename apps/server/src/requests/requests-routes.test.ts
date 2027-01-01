@@ -180,7 +180,10 @@ async function job(
   return id;
 }
 const done = (day: number): JobEnd => ({ state: 'done', exitCode: 0, finishedAt: at(day) });
-const failed = (day: number, failure: 'wrong-password' | 'upstream'): JobEnd => ({
+const failed = (
+  day: number,
+  failure: 'wrong-password' | 'upstream' | 'unknown-place' | 'unknown-law',
+): JobEnd => ({
   state: 'failed',
   exitCode: 1,
   finishedAt: at(day),
@@ -281,6 +284,68 @@ describe('[replies] the text of a reply', () => {
   });
 });
 
+describe('[review-approve] a reminder in its request, to a company that did answer', () => {
+  const reminder = (digit: string) =>
+    waits(digit, { kind: 'reminder', followUp: 'reminder', byHandOnly: true });
+  const answered = ({ replies }: World, digit: string, kind: string, day: number) =>
+    replies.add(ZOE, [
+      {
+        mailId: `<${digit}-${kind}-${String(day)}@example.org>`,
+        reply: {
+          id: asReplyId(`reply-${digit}-${kind}-${String(day)}`),
+          ...{ ref: ref(digit), receivedAt: at(day), storedAt: at(28), kind },
+          content: {
+            ...{ sender: WORDS, subject: WORDS, text: WORDS, isCut: false, hasAttachments: false },
+          },
+        },
+      },
+    ]);
+  const days = async (it: World, digit: string, who = owner) =>
+    (await one(it, digit, who)).waiting.map(({ answeredUnclearly }) => answeredUnclearly?.at);
+
+  it('has the day that the page for checking letters has, for everybody who sees it', async () => {
+    const it = await ready();
+    const changed = [request('a'), request('b')];
+    await store(it, { changed, waiting: [reminder('a'), reminder('b')] });
+    await answered(it, 'a', 'unclear', 12);
+    await answered(it, 'a', 'unclear', 10);
+    // That one is clear, and it is newer.
+    await answered(it, 'a', 'received', 14);
+    for (const who of [owner, manager, viewer]) {
+      expect(await days(it, 'a', who)).toEqual([at(12).toISOString()]);
+      expect(await days(it, 'b', who)).toEqual([undefined]);
+      const { letters } = await get<AnswerOf<typeof ROUTES.letters>>(it, 'letters', who);
+      const [inRequest] = (await one(it, 'a', who)).waiting;
+      expect(inRequest).toEqual(letters.find((letter) => letter.ref === ref('a')));
+      expect((await it.ask(who, 'GET', page('requests/req-0000000a'))).body).not.toContain(WORDS);
+    }
+  });
+
+  it('has it too once somebody has read the answer, which is when the letter is the thing to do', async () => {
+    const it = await ready();
+    await store(it, {
+      changed: [request('a', { reminder: 'queued', byHandOnly: true })],
+      waiting: [reminder('a')],
+    });
+    await answered(it, 'a', 'unclear', 12);
+    await it.replies.markRead(ZOE, asReplyId('reply-a-unclear-12'), at(13));
+    expect(await one(it, 'a')).toMatchObject({
+      toDo: 'send-by-hand',
+      waiting: [{ answeredUnclearly: { at: at(12).toISOString() } }],
+    });
+  });
+
+  it('has nothing after an answer that is clear, and beside any other letter', async () => {
+    const it = await ready();
+    const waiting = [reminder('a'), waits('b', { byHandOnly: true })];
+    await store(it, { changed: [request('a'), request('b')], waiting });
+    await answered(it, 'a', 'received', 12);
+    await answered(it, 'b', 'unclear', 12);
+    expect(await days(it, 'a')).toEqual([undefined]);
+    expect(await days(it, 'b')).toEqual([undefined]);
+  });
+});
+
 describe('[dashboard] the overview of a person', () => {
   it('has the numbers, what is to do and what comes next', async () => {
     const it = await ready();
@@ -341,7 +406,24 @@ describe('[dashboard] the overview of a person', () => {
       next: [],
       damaged: 0,
       damagedReplies: 0,
+      canFindReplies: false,
     });
+  });
+
+  it('[overview] says whether a look can find a reply: something went, and a mailbox is connected', async () => {
+    const draft = request('a', { state: 'draft', sentAt: undefined } as object);
+    const canFind = async (it: World, changed: readonly KnownRequest[]) => {
+      await store(it, { changed });
+      return (await overview(it)).canFindReplies;
+    };
+    expect(await canFind(await ready(), [draft])).toBe(false);
+    expect(await canFind(await ready(), [draft, request('b')])).toBe(true);
+    // It went, and waits to go again.
+    expect(await canFind(await ready(), [request('a', { state: 'draft' })])).toBe(true);
+
+    const noMailbox = await world();
+    await noMailbox.addPerson(ZOE);
+    expect(await canFind(noMailbox, [request('b')])).toBe(false);
   });
 
   it('shows what is at work, or what comes next', async () => {
@@ -890,7 +972,7 @@ describe('[job-cycle] what the app did for a person', () => {
         { state: 'open' },
       ]),
     ).toBe(
-      '2 letters went. 2 letters could not be delivered. 1 letter did not go. ' +
+      '2 letters went. 2 letters could not be delivered. 1 letter had no turn. ' +
         'Unlisted cannot tell whether 1 letter went.',
     );
     // Somebody said that these went, or did not. Unlisted itself does not know.
@@ -925,6 +1007,19 @@ describe('[job-cycle] what the app did for a person', () => {
       at: at(4).toISOString(),
       outcome: expect.stringContaining('The mailbox did not accept the password.') as string,
       problemCode: 'MAILBOX-02',
+    });
+  });
+
+  it.each([
+    ['place', 'unknown-place', 'run the newer version again, or choose another'],
+    ['law in a request', 'unknown-law', 'Choosing another place in the details does not help'],
+  ] as const)('says what helps when this version does not know the %s', async (_, why, words) => {
+    const it = await ready();
+    await job(it, 'read_replies', 3, failed(4, why));
+    const [refused] = await runs(it);
+    expect(refused).toMatchObject({
+      outcome: expect.stringContaining(words) as string,
+      problemCode: 'JOB-09',
     });
   });
 

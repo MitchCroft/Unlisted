@@ -134,6 +134,7 @@ describe('[http-messages] the list of routes', () => {
       'agree',
       'chooseReplyTexts',
       'lookedMyself',
+      'personTrail',
       'removeMailbox',
       'saveMailbox',
       'saveMailboxesToRead',
@@ -197,6 +198,8 @@ describe('[http-messages] the list of routes', () => {
       'signIn',
       'makeFirstAdmin',
       'beginAtService',
+      'whoWaits',
+      'connectAndSignIn',
     ]);
   });
 });
@@ -229,8 +232,20 @@ type AnswerName = {
 
 describe('[isolation-rule-6] nothing secret in any answer', () => {
   it('has no field for a password, a token or a key: the type check fails otherwise', () => {
-    // That one says whether the page has a field for it.
-    expectTypeOf<Secretive<Exclude<AnswerName, 'takesPasswords'>>>().toBeNever();
+    // Those say whether the page has a field for it, and whether there is one to change or to choose.
+    type YesOrNo = 'takesPasswords' | 'canChangePassword' | 'firstPassword';
+    type OwnService = NonNullable<AnswerOf<typeof ROUTES.ownService>['service']>;
+    expectTypeOf<OwnService['firstPassword']>().toEqualTypeOf<
+      'after-sign-in' | 'now' | undefined
+    >();
+    expectTypeOf<Secretive<Exclude<AnswerName, YesOrNo>>>().toBeNever();
+    expectTypeOf<
+      AnswerOf<typeof ROUTES.whoIsSignedIn>['canChangePassword']
+    >().toEqualTypeOf<boolean>();
+    expectTypeOf<AnswerOf<typeof ROUTES.door>['takesPasswords']>().toEqualTypeOf<boolean>();
+    expectTypeOf<
+      AnswerOf<typeof ROUTES.signInSettings>['takesPasswords']
+    >().toEqualTypeOf<boolean>();
     expectTypeOf<Secretive<NamesIn<Refusals>>>().toBeNever();
   });
 

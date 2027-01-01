@@ -100,6 +100,12 @@ export const session = sqliteTable(
     method: text('method').$type<SignInMethod>().notNull(),
     startedAt: time('started_at').notNull(),
     lastSeenAt: time('last_seen_at').notNull(),
+    /** What the app asks the sign-in service with about them, see `RefreshTokens` in core. */
+    encryptedRefreshToken: text('encrypted_refresh_token'),
+    /** When the service last vouched for them. */
+    answeredAt: time('answered_at'),
+    /** When the service was asked, while there is no answer. */
+    askedAt: time('asked_at'),
   },
   (table) => [
     index('session_account_idx').on(table.accountId),
@@ -142,7 +148,28 @@ export const identity = sqliteTable(
   },
   (table) => [
     uniqueIndex('identity_issuer_subject_idx').on(table.issuer, table.subject),
-    index('identity_account_idx').on(table.accountId),
+    /** One person of a service for each account. */
+    uniqueIndex('identity_account_issuer_idx').on(table.accountId, table.issuer),
+  ],
+);
+
+/**
+ * Whom somebody has disconnected from their account, so that the next sign-in there makes no other account.
+ * It is a table of its own, and no mark on the identity: whatever looks for a way to sign in does not find it
+ * there, whether or not it knows of this.
+ */
+export const disconnectedIdentity = sqliteTable(
+  'disconnected_identity',
+  {
+    issuer: text('issuer').notNull(),
+    subject: text('subject').notNull(),
+    accountId: text('account_id')
+      .notNull()
+      .references(() => account.id, { onDelete: 'cascade' }),
+  },
+  (table) => [
+    primaryKey({ columns: [table.issuer, table.subject] }),
+    index('disconnected_identity_account_idx').on(table.accountId),
   ],
 );
 
@@ -502,6 +529,32 @@ export const complaintPutAway = sqliteTable(
   },
   (table) => [
     primaryKey({ name: 'complaint_put_away_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
+
+/**
+ * Why the app keeps reminders to a company back, one row for each reason (#289, and later #523). Any row
+ * keeps them back, also one whose reason this version does not know. There is no foreign key to
+ * `request_view`, whose rows come and go.
+ */
+export const reminderKeptBack = sqliteTable(
+  'reminder_kept_back',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    /** `KeptBackReason`. */
+    reason: text('reason').notNull(),
+    since: time('since').notNull(),
+    /** Shows when the reference is not the one that was saved: another reminder would go then. */
+    checksum: text('checksum').notNull(),
+  },
+  (table) => [
+    primaryKey({
+      name: 'reminder_kept_back_pk',
+      columns: [table.personId, table.requestRef, table.reason],
+    }),
   ],
 );
 

@@ -22,6 +22,10 @@ export interface ServiceSignInHarness {
   visit(redirectUrl: string): Promise<Readonly<Record<string, string>>>;
   /** From now on the service says no to everybody, and repeats what it knows about them. */
   refuse(): void;
+  /** From now on no refresh token works that the service has given out. */
+  takeBackRefreshTokens(): void;
+  /** From now on the service refuses a login that asks for a refresh token. */
+  refuseRefresh(): void;
   /** The service is not there any more. */
   disappear(): Promise<void>;
   /** All that nobody else may know, as far as it was used: secrets of the app, codes, tokens. */
@@ -94,6 +98,11 @@ export function describeServiceSignInContract(
       expect((await its.provider.completeLogin(answer)).who).toStrictEqual(person);
     });
 
+    it('[own-password] says how long ago they signed in there', async () => {
+      const answer = await visit(await its.provider.startLogin({ fresh: true }));
+      expect((await its.provider.completeLogin(answer)).signedInAgoMs).toBe(0);
+    });
+
     it('finishes each login once', async () => {
       const answer = await visit(await its.provider.startLogin());
       await its.provider.completeLogin(answer);
@@ -132,6 +141,74 @@ export function describeServiceSignInContract(
       }
       // Nobody else can take the login away from the browser that began it.
       expect((await its.provider.completeLogin({ login, returned })).who).toEqual(ada());
+    });
+
+    describe('asked again about somebody who is signed in', () => {
+      const signIn = async (): Promise<Secret> => {
+        const answer = await visit(await its.provider.startLogin());
+        const { refreshToken } = await its.provider.completeLogin(answer);
+        if (refreshToken === undefined) throw new Error('It gave no refresh token');
+        return refreshToken;
+      };
+
+      it('says what is so now, and gives what to ask with the next time', async () => {
+        let token = await signIn();
+        for (const groups of [['household'], [], undefined, ['admins']]) {
+          const person = { ...ada(), groups, emailVerified: groups === undefined };
+          its.signsIn(person);
+          const { who, refreshToken } = await its.provider.askAgain(token, 'person-7');
+          expect(who).toStrictEqual(person);
+          if (refreshToken === undefined) throw new Error('It gave no other refresh token');
+          expect(refreshToken.reveal()).not.toBe(token.reveal());
+          token = refreshToken;
+        }
+      });
+
+      it('refuses what was used, was taken back or is made up', async () => {
+        const token = await signIn();
+        await its.provider.askAgain(token, 'person-7');
+        const other = await signIn();
+        its.takeBackRefreshTokens();
+        for (const one of [token, other, new Secret('made-up')]) {
+          const refused = await refusalOf(its.provider.askAgain(one, 'person-7'));
+          expect(refused.problem).toBe('refresh-refused');
+        }
+      });
+
+      it('never says something about somebody else', async () => {
+        const token = await signIn();
+        its.signsIn({ ...ada(), subject: 'person-8' });
+        const { who } = await its.provider.askAgain(token, 'person-7');
+        expect(who).toBeInstanceOf(ServiceSignInError);
+        expect(who).toMatchObject({ problem: 'another-person' });
+      });
+
+      it('has no secret in an error', async () => {
+        const token = await signIn();
+        its.takeBackRefreshTokens();
+        const errors = [await refusalOf(its.provider.askAgain(token, 'person-7'))];
+        await its.disappear();
+        errors.push(await refusalOf(its.provider.askAgain(token, 'person-7')));
+        const secrets = [...its.secrets(), token.reveal()].filter((text) => text.length > 3);
+        for (const error of errors) {
+          const all = allOf(error);
+          expect(secrets.filter((secret) => all.includes(secret))).toEqual([]);
+        }
+      });
+    });
+
+    it('can do without a refresh token when the service refuses a login for it', async () => {
+      its.refuseRefresh();
+      const answer = await visit(await its.provider.startLogin());
+      const refused = await refusalOf(its.provider.completeLogin(answer));
+      expect(refused.problem).toBe('refresh-not-given');
+      const without = await visit(await its.provider.startLogin({ withoutRefresh: true }));
+      expect(await its.provider.completeLogin(without)).toEqual({
+        who: ada(),
+        proof: expect.any(Secret) as unknown,
+        refreshToken: undefined,
+        signedInAgoMs: 0,
+      });
     });
 
     it('does not have in the address what the cookie is for', async () => {

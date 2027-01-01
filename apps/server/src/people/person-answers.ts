@@ -9,6 +9,7 @@ import {
   type Clock,
   type ConsentAnswer,
   type ConsentFor,
+  type KeptBackReminders,
   type Mailboxes,
   type MayDo,
   type People,
@@ -33,6 +34,7 @@ export interface PersonAnswersParts {
   readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
   readonly replies: Pick<Replies, 'list' | 'replyTexts'>;
   readonly requests: Pick<RequestRepository, 'list'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly places: KnownPlaces;
   readonly clock: Clock;
 }
@@ -119,9 +121,16 @@ export class PersonAnswers {
    * a reply, so one that nobody has read counts where its request asks for nothing else, as in `lineOf`.
    */
   private async needsYou(actor: Actor, personId: PersonId): Promise<number> {
-    const { clock, places, replies, requests } = this.parts;
-    // Nothing sends by itself yet, so what waits always waits for somebody.
-    const context = { now: clock.now(), regulatorOf: places.regulatorOf, autopilotSendsIt: false };
+    const { clock, keptBackReminders, places, replies, requests } = this.parts;
+    const context = {
+      now: clock.now(),
+      regulatorOf: places.regulatorOf,
+      // Nothing sends by itself yet, so what waits always waits for somebody.
+      autopilotSendsIt: false,
+      keptBack: await keptBackReminders.of(personId),
+      // Only the group of a request counts here, and that is the same for everybody.
+      isOwner: false,
+    };
     const waiting = new Set<RequestRef>();
     const quiet = new Set<RequestRef>();
     for (const request of (await requests.list(personId)).requests) {

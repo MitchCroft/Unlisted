@@ -9,7 +9,12 @@ import type { Clock } from '../ports/clock.js';
 import { DatabaseError } from '../ports/database-error.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
-import type { SessionRepository, SessionsOver, SessionToAdd } from '../ports/session-repository.js';
+import type {
+  SessionRepository,
+  SessionsOver,
+  SessionToAdd,
+  StoredSession,
+} from '../ports/session-repository.js';
 import type { TokenGenerator } from '../ports/token-generator.js';
 import { problemCodeOf } from '../problems/problems.js';
 
@@ -25,7 +30,7 @@ const DAY = 24 * 60 * MINUTE;
 export const DEFAULT_SESSION_LIMITS: SessionLimits = { idleMs: 7 * DAY, absoluteMs: 30 * DAY };
 
 /** How far ahead of the clock a session may have begun. Two computers never agree to the second. */
-const CLOCKS_DIFFER_BY = 5 * MINUTE;
+export const CLOCKS_DIFFER_BY = 5 * MINUTE;
 
 /** Who asks, and how they signed in. */
 export interface SignedIn extends Actor {
@@ -40,6 +45,18 @@ export interface PreparedSession {
   readonly of: (accountId: AccountId) => SessionToAdd;
 }
 
+/** Whether somebody from the sign-in service may still come in, see `ServiceSessions`. */
+export interface VouchesForSessions {
+  /**
+   * The session as it is now. That can be another role than before. Undefined when nobody gets in with it at
+   * this moment. `readAgain` reads it anew. It can ask the service and wait for it.
+   */
+  stillVouchedFor(
+    session: StoredSession,
+    readAgain: () => Promise<StoredSession | undefined>,
+  ): Promise<StoredSession | undefined>;
+}
+
 export interface SessionsParts {
   readonly repository: SessionRepository;
   readonly tokens: TokenGenerator;
@@ -49,6 +66,8 @@ export interface SessionsParts {
   readonly limits: SessionLimits;
   /** A session counts only while the way in which it began is one of these. */
   readonly ways: WaysToSignIn;
+  /** For those that began at the sign-in service. Without it, nobody gets in with one of them. */
+  readonly service: VouchesForSessions | undefined;
 }
 
 /**
@@ -56,7 +75,10 @@ export interface SessionsParts {
  * sign in with what is in a copy of the database. Every way to sign in starts its sessions here.
  *
  * Whether the account is active and what it may do is looked up each time, so a change of either counts at
- * once.
+ * once. What changes at the sign-in service counts as soon as that is asked again (`ServiceSessions`).
+ *
+ * Whatever goes on for longer than one request, such as a connection that stays open, has to call `find` again
+ * and again.
  */
 export class Sessions {
   constructor(private readonly parts: SessionsParts) {
@@ -107,7 +129,7 @@ export class Sessions {
           id: asAuditEntryId(ids.newId()),
           personId: undefined,
           accountId,
-          action: 'login',
+          action: method === 'service' ? 'login-with-service' : 'login-with-password',
           details: {},
         },
         over: this.over(),
@@ -119,7 +141,8 @@ export class Sessions {
   async find(token: Secret): Promise<SignedIn | undefined> {
     const { repository, tokens, clock, limits } = this.parts;
     const tokenHash = tokens.hashOf(token);
-    const session = await this.read(tokenHash);
+    const read = () => this.read(tokenHash, this.parts.ways);
+    const session = await read();
     if (session === undefined) return undefined;
     const now = clock.now().getTime();
     const age = now - session.startedAt.getTime();
@@ -131,13 +154,29 @@ export class Sessions {
     // The clock was wrong then, or is now, so nobody can tell how old it is. It is not removed, because it
     // counts again when the clock is right.
     if (Math.min(age, idle) < -CLOCKS_DIFFER_BY) return undefined;
+    const vouchedFor =
+      session.method === 'service'
+        ? await this.parts.service?.stillVouchedFor(session, read)
+        : session;
+    if (vouchedFor === undefined) return undefined;
     // Not with each request, because each would then write to the disk.
     if (idle >= Math.min(10 * MINUTE, limits.idleMs / 10)) await repository.touch(tokenHash);
-    const { accountId, role, method } = session;
+    const { accountId, role, method } = vouchedFor;
     return { accountId, role, method };
   }
 
-  /** Signs out. */
+  /**
+   * The session as it is: also one that lets nobody in at this moment, such as one from a sign-in service that
+   * does not answer. Asks no service, and is no use of the session. Undefined when there is none.
+   *
+   * Only for whoever signs out of it. Never let somebody in by this.
+   */
+  async look(token: Secret): Promise<SignedIn | undefined> {
+    const session = await this.read(this.parts.tokens.hashOf(token), undefined);
+    return session && { accountId: session.accountId, role: session.role, method: session.method };
+  }
+
+  /** Signs out. Works for every session that `look` finds, and asks nobody. */
   end(token: Secret): Promise<void> {
     return this.parts.repository.remove(this.parts.tokens.hashOf(token));
   }
@@ -165,9 +204,13 @@ export class Sessions {
     };
   }
 
-  private async read(tokenHash: string): ReturnType<SessionRepository['find']> {
+  /** Without `ways`, also one that began in a way that is off. */
+  private async read(
+    tokenHash: string,
+    ways: WaysToSignIn | undefined,
+  ): ReturnType<SessionRepository['find']> {
     try {
-      return await this.parts.repository.find(tokenHash, this.parts.ways);
+      return await this.parts.repository.find(tokenHash, ways);
     } catch (error) {
       if (!isDamage(error)) throw error;
       this.parts.logger.error('A session cannot be read, so whoever has it is signed out', {

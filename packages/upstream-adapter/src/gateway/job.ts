@@ -15,11 +15,13 @@ import {
   type StopSignal,
   type Timers,
   type UpstreamRecord,
+  type UpstreamRequest,
   type UpstreamRuns,
 } from '@unlisted/core';
 import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js';
 import { UpstreamMcpError, type UpstreamMcpClient } from '../mcp/index.js';
-import { readUpstreamRecord } from '../state/index.js';
+import { isKnownLaw, isKnownPlace } from '../jurisdictions/jurisdictions.js';
+import { readPlace, readUpstreamRecord } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
 import { MailStop } from './failures.js';
 import { mailServersIn } from './mail-servers.js';
@@ -78,6 +80,17 @@ export class OpenedFolder {
   }
 }
 
+/** Those requests of a record whose law upstream needs for a piece of work. */
+export type NeedsLawsOf = (record: UpstreamRecord) => readonly UpstreamRequest[];
+
+interface RunOptions {
+  readonly needsLawsOf?: NeedsLawsOf;
+  readonly mail?: MailEnvironment;
+  readonly mailAddresses?: CheckedAddresses;
+  /** The place that the person gets by this work, in place of the one in their folder. */
+  readonly newPlace?: string;
+}
+
 /** One piece of work that starts upstream in one person's folder, and can be told to stop. */
 export class PersonJob {
   private calls: WatchedCalls | undefined;
@@ -111,9 +124,13 @@ export class PersonJob {
   /**
    * As `run`, and upstream can reach this mailbox. Throws a `MailStop`, and starts nothing, when one of its
    * two servers may not be used.
+   *
+   * Nor does it start when this version does not have the law of one of `needsLawsOf`. Upstream would stop
+   * at that request only after its letter went, or after its mail counts as read.
    */
   async runWithMail<T>(
     mailbox: MailboxLogin,
+    needsLawsOf: NeedsLawsOf,
     work: (upstream: FolderSession) => Promise<T>,
   ): Promise<T> {
     const mail = await mailVariables(mailbox, this.parts.mailCertificates);
@@ -121,7 +138,7 @@ export class PersonJob {
     if (!servers.usable) {
       throw new MailStop({ stopped: 'server-not-usable', reason: servers.message });
     }
-    return this.run(work, mail, servers.addresses);
+    return this.run(work, { mail, mailAddresses: servers.addresses, needsLawsOf });
   }
 
   /** Asks the mail server, and starts nothing in the person's folder. */
@@ -150,14 +167,15 @@ export class PersonJob {
    * What a mailbox check left behind that was cut off with the app is dealt with first, so no letter goes
    * while there is a copy of the record from before it.
    *
+   * Nor does it start for a person whose place this version does not have.
+   *
    * It is also never called while the folder has mail settings of upstream's own.
    *
    * `UpstreamRuns` is told of each call, and has heard of the last one when this settles.
    */
   async run<T>(
     work: (upstream: FolderSession) => Promise<T>,
-    mail: MailEnvironment = {},
-    mailAddresses?: CheckedAddresses,
+    { mail = {}, mailAddresses, needsLawsOf, newPlace }: RunOptions = {},
   ): Promise<T> {
     const { client, inherited, runs } = this.parts;
     const { home } = this.folder;
@@ -167,7 +185,9 @@ export class PersonJob {
       if (!this.stop.aborted) {
         const { failed } = await settleCopy(this.folder, this.logger);
         if (failed !== undefined) throw failed;
-        await readUpstreamRecord(home);
+        const record = await readUpstreamRecord(home);
+        refuseUnknownPlace(newPlace ?? (await readPlace(home)));
+        if (record !== undefined) refuseUnknownLaws(needsLawsOf?.(record) ?? []);
         await refuseOtherMailSettings(home);
       }
       return await client
@@ -196,6 +216,27 @@ export class PersonJob {
       throw new UpstreamError(problem, error.message, error.problemCode);
     }
   }
+}
+
+function refuseUnknownPlace(place: unknown): void {
+  if (place === undefined || isKnownPlace(place)) return;
+  throw new UpstreamError(
+    'unknown-place',
+    'This version of Unlisted does not know the place of the person, so no job was started. Run the newer ' +
+      'version again, or have another place chosen',
+    'JOB-09',
+  );
+}
+
+/** Upstream writes a law in every request, so one without is no work of a newer version. */
+function refuseUnknownLaws(requests: readonly UpstreamRequest[]): void {
+  if (requests.every(({ law }) => law === undefined || isKnownLaw(law))) return;
+  throw new UpstreamError(
+    'unknown-law',
+    'This version of Unlisted does not know the law of a request, so no mail was sent or read. Run the ' +
+      'newer version again',
+    'JOB-09',
+  );
 }
 
 /** Where `setup --mail` of upstream saves mail settings. The app gives them to each job instead. */

@@ -1,8 +1,9 @@
 import { fork } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { once } from 'node:events';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { asAccountId, type ServiceAccountResult } from '@unlisted/core';
+import { asAccountId, type AccountId, type ServiceAccountResult } from '@unlisted/core';
 import { FakeServiceAuthProvider, SERVICE } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openSqlite, type SqliteAppDatabase } from '../sqlite.js';
@@ -11,6 +12,7 @@ import { createAccountRepository, createServiceAccountRepository } from './index
 import { entry, local, serviceAccountsOn } from './test-support.js';
 
 const ROUNDS = 60;
+const { person } = new FakeServiceAuthProvider();
 
 /** Each round, somebody comes to both processes, one of them a little later each time. */
 async function withBoth(
@@ -51,7 +53,6 @@ async function withBoth(
 /** The same on a real Postgres server is in `postgres-server.test.ts`. */
 describe('two processes on one SQLite file', { timeout: 60_000 }, () => {
   it('[oidc-matching] make one account for somebody who comes to both at once', async () => {
-    const { person } = new FakeServiceAuthProvider();
     await withBoth(
       (database, name) =>
         serviceAccountsOn(
@@ -67,6 +68,60 @@ describe('two processes on one SQLite file', { timeout: 60_000 }, () => {
         expect(here).toEqual(there);
         expect(await db.$count(schema.account)).toBe(round + 1);
         expect(await db.$count(schema.auditEvent)).toBe(round + 1);
+      },
+    );
+  });
+
+  it('[local-accounts] make one account for an address that an admin adds while its owner comes', async () => {
+    await withBoth(
+      (database, name) =>
+        createAccountRepository(database, APP.clock).addLocal(
+          local(asAccountId(randomUUID()), { loginName: `${name}@example.org` }),
+          entry(),
+        ),
+      async ({ db, schema }, { here, there }, round) => {
+        expect([here, there]).toEqual(
+          there.ok
+            ? ['address-has-account', there]
+            : ['added', { ok: false, reason: 'address-has-account' }],
+        );
+        expect(await db.$count(schema.account)).toBe(round + 1);
+      },
+    );
+  });
+
+  it('[account-link] give somebody one account, a new one or the one that they connect at the same moment', async () => {
+    let mine: AccountId | undefined;
+    await withBoth(
+      async (database, name) => {
+        const accountId = asAccountId(randomUUID());
+        mine = accountId;
+        const added = local(accountId, {
+          email: `a-${name}@example.org`,
+          loginName: `a-${name}@example.org`,
+        });
+        await createAccountRepository(database, APP.clock).addLocal(added, entry());
+        return serviceAccountsOn(
+          createServiceAccountRepository(database, APP.clock),
+          { adminGroup: 'unlisted-admins' },
+          { password: true, service: SERVICE },
+        ).connect(
+          {
+            ...person,
+            ...{ subject: name, email: `${name}@example.org`, groups: ['unlisted-admins'] },
+          },
+          { accountId, passwordHash: added.passwordHash },
+          { withoutAdminRight: false },
+        );
+      },
+      async ({ db, schema }, { here, there }, round) => {
+        // Whoever comes second finds what the first one did.
+        const isConnected = there.ok && there.accountId === mine;
+        expect(there.ok).toBe(true);
+        expect(here).toEqual(
+          isConnected ? { ok: true } : { ok: false, reason: 'person-has-account' },
+        );
+        expect(await db.$count(schema.identity)).toBe(round + 1);
       },
     );
   });

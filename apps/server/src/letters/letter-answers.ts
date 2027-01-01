@@ -10,6 +10,7 @@ import {
   listVersionShown,
   mailProblemCode,
   triesSince,
+  withoutKeptBack,
   type AccessDecision,
   type AccessService,
   type Actor,
@@ -18,6 +19,7 @@ import {
   type DailyLimit,
   type FolderDetails,
   type JobRepository,
+  type KeptBackReminders,
   type LetterId,
   type LetterInDoubt,
   type LettersToCheck,
@@ -31,6 +33,8 @@ import {
   type ProblemCode,
   type RefusedLetter,
   type RemindersWait,
+  type Replies,
+  type RequestRef,
   type RequestRepository,
   type SaidToHaveGone,
   type Sending,
@@ -43,6 +47,7 @@ import {
   type StoredRequests,
   type StoredSending,
   type TextHash,
+  type WaitingLetter,
   type WhyNotSend,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
@@ -52,7 +57,7 @@ import type { HoldOf } from '../requests/request-answers.js';
 import { timelineOf } from '../requests/timeline.js';
 import { lastSend, type LastSend } from './last-send.js';
 import { onlyTakesOut } from './letter-decisions.js';
-import { waitingLetterAnswer } from './waiting-letter.js';
+import { unclearAnswers, waitingLetterAnswer } from './waiting-letter.js';
 
 export interface LetterAnswersParts {
   readonly access: Pick<AccessService, 'authorise'>;
@@ -67,6 +72,8 @@ export interface LetterAnswersParts {
   readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly remindersWait: Pick<RemindersWait, 'lookOf'>;
+  readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
+  readonly replies: Pick<Replies, 'list'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly daily: DailyLimit;
@@ -83,6 +90,12 @@ export type WentSoFar = (
   personId: PersonId,
   letters: readonly LetterInDoubt[],
 ) => Promise<readonly LetterId[]>;
+
+/** Both come from the jobs. */
+export interface LettersFromJobs {
+  readonly holdOf: HoldOf;
+  readonly wentSoFar: WentSoFar;
+}
 
 type Answer<Value, Reason> =
   { readonly ok: true; readonly answer: Value } | { readonly ok: false; readonly reason: Reason };
@@ -117,8 +130,10 @@ export class LetterAnswers {
       return { ok: false, reason: isGone ? 'no_such_person' : 'unreadable' };
     }
     const { person } = found;
-    const stored = await requests.load(personId);
-    if (stored === undefined) return { ok: false, reason: 'no_such_person' };
+    const loaded = await requests.load(personId);
+    if (loaded === undefined) return { ok: false, reason: 'no_such_person' };
+    const keptBack = await this.parts.keptBackReminders.of(personId);
+    const stored = { ...loaded, waiting: withoutKeptBack(loaded.waiting, keptBack) };
     const damaged = stored.damaged.waiting;
     this.damage.report(`the waiting letters of ${personId}`, personId, damaged);
 
@@ -135,6 +150,7 @@ export class LetterAnswers {
     const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
     const { consent } = person;
     const laws = new Map(stored.requests.map(({ law, ref }) => [ref, law]));
+    const unclear = await this.unclearAnswers(actor, personId, stored.waiting);
     const look = await this.parts.remindersWait.lookOf(personId);
     const isOn = look !== undefined && (await isLookOn(this.parts.jobs, personId, look));
     const answer: LettersToCheck = {
@@ -150,6 +166,7 @@ export class LetterAnswers {
           laws.get(letter.ref),
           stored.sent.filter(({ ref }) => ref === letter.ref),
           undone,
+          unclear,
         ),
       ),
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
@@ -166,29 +183,41 @@ export class LetterAnswers {
   async sending(
     actor: Actor,
     personId: PersonId,
-    wentSoFar: WentSoFar,
+    { holdOf, wentSoFar }: LettersFromJobs,
   ): Promise<Answer<Sending, No | 'unreadable'>> {
     const decision = await this.parts.access.authorise(actor, personId, 'view');
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     const last = await lastSend(this.parts, personId);
     const { inDoubt, isAtWork, job, sending } = last;
     if (sending === undefined) return { ok: true, answer: { state: 'none' } };
-    if (sending === 'unreadable') return this.damagedSending(personId, last);
+    const sendId = sending === 'unreadable' ? inDoubt[0]?.sendId : sending.id;
+    const its = inDoubt.filter((letter) => letter.sendId === sendId);
+    const known = isAtWork ? NONE : await this.goneWhileHeld(personId, its, { holdOf, wentSoFar });
+    if (sending === 'unreadable') return this.damagedSending(personId, last, known);
     const { id } = sending;
     if (isAtWork) {
       const toSend = sending.letters.filter(({ part }) => part === 'send');
-      const its = inDoubt.filter(({ sendId }) => sendId === id);
       const gone = new Set((await this.goneOf(personId, its, wentSoFar)).map(letterName));
       const went = toSend.filter(
         (letter) => letter.state === 'went' || gone.has(letterName(letter)),
       );
       const state = job?.state === 'running' ? 'running' : 'waiting';
-      return { ok: true, answer: { state, id, went: went.map(named), of: toSend.length } };
+      const held = await this.heldBackOf(sending, toSend);
+      const counts = {
+        of: toSend.length - held - withoutTurn(sending).length,
+        ...(held === 0 ? {} : { forAnotherDay: held }),
+      };
+      return { ok: true, answer: { state, id, went: went.map(named), ...counts } };
     }
     const { waiting } = await this.parts.requests.list(personId);
-    const stillWaits = new Set(waiting.map(letterName));
+    const keptBack = await this.parts.keptBackReminders.of(personId);
+    const stillWaits = new Set(withoutKeptBack(waiting, keptBack).map(letterName));
     const answer = {
-      ...endedAnswer(sending, stillWaits, job?.finishedAt),
+      ...endedAnswer(
+        { ...sending, letters: sending.letters.map(asKnown(known)) },
+        stillWaits,
+        job?.finishedAt,
+      ),
       canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
     };
     return { ok: true, answer };
@@ -254,6 +283,55 @@ export class LetterAnswers {
     return isTakenOut ? undefined : 'not-chosen';
   }
 
+  /**
+   * How many letters of a send that is on wait for another day. Right before the first letter, the job saved how
+   * many may go. Before that, it is how it stands now. Once it has ended, `tries` has another meaning, and nothing
+   * stored has the limit that counted.
+   */
+  private async heldBackOf(
+    { beganAt, ended, personId, tries }: StoredSending,
+    toSend: readonly SendingLetter[],
+  ): Promise<number> {
+    if (ended !== undefined) return 0;
+    if (beganAt !== undefined) return Math.max(0, toSend.length - tries);
+    const { clock, daily, sendings } = this.parts;
+    const now = clock.now();
+    const { heldBack, followUpsHeldBack } = lettersToday({
+      ...{ now, timeZone: daily.timeZone, limit: daily.letters },
+      tries: await sendings.listTries(personId, triesSince(now)),
+      letters: toSend.map((letter) => ({ ...letter, byHandOnly: false })),
+    });
+    return heldBack + followUpsHeldBack;
+  }
+
+  /** The same by request for all letters that wait. Nothing is asked for when none is a reminder. */
+  private async unclearAnswers(
+    actor: Actor,
+    personId: PersonId,
+    waiting: readonly Pick<WaitingLetter, 'kind'>[],
+  ): Promise<ReadonlyMap<RequestRef, Date>> {
+    if (!waiting.some(({ kind }) => kind === 'reminder')) return new Map();
+    const received = await this.parts.replies.list(actor, personId);
+    // Somebody can have lost the right to see them a moment ago.
+    return received.ok ? unclearAnswers(received.replies) : new Map();
+  }
+
+  /**
+   * After a send that was cut off, those in doubt that have gone, as the removal tool has noted. They are stored
+   * as gone only when an admin has looked at the folder, and nothing can be sent before that. So until then the
+   * answer says it, and nobody is asked about them. Without a hold, the next job stores it.
+   */
+  private async goneWhileHeld(
+    personId: PersonId,
+    letters: readonly LetterInDoubt[],
+    { holdOf, wentSoFar }: LettersFromJobs,
+  ): Promise<ReadonlySet<string>> {
+    // Of the others somebody has said already that they went.
+    const open = letters.filter(({ state }) => state !== 'to-mark');
+    if (open.length === 0 || (await holdOf(personId)) === undefined) return NONE;
+    return new Set((await this.goneOf(personId, open, wentSoFar)).map(letterName));
+  }
+
   private async goneOf(
     personId: PersonId,
     letters: readonly LetterInDoubt[],
@@ -278,6 +356,7 @@ export class LetterAnswers {
   private async damagedSending(
     personId: PersonId,
     { inDoubt, isAtWork, job }: LastSend,
+    known: ReadonlySet<string>,
   ): Promise<Answer<Sending, 'unreadable'>> {
     const [first] = inDoubt;
     if (first === undefined) return { ok: false, reason: 'unreadable' };
@@ -286,10 +365,11 @@ export class LetterAnswers {
     if (isAtWork) return { ok: true, answer: { state: 'running', id, went: [], of: its.length } };
     const answer: SendingEnded = {
       ...{ state: 'ended', id, at: job?.finishedAt?.toISOString() },
-      ...{ went: [], notDelivered: [], doubtful: [], refused: [], refusedWhenAsked: [] },
+      went: its.filter((letter) => known.has(letterName(letter))).map(named),
+      ...{ notDelivered: [], doubtful: [], refused: [], refusedWhenAsked: [] },
       ...{ setAside: [], stillWait: [] },
       stopped: { why: 'damaged', problemCode: codeOf('damaged'), letter: undefined },
-      ...questionsAbout(its),
+      ...questionsAbout(its.filter((letter) => !known.has(letterName(letter)))),
       canCloseAnyway: await this.canCloseAnyway(personId, its),
       mayHaveGone: 'any',
     };
@@ -338,6 +418,13 @@ export class LetterAnswers {
     });
   }
 }
+
+const NONE: ReadonlySet<string> = new Set();
+
+const asKnown =
+  (known: ReadonlySet<string>) =>
+  (letter: SendingLetter): SendingLetter =>
+    known.has(letterName(letter)) ? { ...letter, state: 'went' } : letter;
 
 const lineOf = (
   company: string,
@@ -397,12 +484,26 @@ const questionsAbout = (
     ),
 });
 
+/**
+ * First letters that were to go and had no turn, although nothing stopped the send. An answer or a reminder is
+ * never among them, because the limit of the day holds none back alone.
+ */
+const withoutTurn = ({ ended, letters }: StoredSending): readonly SendingLetter[] =>
+  ended === undefined || ended.stopped !== undefined || ended.mayHaveGone !== 'none'
+    ? []
+    : letters.filter(
+        ({ followUp, part, said, state }) =>
+          // Of one with an answer, somebody was asked, and said that it did not go.
+          part === 'send' && state === 'waits' && followUp === undefined && said === undefined,
+      );
+
 function endedAnswer(
-  { approvedAt, beganAt, ended, id, letters }: StoredSending,
+  sending: StoredSending,
   stillWaits: ReadonlySet<string>,
   /** When its job was over. */
   jobEnded: Date | undefined,
 ): Omit<SendingEnded, 'canCloseAnyway'> {
+  const { approvedAt, beganAt, ended, id, letters } = sending;
   // Its job is over, and has not said how it ended. The next approval or answer notes the same.
   const { at, mayHaveGone, stopped, stoppedAt }: NonNullable<StoredSending['ended']> = ended ?? {
     at: jobEnded ?? approvedAt,
@@ -417,6 +518,10 @@ function endedAnswer(
     ...named(letter),
     fingerprint: letter.fingerprint,
   });
+  const stillWait = those('waits').filter(
+    (letter) => letter.part !== 'by-hand' && waitsStill(letter),
+  );
+  const hadNoTurn = withoutTurn(sending).filter(waitsStill).length;
   const stoppedLetter =
     stoppedAt && letters.find((letter) => letterName(letter) === letterName(stoppedAt));
   return {
@@ -431,9 +536,8 @@ function endedAnswer(
     refused: those('refused').filter(waitsStill).map(withPrint),
     refusedWhenAsked: those('refused-when-asked').filter(waitsStill).map(withPrint),
     setAside: those('set-aside').map(named),
-    stillWait: those('waits')
-      .filter((letter) => letter.part !== 'by-hand' && waitsStill(letter))
-      .map(named),
+    stillWait: stillWait.map(named),
+    ...(hadNoTurn === 0 ? {} : { hadNoTurn }),
     stopped: stopped && {
       why: stopped,
       problemCode: codeOf(stopped),
@@ -451,6 +555,7 @@ const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen'];
 function codeOf(stop: SendStop): ProblemCode | undefined {
   if (NO_FAILURE.includes(stop)) return undefined;
   if (isMailProblem(stop)) return mailProblemCode(stop);
+  if (stop === 'unknown-place' || stop === 'unknown-law') return 'JOB-09';
   return stop === 'cut-off' || stop === 'damaged' || stop === 'not-set-aside'
     ? 'APP-01'
     : undefined;

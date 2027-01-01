@@ -12,8 +12,14 @@ import {
   DEFAULT_SESSION_LIMITS,
   asPersonId,
 } from '@unlisted/core';
-import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
-import { eq } from 'drizzle-orm';
+import {
+  FakeClock,
+  FakeServiceAuthProvider,
+  FakeTimers,
+  RecordingLogger,
+  SERVICE,
+} from '@unlisted/testing';
+import { eq, getTableName } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 // By path, not by name: this package does not depend on it, only this test does.
 import {
@@ -38,8 +44,16 @@ import {
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
-import { createAccountRepository } from './index.js';
-import { PASSWORD_ONLY, ann, ben, entry, local, session } from './test-support.js';
+import { createAccountRepository, createServiceAccountRepository } from './index.js';
+import {
+  PASSWORD_ONLY,
+  ann,
+  ben,
+  entry,
+  local,
+  serviceAccountsOn,
+  session,
+} from './test-support.js';
 
 /** What is really stored, and what happens to it. */
 
@@ -73,6 +87,7 @@ function partsOn(database: TestDatabase) {
     logger,
     limits: DEFAULT_SESSION_LIMITS,
     ways: PASSWORD_ONLY,
+    service: undefined,
   });
   const accounts = new Accounts({ repository, hasher, ids, ways: PASSWORD_ONLY });
   const limits = new SignInLimits(timers);
@@ -190,6 +205,12 @@ describe('[local-accounts] a damaged value', () => {
     [`update session set last_seen_at = 'marker'`, 'session.last_seen_at'],
     [`update session set last_seen_at = 9000000000000000`, 'session.last_seen_at'],
     [`update session set method = 'marker'`, 'session.method'],
+    [`update session set answered_at = 'marker'`, 'session.answered_at'],
+    [`update session set asked_at = 9000000000000000`, 'session.asked_at'],
+    [
+      `update session set encrypted_refresh_token = cast('marker' as blob)`,
+      'session.encrypted_refresh_token',
+    ],
     [`update account set role = 'marker'`, 'account.role'],
   ])('makes a session nobody’s: %s', async (statement, place) => {
     const error = await damaged(statement, (database) =>
@@ -245,7 +266,7 @@ describe.each(testDatabases())('[sessions] a session in %s that was left behind'
   });
 });
 
-it.each(['started_at', 'last_seen_at'])(
+it.each(['started_at', 'last_seen_at', 'answered_at', 'asked_at'])(
   '[sessions] a session in Postgres with a time that never comes (%s) is nobody’s',
   async (column) => {
     const client = await emptyPostgres();
@@ -342,6 +363,99 @@ describe.each(testDatabases())(
   },
 );
 
+describe.each(['sqlite', 'postgres'] as const)('[account-link] on %s', (dialect) => {
+  const open = async (): Promise<TestDatabase> =>
+    dialect === 'sqlite'
+      ? openTestSqlite()
+      : ((await preparePostgres(
+          connectPglite(await emptyPostgres()),
+          APP,
+        )) as unknown as TestDatabase);
+  const [at, yes] = dialect === 'sqlite' ? ['1798506002345', '1'] : [`'2026-12-29'`, 'true'];
+  const proven = { accountId: ann, passwordHash: 'hash-of-ann' };
+  const { person } = new FakeServiceAuthProvider();
+
+  it('requests, people, mailboxes and sharing stay as they are when an account is connected and disconnected', async () => {
+    await withDatabase(open, async (database) => {
+      const accounts = createAccountRepository(database, APP.clock);
+      await accounts.addLocal(local(ann, { role: 'admin' }), entry());
+      await accounts.addLocal(local(ben), entry());
+      for (const statement of [
+        ...(['p', 'q'] as const).map(
+          (id, index) => `insert into person
+            (id, owner_account_id, display_name, review_mode, status, city)
+            values ('${id}', '${[ann, ben][index] ?? ''}', 'Pat Example', 'every_batch', 'active', 'Oslo')`,
+        ),
+        // One of them is shared with somebody, and the other one by somebody.
+        `insert into person_access (person_id, account_id, rights) values
+          ('p', '${ben}', 'manage'), ('q', '${ann}', 'view')`,
+        `insert into person_permission (person_id, account_id, permission) values
+          ('q', '${ann}', 'read_replies')`,
+        `insert into mail_connection (id, person_id, kind, settings, encrypted_secret)
+          values ('m', 'p', 'smtp', '{"host":"mail.example.org"}', 'sealed')`,
+        `insert into notification_channel
+          (id, account_id, kind, settings, enabled, event_filters)
+          values ('c', '${ann}', 'ntfy', '{}', ${yes}, '[]')`,
+        `insert into request_view (person_id, request_ref, broker_name, state, sent_at)
+          values ('p', 'req-00000001', 'Synthetic Broker', 'sent', ${at})`,
+      ]) {
+        await run(database, statement);
+      }
+      const names = Object.values(database.schema).map((table) => getTableName(table));
+      const everything = async (): Promise<Record<string, unknown>> => {
+        const tables: Record<string, unknown> = {};
+        for (const name of names) tables[name] = await run(database, `select * from ${name}`);
+        return tables;
+      };
+      const before = await everything();
+      expect(before).toMatchObject({ request_view: [{}], mail_connection: [{}], person: [{}, {}] });
+
+      const service = serviceAccountsOn(
+        createServiceAccountRepository(database, APP.clock),
+        {},
+        { password: true, service: SERVICE },
+      );
+      const connected = await service.connect(person, proven, { withoutAdminRight: false });
+      expect(connected).toEqual({ ok: true });
+      const between = await everything();
+      expect(await service.accountFor(person)).toEqual({ ok: true, accountId: ann });
+      expect(await service.disconnect(proven)).toBe('disconnected');
+      const after = await everything();
+
+      const without = (tables: Record<string, unknown>, ...changed: readonly string[]) =>
+        Object.fromEntries(Object.entries(tables).filter(([name]) => !changed.includes(name)));
+      expect(without(between, 'identity', 'audit_event')).toEqual(
+        without(before, 'identity', 'audit_event'),
+      );
+      expect(without(after, 'disconnected_identity', 'audit_event')).toEqual(
+        without(before, 'disconnected_identity', 'audit_event'),
+      );
+      // What is kept about it is who it was there, and no address.
+      expect(after['disconnected_identity']).toEqual([
+        { issuer: SERVICE, subject: person.subject, account_id: ann },
+      ]);
+      expect(after['audit_event']).toHaveLength(4);
+      expect(JSON.stringify(after)).not.toContain(person.email);
+    });
+  });
+
+  it('whom somebody has disconnected is forgotten together with the account', async () => {
+    await withDatabase(open, async (database) => {
+      await createAccountRepository(database, APP.clock).addLocal(local(ann), entry());
+      const service = serviceAccountsOn(
+        createServiceAccountRepository(database, APP.clock),
+        {},
+        { password: true, service: SERVICE },
+      );
+      await service.connect(person, proven, { withoutAdminRight: false });
+      await service.disconnect(proven);
+      expect(await service.accountFor(person)).toMatchObject({ reason: 'was-disconnected' });
+      await run(database, `delete from account where id = '${ann}'`);
+      expect(await service.accountFor(person)).toMatchObject({ ok: true });
+    });
+  });
+});
+
 const { entries: shipped } = await readJournal(migrationsFolderFor('sqlite'));
 
 describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (dialect) => {
@@ -369,6 +483,33 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
     sqlite: '1798506002345',
     postgres: `'2026-12-29T01:00:02.345Z'`,
   };
+
+  it('[service-sessions] from before the app asked for refresh tokens do not count as given none', async () => {
+    await withUpgrades(async (migrations, open) => {
+      // The one after it brought the refresh token.
+      await keepFirstMigrations(migrations, 19);
+      const at = time[dialect];
+      await withDatabase(open, async (database) => {
+        for (const statement of [
+          `insert into account (id, display_name, email, role, status, created_at, updated_at)
+            values ('${ann}', 'Ann Example', 'ann@example.org', 'admin', 'active', ${at}, ${at})`,
+          `insert into session (token_hash, account_id, method, started_at, last_seen_at)
+            values ('old', '${ann}', 'service', ${at}, ${at})`,
+        ]) {
+          await run(database, statement);
+        }
+      });
+      await cp(migrationsFolderFor(dialect), migrations, { recursive: true });
+      await withDatabase(open, async (database) => {
+        const later = { now: () => new Date('2026-12-30T01:00:00.000Z') };
+        const sessions = createSessionRepository(database, later);
+        expect(await sessions.find('old')).toMatchObject({ method: 'service' });
+        expect(await sessions.cameWithoutRefreshToken()).toBe(false);
+        await sessions.add({ ...session('new', ann), method: 'service' }, entry());
+        expect(await sessions.cameWithoutRefreshToken()).toBe(true);
+      });
+    });
+  });
 
   it.each(shipped.map((_, index) => index + 1))(
     'from version %i stay as they were with their people, and can sign in after the upgrade',

@@ -212,13 +212,13 @@ function SetUp(props: {
       done: isLoaded && isThere && companies.asking === undefined,
       says: says(isLoaded && isThere && companies.asking === undefined, isThere),
     },
+    {
+      id: START,
+      title: startTexts.title,
+      done: person?.setUp === 'none',
+      ...(person?.setUp === 'none' ? { says: texts.done } : {}),
+    },
   ];
-  const start: Step = {
-    id: START,
-    title: startTexts.title,
-    done: person?.setUp === 'none',
-    ...(person?.setUp === 'none' ? { says: texts.done } : {}),
-  };
   const back =
     personId === undefined
       ? canGoBack
@@ -229,7 +229,7 @@ function SetUp(props: {
   return (
     <StepsFrame
       name={texts.parts}
-      steps={[...steps, start]}
+      steps={steps}
       count={texts.count(steps.filter(({ done }) => done).length, steps.length)}
       foot={texts.foot}
       beside={{
@@ -247,7 +247,7 @@ function SetUp(props: {
       }}
     >
       <PageTitle
-        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(steps.length + 1)}
+        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(steps.length)}
       >
         {title}
       </PageTitle>

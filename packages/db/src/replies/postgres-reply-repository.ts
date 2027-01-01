@@ -210,14 +210,15 @@ export class PostgresReplyRepository implements ReplyRepository {
     id: ReplyId,
     content: ReplyContent,
     storedAt: Date,
+    before?: string,
   ): Promise<PasteResult> {
     return this.db.transaction(async (tx) => {
       const its = await lock(tx, personId);
       const [row] = await tx
-        .select({ origin: reply.origin, hasText: CONTENT })
+        .select({ origin: reply.origin, hasText: CONTENT, text: reply.text })
         .from(reply)
         .where(itsReply(personId, id));
-      const { columns, result } = whatToPaste(personId, its?.texts, row, content, storedAt);
+      const { columns, result } = whatToPaste(personId, its?.texts, row, content, storedAt, before);
       if (columns !== undefined) {
         await tx.update(reply).set(columns).where(itsReply(personId, id));
       }

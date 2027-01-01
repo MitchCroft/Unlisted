@@ -11,15 +11,26 @@ import type {
   LocalLogin,
   NewAuditEntry,
   NewLocalAccount,
+  PasswordChange,
   WaysToSignIn,
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin } from '../schema/postgres.js';
-import { addedAccount, addedLogin, isActiveWithoutWay, toAccount, toLogin } from './account-row.js';
+import { addSession } from '../sessions/postgres-session-steps.js';
+import {
+  addedAccount,
+  addedLogin,
+  isActiveWithoutWay,
+  isOnlyOfOtherServices,
+  isTaken,
+  toAccount,
+  toLogin,
+} from './account-row.js';
 import {
   adminsWhoCanSignIn,
   endSessions,
+  findProven,
   hold,
   inTurn,
   hasAdmin,
@@ -47,6 +58,10 @@ export class PostgresAccountRepository implements AccountRepository {
     return row && toLogin(row);
   }
 
+  async hasPassword(accountId: AccountId): Promise<boolean> {
+    return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
+  }
+
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
     return inTurn(this.db, (tx) => this.insert(tx, added, entry));
   }
@@ -71,10 +86,15 @@ export class PostgresAccountRepository implements AccountRepository {
     return rows.length;
   }
 
+  async countOfOtherServices(service: string): Promise<number> {
+    return await this.db.$count(account, isOnlyOfOtherServices(service));
+  }
+
   addFirstAdmin(
     added: NewLocalAccount,
     entry: NewAuditEntry,
     before?: AdminsBefore,
+    evenIfSecond = false,
   ): Promise<AccountAdded> {
     return inTurn(this.db, async (tx) => {
       if (await hasLocalAdmin(tx)) return 'has-admin';
@@ -82,7 +102,7 @@ export class PostgresAccountRepository implements AccountRepository {
         const now = await adminsWhoCanSignIn(tx, { password: false, service: before.service });
         if (hasNewAdmin(before, now)) return 'has-admin';
       }
-      return this.insert(tx, added, entry);
+      return this.insert(tx, added, entry, evenIfSecond);
     });
   }
 
@@ -140,16 +160,36 @@ export class PostgresAccountRepository implements AccountRepository {
     });
   }
 
+  changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
+    return inTurn(this.db, async (tx) => {
+      const { accountId } = proven;
+      // First, as in `setPassword`.
+      await hold(tx, accountId);
+      if ((await findProven(tx, proven)) === undefined) return false;
+      const now = this.clock.now();
+      await tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId));
+      await endSessions(tx, accountId);
+      await record(tx, entry, now);
+      await addSession(tx, session, now);
+      return true;
+    });
+  }
+
   private async insert(
     tx: Transaction,
     added: NewLocalAccount,
     entry: NewAuditEntry,
+    evenIfSecond = false,
   ): Promise<AccountAdded> {
     const taken = await tx
       .select({ accountId: localLogin.accountId })
       .from(localLogin)
       .where(eq(localLogin.loginName, added.loginName));
     if (taken.length > 0) return 'login-name-taken';
+    if (!evenIfSecond) {
+      const all = await tx.select({ id: account.id, email: account.email }).from(account);
+      if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
+    }
     await tx.insert(account).values(addedAccount(added, this.clock.now()));
     await tx.insert(localLogin).values(addedLogin(added));
     await record(tx, entry, this.clock.now());

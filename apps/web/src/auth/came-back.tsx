@@ -1,6 +1,7 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useState, type ReactElement, type ReactNode } from 'react';
 import type { Door, ProblemCode, ServiceOutcome } from '@unlisted/core';
 import { Button, Buttons, Note, WithCode } from '../ui/index.js';
+import { ConnectAndSignIn } from './connect-and-sign-in.js';
 import { DoorPage } from './door-page.js';
 import { texts } from './texts.js';
 
@@ -26,13 +27,44 @@ export function CameBack(props: {
   /** The button of the service. */
   readonly byService: (look: 'main' | 'plain', label?: string) => ReactNode;
   readonly onAnotherWay: () => void;
+  /** They have connected their account, and have a session. */
+  readonly onConnected: () => Promise<void>;
 }): ReactElement {
-  const { outcome, door, byService, onAnotherWay } = props;
+  const { door, byService, onAnotherWay, onConnected } = props;
+  const [isOver, setIsOver] = useState(false);
+  const outcome = isOver ? 'again' : props.outcome;
   const service = texts.theService(door.service?.name);
+  const otherWay = door.takesPasswords ? (
+    <Buttons>
+      <Button look="link" onClick={onAnotherWay}>
+        {door.needsFirstAdmin ? texts.enterCode : texts.anotherWay}
+      </Button>
+    </Buttons>
+  ) : null;
+  const withAnother = (
+    <>
+      {byService('plain', texts.anotherAccount)}
+      <p className="ui-below">{texts.anotherAccountHow(service)}</p>
+    </>
+  );
+  if (outcome === 'address-taken' || outcome === 'disconnected') {
+    return (
+      <ConnectAndSignIn
+        outcome={outcome}
+        service={service}
+        onConnected={onConnected}
+        onOver={() => {
+          setIsOver(true);
+        }}
+        over={<CameBack {...props} outcome="again" />}
+      >
+        {withAnother}
+        {otherWay}
+      </ConnectAndSignIn>
+    );
+  }
   const { title, lead, note } = saysOf(outcome, service);
   const mayNotComeIn = outcome === 'no-access' || outcome === 'no-account';
-  // The same account would lead here again.
-  const needsAnother = mayNotComeIn || outcome === 'address-taken';
   return (
     <DoorPage title={title} lead={lead}>
       {note === undefined ? null : (
@@ -41,20 +73,17 @@ export function CameBack(props: {
         </Note>
       )}
       {mayNotComeIn && door.needsFirstAdmin ? <p>{texts.noAdminYet}</p> : null}
-      {needsAnother ? byService('plain', texts.anotherAccount) : byService('main')}
-      {needsAnother ? <p className="ui-below">{texts.anotherAccountHow(service)}</p> : null}
-      {door.takesPasswords ? (
-        <Buttons>
-          <Button look="link" onClick={onAnotherWay}>
-            {door.needsFirstAdmin ? texts.enterCode : texts.anotherWay}
-          </Button>
-        </Buttons>
-      ) : null}
+      {/* The same account would lead here again. */}
+      {mayNotComeIn ? withAnother : byService('main')}
+      {otherWay}
     </DoorPage>
   );
 }
 
-function saysOf(outcome: ServiceOutcome, service: string): Says {
+function saysOf(
+  outcome: Exclude<ServiceOutcome, 'address-taken' | 'disconnected'>,
+  service: string,
+): Says {
   switch (outcome) {
     case 'again': {
       const { againWhy: sentence, againText: text } = texts;
@@ -74,9 +103,12 @@ function saysOf(outcome: ServiceOutcome, service: string): Says {
       const note = { kind: 'stopped', sentence, code: 'SIGNIN-06' } as const;
       return { title, lead, note: { ...note, text: texts.noAccountText } };
     }
-    case 'address-taken': {
-      const { addressTaken: title, addressTakenWhy: sentence, addressTakenText: text } = texts;
-      return { title, note: { kind: 'stopped', sentence, code: 'SIGNIN-03', text } };
+    case 'time-unknown':
+    case 'not-anew':
+    case 'another-person': {
+      const [sentence, text] = texts.notChosen[outcome](service);
+      const note = { kind: 'stopped', sentence, code: 'SIGNIN-17', text } as const;
+      return { title: texts.noneSaved, note };
     }
     case 'not-possible': {
       // What is wrong is only in the log, so this is the code that the server gives strangers too.

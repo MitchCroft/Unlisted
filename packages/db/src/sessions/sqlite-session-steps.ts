@@ -1,9 +1,27 @@
 import { MOST_SESSIONS } from '@unlisted/core';
-import type { SessionToAdd } from '@unlisted/core';
-import { and, desc, eq, gt, inArray, ne, not } from 'drizzle-orm';
+import type { SessionQuestion, SessionToAdd, StoredSession } from '@unlisted/core';
+import { and, desc, eq, gt, inArray, isNull, ne, not, type SQL } from 'drizzle-orm';
 import { record, type Transaction } from '../accounts/sqlite-account-steps.js';
 import { session } from '../schema/sqlite.js';
-import { beganInAnotherWay } from './session-row.js';
+import { addedSession, beganInAnotherWay } from './session-row.js';
+
+/** The session if nobody has asked about it, and nobody has answered, since it was read. */
+export const isAsRead = ({
+  tokenHash,
+  refreshToken = '',
+  answeredAt,
+  askedAt,
+}: StoredSession): SQL | undefined =>
+  and(
+    eq(session.tokenHash, tokenHash),
+    eq(session.encryptedRefreshToken, refreshToken),
+    answeredAt === undefined ? isNull(session.answeredAt) : eq(session.answeredAt, answeredAt),
+    askedAt === undefined ? isNull(session.askedAt) : eq(session.askedAt, askedAt),
+  );
+
+/** The session if this is its last question. */
+export const isAskedWith = ({ tokenHash, askedAt }: SessionQuestion): SQL | undefined =>
+  and(eq(session.tokenHash, tokenHash), eq(session.askedAt, askedAt));
 
 /**
  * Adds the session and ends those that it takes the place of (`SessionRepository.add`). Only for an account
@@ -14,10 +32,8 @@ export function addSession(
   { session: added, entry, over }: SessionToAdd,
   now: Date,
 ): void {
-  const { tokenHash, accountId, method, replaces } = added;
-  tx.insert(session)
-    .values({ tokenHash, accountId, method, startedAt: now, lastSeenAt: now })
-    .run();
+  const { tokenHash, accountId, replaces } = added;
+  tx.insert(session).values(addedSession(added, now)).run();
   if (replaces !== undefined) {
     tx.delete(session)
       .where(and(eq(session.tokenHash, replaces), eq(session.accountId, accountId)))

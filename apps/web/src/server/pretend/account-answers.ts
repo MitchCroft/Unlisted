@@ -1,15 +1,16 @@
-import { checkAllowable } from '@unlisted/core';
+import { Secret, checkAllowable, passwordProblems } from '@unlisted/core';
 import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
-import { pointsWith, type World } from './world.js';
+import { pointsWith, trailPage, type World } from './world.js';
 
-const who = ({ accountId, displayName, role, signedInWith }: World): WhoIsSignedIn => ({
-  id: accountId,
-  displayName,
+const who = (world: World): WhoIsSignedIn => ({
+  id: world.accountId,
+  displayName: world.displayName,
   email: 'zoe@example.org',
-  role,
-  signedInWith,
+  role: world.role,
+  signedInWith: world.signedInWith,
+  canChangePassword: world.takesPasswords && world.canDisconnect,
 });
 
 function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
@@ -24,6 +25,24 @@ function channel(world: World, id: string): ChannelAnswer {
   const found = world.channels.find((one) => one.id === id);
   if (found === undefined) throw new Refused(404);
   return found;
+}
+
+function connect(
+  world: World,
+  typed: { readonly password: string; readonly withoutAdminRight?: boolean },
+): void {
+  const { waits, losesAdminRight } = world;
+  if (waits === undefined) throw refuse('nothing-to-connect');
+  if (typed.password === WRONG) throw refuse('wrong-password', 403);
+  if (losesAdminRight && typed.withoutAdminRight !== true) throw refuse('loses-admin-right');
+  if (losesAdminRight) world.role = 'user';
+  Object.assign(world, { connectedWith: { email: waits.email }, waits: undefined });
+}
+
+function firstPasswordOf(world: World): 'after-sign-in' | 'now' | undefined {
+  const { connectedWith, canDisconnect, takesPasswords, hasSignedInAnew } = world;
+  if (connectedWith === undefined || canDisconnect || !takesPasswords) return undefined;
+  return hasSignedInAnew ? 'now' : 'after-sign-in';
 }
 
 /** Where the button of the sign-in service leads. */
@@ -42,9 +61,18 @@ export const accountAnswers: Answers<
   | 'whoIsSignedIn'
   | 'signIn'
   | 'signOut'
+  | 'changePassword'
   | 'makeFirstAdmin'
   | 'beginAtService'
   | 'signInSettings'
+  | 'whoWaits'
+  | 'connectAndSignIn'
+  | 'ownService'
+  | 'beginToConnect'
+  | 'connectOwn'
+  | 'disconnectOwn'
+  | 'beginFirstPassword'
+  | 'chooseFirstPassword'
   | 'messages'
   | 'openMessage'
   | 'markMessage'
@@ -60,7 +88,16 @@ export const accountAnswers: Answers<
   | 'allowedMailServers'
   | 'allowMailServer'
   | 'takeBackMailServer'
+  | 'ownTrail'
+  | 'refusedSignIns'
 > = {
+  ownTrail: ({ world, asks: { query } }) => trailPage(world, world.ownTrail, query?.after),
+
+  refusedSignIns: ({ world }) => ({
+    ...world.refusedSignIns,
+    keptForDays: world.auditKeptForDays,
+  }),
+
   startCheck: ({ world, asks: { query } }) => {
     const found = world.checks.length > 1 ? world.checks.shift() : world.checks[0];
     return { address: query?.openedAt ?? '', hasMailboxes: false, points: pointsWith(found ?? {}) };
@@ -129,10 +166,27 @@ export const accountAnswers: Answers<
     return world.signedInWith === 'service' ? world.signOutAtService : undefined;
   },
 
+  changePassword: ({ world, asks: { body } }) => {
+    if (!world.takesPasswords) throw refuse('passwords-off', 403);
+    if (!world.canDisconnect) throw refuse('no-password');
+    const problems = passwordProblems(new Secret(body.newPassword));
+    if (problems.length > 0) {
+      throw new Refused(400, {
+        problems: problems.map((each) => ({ ...each, field: 'newPassword' })),
+      });
+    }
+    if (body.oldPassword === WRONG) throw refuse('wrong-password', 403);
+    world.signedInWith = 'local';
+    return undefined;
+  },
+
   makeFirstAdmin: ({ world, asks: { body } }) => {
-    if (!world.needsFirstAdmin) throw refuse('nothing-to-set-up');
+    if (!(world.takesCode ?? world.needsFirstAdmin)) throw refuse('nothing-to-set-up');
     if (body.code === WRONG) throw refuse('wrong-code', 403);
-    world.needsFirstAdmin = false;
+    if (body.email === world.addressFromService && body.evenIfSecond !== true) {
+      throw refuse('will-be-second-account');
+    }
+    Object.assign(world, { needsFirstAdmin: false, takesCode: false });
     world.displayName = body.displayName;
     return undefined;
   },
@@ -142,6 +196,61 @@ export const accountAnswers: Answers<
     return { goTo: AT_THE_SERVICE };
   },
   signInSettings: ({ world }) => world.signInSettings,
+
+  whoWaits: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    return { waits: world.waits };
+  },
+
+  connectAndSignIn: ({ world, asks: { body } }) => {
+    connect(world, body);
+    Object.assign(world, { signedIn: true, signedInWith: 'service' });
+    return undefined;
+  },
+
+  ownService: ({ world }) => {
+    const { service, connectedWith, canDisconnect, takesPasswords, waits } = world;
+    return {
+      service: service && {
+        ...{ name: service.name, connectedWith, waits },
+        canDisconnect: connectedWith !== undefined && canDisconnect && takesPasswords,
+        firstPassword: firstPasswordOf(world),
+      },
+    };
+  },
+
+  beginToConnect: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    return { goTo: AT_THE_SERVICE };
+  },
+
+  connectOwn: ({ world, asks: { body } }) => {
+    connect(world, body);
+    return undefined;
+  },
+
+  disconnectOwn: ({ world, asks: { body } }) => {
+    if (!world.takesPasswords || !world.canDisconnect) throw refuse('no-other-way');
+    if (body.password === WRONG) throw refuse('wrong-password', 403);
+    Object.assign(world, { connectedWith: undefined, signedInWith: 'local' });
+    return undefined;
+  },
+
+  beginFirstPassword: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    if (firstPasswordOf(world) === undefined) throw refuse('has-password');
+    return { goTo: AT_THE_SERVICE };
+  },
+
+  chooseFirstPassword: ({ world, asks: { body } }) => {
+    const next = firstPasswordOf(world);
+    if (next === undefined) throw refuse('has-password');
+    if (next === 'after-sign-in') throw refuse('sign-in-again');
+    const problems = passwordProblems(new Secret(body.password));
+    if (problems.length > 0) throw new Refused(400, { problems });
+    Object.assign(world, { canDisconnect: true, hasSignedInAnew: false, signedInWith: 'local' });
+    return undefined;
+  },
 
   messages: ({ world, asks: { query } }) => {
     const [newest] = world.messages;

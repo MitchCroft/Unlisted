@@ -8,7 +8,7 @@ import type { TokenGenerator } from '../ports/token-generator.js';
 import type { Accounts } from './accounts.js';
 import type { AccountProblem, NewLogin } from './new-login.js';
 import { OnceAnHour } from './once-an-hour.js';
-import { SECONDS_WHEN_BUSY } from './password-sign-in.js';
+import { SECONDS_WHEN_BUSY } from './password-check.js';
 import { SignInLimits } from './sign-in-limits.js';
 import { visitorOf } from './visitor.js';
 
@@ -17,6 +17,8 @@ export interface SetUp extends NewLogin {
   readonly code: Secret;
   /** The IP address of the visitor, as in `TypedLogin`. */
   readonly from: string | undefined;
+  /** They know that it will be a second account for this address. */
+  readonly evenIfSecond?: boolean | undefined;
 }
 
 export type SetUpResult =
@@ -24,6 +26,11 @@ export type SetUpResult =
   /** There is nothing to set up: there is an admin, or nobody signs in with a password. */
   | { readonly ok: false; readonly reason: 'closed' }
   | { readonly ok: false; readonly reason: 'wrong-code' }
+  /**
+   * An account from the service has this address. Nothing was made, and the code still works: ask, and then
+   * send the same again with `evenIfSecond`.
+   */
+  | { readonly ok: false; readonly reason: 'will-be-second-account' }
   | { readonly ok: false; readonly reason: 'wait'; readonly seconds: number }
   | {
       readonly ok: false;
@@ -99,7 +106,7 @@ export class FirstAdmin {
     );
   }
 
-  async setUp({ code, from, ...typed }: SetUp): Promise<SetUpResult> {
+  async setUp({ code, from, evenIfSecond, ...typed }: SetUp): Promise<SetUpResult> {
     if (this.codeHash === undefined) return CLOSED;
     // One key for both, so that each visitor counts alone. Together, strangers could use up all tries.
     const visitor = visitorOf(from) ?? 'unknown';
@@ -113,9 +120,12 @@ export class FirstAdmin {
     // Whoever has the code guesses nothing.
     attempt.notChecked();
     try {
-      const added = await this.parts.accounts.addFirstAdmin(typed, this.before);
-      if (!added.ok && added.reason === 'invalid') return added;
-      // Only now, because a mistake in the form must not use the code up. Of two at the same moment, the
+      const added = await this.parts.accounts.addFirstAdmin(typed, this.before, evenIfSecond);
+      if (!added.ok) {
+        if (added.reason === 'invalid') return added;
+        if (added.reason === 'will-be-second-account') return { ok: false, reason: added.reason };
+      }
+      // Only now, because a mistake in the form or a question must not use the code up. Of two at the same moment, the
       // database lets one through.
       this.codeHash = undefined;
       return added.ok ? added : CLOSED;

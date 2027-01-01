@@ -115,6 +115,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   const parts = (more: Partial<SendApprovedParts> = {}): SendApprovedParts => ({
     ...{ access, accounts, clock, folderDetails, gateway, logger, people, requests, sendings },
     remindersWait: it.remindersWait,
+    keptBackReminders: it.keptBackReminders,
     mailboxes: new StoredMailboxes(mailboxes, reader, testHash),
     hash: testHash,
     ids: it.ids,

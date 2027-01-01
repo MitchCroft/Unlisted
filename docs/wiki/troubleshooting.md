@@ -551,7 +551,33 @@ Then start the job again. You do not have to start the app again.
 
 **How to fix it.** The owner of the person opens their settings and chooses again. That repairs it. If there are more such entries, restore the newest copy from your backups, with the database and the folders of the same time.
 
+### JOB-09: This version of Unlisted does not know the place that somebody chose
+
+**What it means.** A newer version of Unlisted can have more places to live in. Somebody chose one of them, and then an older version was started, which does not know it. To be safe, this version does nothing for that person: it writes and sends no letters, and reads no replies. What waits stays as it is, and everybody else goes on as before.
+
+The message can also be about the law in a request. Then the details have another place by now, but requests from the newer version still have the law of the old one. While the letter of such a request waits to go again, for example to another address of the company, nothing goes for this person, because that letter could arrive twice. While such a request that went has no outcome yet, no replies are read, because this version could not note them. Another place in the details changes neither.
+
+**How to check.** See whether an older version of Unlisted runs than some days ago, for example because you went back after an upgrade. The details of the person say where they live.
+
+**How to fix it.** Run the newer version again. Nothing that stopped starts again by itself. So look for replies again, and look at the letters that wait and approve them again.
+
+If you have to stay with the older version, whoever looks after the person can choose another place that fits in the details, and agree again. New letters then use the law of that place. For the requests from the newer version, wait until that one runs again:
+
+- **Look into the mailbox yourself for replies to them.** This version cannot note such an answer if you add it by hand either. Add it once the newer version runs.
+- **If a company writes again after such a request had its outcome,** a look for replies shows that mail as one to look at yourself. It counts as read then, so the newer version does not note it either. Add it by hand there if it matters.
+- **Writing letters can end with "The removal tool did not finish this",** although new letters are there. Look at them before you start it again.
+
+If somebody looked for replies with a version that does not have this message yet, after another place was chosen: the answers to the earlier requests count as read, and the newer version does not note them afterwards. Look into the mailbox, and add those answers by hand once the newer version runs.
+
 ## Mailboxes
+
+### JOB-10: Unlisted cannot tell which reminders somebody set aside
+
+**What it means.** When somebody sets a reminder aside, Unlisted remembers that, and no reminder goes to that company until they undo it. What is stored about that for this person is damaged. To be safe, no reminder goes to any company for them. All other letters go as before, and nobody else is affected.
+
+**How to check.** The log names the person by their id, and says it once until it is repaired. The page of each company that would get a reminder says that Unlisted cannot tell whether it was set aside.
+
+**How to fix it.** Look for the reason first: a full or failing disk, or somebody who changed the database by hand. If you have a backup of the database and of the folders from before, you can put both back. Otherwise, whoever added the person opens the page of a company that should get its reminder, and presses "Let the reminder go". Do that for each such company. Unlisted writes the reminder the next time it looks for what is due, and it waits for a check before it goes.
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses
 
@@ -639,7 +665,7 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 ### MAILBOX-10: The mail server was not found, or an admin has to allow it first
 
-**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, so that nobody can find out in this way which machines there are in your network. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
+**What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, and to check its name and port, so that nobody can find out in this way which machines there are in your network. An admin also gets a link to the page **Servers**. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
 
 - `nobody knows its name`, `its name cannot be looked up` or `looking up its name takes too long`: there is a typing mistake, or the computer with Unlisted has no working name server at that moment.
 - `an address of it is not on the internet`: it is in a private network or on the same computer. One such address is enough, also beside others.
@@ -1317,6 +1343,7 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 - `OIDC_ISSUER` begins with `http://`.
 - There are quotes around a value, or `yes` in place of `true`.
 - A setting has no value. A compose file passes `OIDC_USER_GROUP: ${MY_GROUP}` on as empty when nobody has set `MY_GROUP`.
+- `OIDC_ASK_AGAIN_MINUTES` is no whole number from 1 to 30.
 - The app runs in Kubernetes, and a service there is called `oidc`. Kubernetes then adds names of its own, such as `OIDC_SERVICE_HOST`. Set `enableServiceLinks: false` for the pod of Unlisted, or give that service another name.
 
 **How to fix it.** Correct the setting that `reason` names, and start the app again. Give one without a value a value, or take the whole line out. To sign in without a service, take all settings out that begin with `OIDC_`. Use `OIDC_ALLOW_HTTP` only in a network where you trust everybody and every device, and read START-35 first.
@@ -1341,15 +1368,41 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 
 **How to fix it.** Give the service an `https://` address, write that one into `OIDC_ISSUER`, and take `OIDC_ALLOW_HTTP` out. Then make a new client secret in the service.
 
-Do that before people begin to use the service. Its address is stored with everybody who has signed in through it. **With another address, all of them are somebody new to Unlisted,** and whoever has an account with the same email address is refused (SIGNIN-03).
+Do that before people begin to use the service. Its address is stored with everybody who has signed in through it. **With another address, all of them are somebody new to Unlisted,** and only whoever has a password can connect their account again (START-37).
 
 ### START-36: Passwords are switched off, and some accounts have no other way to sign in
 
-**What it means.** `PASSWORD_SIGN_IN` is `false`, and the sign-in service knows nobody for some accounts. `accounts` says how many. Nobody can sign in to them, and everybody who was signed in with a password is signed out. The sign-in service does not help these people either: whoever has the address of an account that is there already is refused (SIGNIN-03). **That counts for admins too.** Nothing is lost: the accounts and all that belongs to them stay as they are. This warning comes with each start, whatever `LOG_LEVEL` says.
+**What it means.** `PASSWORD_SIGN_IN` is `false`, and the sign-in service knows nobody for some accounts. `accounts` says how many. Nobody can sign in to them, and everybody who was signed in with a password is signed out. The sign-in service alone does not help these people either: whoever has the address of an account that is there already is asked for its password (SIGNIN-03). **That counts for admins too.** Nothing is lost: the accounts and all that belongs to them stay as they are. This warning comes with each start, whatever `LOG_LEVEL` says.
 
 **How to check.** If you have used Unlisted with passwords before, these are most likely the people who did. They can also have come through a service that had another address in `OIDC_ISSUER`.
 
-**How to fix it.** Take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then they sign in with their password as before. Keep passwords on until an account with a password can be connected with the service ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). Accounts that are disabled do not count.
+**How to fix it.** It depends on the address that somebody has in the service:
+
+- **The same as in Unlisted:** whoever knows their password does not need you. They sign in with the service, and are asked for the password once. Then the account is connected.
+- **Another one:** they must not press the button of the service now, because it gives them a second, empty account at once. Take `PASSWORD_SIGN_IN` out of the settings and start Unlisted again. Then they sign in with their password first, and connect the account under "Your account". Whoever has pressed the button already cannot connect the first account for now (SIGNIN-16). They sign in to it with the password as before, so leave passwords on for them.
+
+If you want more time for it, also take `PASSWORD_SIGN_IN` out and start again: everybody signs in with their password as before. Accounts that are disabled do not count.
+
+### START-37: Some accounts belong to another sign-in service than the one that is set
+
+**What it means.** People signed in to some accounts through a service with another address than the one that is in `OIDC_ISSUER` now. `accounts` says how many. Unlisted knows people of a service by its address, so the service that is set now knows nobody for these accounts. Nothing is lost: the accounts and everything in them stay as they are. But nobody gets in there by the same email address, because somebody else could have it at the other service. This warning comes with each start, whatever `LOG_LEVEL` says. An admin also sees it on the page **Signing in**.
+
+**How to check.** Compare `OIDC_ISSUER` with what it was before, letter by letter. Also a slash at the end, or `http` in place of `https`, makes it another address.
+
+**How to fix it.** It depends on why the address is another one:
+
+- **It is the same service as before:** put the old address back into `OIDC_ISSUER`, and start Unlisted again. Everybody is known again.
+- **It is another service on purpose:** whoever has a password for their account signs in with the new service, is asked for the password once, and then the account is connected. That needs the same address there. With another one, they sign in with the password and connect under "Your account" first, and do not press the button before that (SIGNIN-16). An account that was made by the old service has no password, and there is no way yet to connect it. Keep the old service for these people for now.
+
+### START-38: AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use
+
+**What it means.** The audit trail says who did what in Unlisted, and when. Its entries stay for good, unless you set `AUDIT_KEPT_FOR_DAYS`. It says after how many days old entries are removed, and takes a whole number from 7 to 36500. Unlisted does not start with anything else, because what was removed does not come back. Nothing has been removed.
+
+**How to check.** Look at it in the output of `docker compose config`. `0`, `never`, `12 months` and `36,500` do not work.
+
+**How to fix it.** Write a number such as `730`, which is two years. In the `.env` of the compose files it is `UNLISTED_AUDIT_KEPT_FOR_DAYS`. To keep everything, take the setting out, or leave it empty.
+
+With a limit, Unlisted looks for old entries at each start and once a day, and the log says how many it removed. An entry goes about a week after its time, and later if Unlisted is hardly used. The texts of replies have a time of their own, and this setting does not change it.
 
 ## The record of a person's requests
 
@@ -1429,7 +1482,9 @@ If there is no newer copy, or the person is still in the list with the newest on
 
 **What it means.** Unlisted keeps the passwords of mailboxes and the tokens of notification channels encrypted with your `SECRET_KEY`. One of them does not open. Either the key is another one than when it was saved, or what was saved is damaged. The app cannot tell which. It deletes nothing, but it cannot use that mailbox or channel, and asks the person to connect it again.
 
-`belongsTo` in the entry says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
+The same is done with what Unlisted asks a sign-in service with about somebody who is signed in. If that does not open, the person is signed out and signs in again, and nothing else is lost. That entry has no `belongsTo`.
+
+In the others, `belongsTo` says whether it is a mailbox or a notification channel, and `id` which one. Each has one entry, when the app needs it for the first time. A new entry comes only if it has opened in between, or after a new start of the app.
 
 **How to check.** This shows each mailbox and channel with such an entry once, however many entries it has:
 
@@ -1505,7 +1560,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 ### SIGNIN-01: The sign-in service does not say which groups somebody is in
 
-**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. One text such as `admins,users` is no list. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: open sessions go on, and admins stay admins.
+**What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. One text such as `admins,users` is no list. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: admins stay admins, and open sessions go on for an hour at most after the last answer that had the groups.
 
 **How to check.** If it happens to everybody, the service does not send the groups, or sends them under another name than the one in `OIDC_GROUPS_CLAIM`, which is `groups` unless you have set it. If it happens to one person, look how many groups they are in: some services leave the list out when it is too long.
 
@@ -1513,7 +1568,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 ### SIGNIN-02: Somebody is in none of the groups that may use Unlisted
 
-**What it means.** The service named the groups of the person, and neither the one for admins nor the one for users was among them. They read "You do not have access". If they had an account, their open sessions have ended, and its data is still there. This is right for somebody who is not meant to use Unlisted.
+**What it means.** The service named the groups of the person, and neither the one for admins nor the one for users was among them. They read "You do not have access", or were signed out while they used Unlisted. If they had an account, their open sessions have ended, and its data is still there. This is right for somebody who is not meant to use Unlisted.
 
 **How to check.** Look in the service whether the person should be in one of the two groups. If they are in it, compare its name with the one in `OIDC_USER_GROUP` or `OIDC_ADMIN_GROUP`, letter by letter: capitals and spaces count. Some services send an id and not the name.
 
@@ -1523,12 +1578,12 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 **What it means.** There are two cases, and `why` says which one it is.
 
-- `address-has-account`: somebody came through the service for the first time, and an account has their address. Unlisted does not know whether both are the same person, so it refused them and connected nothing.
+- `address-has-account`: somebody came through the service for the first time, and an account has their address. Unlisted does not know whether both are the same person, so it asked for the password of that account, and connected nothing by itself.
 - `new-address-has-account`: the address of somebody has changed in the service, and another account has the new one. They came in, and their account keeps the old address.
 
 **How to check.** Look who in the service has the same address as an account in Unlisted. Two people in the service can also share one.
 
-**How to fix it.** Somebody who has an account with a password signs in with that password. They cannot connect it with the service yet ([#449](https://github.com/MitchCroft/Unlisted/issues/449)). If two people share an address, give each of them one of their own in the service.
+**How to fix it.** If the account is theirs, they enter its password on that page. Then it is connected, and the service leads to it from then on. If they do not know the password, or never had one, Unlisted cannot give them a new one yet. If two people share an address, give each of them one of their own in the service.
 
 While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admin. The way back in:
 
@@ -1570,7 +1625,7 @@ While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admi
 
 ### SIGNIN-07: The sign-in service cannot be reached, or does not answer
 
-**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
+**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so for an hour at most after the last answer, and can go on as soon as the service answers again. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
 
 - `ENOTFOUND`: nothing is known by that name.
 - `ECONNREFUSED` or `EHOSTUNREACH`: nothing answers there.
@@ -1666,6 +1721,69 @@ It is also what happens when somebody sends another person a link with which the
 **How to check.** Sign in once yourself, at the address in `BASE_URL`. If that works, there is nothing to do.
 
 **How to fix it.** Let everybody open Unlisted at the address in `BASE_URL`, and register exactly that address in the service, with `/api/oidc/callback` after it. Somebody whom it happens to again and again can look whether their browser keeps cookies for Unlisted.
+
+### SIGNIN-14: The sign-in service gives Unlisted no refresh token
+
+**What it means.** Unlisted asks for a refresh token when somebody signs in. With it, it asks the service again every 15 minutes whether the person is still in the same groups. The service gave none. People can sign in, but a change of their groups counts only when they sign in again. So that this does not take too long, they have to sign in again after 8 hours.
+
+With `problem` as `refresh-not-given`, the service refused a sign-in that asked for a refresh token. The browser then went there once more without that, so nobody was kept out by it. `code` has what the service said, if it is one of the usual words, such as `INVALID_SCOPE` or `NOT_ALLOWED`.
+
+**How to check.** Open `/admin/start-check` as an admin. It says so too if the service does not name `offline_access` among the scopes that it knows. After a change in the service, sign in once. The entry comes once an hour at most, and at a start if the last one who signed in came without a refresh token.
+
+**How to fix it.** Let Unlisted have refresh tokens in the service:
+
+- **In Authentik,** open the provider of Unlisted. Under **Advanced protocol settings**, move the scope `offline_access` to **Selected Scopes**. If there is a list of **Grant Types**, **Refresh token** has to be on in it.
+- **In other services,** allow the scope `offline_access`, and the grant type "refresh token" if there is a list of them.
+
+If `problem` is `refresh-not-given` and `code` says something else than that, look into the log of the service at that time. In Keycloak, `NOT_ALLOWED` means that the person, or Unlisted, does not have the role `offline_access`.
+
+Then everybody signs in again once. If the service gives a refresh token only for another scope, name that in `OIDC_SCOPES`. If your service cannot do it at all, everything else works, and people sign in again after 8 hours.
+
+### SIGNIN-15: The sign-in service does not vouch for somebody any more
+
+**What it means.** Somebody was signed in, and Unlisted asked the service about them again. The service said no, so they have to sign in again. `problem` says more:
+
+- `refresh-refused`: the service does not take the refresh token any more. Most often somebody was disabled there, or had not used Unlisted for so long that the token was over. It also happens once to somebody when an answer of the service got lost, or when Unlisted was stopped in the middle of a question.
+- `denied`: the service wants the person to come by themselves, or does not let them in any more.
+- `refresh-not-allowed`: the service gives Unlisted refresh tokens, and does not let it use them. This is about Unlisted and not about the person, so they go on for an hour after they have signed in.
+- `another-person`: the answer was about somebody else. If that comes more than once, look into the service.
+
+**How to check.** If it is one person now and then, there is nothing to do: they sign in again. If it happens to everybody about 15 minutes after they have signed in, or after an hour with `refresh-not-allowed`, the service gives refresh tokens and does not take them.
+
+**How to fix it.** If it happens to everybody, allow the grant type "refresh token" for Unlisted in the service. In Authentik, that is **Refresh token** in the list of **Grant Types** of the provider.
+
+### SIGNIN-16: An account could not be connected with somebody from the sign-in service
+
+**What it means.** Somebody signed in with the service and gave the right password of an account here. But each account goes with one person of the service, and each person with one account. `why` says which of the two stood in the way. Nothing was changed.
+
+- `person-has-account`: whoever signed in at the service has another account here already.
+- `account-has-service`: the account is connected with somebody else of the service already.
+
+**How to check.** Ask them whether they have two accounts here, or two at the service. That is the usual reason.
+
+**How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
+
+If it has no password, they [choose one](sign-in-service.md#choose-a-password-for-an-account-from-the-service) first, which needs passwords to be on. It has none when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. Everything in the first account is still there, and its password works.
+
+To spare others that: **if the address in the service is another one, sign in with the password and connect under "Your account" first, and do not press the button before that.**
+
+### SIGNIN-17: Somebody could not choose a first password
+
+**What it means.** Somebody whose account came from the sign-in service wanted a password for it. Unlisted takes one only right after a new sign-in at the service, so that nobody can do it who only finds an open browser. That was not so, and nothing was changed. `why` says more:
+
+- `time-unknown`: the service does not say when somebody signed in. In the standard that is the field `auth_time` in the ID token.
+- `not-anew`: the service let them through with a sign-in from before, and did not ask them again.
+- `another-person`: somebody else signed in at the service than the one whose account this is.
+- `address-taken`: another account here signs in with the address of this one, and each address can be there only once.
+
+**How to check.** `another-person` and `not-anew` can happen once to anybody. Let them try again after a minute. With `time-unknown` it is the same for everybody, so look into the help of your service for `auth_time` or `max_age`.
+
+**How to fix it.** It depends on `why`:
+
+- `time-unknown`: if the service can put `auth_time` into the ID token, switch that on. Authentik always does it. In Keycloak it belongs to the client scope `basic`. If your service cannot do it, nobody gets a first password in this way.
+- `not-anew`: if it goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question.
+- `another-person`: they sign in at the service with the account that is shown under "Your account".
+- `address-taken`: find out whose the other account is. If both are the same person's, they go on with the one that has the password.
 
 ## The pages in the browser
 

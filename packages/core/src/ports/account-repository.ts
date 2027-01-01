@@ -1,6 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountId } from '../ids.js';
 import type { AccountRole } from './access-repository.js';
+import type { SessionToAdd } from './session-repository.js';
 
 /** Somebody can sign in only while their account is `active`. Any other word that is stored keeps them out. */
 export type AccountStatus = 'active' | 'disabled';
@@ -27,6 +28,23 @@ export interface LocalLogin {
   readonly passwordHash: string;
 }
 
+/** An account whose password somebody has given a moment ago. */
+export interface ProvenAccount {
+  readonly accountId: AccountId;
+  /** With which it was compared. When it is not that of the account any more, nothing is proven. */
+  readonly passwordHash: string;
+}
+
+/** What somebody does who has given the password that they want to replace. */
+export interface PasswordChange {
+  readonly proven: ProvenAccount;
+  readonly passwordHash: string;
+  /** For the audit trail. */
+  readonly entry: NewAuditEntry;
+  /** Begins after all others have ended. */
+  readonly session: SessionToAdd;
+}
+
 /**
  * With what people can sign in as the app is set up now. An admin counts as one who can sign in only if
  * they have one of these.
@@ -48,6 +66,8 @@ export type AccountAdded =
   | 'added'
   /** Nothing was added: somebody signs in with this address already. */
   | 'login-name-taken'
+  /** Nothing was added: an account without a password has this address, so it came from the service. */
+  | 'address-has-account'
   /** Nothing was added, because there is an admin. Only from `addFirstAdmin`. */
   | 'has-admin';
 
@@ -71,6 +91,12 @@ export interface AccountRepository {
   /** Fails with a `DatabaseError` that names the place when the login of this address is damaged. */
   findLogin(loginName: string): Promise<LocalLogin | undefined>;
 
+  hasPassword(accountId: AccountId): Promise<boolean>;
+
+  /**
+   * Looks at the addresses of all accounts, in `loginNameOf`'s form, also of those that are disabled. Of two
+   * at the same moment one gets through, also when the other one comes from the service.
+   */
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
   /** Whether there is an active admin, also one who has no way to sign in at the moment. */
   hasAdmin(): Promise<boolean>;
@@ -81,14 +107,20 @@ export interface AccountRepository {
   /** How many active accounts have none of these ways to sign in. */
   countWithoutWay(ways: WaysToSignIn): Promise<number>;
   /**
+   * How many active accounts belong to another sign-in service than the one with this issuer, and not to
+   * this one.
+   */
+  countOfOtherServices(service: string): Promise<number>;
+  /**
    * The same as `addLocal`, only while `hasLocalAdmin` says no, and while `adminsFrom` gives nobody who was
    * not there `before`. Without that one, admins from a service do not matter. Of several at once, one gets
-   * through, also when the other one comes from the service.
+   * through, also when the other one comes from the service. With `evenIfSecond`, never `address-has-account`.
    */
   addFirstAdmin(
     account: NewLocalAccount,
     entry: NewAuditEntry,
     before?: AdminsBefore,
+    evenIfSecond?: boolean,
   ): Promise<AccountAdded>;
 
   /**
@@ -109,4 +141,10 @@ export interface AccountRepository {
    * password that is still going on gets none. False when the account has no password.
    */
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean>;
+  /**
+   * The same for somebody who has given the old password, and one new session begins in this step. False, and
+   * nothing is changed, when the account is not active or the old password is not its password any more. So
+   * of two changes at the same moment, one counts.
+   */
+  changePassword(change: PasswordChange): Promise<boolean>;
 }

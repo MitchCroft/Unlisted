@@ -60,7 +60,10 @@ describe('[oidc-login] signing in through the service', () => {
       role: 'user',
     });
     expect((await browser.ask('GET', ROUTES.people.url)).json()).toMatchObject({ people: [] });
-    expect(setup.data.entries.map(({ action }) => action)).toEqual(['account-added', 'login']);
+    expect(setup.data.entries.map(({ action }) => action)).toEqual([
+      'account-added',
+      'login-with-service',
+    ]);
   });
 
   it('gives a new session each time, and ends the one that the browser had', async () => {
@@ -674,12 +677,13 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
     expect(answer.json<SignInSettingsAnswer>()).toEqual({
       takesPasswords: true,
       service: {
+        accountsOfOthers: 0,
         name: 'Our home',
         address: 'https://id.example.org/',
         clientId: 'unlisted-client',
         returnAddress: `${origin}${SERVICE_RETURN_ADDRESS}`,
         signedOutAddress: `${origin}/signed-out`,
-        scopes: ['openid', 'profile', 'email'],
+        scopes: ['openid', 'profile', 'email', 'offline_access'],
         fields: {
           email: 'email',
           emailVerified: 'email_verified',
@@ -691,6 +695,7 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
         allowedDomains: ['example.org'],
         allowsHttp: false,
         allowsPrivateAddress: false,
+        askAgainMinutes: 15,
       },
     });
   });

@@ -1,6 +1,8 @@
 import { asAccountId, loginNameOf } from '@unlisted/core';
 import type {
   Account,
+  AccountId,
+  FirstPasswordAdded,
   LocalLogin,
   NewLocalAccount,
   NewServiceAccount,
@@ -56,8 +58,8 @@ const addressValues = ({
 });
 
 export const addedIdentity = (
-  { id, identityId, address }: NewServiceAccount,
-  { issuer, subject }: ServicePerson,
+  { id, identityId, address }: Pick<NewServiceAccount, 'id' | 'identityId' | 'address'>,
+  { issuer, subject }: Pick<ServicePerson, 'issuer' | 'subject'>,
 ): IdentityRow => ({
   id: identityId,
   accountId: id,
@@ -67,7 +69,11 @@ export const addedIdentity = (
 });
 
 /** The values that change, or undefined when none does, because a database takes no empty change. */
-export function changedValues({ role, email, address }: ServiceSignInStep<unknown>): {
+export function changedValues({
+  role,
+  email,
+  address,
+}: Pick<ServiceSignInStep<unknown>, 'role' | 'email' | 'address'>): {
   readonly account: Partial<Pick<AccountRow, 'role' | 'email'>> | undefined;
   readonly identity: Partial<IdentityRow> | undefined;
 } {
@@ -90,6 +96,22 @@ export const isTaken = (
   by: string | undefined,
 ): boolean => accounts.some(({ id, email }) => id !== by && loginNameOf(email) === loginName);
 
+/** An account that gets a password signs in with its own address. */
+export function signsInWith({ email }: Account): string {
+  const loginName = loginNameOf(email);
+  // Whatever makes an account or changes its address has looked at it, so somebody else has written this.
+  if (loginName === undefined)
+    throw new Error('Nobody can sign in with the address of this account');
+  return loginName;
+}
+
+/** With the logins that are in the way of a first password. */
+export const whyNoFirstPassword = (
+  accountId: AccountId,
+  logins: readonly Pick<LoginRow, 'accountId'>[],
+): FirstPasswordAdded =>
+  logins.some((login) => login.accountId === accountId) ? 'has-password' : 'login-name-taken';
+
 export const isActiveAdmin = sql`account.role = 'admin' and account.status = 'active'`;
 
 /** Which accounts are admins who can sign in, in one of these ways. */
@@ -98,6 +120,11 @@ export const isAdminWhoCanSignIn = (ways: WaysToSignIn): SQL =>
 
 export const isActiveWithoutWay = (ways: WaysToSignIn): SQL =>
   sql`account.status = 'active' and not ${canSignIn(ways)}`;
+
+export const isOnlyOfOtherServices = (service: string): SQL =>
+  sql`account.status = 'active'
+    and exists (select 1 from identity where identity.account_id = account.id)
+    and not ${canSignIn({ password: false, service })}`;
 
 function canSignIn({ password, service }: WaysToSignIn): SQL {
   const ways = [

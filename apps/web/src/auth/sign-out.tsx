@@ -19,7 +19,7 @@ export function SignOut(): ReactElement {
   const signOut = () => {
     save(async () => {
       const sent = await server.send(ROUTES.signOut, {});
-      // Without a session there is nothing left to end.
+      // That is the answer only when there is no session at all, so there is nothing left to end.
       if (!sent.ok && sent.error?.statusCode !== 401) return sent.failure;
       // First of all here, in every tab. Nobody knows yet whether the service answers.
       signedOut();

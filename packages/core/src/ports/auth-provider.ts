@@ -28,6 +28,24 @@ export interface FinishedLogin {
    * browser back that signs out. It has their name and address in it, so it is never stored or logged.
    */
   readonly proof: Secret;
+  /**
+   * To ask the service about them again while they are signed in, see `askAgain`. Whoever has it and the
+   * client secret can do the same, so it is stored sealed. Undefined when the service gives none.
+   */
+  readonly refreshToken: Secret | undefined;
+  /**
+   * How long before this answer they signed in at the service, both by its own clock. Undefined when it does
+   * not say that in what it signs: then it can be any time ago.
+   */
+  readonly signedInAgoMs: number | undefined;
+}
+
+/** What the service says when it is asked about somebody again. */
+export interface AskedAgain {
+  /** Takes the place of the one that was used, which may work no more. Undefined when that one stays. */
+  readonly refreshToken: Secret | undefined;
+  /** Or why the answer cannot be used. `refreshToken` counts then too. */
+  readonly who: ExternalIdentity | ServiceSignInError;
 }
 
 /** What somebody typed into the sign-in form of the app. */
@@ -143,6 +161,17 @@ export const SERVICE_SIGN_IN_PROBLEMS = [
   'service-refused',
   /** The service does not know the code that the browser brought back, or not any more. */
   'code-refused',
+  /**
+   * It refused the whole login, and the app had asked for a refresh token by itself. Services have several words
+   * for refusing that, so nobody knows whether that was the reason. The login can work without.
+   */
+  'refresh-not-given',
+
+  // The app asked about somebody who is signed in.
+  /** The service does not know the refresh token any more. It can have been used up, or taken back. */
+  'refresh-refused',
+  /** It gives this app refresh tokens, and does not let it use any. That says nothing about the person. */
+  'refresh-not-allowed',
 
   // What the service says about the person is not proven.
   'proof-not-signed',
@@ -198,19 +227,43 @@ function fitToShow(text: string): string {
   return seen.length > LONGEST_NAMED_ISSUER ? `${start}…` : start;
 }
 
+export interface ServiceSaysOfItself {
+  /** False when it says what can be asked for, and a refresh token is not among it. */
+  readonly givesRefreshTokens: boolean;
+}
+
 /**
  * A sign-in service: the browser goes there and comes back with an answer. Both steps throw a
  * `ServiceSignInError`, and nothing else, when the service or the answer is at fault.
  */
 export interface ServiceAuthProvider {
   readonly kind: 'service';
-  /** Begins a login. */
-  startLogin(): Promise<StartedLogin>;
+  /**
+   * Begins a login. It asks for a refresh token too, unless the service says that it knows no such thing, or
+   * with `withoutRefresh`. That is for a login that starts no session, and for one after another that failed
+   * with `refresh-not-given`.
+   *
+   * With `fresh`, the service is asked to have them sign in again, even when it knows who they are. Not every
+   * service does so. `signedInAgoMs` tells, with one that says it.
+   */
+  startLogin(how?: {
+    readonly withoutRefresh?: boolean;
+    readonly fresh?: boolean;
+  }): Promise<StartedLogin>;
   /**
    * Says who it is. Each login can be finished once, whether it works or not. It knows nothing of the
    * accounts here, so whoever calls it decides whether this person gets in.
    */
   completeLogin(answer: ServiceAnswer): Promise<FinishedLogin>;
+  /**
+   * Asks the service anew about somebody who signed in there before, without their browser. The answer is
+   * checked as one to a login is, and is about the same `subject`. It takes 10 seconds at most.
+   *
+   * Throws a `ServiceSignInError` when there is no new answer at all. With `refresh-refused`, `denied` and
+   * `another-person` the service does not vouch for them any more. With every other word nobody knows, also
+   * not whether `refreshToken` still works.
+   */
+  askAgain(refreshToken: Secret, subject: string): Promise<AskedAgain>;
   /**
    * Where a browser signs out at the service. Undefined when the service names no address for it. The browser
    * comes back only with the `proof` of its login: without it, the app does not ask for that, because a service
@@ -222,7 +275,7 @@ export interface ServiceAuthProvider {
    * `startLogin` would throw. Nobody signs in for it, so it cannot tell whether the client id and the secret
    * are right.
    */
-  check(): Promise<void>;
+  check(): Promise<ServiceSaysOfItself>;
 }
 
 /**

@@ -1,10 +1,16 @@
 import { asAccountId } from '@unlisted/core';
-import type { AccountId, NewAuditEntry, WaysToSignIn } from '@unlisted/core';
-import { eq, sql } from 'drizzle-orm';
+import type {
+  Account,
+  AccountId,
+  NewAuditEntry,
+  ProvenAccount,
+  WaysToSignIn,
+} from '@unlisted/core';
+import { and, eq, sql } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, auditEvent, session } from '../schema/postgres.js';
-import { isActiveAdmin, isAdminWhoCanSignIn } from './account-row.js';
+import { account, auditEvent, localLogin, session } from '../schema/postgres.js';
+import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
@@ -50,6 +56,20 @@ export async function isLastAdmin(
 ): Promise<boolean> {
   const admins = await adminsWhoCanSignIn(tx, ways);
   return admins.length === 1 && admins[0] === accountId;
+}
+
+/** The account, if it is active and this is still its password. */
+export async function findProven(
+  tx: Transaction,
+  { accountId, passwordHash }: ProvenAccount,
+): Promise<Account | undefined> {
+  const [row] = await tx
+    .select({ account })
+    .from(account)
+    .innerJoin(localLogin, eq(localLogin.accountId, account.id))
+    .where(and(eq(account.id, accountId), eq(localLogin.passwordHash, passwordHash)));
+  const found = row && toAccount(row.account);
+  return found?.status === 'active' ? found : undefined;
 }
 
 /**

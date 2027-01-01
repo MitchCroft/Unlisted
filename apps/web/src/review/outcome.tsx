@@ -34,11 +34,13 @@ import {
   useNarrow,
   type IconName,
 } from '../ui/index.js';
-import { endingOf, kindTexts, onlyCounted, stillThere, within } from './plan.js';
+import { endingOf, kindTexts, onlyCounted, planOf, stillThere, within } from './plan.js';
 import { texts, whyNot } from './texts.js';
 import { NotSetAside, useSetAside } from './use-set-aside.js';
 
 type Said = keyof typeof texts.noted;
+
+const NONE_ASIDE: ReadonlySet<string> = new Set();
 
 const GROUPS: readonly (readonly [keyof typeof texts.group, IconName])[] = [
   ['open', 'warning'],
@@ -283,7 +285,13 @@ export function OutcomePane(props: {
         <Card title={texts.restWaits(ended.stillWait.length, false)}>
           <p>
             {stopped === undefined
-              ? texts.restNoTurn
+              ? `${texts.restNoTurn(ended.stillWait.length)} ${
+                  !owner
+                    ? whyNot('only-the-owner')
+                    : planOf(list, NONE_ASIDE).goes === 0
+                      ? texts.restNotToday
+                      : texts.restNow
+                }`
               : saysItself
                 ? texts.restLater
                 : texts.restText}
