@@ -1,4 +1,5 @@
 import {
+  FakeAllowedMailServers,
   FakeCredentialRepository,
   FakeEventRepository,
   FakeFolderDetails,
@@ -31,6 +32,7 @@ export function fakeRepositories(
     jobRepository: jobs,
     openJobs: jobs,
     credentialRepository: new FakeCredentialRepository(),
+    allowedMailServers: new FakeAllowedMailServers(),
     requests,
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   CONSENT_WORDINGS,
   asPersonId,
+  type AllowedServersAnswer,
   type MailboxAnswer,
   type PersonAnswer,
   type PersonId,
@@ -28,9 +29,10 @@ import { wholeApp } from './whole-app.test-helper.js';
 
 /**
  * The app as `main.ts` puts it together, with its real queue, worker, launcher and programs. Two servers on
- * this machine stand for the mail provider, and an admin has allowed them here, as nobody can in the app yet.
+ * this machine stand for the mail provider, and the admin allows them, as on the page "Servers".
  * Nothing leaves this machine, and all data is synthetic.
  */
+const ALLOWED = '/api/admin/mail-servers';
 const PASSWORD = 'marker-mailbox-password';
 const LOGIN = { username: 'zoe@example.org', password: PASSWORD };
 const DETAILS = {
@@ -68,18 +70,19 @@ async function world(upstreamFolder?: string) {
     PATH: process.env['PATH'],
     LANG: 'C.UTF-8',
   });
-  const { allowed, answers, ask, logger, repositories } = await wholeApp(config, (step) =>
-    undo.push(step),
-  );
+  const { answers, ask, logger, repositories } = await wholeApp(config, (step) => undo.push(step), {
+    listInDatabase: true,
+  });
 
-  const server = (use: 'sending' | 'reading', port: number) => {
-    allowed.allow({ host: 'localhost', port, use });
+  const server = async (use: 'sending' | 'reading', port: number) => {
+    const body = { host: 'localhost', port, use };
+    expect((await ask('POST', ALLOWED, body)).statusCode).toBe(204);
     return { host: 'localhost', port, security: 'ssl' };
   };
   const settings = {
     username: LOGIN.username,
-    sending: server('sending', smtp.port),
-    reading: server('reading', imap.port),
+    sending: await server('sending', smtp.port),
+    reading: await server('reading', imap.port),
   };
   const mailboxOf = (id: PersonId) => `/api/people/${id}/mailbox`;
   return {
@@ -197,7 +200,7 @@ describe.skipIf(isSkipped)(
 
       // Its certificate is not among those that the app trusts.
       const other = await FakeImapServer.start({ login: LOGIN });
-      const reading = its.server('reading', other.port);
+      const reading = await its.server('reading', other.port);
       expect((await its.save(zoe, { settings: { ...settings, reading } })).statusCode).toBe(200);
       expect(await its.result(zoe)).toMatchObject({
         about: 'reading',
@@ -220,6 +223,51 @@ describe.skipIf(isSkipped)(
         mailboxesNotFound: ['Not there'],
       });
       expect((await its.finish(zoe)).statusCode).toBe(409);
+    });
+
+    it('[outbound-urls] ends when the admin takes the server back, and nothing connects to it', async () => {
+      const its = await world();
+      const { ask, imap, settings, smtp } = its;
+      const zoe = await its.addZoe();
+      await its.save(zoe);
+      expect(await its.result(zoe)).toMatchObject({ state: 'passed' });
+
+      const { servers } = (await ask('GET', ALLOWED)).json<AllowedServersAnswer>();
+      expect(servers.map(({ mailboxes, port, use }) => [use, port, mailboxes])).toEqual([
+        ['sending', smtp.port, 1],
+        ['reading', imap.port, 1],
+      ]);
+      const takeBack = (mailboxes: number) =>
+        ask('POST', `${ALLOWED}/${String(servers[0]?.number)}/take-back`, { mailboxes });
+      const connections = () => [smtp.talk.length, imap.talk.length];
+      // Nobody has looked at the right number, so it goes on as before.
+      expect((await takeBack(0)).json()).toMatchObject({
+        statusCode: 409,
+        reason: 'confirm-take-back',
+        details: { mailboxes: 1 },
+      });
+      await ask('POST', `/api/people/${zoe}/mailbox/test`);
+      expect(await its.result(zoe)).toMatchObject({ state: 'passed' });
+
+      const before = connections();
+      expect((await takeBack(1)).statusCode).toBe(204);
+      await ask('POST', `/api/people/${zoe}/mailbox/test`);
+      expect(await its.result(zoe)).toMatchObject({
+        state: 'failed',
+        about: 'sending',
+        problem: 'server-not-usable',
+        problemCode: 'MAILBOX-10',
+      });
+      expect(await its.save(zoe).then((answer) => answer.json<object>())).toMatchObject({
+        reason: 'mail-server-unusable',
+        details: { server: 'sending' },
+      });
+      expect(connections()).toEqual(before);
+
+      await its.server('sending', settings.sending.port);
+      expect((await its.save(zoe)).statusCode).toBe(200);
+      expect(await its.result(zoe)).toMatchObject({ state: 'passed' });
+      expect(its.logger.contains('localhost')).toBe(false);
     });
   },
 );

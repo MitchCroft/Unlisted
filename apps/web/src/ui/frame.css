@@ -206,7 +206,8 @@
 .ui-list-foot > .ui-buttons {
   margin-top: 0;
 }
-.ui-list > * {
+/* A dialog stays in the middle of the screen. */
+.ui-list > :where(:not(dialog)) {
   margin-inline: 20px;
 }
 /* Rows in a list run to its edges, and the chosen one into what is open beside it. */
@@ -449,8 +450,20 @@
     padding: 6px 10px 6px 16px;
     background: var(--colour-rail);
   }
+  /* Without room for all of it, the word goes to a second line, which is out of sight. The name of the person
+     goes to several lines first, and breaks inside a word only when nothing else is left to give way: 200px are
+     for the sign of the app and three icons. */
+  .ui-top > .ui-brand {
+    flex-wrap: wrap;
+    min-width: 22px;
+    height: 26px;
+    overflow: hidden;
+  }
   .ui-top-person {
     display: inline-flex;
+    flex-shrink: 1000;
+    min-width: auto;
+    max-width: calc(100vw - 200px);
     align-items: center;
     gap: 4px;
     min-height: 40px;
@@ -460,6 +473,9 @@
     background: none;
     font-weight: 600;
     text-align: right;
+  }
+  .ui-top-name {
+    overflow-wrap: break-word;
   }
   .ui-top-place {
     position: relative;
@@ -581,7 +597,7 @@
   .ui-steps .ui-pane-inside {
     padding-inline: 16px;
   }
-  .ui-list > :not(.ui-group, .ui-rows, .ui-list-part, .ui-chart) {
+  .ui-list > :not(.ui-group, .ui-rows, .ui-list-part, .ui-chart, dialog) {
     margin-inline: 16px;
   }
   .ui-list > .ui-title {

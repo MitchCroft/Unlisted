@@ -79,6 +79,8 @@ export interface Refusals extends SignInRefusals {
   'may-arrive-twice': { readonly letters: readonly NamedLetter[] };
   /** A job of this person is still running, or was cut off some minutes ago. Try again soon. */
   'work-not-over': NoDetails;
+  /** Not so many mailboxes use this server as the page said. Ask again, with this number. */
+  'confirm-take-back': { readonly mailboxes: number };
   /** Nothing in the folder of this person can be used. A copy has to be put back. */
   'folder-unreadable': NoDetails;
 }
@@ -117,6 +119,7 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'another-look': true,
   'may-arrive-twice': true,
   'work-not-over': true,
+  'confirm-take-back': true,
   'folder-unreadable': true,
 };
 

@@ -3,11 +3,11 @@ import { networkInterfaces } from 'node:os';
 import {
   asPersonId,
   MailServerCheck,
-  NO_MAIL_SERVER_ALLOWED,
   type MailboxLogin,
   type UpstreamGateway,
 } from '@unlisted/core';
 import {
+  FakeAllowedMailServers,
   EVERY_BROKER,
   FakeNameLookup,
   FakeTimers,
@@ -150,7 +150,7 @@ describe
         const logger = new RecordingLogger();
         const mailServers = new MailServerCheck({
           names: new FakeNameLookup().set('localhost', [LOOPBACK]),
-          allowed: NO_MAIL_SERVER_ALLOWED,
+          allowed: new FakeAllowedMailServers(),
           timers: new FakeTimers(),
           logger,
         });

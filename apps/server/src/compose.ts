@@ -19,10 +19,10 @@ import {
   FirstAdmin,
   HoldMessages,
   MailServerCheck,
+  MailServersForAdmins,
   MailboxLooks,
   MailboxTests,
   Mailboxes,
-  NO_MAIL_SERVER_ALLOWED,
   NewPersonFolders,
   OpenQuestions,
   PasswordSignIn,
@@ -48,7 +48,6 @@ import {
   settledBy,
   type AccessRepository,
   type AccountRepository,
-  type AllowedMailServers,
   type AuditRepository,
   type Clock,
   type CredentialRepository,
@@ -61,6 +60,7 @@ import {
   type KnownPeople,
   type Logger,
   type MailCheck,
+  type MailServerListRepository,
   type NameLookup,
   type OpenJobs,
   type PasswordAuthProvider,
@@ -82,6 +82,7 @@ import {
 } from '@unlisted/core';
 import {
   createAccountRepository,
+  createAllowedMailServers,
   createAuditRepository,
   credentialRepositoryFor,
   createEventRepository,
@@ -173,6 +174,8 @@ export interface Container {
   readonly sessionActors: SessionActorSource;
   /** Goes before everything that connects to a mail server that somebody typed in. */
   readonly mailServers: MailServerCheck;
+  /** The only way for a request to see or change which mail servers are allowed. */
+  readonly mailServersForAdmins: MailServersForAdmins;
   readonly actorSource: ActorSource;
   /** The only way for a request to have something done by upstream. */
   readonly jobStarts: JobStarts;
@@ -218,8 +221,6 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly secretBox?: SecretBox;
   /** Optional: defaults to asking the system. */
   readonly names?: NameLookup;
-  /** Optional: which mail servers an admin allowed. Defaults to none until there is a list (#460). */
-  readonly allowedMailServers?: AllowedMailServers;
   /** Optional: who a request comes from. Defaults to the session in its cookie. */
   readonly actorSource?: ActorSource;
   /** Optional: defaults to Argon2id. */
@@ -305,9 +306,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
   const mailServers = new MailServerCheck({
     names,
-    allowed: adapters.allowedMailServers ?? NO_MAIL_SERVER_ALLOWED,
+    allowed: adapters.allowedMailServers,
     timers,
     logger,
+  });
+  const mailServersForAdmins = new MailServersForAdmins({
+    repository: adapters.allowedMailServers,
+    audit: adapters.auditRepository,
+    ids,
+    logger,
+    ownPorts: ownPorts(config),
   });
   const mailboxes = new Mailboxes({
     access,
@@ -350,6 +358,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     secretBox,
     access,
     mailServers,
+    mailServersForAdmins,
     mailboxes,
     accounts,
     sessions,
@@ -431,6 +440,8 @@ export interface Repositories {
   readonly jobRepository: JobRepository;
   /** The passwords in it are sealed. */
   readonly credentialRepository: CredentialRepository;
+  /** Which mail servers an admin allowed. Only the database says so: no setting and no adapter can. */
+  readonly allowedMailServers: MailServerListRepository;
   readonly openJobs: OpenJobs;
   readonly requests: RequestRepository;
   readonly replies: ReplyRepository;
@@ -451,6 +462,7 @@ export type UsedByRequests =
   | 'folderDetails'
   | 'jobRepository'
   | 'credentialRepository'
+  | 'allowedMailServers'
   | 'openJobs'
   | 'requests'
   | 'replies'
@@ -477,6 +489,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     folderDetails: createFolderDetails(database),
     jobRepository: createJobRepository(database),
     credentialRepository: credentialRepositoryFor(database),
+    allowedMailServers: createAllowedMailServers(database),
     openJobs: createOpenJobs(database),
     requests: createRequestRepository(database),
     replies: createReplyRepository(database),

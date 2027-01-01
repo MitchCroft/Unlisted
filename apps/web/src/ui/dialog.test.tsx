@@ -14,6 +14,24 @@ function setup() {
 }
 
 describe('[ui-parts] a dialog with a question', () => {
+  it('can have other words on the button that goes back', () => {
+    const onClose = vi.fn();
+    render(
+      <Question
+        title="Take it back?"
+        yes="Take back"
+        no="Keep it"
+        onYes={vi.fn()}
+        onClose={onClose}
+      >
+        <p>Nobody can use it then.</p>
+      </Question>,
+    );
+    expect(screen.queryByRole('button', { name: 'Go back' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Keep it' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('has the question as its name, and starts there, so that it is read first', () => {
     const { dialog } = setup();
     expect(dialog).toHaveAccessibleName('Send 12 letters?');

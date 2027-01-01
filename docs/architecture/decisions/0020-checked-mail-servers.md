@@ -15,6 +15,14 @@
 
 **What it is not.** Steps 3 and 4 hold a program that does nothing unusual. They are no limit of the kernel: Landlock limits ports and not addresses. A release of upstream that sets out to get around them can still reach any machine at the ports of the job ([#379](https://github.com/MitchCroft/Unlisted/issues/379), point 13).
 
+**The list of an admin** (1 January 2027, #460). An entry has a name, a port and a use, and allows nothing else.
+
+- **Only the database has it.** `compose` takes the list with the other repositories, and the start of the server cannot be given another one. So nothing outside the app opens it.
+- **The same rule goes for adding and for reading.** `checkAllowable` looks at what somebody types, and `readAllowable` looks at each row again. A row that could not have been added allows nothing, whoever wrote it.
+- **No 80 and no 443.** Step 4 would otherwise keep a job with a mail server at 443 from every website, and its broker lists would get old without a word.
+- **An entry has a number that is never used again.** The audit trail and the log have that number in place of the name, because a name says what is in somebody's network.
+- **Taking one back needs the number of mailboxes that use it,** as the page showed it. If that has changed, nothing happens, and the page asks again with the new number. It is counted from the settings of all mailboxes, and nobody learns whose they are.
+
 **What it costs.** A job keeps the addresses that it began with. If a provider moves its servers during a long send, the send stops with "cannot be reached", and the rest waits for the next one.
 
 **Not chosen.**

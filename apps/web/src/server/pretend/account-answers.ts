@@ -1,3 +1,4 @@
+import { checkAllowable } from '@unlisted/core';
 import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
@@ -47,6 +48,9 @@ export const accountAnswers: Answers<
   | 'peopleOnHold'
   | 'startCheck'
   | 'useWhatIsThere'
+  | 'allowedMailServers'
+  | 'allowMailServer'
+  | 'takeBackMailServer'
 > = {
   startCheck: ({ world, asks: { query } }) => {
     const found = world.checks.length > 1 ? world.checks.shift() : world.checks[0];
@@ -61,6 +65,36 @@ export const accountAnswers: Answers<
     if (held.fingerprint !== body.fingerprint) throw refuse('changed-since');
     if (body.fingerprint === undefined && body.fromNothing !== true) throw new Refused(400);
     world.onHold = world.onHold.filter((one) => one !== held);
+    return undefined;
+  },
+
+  allowedMailServers: ({ world }) => world.allowedServers,
+
+  allowMailServer: ({ world, asks: { body } }) => {
+    const { servers, unreadable } = world.allowedServers;
+    const checked = checkAllowable(body, [3000]);
+    if (!checked.ok) throw new Refused(400, { problems: checked.problems });
+    const number = Math.max(0, ...servers.map((its) => its.number), ...unreadable) + 1;
+    const added = { number, ...checked.server, mailboxes: 0 };
+    world.allowedServers = { servers: [...servers, added], unreadable };
+    return undefined;
+  },
+
+  takeBackMailServer: ({ world, asks: { params, body } }) => {
+    const { servers, unreadable } = world.allowedServers;
+    const number = Number(params.server);
+    const its = servers.find((server) => server.number === number);
+    if (its === undefined && !unreadable.includes(number)) throw new Refused(404);
+    const mailboxes = its?.mailboxes ?? 0;
+    if (mailboxes !== body.mailboxes) {
+      throw new Refused(409, {
+        refusal: { reason: 'confirm-take-back', details: { mailboxes } },
+      });
+    }
+    world.allowedServers = {
+      servers: servers.filter((server) => server !== its),
+      unreadable: unreadable.filter((one) => one !== number),
+    };
     return undefined;
   },
 

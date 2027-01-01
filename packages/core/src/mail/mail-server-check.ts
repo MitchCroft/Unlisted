@@ -53,11 +53,6 @@ export interface MailServerCheckParts {
   readonly logger: Logger;
 }
 
-/** Nothing is allowed. For the app until an admin can allow a server (#460). */
-export const NO_MAIL_SERVER_ALLOWED: AllowedMailServers = {
-  isAllowed: () => Promise.resolve(false),
-};
-
 /**
  * Decides whether the app may connect to a mail server that somebody typed in, before anything does. It
  * may when the port is a usual one and every address of the name is on the internet, or when an admin
