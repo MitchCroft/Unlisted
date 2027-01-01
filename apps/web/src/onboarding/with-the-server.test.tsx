@@ -33,7 +33,11 @@ describe('[onboarding] the set-up with the real server', { timeout: 60_000 }, ()
     window.history.replaceState(null, '', '/');
     render(
       <StrictMode>
-        <App fetch={server.browserAt(window.location.origin)} tabs={NO_OTHER_TABS} />
+        <App
+          fetch={server.browserAt(window.location.origin)}
+          tabs={NO_OTHER_TABS}
+          leaveTo={() => undefined}
+        />
       </StrictMode>,
     );
     await screen.findByLabelText('Code', undefined, SOON);

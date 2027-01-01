@@ -1,9 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FakeTimers, RecordingLogger } from '@unlisted/testing';
+import { FakeNameLookup, FakeTimers, RecordingLogger } from '@unlisted/testing';
 import { jobAdaptersFor, openRepositories, RandomUuidGenerator, SystemClock } from './compose.js';
-import { loadConfig } from './config.js';
+import { loadConfig, type Environment } from './config.js';
 import { startServer } from './start-server.js';
 
 /**
@@ -11,7 +11,7 @@ import { startServer } from './start-server.js';
  * database of its own. Only the jobs never start by themselves.
  */
 export interface ServerForPages {
-  /** From the log, for the first admin. */
+  /** From the log, for the first admin. Empty when there is none. */
   readonly setupCode: string;
   /** One browser. Its tabs share the cookies. `at` is what stands in its address bar, without the path. */
   readonly browserAt: (at: string) => (url: string, init: RequestInit) => Promise<Response>;
@@ -21,7 +21,11 @@ export interface ServerForPages {
   readonly stop: () => Promise<void>;
 }
 
-export async function serverForPages(baseUrl: string): Promise<ServerForPages> {
+/** `settings` are as in the environment, such as those of a sign-in service on this machine. */
+export async function serverForPages(
+  baseUrl: string,
+  settings: Environment = {},
+): Promise<ServerForPages> {
   const folder = await mkdtemp(join(tmpdir(), 'unlisted-pages-'));
   const logger = new RecordingLogger();
   const config = loadConfig({
@@ -30,6 +34,7 @@ export async function serverForPages(baseUrl: string): Promise<ServerForPages> {
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
     DATABASE_URL: `sqlite:${join(folder, 'unlisted.db')}`,
     LISTEN_ADDRESS: '127.0.0.1',
+    ...settings,
   });
   let setupCode = '';
   const server = await startServer(
@@ -41,6 +46,7 @@ export async function serverForPages(baseUrl: string): Promise<ServerForPages> {
       logger,
       alwaysLogger: logger,
       ids: new RandomUuidGenerator(),
+      names: new FakeNameLookup().set('localhost', ['127.0.0.1']),
       appVersion: '0.0.0-test',
       openDatabase: openRepositories,
       findJobLimits: () => Promise.resolve({ kind: 'full' }),
@@ -64,11 +70,19 @@ export async function serverForPages(baseUrl: string): Promise<ServerForPages> {
 /** Does what a real browser adds to the requests of a page: the cookies, and where the page is. */
 function browser(server: string, at: string) {
   const cookies = new Map<string, string>();
-  return async (url: string, { method = 'GET', headers, body }: RequestInit): Promise<Response> => {
+  return async (
+    url: string,
+    { method = 'GET', headers, body, redirect = 'follow' }: RequestInit,
+  ): Promise<Response> => {
     const sent = new Headers(headers);
     if (method !== 'GET') sent.set('origin', at);
     if (cookies.size > 0) sent.set('cookie', [...cookies.values()].join('; '));
-    const response = await fetch(server + url, { method, headers: sent, body: body ?? null });
+    const response = await fetch(server + url, {
+      method,
+      headers: sent,
+      body: body ?? null,
+      redirect,
+    });
     for (const line of response.headers.getSetCookie()) {
       const [pair = ''] = line.split(';');
       const name = pair.split('=', 1)[0] ?? '';

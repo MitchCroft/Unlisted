@@ -161,7 +161,11 @@ describe('[first-start] with a sign-in service', { timeout: 30_000 }, () => {
     comes('ada', IN_GROUP);
     const ada = new Visitor();
     expect(await ada.comeFromService()).toBe(START_CHECK);
-    expect(await ada.who()).toMatchObject({ email: 'ada@example.org', role: 'admin' });
+    expect(await ada.who()).toMatchObject({
+      ...{ email: 'ada@example.org', role: 'admin' },
+      // For the page about the own account: there is no password to change.
+      signedInWith: 'service',
+    });
     expect(await door()).toEqual(closed);
   });
 

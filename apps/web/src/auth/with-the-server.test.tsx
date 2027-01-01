@@ -26,7 +26,7 @@ const open = (fetch: Fetch, address = '/') => {
   window.history.replaceState(null, '', address);
   render(
     <StrictMode>
-      <App fetch={fetch} tabs={NO_OTHER_TABS} />
+      <App fetch={fetch} tabs={NO_OTHER_TABS} leaveTo={() => undefined} />
     </StrictMode>,
   );
 };
