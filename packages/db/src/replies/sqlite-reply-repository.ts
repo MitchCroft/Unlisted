@@ -1,14 +1,15 @@
 import { FIRST_LETTERS, retentionStep } from '@unlisted/core';
 import type {
+  ChosenReplyTexts,
   PersonId,
   Reply,
   ReplyId,
   ReplyList,
   ReplyRepository,
+  ReplyTexts,
   RequestRef,
   RetentionLook,
   SeenMail,
-  StoppedKeeping,
 } from '@unlisted/core';
 import {
   and,
@@ -27,6 +28,7 @@ import { inPortions } from '../requests/request-row.js';
 import * as schema from '../schema/sqlite.js';
 import {
   HIGHEST_NUMBER,
+  chosenIn,
   contentColumns,
   idsOf,
   markOf,
@@ -35,7 +37,7 @@ import {
   toAge,
   toList,
   toReply,
-  toSwitch,
+  toReplyTexts,
   type SummaryValues,
 } from './reply-row.js';
 
@@ -66,7 +68,7 @@ const WHOLE = {
   isCut: asStored(reply.isCut),
   hasAttachments: asStored(reply.hasAttachments),
 };
-const SWITCH = { keeps: asStored(person.keepsReplies) };
+const CHOICE = { texts: asStored(person.replyTexts) };
 /** SQLite's own number of a row. Nothing that is stored can damage it. */
 const ROWID = sql<number>`rowid`;
 
@@ -91,7 +93,7 @@ export class SqliteReplyRepository implements ReplyRepository {
 
   add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined> {
     return this.alone((tx) => {
-      const its = tx.select(SWITCH).from(person).where(eq(person.id, personId)).get();
+      const its = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
       if (its === undefined) return undefined;
       const newMarks = inPortions(marksOf(mails)).flatMap((marks) =>
         tx
@@ -112,7 +114,7 @@ export class SqliteReplyRepository implements ReplyRepository {
         mails,
         newMarks.map(({ mail }) => mail),
         last?.number ?? 0,
-        () => toSwitch(personId, toFlag(its.keeps)),
+        its.texts,
       );
       for (const portion of inPortions(rows)) tx.insert(reply).values(portion).run();
       return idsOf(rows);
@@ -162,25 +164,31 @@ export class SqliteReplyRepository implements ReplyRepository {
     });
   }
 
-  keepsContent(personId: PersonId): Promise<boolean | undefined> {
+  replyTexts(personId: PersonId): Promise<ReplyTexts | undefined> {
     return answered(() => {
-      const row = this.db.select(SWITCH).from(person).where(eq(person.id, personId)).get();
-      return row === undefined ? undefined : toSwitch(personId, toFlag(row.keeps));
+      const row = this.db.select(CHOICE).from(person).where(eq(person.id, personId)).get();
+      return row === undefined ? undefined : toReplyTexts(personId, row.texts);
     });
   }
 
-  startKeeping(personId: PersonId): Promise<boolean> {
-    return this.alone((tx) => setSwitch(tx, personId, true));
-  }
-
-  stopKeeping(personId: PersonId, atMost: number): Promise<StoppedKeeping | undefined> {
-    return this.deleting((tx): Deletion<StoppedKeeping | undefined> => {
+  chooseReplyTexts(
+    personId: PersonId,
+    replyTexts: ReplyTexts,
+    atMost: number,
+  ): Promise<ChosenReplyTexts | undefined> {
+    return this.deleting((tx): Deletion<ChosenReplyTexts | undefined> => {
+      const row = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
+      if (row === undefined) return { result: undefined, deleted: 0 };
       const its = and(eq(reply.personId, personId), CONTENT);
-      const replies = tx.select({ replies: count() }).from(reply).where(its).get()?.replies ?? 0;
-      if (replies > atMost) return { result: { stopped: false, replies }, deleted: 0 };
-      if (!setSwitch(tx, personId, false)) return { result: undefined, deleted: 0 };
-      tx.update(reply).set(contentColumns('switched-off')).where(its).run();
-      return { result: { stopped: true }, deleted: replies };
+      const found =
+        replyTexts === 'nothing'
+          ? (tx.select({ replies: count() }).from(reply).where(its).get()?.replies ?? 0)
+          : 0;
+      if (found > atMost) return { result: { chosen: false, replies: found }, deleted: 0 };
+      tx.update(person).set({ replyTexts }).where(eq(person.id, personId)).run();
+      if (found > 0) tx.update(reply).set(contentColumns('switched-off')).where(its).run();
+      const before = chosenIn(row.texts);
+      return { result: { chosen: true, before, deleted: found }, deleted: found };
     });
   }
 
@@ -257,9 +265,6 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
 /** Both have to fit: an id alone may be somebody else's. */
 const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
   and(eq(reply.id, id), eq(reply.personId, personId));
-
-const setSwitch = (tx: Transaction, personId: PersonId, keepsReplies: boolean): boolean =>
-  tx.update(person).set({ keepsReplies }).where(eq(person.id, personId)).run().changes > 0;
 
 const toTime = (value: unknown): unknown => (typeof value === 'number' ? new Date(value) : value);
 const toFlag = (value: unknown): unknown => (value === 0 || value === 1 ? value === 1 : value);

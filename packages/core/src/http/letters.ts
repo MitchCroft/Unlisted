@@ -87,6 +87,11 @@ export interface LettersToCheck {
   /** What does not go today waits, and needs another approval. `mayGoToday` says how many that are. */
   readonly today: LeftToday & { readonly limit: number };
   readonly whyNotSend: WhyNotSend | undefined;
+  /**
+   * The last look for replies failed, so "Send" is refused with `look-failed` as long as a reminder or a final
+   * notice is among the letters. The others can go once those are set aside.
+   */
+  readonly remindersWait: boolean;
   /** Letters that wait and cannot be read. While there are any, nothing goes. */
   readonly damaged: number;
 }

@@ -30,12 +30,15 @@ import type {
   NoContentBecause,
   PersonRight,
   ReminderProgress,
+  ReplyOrigin,
+  ReplyTexts,
   Said,
   SendEnded,
   SendStop,
   SignInMethod,
   StartingSet,
   UpstreamRequest,
+  WaitingForm,
   WaitingLetter,
 } from '@unlisted/core';
 import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
@@ -154,7 +157,7 @@ export const person = pgTable(
     profileVersion: integer('profile_version').notNull().default(0),
     startingSet: text('starting_set').$type<StartingSet>().notNull().default('people-search'),
     workContacts: flag('work_contacts').notNull().default(false),
-    keepsReplies: flag('keeps_replies').notNull().default(true),
+    replyTexts: text('reply_texts').$type<ReplyTexts>().notNull().default('read-by-the-app'),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
@@ -507,8 +510,20 @@ export const reply = pgTable(
     sender: text('sender'),
     subject: text('subject'),
     text: text('text'),
+    historyLine: integer('history_line'),
+    lineHash: text('line_hash'),
+    origin: text('origin').$type<ReplyOrigin>().notNull().default('mailbox'),
+    forOwnerOnly: flag('for_owner_only').notNull().default(false),
   },
-  (table) => [index('reply_request_idx').on(table.personId, table.requestRef)],
+  (table) => [
+    index('reply_request_idx').on(table.personId, table.requestRef),
+    uniqueIndex('reply_line_idx').on(
+      table.personId,
+      table.requestRef,
+      table.historyLine,
+      table.lineHash,
+    ),
+  ],
 );
 
 export const seenMail = pgTable(
@@ -518,8 +533,52 @@ export const seenMail = pgTable(
       .notNull()
       .references(() => person.id, { onDelete: 'cascade' }),
     mail: text('mail').notNull(),
+    tries: integer('tries').notNull().default(0),
+    isDone: flag('is_done').notNull().default(true),
   },
   (table) => [primaryKey({ name: 'seen_mail_pk', columns: [table.personId, table.mail] })],
+);
+
+export const mailboxLook = pgTable('mailbox_look', {
+  personId: text('person_id')
+    .primaryKey()
+    .references(() => person.id, { onDelete: 'cascade' }),
+  jobId: text('job_id').notNull(),
+  startedAt: time('started_at').notNull(),
+  gotToEnd: flag('got_to_end').notNull().default(false),
+  whyNot: text('why_not').$type<JobFailure>(),
+  newReplies: integer('new_replies').notNull().default(0),
+  unclearMail: integer('unclear_mail').notNull().default(0),
+  hadMore: flag('had_more').notNull().default(false),
+  lookedMyselfAt: time('looked_myself_at'),
+});
+
+export const pastedReply = pgTable(
+  'pasted_reply',
+  {
+    id: text('id').primaryKey(),
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    pastedBy: text('pasted_by').notNull(),
+    pastedAt: time('pasted_at').notNull(),
+    text: text('text').notNull(),
+  },
+  (table) => [index('pasted_reply_person_idx').on(table.personId)],
+);
+
+export const waitingForm = pgTable(
+  'waiting_form',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    fingerprint: text('fingerprint').notNull(),
+    form: json('form').$type<WaitingForm>().notNull(),
+  },
+  (table) => [primaryKey({ name: 'waiting_form_pk', columns: [table.personId, table.requestRef] })],
 );
 
 export const auditEvent = pgTable(

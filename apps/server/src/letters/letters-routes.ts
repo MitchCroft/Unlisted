@@ -125,6 +125,9 @@ const statusOf = (reason: 'no_such_person' | 'no_access' | 'insufficient_right')
 const MESSAGES = {
   'letters-changed': 'Something has changed since you looked. Load the letters again',
   'letters-on-their-way': 'Letters are being sent. Wait until that has ended',
+  'look-failed':
+    'The last look for replies did not work, so a company may have answered. Look again, set the ' +
+    'reminders aside, or say that you have looked yourself',
   'mailbox-not-ready': 'The mailbox has not passed its test as it is saved now. Test it first',
   'no-consent': 'Nobody has agreed yet that letters are sent for this person',
   'nothing-to-send': 'Every letter was set aside, so there is nothing to send',

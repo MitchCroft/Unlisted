@@ -18,6 +18,7 @@ import {
   FakeJobRepository,
   FakePersonFolders,
   FakePersonRepository,
+  FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
   type FakeTimers,
@@ -80,6 +81,7 @@ export interface World {
   readonly names: FakeNameLookup;
   readonly requests: FakeRequestRepository;
   readonly replies: FakeReplyRepository;
+  readonly looks: FakeMailboxLookRepository;
   readonly sendings: FakeSendingRepository;
   readonly events: FakeEventRepository;
   readonly requestAnswers: RequestAnswers;
@@ -118,6 +120,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
       .set('imap.example.org', ['198.17.0.2']),
     requests,
     replies: new FakeReplyRepository(),
+    looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
     sendings: new FakeSendingRepository({
       people,

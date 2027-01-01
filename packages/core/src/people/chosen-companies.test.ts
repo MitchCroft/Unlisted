@@ -72,13 +72,16 @@ describe('[job-cycle] whatToPrepare', () => {
     const queued: JobArguments = { atMostLetters: 1, atMostForms: 0 };
     await people.changeSettings(owner, id, { startingSet: 'people-search' });
 
-    const what = whatToPrepare(personOf(await people.find(owner, id)), queued, [doubtful]);
+    const what = whatToPrepare(personOf(await people.find(owner, id)), queued, [doubtful], false);
     expect(what).toEqual({
       brokers: 'people-search',
       workContacts: true,
       mayHaveGone: [doubtful],
       letters: 1,
       forms: 0,
+    });
+    expect(whatToPrepare(personOf(await people.find(owner, id)), {}, [], true)).toMatchObject({
+      withoutReminders: true,
     });
     await gateway.prepare(id, what, NEVER_STOPS);
     expect((await gateway.readRecord(id)).requests.map(({ brokerKey }) => brokerKey)).toEqual([
@@ -87,7 +90,7 @@ describe('[job-cycle] whatToPrepare', () => {
     // Without a limit, still nobody else.
     await gateway.prepare(
       id,
-      whatToPrepare(personOf(await people.find(owner, id)), {}, []),
+      whatToPrepare(personOf(await people.find(owner, id)), {}, [], false),
       NEVER_STOPS,
     );
     expect((await gateway.readRecord(id)).requests).toHaveLength(2);

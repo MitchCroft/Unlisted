@@ -163,7 +163,12 @@ export function yesFor(
   const now: SendingNow = {
     ...{ stage, waiting, inDoubt: [], access: { allowed: true, via: 'owner' } },
     person: { profileVersion: VERSION, consent: CONSENT },
-    ...{ folderVersion: VERSION, mailbox: approval.mailbox, listVersion: approval.listVersion },
+    ...{
+      remindersWait: false,
+      folderVersion: VERSION,
+      mailbox: approval.mailbox,
+      listVersion: approval.listVersion,
+    },
   };
   const answer = mayBeSent(sending, now, testHash);
   if (!answer.ok) throw new Error(`It may not be sent: ${answer.reason}`);

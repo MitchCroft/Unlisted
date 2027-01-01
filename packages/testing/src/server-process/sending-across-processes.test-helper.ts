@@ -15,6 +15,7 @@ import {
   letterName,
   NewPersonFolders,
   RecordCheck,
+  RemindersWait,
   RequestReadModel,
   RunRecords,
   Secret,
@@ -144,8 +145,9 @@ export async function across(needs: Needs): Promise<Across> {
   };
   await connect();
   const access = new AccessService(repositories.accessRepository);
+  const remindersWait = new RemindersWait({ looks: repositories.looks, mailboxes: store });
   const service = new Sendings({
-    ...{ access, people, mailboxes: store, requests, sendings, hash, clock, ids },
+    ...{ access, people, remindersWait, mailboxes: store, requests, sendings, hash, clock, ids },
   });
   const gateway = { readRecord: () => needs.readRecord(home) };
   const readModel = new RequestReadModel({

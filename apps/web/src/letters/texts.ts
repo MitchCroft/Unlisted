@@ -170,6 +170,8 @@ export const texts = {
       'The mailbox has not passed its test as it is saved now, or it needs another password.',
     'no-consent':
       'The letters are waiting for your OK. It may have been taken back since this page was opened.',
+    'look-failed':
+      'The last look for replies did not work, so a company may have answered. Set the reminders aside, and the other letters can go.',
     'nothing-to-send': 'Every letter is set aside, so there is nothing to send.',
     unreadable:
       'Some of what is stored for these letters cannot be read. Ask your admin if it stays like this.',

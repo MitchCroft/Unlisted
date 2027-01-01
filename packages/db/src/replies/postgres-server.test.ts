@@ -137,12 +137,12 @@ describe.skipIf(serverUrl === undefined)(
         for (const round of rounds) {
           const [added, stopped] = await Promise.all([
             one.replies.add(ann, mailsOf(round, 'a')),
-            two.replies.stopKeeping(ann, Infinity),
+            two.replies.chooseReplyTexts(ann, 'nothing', Infinity),
           ]);
           expect(added).toHaveLength(10);
-          expect(stopped).toEqual({ stopped: true });
+          expect(stopped).toMatchObject({ chosen: true });
           expect(new Set(await contentsOf(one, ann))).toEqual(new Set(['switched-off']));
-          await one.replies.startKeeping(ann);
+          await one.replies.chooseReplyTexts(ann, 'read-by-the-app', 0);
         }
         expect(new Set(await contentsOf(one, ben))).toEqual(new Set(['kept']));
       });
@@ -162,7 +162,7 @@ describe.skipIf(serverUrl === undefined)(
           const [byOne, byTwo] = await Promise.all([
             one.replies.removeOld(later),
             two.replies.removeOld(later),
-            two.replies.stopKeeping(ann, Infinity),
+            two.replies.chooseReplyTexts(ann, 'nothing', Infinity),
             one.replies.markRead(ben, asReplyId(`b-ben-${round}-0`), daysLater(1)),
             two.replies.markRead(ben, asReplyId(`b-ben-${round}-39`), daysLater(1)),
           ]);
@@ -171,7 +171,7 @@ describe.skipIf(serverUrl === undefined)(
           await two.replies.removeOld(later);
           expect(await contentsOf(two, ben)).not.toContain('kept');
           expect(await contentsOf(two, ann)).not.toContain('kept');
-          await one.replies.startKeeping(ann);
+          await one.replies.chooseReplyTexts(ann, 'read-by-the-app', 0);
         }
       });
     });
@@ -183,13 +183,15 @@ describe.skipIf(serverUrl === undefined)(
         // Both wait for their turn, so the new reply is not there yet when the switch goes off.
         const added = two.replies.add(ann, mailsOf('second', 'b', 1));
         await untilWaiting(one, 1);
-        const stopped = one.replies.stopKeeping(ann, 1);
+        const stopped = one.replies.chooseReplyTexts(ann, 'nothing', 1);
         await untilWaiting(one, 2);
         holder.letGo();
         expect(await added).toHaveLength(1);
-        expect(await stopped).toEqual({ stopped: false, replies: 2 });
+        expect(await stopped).toEqual({ chosen: false, replies: 2 });
         expect(await contentsOf(one, ann)).toEqual(['kept', 'kept']);
-        expect(await one.replies.stopKeeping(ann, 2)).toEqual({ stopped: true });
+        expect(await one.replies.chooseReplyTexts(ann, 'nothing', 2)).toMatchObject({
+          chosen: true,
+        });
       });
     });
 

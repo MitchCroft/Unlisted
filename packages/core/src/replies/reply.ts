@@ -20,6 +20,15 @@ export interface ReplyContent {
   readonly hasAttachments: boolean;
 }
 
+/**
+ * How the text of replies gets into the app: it fetches them from the mailbox, or the person pastes what they
+ * want to keep, or there are none. That a company answered, and what kind of answer it is, is stored either way.
+ */
+export const REPLY_TEXTS = ['read-by-the-app', 'pasted', 'nothing'] as const;
+export type ReplyTexts = (typeof REPLY_TEXTS)[number];
+
+export type ReplyOrigin = 'mailbox' | 'pasted';
+
 /** Why there is no content. The mail may still be in the mailbox. */
 export type NoContentBecause =
   /** The mail could not be read again after upstream had read it, although its content was wanted. */

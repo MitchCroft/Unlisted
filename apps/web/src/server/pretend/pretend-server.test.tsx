@@ -305,6 +305,21 @@ describe('[pretend-server] what it answers', () => {
     const whyNot = async (server: Server) =>
       (await answered(server.send(ROUTES.letters, { params }))).whyNotSend;
 
+    it('lets no reminder go after a look that failed, until the owner has looked', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      of.remindersWait = true;
+      of.letters = of.letters.map((each) => ({ ...each, kind: 'reminder' }));
+      const shown = await answered(server.send(ROUTES.letters, { params }));
+      expect([shown.remindersWait, shown.whyNotSend]).toEqual([true, undefined]);
+      expect(await pressSend(server)).toMatchObject({
+        ok: false,
+        error: { reason: 'look-failed' },
+      });
+      expect(await server.send(ROUTES.lookedMyself, { params })).toMatchObject({ ok: true });
+      expect(await pressSend(server)).toMatchObject({ ok: true });
+    });
+
     it('asks about a letter that somebody closed, by its name', async () => {
       const { server, pretend } = await signedIn();
       const of = pretend.world.of(ZOE);

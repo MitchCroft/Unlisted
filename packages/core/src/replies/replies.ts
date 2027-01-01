@@ -1,8 +1,11 @@
 import type { AccessService, Actor, PersonAction } from '../access/authorise.js';
+import { asAuditEntryId } from '../audit/audit-entry.js';
 import { describeError } from '../errors/describe-error.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { Refused, Unreadable } from '../people/people.js';
+import type { AuditRepository } from '../ports/audit-repository.js';
 import type { Clock } from '../ports/clock.js';
+import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
 import {
   UnreadableReplyError,
@@ -10,11 +13,14 @@ import {
   type ReplyList,
   type ReplyRepository,
 } from '../ports/reply-repository.js';
-import type { Reply, ReplyId } from './reply.js';
+import type { ProblemCode } from '../problems/problems.js';
+import type { Reply, ReplyId, ReplyTexts } from './reply.js';
 
 export interface RepliesParts {
   readonly repository: ReplyRepository;
   readonly access: AccessService;
+  readonly audit: Pick<AuditRepository, 'add'>;
+  readonly ids: IdGenerator;
   readonly clock: Clock;
   readonly logger: Logger;
 }
@@ -28,10 +34,14 @@ export type ReplyResult =
   /** Also when it is somebody else's. */
   | { readonly ok: false; readonly reason: 'no-such-reply' };
 
-export type KeepingResult = { readonly ok: true; readonly keepsContent: boolean } | Refused;
+export type ReplyTextsResult =
+  { readonly ok: true; readonly replyTexts: ReplyTexts } | Refused | Unreadable;
 
-export type StopKeepingResult =
-  | KeepingResult
+export type ChooseTextsResult =
+  | { readonly ok: true; readonly replyTexts: ReplyTexts }
+  | Refused
+  /** The texts are what companies wrote to the person, so nobody else decides about them. */
+  | { readonly ok: false; readonly reason: 'only-the-owner' }
   /**
    * Nothing was changed: the content of so many replies would be deleted. Say so, and send the same again
    * with this number after a yes.
@@ -44,6 +54,8 @@ export type StopKeepingResult =
 
 const NO_SUCH_REPLY = { ok: false, reason: 'no-such-reply' } as const;
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
+/** The choice about the texts is damaged. Choosing again repairs it. */
+const CHOICE_DAMAGED: ProblemCode = 'JOB-08';
 
 /**
  * The stored replies to a person, for whoever may see them. Everything that a request does with a reply
@@ -82,45 +94,67 @@ export class Replies {
     });
   }
 
-  /** Whether the app keeps what companies write to this person. */
-  async keepsContent(actor: Actor, personId: PersonId): Promise<KeepingResult | Unreadable> {
+  /** How the text of what companies write gets into the app for this person. */
+  async replyTexts(actor: Actor, personId: PersonId): Promise<ReplyTextsResult> {
     return this.ifAllowed(actor, personId, 'view', () =>
-      this.unlessDamaged(personId, `the switch of ${personId}`, async () => {
-        const keepsContent = await this.parts.repository.keepsContent(personId);
-        return keepsContent === undefined ? NO_SUCH_PERSON : { ok: true, keepsContent };
-      }),
-    );
-  }
-
-  /** Only for replies that come from now on. */
-  async startKeeping(actor: Actor, personId: PersonId): Promise<KeepingResult> {
-    return this.ifAllowed(actor, personId, 'manage', async () =>
-      (await this.parts.repository.startKeeping(personId))
-        ? { ok: true, keepsContent: true }
-        : NO_SUCH_PERSON,
+      this.unlessDamaged(
+        personId,
+        `the choice of ${personId}`,
+        async () => {
+          const replyTexts = await this.parts.repository.replyTexts(personId);
+          return replyTexts === undefined ? NO_SUCH_PERSON : { ok: true, replyTexts };
+        },
+        CHOICE_DAMAGED,
+      ),
     );
   }
 
   /**
-   * Keeps nothing more of what companies write, and deletes what there is. That cannot be undone, so it
-   * needs a yes to how many replies lose their text. If more have come since, it asks again.
+   * For what comes from now on. `nothing` also deletes the texts that are there. That cannot be undone, so it
+   * needs a yes to how many replies lose theirs. If more have come since, it asks again.
    */
-  async stopKeeping(
+  async chooseReplyTexts(
     actor: Actor,
     personId: PersonId,
+    replyTexts: ReplyTexts,
     confirmed?: { readonly replies: number },
-  ): Promise<StopKeepingResult> {
-    return this.ifAllowed(actor, personId, 'manage', async () => {
-      const yesTo = confirmed?.replies ?? 0;
-      const result = await this.parts.repository.stopKeeping(
-        personId,
-        Number.isSafeInteger(yesTo) ? yesTo : 0,
-      );
-      if (result === undefined) return NO_SUCH_PERSON;
-      return result.stopped
-        ? { ok: true, keepsContent: false }
-        : { ok: false, reason: 'confirm-delete-replies', replies: result.replies };
-    });
+  ): Promise<ChooseTextsResult> {
+    const { access, repository } = this.parts;
+    const decision = await access.authorise(actor, personId, 'manage');
+    if (!decision.allowed) return { ok: false, reason: decision.reason };
+    if (decision.via !== 'owner') return { ok: false, reason: 'only-the-owner' };
+    const yesTo = confirmed?.replies ?? 0;
+    const result = await repository.chooseReplyTexts(
+      personId,
+      replyTexts,
+      Number.isSafeInteger(yesTo) ? yesTo : 0,
+    );
+    if (result === undefined) return NO_SUCH_PERSON;
+    if (!result.chosen) {
+      return { ok: false, reason: 'confirm-delete-replies', replies: result.replies };
+    }
+    const { before, deleted } = result;
+    if (before !== replyTexts || deleted > 0) {
+      await this.note(actor, personId, { texts: replyTexts, deleted });
+    }
+    return { ok: true, replyTexts };
+  }
+
+  /** What was saved is saved all the same when this fails. The log then has what the entry would have. */
+  private async note(
+    { accountId }: Actor,
+    personId: PersonId,
+    details: { readonly texts: ReplyTexts; readonly deleted: number },
+  ): Promise<void> {
+    const { audit, ids, logger } = this.parts;
+    const action = 'reply-storing-switched';
+    try {
+      await audit.add({ id: asAuditEntryId(ids.newId()), personId, accountId, action, details });
+    } catch (error) {
+      logger.error('A change was saved, and the audit trail has no entry about it', {
+        ...{ ...describeError(error), action, accountId, personId, ...details },
+      });
+    }
   }
 
   private async ifAllowed<Answer>(
@@ -148,6 +182,7 @@ export class Replies {
     personId: PersonId,
     what: string,
     read: () => Promise<Answer>,
+    problemCode?: ProblemCode,
   ): Promise<Answer | Unreadable> {
     try {
       const answer = await read();
@@ -158,7 +193,11 @@ export class Replies {
       if (this.isNews(what, error.place)) {
         this.parts.logger.error(
           'What is stored about the replies to a person cannot be read. Nobody else is affected',
-          { personId, ...describeError(error) },
+          {
+            personId,
+            ...(problemCode === undefined ? {} : { problemCode }),
+            ...describeError(error),
+          },
         );
       }
       return { ok: false, reason: 'unreadable' };

@@ -29,6 +29,7 @@ import {
   type PersonId,
   type ProblemCode,
   type RefusedLetter,
+  type RemindersWait,
   type RequestRepository,
   type SaidToHaveGone,
   type Sending,
@@ -64,6 +65,7 @@ export interface LetterAnswersParts {
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
+  readonly remindersWait: Pick<RemindersWait, 'of'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly daily: DailyLimit;
@@ -150,6 +152,7 @@ export class LetterAnswers {
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
       today: { limit, left, isOneMoreUsed },
       whyNotSend: await this.whyNotSend({ decision, person, mailbox, stored }, holdOf),
+      remindersWait: await this.parts.remindersWait.of(personId),
       damaged: damaged.length,
     };
     return { ok: true, answer };

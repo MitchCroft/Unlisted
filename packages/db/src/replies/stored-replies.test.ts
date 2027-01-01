@@ -1,7 +1,7 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inspect } from 'node:util';
-import { ReplyKeeper, asReplyId, lookAt, type ReplyRepository } from '@unlisted/core';
+import { ReplyKeeper, asPersonId, asReplyId, lookAt, type ReplyRepository } from '@unlisted/core';
 import { FakeClock, RecordingLogger, SequentialIdGenerator } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq, sql, type SQL } from 'drizzle-orm';
@@ -93,7 +93,7 @@ describe.each(databases)('[reply-text] replies stored in %s', (_name, open) => {
       await repository.add(ann, [mail(reply('r1', 'alpha', { content: all }))]);
       await repository.add(ben, [mail(reply('r2', 'alpha', { content: all }))]);
       expect(await everythingStored(database)).toContain(MARKER);
-      await repository.stopKeeping(ann, 1);
+      await repository.chooseReplyTexts(ann, 'nothing', 1);
       await repository.add(ann, [mail(reply('r3', 'alpha', { content: all }))]);
       await repository.removeOld(lookAt(daysLater(95), 100));
       await repository.removeOld(lookAt(daysLater(101), 100));
@@ -117,7 +117,12 @@ describe.each(databases)('[reply-text] replies stored in %s', (_name, open) => {
       const { seenMail } = database.schema;
       const its = eq(seenMail.personId, ben);
       expect(await database.db.select().from(seenMail).where(its)).toEqual([
-        { personId: ben, mail: 'PXZlq-LfDHbVkili9RzyNOF1ADsdWEwauJR9qDvpyTU' },
+        {
+          personId: ben,
+          mail: 'PXZlq-LfDHbVkili9RzyNOF1ADsdWEwauJR9qDvpyTU',
+          tries: 0,
+          isDone: true,
+        },
       ]);
     });
   });
@@ -233,7 +238,9 @@ describe.each(databases)('[reply-text] a damaged row in %s', (name, open) => {
         expect(everythingIn([error, list])).not.toContain(MARKER);
         expect(await repository.find(ann, id('r1'))).toEqual(other);
 
-        expect(await repository.stopKeeping(ann, 2)).toEqual({ stopped: true });
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 2)).toMatchObject({
+          chosen: true,
+        });
         const { sender, subject, text } = schema.reply;
         const [row] = await db
           .select({ sender, subject, text })
@@ -252,8 +259,11 @@ describe.each(databases)('[reply-text] a damaged row in %s', (name, open) => {
       await expect(repository.find(ann, id('r1'))).rejects.toMatchObject({
         place: 'reply.no_content_because',
       });
-      expect(await repository.stopKeeping(ann, 0)).toEqual({ stopped: false, replies: 1 });
-      expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: true });
+      expect(await repository.chooseReplyTexts(ann, 'nothing', 0)).toEqual({
+        chosen: false,
+        replies: 1,
+      });
+      expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toMatchObject({ chosen: true });
       expect((await repository.find(ann, id('r1')))?.content).toBe('switched-off');
     });
   });
@@ -299,40 +309,49 @@ describe.each(databases)('[reply-text] a damaged row in %s', (name, open) => {
   );
 });
 
-describe('[reply-text] SQLite rows with a value of another type', () => {
-  it.each([words, bytes, sql.raw('2')])(
-    'do not say whether text is kept, until somebody sets it again (%#)',
+describe.each(databases)('[reply-text] a damaged choice about the texts in %s', (name, open) => {
+  it.each(name === 'SQLite' ? [words, bytes, sql.raw('2')] : [words, sql.raw(`''`)])(
+    'keeps no text until somebody chooses again, and says still that a company answered (%#)',
     async (value) => {
-      await withPeople(openTestSqlite, async (repository, database) => {
+      await withPeople(open, async (repository, database) => {
         await repository.add(ann, [mail(reply('r1'))]);
         const damage = (): Promise<void> =>
-          run(database, sql`update person set keeps_replies = ${value} where id = ${ann}`);
+          run(database, sql`update person set reply_texts = ${value} where id = ${ann}`);
         await damage();
         const more = [mail(reply('r2', 'alpha', { content: marked }))];
-        for (const work of [repository.keepsContent(ann), repository.add(ann, more)]) {
+        for (const work of [repository.replyTexts(ann), repository.add(ann, more)]) {
           const error = await failureOf(work);
-          expect(error).toMatchObject({ personId: ann, place: 'person.keeps_replies' });
+          expect(error).toMatchObject({ personId: ann, place: 'person.reply_texts' });
           expect(everythingIn(error)).not.toContain(MARKER);
         }
         // Nothing of it is known either, so the next look brings it again.
         expect((await repository.list(ann)).replies).toHaveLength(1);
         expect(await repository.notLookedAt(ann, ['<r2@example.org>'])).toHaveLength(1);
-        // Nobody can tell either why a reply has no text.
-        const without = [mail(reply('r2', 'alpha', { content: undefined }))];
-        await expect(repository.add(ann, without)).rejects.toMatchObject({ personId: ann });
-        // This needs no answer to the question.
+        // These need no answer to the question.
+        const without = [mail(reply('r4', 'alpha', { content: undefined }))];
+        expect(await repository.add(ann, without)).toEqual(['r4']);
+        expect((await repository.find(ann, id('r4')))?.content).toBe('not-fetched');
         expect(await repository.add(ann, [mail(undefined, '<3@example.org>')])).toEqual([]);
 
-        expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: true });
-        expect(await repository.keepsContent(ann)).toBe(false);
+        const chosen = { chosen: true, before: undefined };
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toEqual({
+          ...chosen,
+          deleted: 1,
+        });
+        expect(await repository.replyTexts(ann)).toBe('nothing');
         await damage();
-        expect(await repository.startKeeping(ann)).toBe(true);
+        expect(await repository.chooseReplyTexts(ann, 'read-by-the-app', 0)).toEqual({
+          ...chosen,
+          deleted: 0,
+        });
         expect(await repository.add(ann, more)).toEqual(['r2']);
-        expect(await repository.keepsContent(ben)).toBe(true);
+        expect(await repository.replyTexts(ben)).toBe('read-by-the-app');
       });
     },
   );
+});
 
+describe('[reply-text] SQLite rows with a value of another type', () => {
   it('count as a mail that nobody has looked at when it is the mark of one', async () => {
     await withPeople(openTestSqlite, async (repository, database) => {
       await repository.add(ann, [mail(reply('r1')), mail(reply('r2'))]);
@@ -353,10 +372,10 @@ describe('[reply-text] SQLite rows with a value of another type', () => {
       for (const work of [
         () => repository.list(ann),
         () => repository.find(ann, id('r1')),
-        () => repository.keepsContent(ann),
+        () => repository.replyTexts(ann),
         () => repository.add(ann, mails),
         () => repository.notLookedAt(ann, []),
-        () => repository.stopKeeping(ann, 9),
+        () => repository.chooseReplyTexts(ann, 'nothing', 9),
       ]) {
         await expect(work()).rejects.toMatchObject({ code: 'SQLITE_IOERR' });
       }
@@ -385,7 +404,9 @@ describe('[reply-text] two processes of the app on one SQLite file', () => {
           try {
             expect(await repository.add(ann, [mail(reply('r1'))])).toEqual(['r1']);
             await repository.removeOld(lookAt(daysLater(95), 100));
-            expect(await repository.stopKeeping(ann, 1)).toEqual({ stopped: true });
+            expect(await repository.chooseReplyTexts(ann, 'nothing', 1)).toMatchObject({
+              chosen: true,
+            });
           } finally {
             two.close();
           }
@@ -422,8 +443,8 @@ describe('[reply-text] a Postgres connection with a stricter isolation level', (
       await repository.add(ann, [mail(reply('r1'))]);
       await repository.markRead(ann, id('r1'), START);
       await repository.removeOld(lookAt(daysLater(95), 100));
-      await repository.startKeeping(ann);
-      await repository.stopKeeping(ann, 1);
+      await repository.chooseReplyTexts(ann, 'read-by-the-app', 0);
+      await repository.chooseReplyTexts(ann, 'nothing', 1);
       const { db } = database as unknown as { readonly db: PostgresDatabase };
       const levels = await db.execute(sql`select name from level`);
       expect(levels).toMatchObject({ rows: [{ name: 'read committed' }] });
@@ -518,7 +539,7 @@ describe.each([
           ...{ id: 'r1', ref: 'alpha', kind: 'wants_id', receivedAt: START, readAt: undefined },
           content: { ...text, isCut: false, hasAttachments: false },
         });
-        expect(await repository.keepsContent(ann)).toBe(true);
+        expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
         // Its time began when it came.
         const { storedAt } = database.schema.reply;
         const [its] = await database.db.select({ storedAt }).from(database.schema.reply);
@@ -526,10 +547,64 @@ describe.each([
         expect(await repository.add(ann, [mail(reply('r2'))])).toEqual(['r2']);
         expect(await repository.removeOld(lookAt(daysLater(95), 100))).toBe(0);
         expect(await repository.removeOld(lookAt(daysLater(101), 100))).toBe(2);
-        expect(await repository.stopKeeping(ann, 0)).toEqual({ stopped: true });
+        expect(await repository.chooseReplyTexts(ann, 'nothing', 0)).toMatchObject({
+          chosen: true,
+        });
       } finally {
         await database.close();
       }
     });
   });
+
+  // Until version 15 there was only a switch.
+  it.each([8, 9, 10, 11, 12, 13, 14, 15])(
+    'leaves the choice about the texts as it was, on or off, after an upgrade from version %d',
+    async (version) => {
+      await withTempFolder(async (folder) => {
+        const older = join(folder, 'older-migrations');
+        await cp(migrationsFolderFor(dialect), older, { recursive: true });
+        await keepFirstMigrations(older, version);
+        const open = await databaseIn(folder);
+        const first = await open(older);
+        await seedOldPeople(first, dialect);
+        const values: readonly (readonly [string, string])[] = [
+          ['off', 'false'],
+          ['on', 'true'],
+          // Only SQLite takes something else there.
+          ...(dialect === 'sqlite' ? [['odd', '2'] as const] : []),
+        ];
+        for (const [name, value] of values) {
+          await run(
+            first,
+            sql.raw(`insert into person
+              (id, owner_account_id, display_name, review_mode, autopilot, status, keeps_replies)
+              values ('${name}', 'owner', 'Synthetic', 'every_batch', false, 'active', ${value})`),
+          );
+        }
+        await run(first, sql.raw(`insert into seen_mail values ('on', '${FIRST_MARK}')`));
+        await first.close();
+
+        const database = await open();
+        try {
+          const repository = createReplyRepository(database);
+          expect(await repository.replyTexts(ann)).toBe('read-by-the-app');
+          expect(await repository.replyTexts(asPersonId('on'))).toBe('read-by-the-app');
+          expect(await repository.replyTexts(asPersonId('off'))).toBe('nothing');
+          if (dialect === 'sqlite') {
+            await expect(repository.replyTexts(asPersonId('odd'))).rejects.toMatchObject({
+              place: 'person.reply_texts',
+            });
+          }
+          // Nobody asks for a mail again that was looked at.
+          expect(await repository.notLookedAt(asPersonId('on'), ['<r1@example.org>'])).toEqual([]);
+          const { seenMail } = database.schema;
+          expect(await database.db.select().from(seenMail)).toEqual([
+            { personId: 'on', mail: FIRST_MARK, tries: 0, isDone: true },
+          ]);
+        } finally {
+          await database.close();
+        }
+      });
+    },
+  );
 });

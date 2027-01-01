@@ -129,6 +129,11 @@ export const WHY_NOT_NOW = [
   'letters-differ',
   /** Nobody has said what became of an earlier letter. */
   'open-question',
+  /**
+   * A reminder or a final notice is to go, and the last look for replies failed (`RemindersWait`). The
+   * company may have answered.
+   */
+  'look-failed',
 ] as const;
 export type WhyNotNow = (typeof WHY_NOT_NOW)[number];
 
