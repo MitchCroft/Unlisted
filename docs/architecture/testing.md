@@ -24,6 +24,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Integration            | Server, worker, database and adapter with a test SMTP/IMAP server, mock OIDC provider and fake ntfy | `apps/server` (planned)                                                    |
 | Sandbox                | Each attempt with and without the launcher                                                          | `packages/upstream-adapter/src/sandbox`                                    |
 | Isolation and security | Start-up gate: every route declares its access. Matrix from the route list ([below](#a-new-route))  | `apps/server/src/http/access` and `http/isolation`                         |
+| First journey          | Vitest over HTTP, from the first sign-in to the first answer, with the pinned upstream              | `apps/server/src/journeys`, and `journey-*` in `server-process` as above   |
 | End-to-end UI          | Playwright, phone-sized screen                                                                      | `apps/web` (planned)                                                       |
 | Replay                 | Reply corpus; letter snapshots (planned)                                                            | `fixtures/reply-corpus` and `packages/upstream-adapter/src/reply-corpus`   |
 

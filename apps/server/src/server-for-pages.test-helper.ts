@@ -74,7 +74,7 @@ export async function serverForPages(
 }
 
 /** Does what a real browser adds to the requests of a page: the cookies, and where the page is. */
-function browser(server: string, at: string) {
+export function browser(server: string, at: string) {
   const cookies = new Map<string, string>();
   return async (
     url: string,
