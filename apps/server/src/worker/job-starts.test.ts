@@ -14,7 +14,7 @@ import {
   SequentialIdGenerator,
 } from '@unlisted/testing';
 import { describe, expect, it, vi } from 'vitest';
-import { JobStarts, STARTS } from './job-starts.js';
+import { JobStarts, LOOKS, STARTS } from './job-starts.js';
 
 /** All data is synthetic. */
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
@@ -55,6 +55,20 @@ describe('[job-cycle] how often a job can be started for a person', () => {
       arguments: { atMostLetters: 3 },
       requestedBy: owner.accountId,
     });
+  });
+
+  it('[replies] counts looks for replies by themselves, because each signs in at the mail server', async () => {
+    const { starts, timers, useUp } = world();
+    await useUp();
+    for (let count = 0; count < LOOKS.atOnce; count += 1) {
+      expect(await starts.add(owner, ann, 'read_replies')).toMatchObject({ queued: true });
+    }
+    const wait = { queued: false, reason: 'too-often', seconds: 20 * 60 };
+    expect(await starts.add(helper, ann, 'read_replies')).toEqual(wait);
+    expect(await starts.add(owner, ben, 'read_replies')).toMatchObject({ queued: true });
+    await timers.advance(20 * MINUTE);
+    expect(await starts.add(owner, ann, 'read_replies')).toMatchObject({ queued: true });
+    expect(await starts.add(owner, ann, 'read_replies')).toEqual(wait);
   });
 
   it('says how long to wait after too many, and lets one more through after that', async () => {

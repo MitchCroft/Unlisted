@@ -63,6 +63,14 @@ export class FakeReplyRepository implements ReplyRepository {
     return this;
   }
 
+  /** As one whose text can be about anything. Nothing in the app stores one yet (#474). */
+  makeForOwnerOnly(id: ReplyId): this {
+    const stored = this.stored.get(id);
+    if (stored === undefined) throw new Error('There is no such reply');
+    this.stored.set(id, { ...stored, reply: { ...stored.reply, forOwnerOnly: true } });
+    return this;
+  }
+
   /** From now on this reply cannot be read, until its content is deleted. */
   damage(id: ReplyId): this {
     const stored = this.stored.get(id);

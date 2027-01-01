@@ -121,6 +121,25 @@ describe('[isolation-rule-2] replies', () => {
     },
   );
 
+  it('show a text that is only for the owner to nobody else, and say why', async () => {
+    const { replies, repository } = await world();
+    repository.makeForOwnerOnly(r1);
+    expect(await replies.find(olive, ann, r1)).toMatchObject({ reply: { content } });
+    expect(await replies.list(olive, ann)).toMatchObject({
+      isOwner: true,
+      replies: [{ content: 'kept' }],
+    });
+    for (const who of [viewer, manager]) {
+      const hidden = { content: 'for-owner-only' };
+      const [one, list] = [await replies.find(who, ann, r1), await replies.list(who, ann)];
+      expect(one).toMatchObject({ ok: true, reply: hidden });
+      expect(list).toMatchObject({ ok: true, isOwner: false, replies: [hidden] });
+      expect(JSON.stringify([one, list])).not.toContain(content.subject);
+    }
+    const marked = await replies.markRead(manager, ann, r1);
+    expect(marked).toMatchObject({ ok: true, reply: { content: 'for-owner-only' } });
+  });
+
   it('are not found under another person, also with the right id', async () => {
     const { replies, repository } = await world();
     const notFound = { ok: false, reason: 'no-such-reply' };

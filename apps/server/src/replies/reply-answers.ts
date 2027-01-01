@@ -37,7 +37,10 @@ export interface ReplyAnswersParts {
 }
 
 type Answer<Value, No = never> = { readonly ok: true; readonly answer: Value } | Refused | No;
-type NoSuchReply = { readonly ok: false; readonly reason: 'no-such-reply' };
+interface NoSuchReply {
+  readonly ok: false;
+  readonly reason: 'no-such-reply';
+}
 export type LookResult = Answer<
   RunAnswer,
   | Unreadable

@@ -1,7 +1,7 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
 import type { Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
-import { withAFailedLook, withAnOpenQuestion } from './stored.test-helper.js';
+import { afterTheSetUp, withAFailedLook, withAnOpenQuestion } from './stored.test-helper.js';
 
 const DETAILS = {
   name: 'Zoe Example',
@@ -97,6 +97,11 @@ export const ENTRIES: Entries = {
   'GET /api/people/:personId/runs': { who: 'view' },
 
   'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },
+  'GET /api/people/:personId/replies': { who: 'view' },
+  'GET /api/people/:personId/replies/:replyId': { who: 'view' },
+  'POST /api/people/:personId/replies/:replyId/read': { who: 'manage' },
+  // Only the job is put into the queue: no job runs here.
+  'POST /api/people/:personId/replies/look': { who: 'manage', before: afterTheSetUp },
   'POST /api/people/:personId/replies/looked-myself': { who: 'owner', before: withAFailedLook },
 
   'GET /api/people/:personId/letters': { who: 'view' },

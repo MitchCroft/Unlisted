@@ -255,3 +255,8 @@ export async function withAnOpenQuestion({ db, schema }: SqliteAppDatabase): Pro
 export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.mailboxLook).set({ gotToEnd: false });
 }
+
+/** Nobody looks into a mailbox before that. */
+export async function afterTheSetUp({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.person).set({ status: 'set-up' });
+}

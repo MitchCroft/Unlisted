@@ -413,6 +413,20 @@ describe('[dashboard] why nothing goes on', () => {
     expect(await stuckAfter({ state: 'passed', refused: 0 })).toBeUndefined();
   });
 
+  it('[replies] is mail that stops the look for replies, until a look gets to its end', async () => {
+    const it = await ready();
+    const look = {
+      ...{ jobId: asJobId('look-1'), startedAt: at(3), newReplies: 0, unclearMail: 0 },
+      ...{ hadMore: false, gotToEnd: false },
+    };
+    await it.looks.save(ZOE, { ...look, whyNot: 'mailbox-not-read' });
+    expect(await stuckOf(it)).toBeUndefined();
+    await it.looks.save(ZOE, { ...look, whyNot: 'mailbox-stops-reading' });
+    expect(await stuckOf(it)).toBe('mailbox-stops-reading');
+    await it.looks.save(ZOE, { ...look, gotToEnd: true, whyNot: undefined });
+    expect(await stuckOf(it)).toBeUndefined();
+  });
+
   it('is a letter of which nobody knows whether it went, once its send has ended', async () => {
     const it = await ready();
     const sending = await job(it, 'send_approved', 3, 'running');
