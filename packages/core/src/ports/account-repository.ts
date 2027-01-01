@@ -1,6 +1,7 @@
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { AccountId } from '../ids.js';
 import type { AccountRole } from './access-repository.js';
+import type { SessionToAdd } from './session-repository.js';
 
 /** Somebody can sign in only while their account is `active`. Any other word that is stored keeps them out. */
 export type AccountStatus = 'active' | 'disabled';
@@ -25,6 +26,23 @@ export interface NewLocalAccount extends Omit<Account, 'status'> {
 export interface LocalLogin {
   readonly accountId: AccountId;
   readonly passwordHash: string;
+}
+
+/** An account whose password somebody has given a moment ago. */
+export interface ProvenAccount {
+  readonly accountId: AccountId;
+  /** With which it was compared. When it is not that of the account any more, nothing is proven. */
+  readonly passwordHash: string;
+}
+
+/** What somebody does who has given the password that they want to replace. */
+export interface PasswordChange {
+  readonly proven: ProvenAccount;
+  readonly passwordHash: string;
+  /** For the audit trail. */
+  readonly entry: NewAuditEntry;
+  /** Begins after all others have ended. */
+  readonly session: SessionToAdd;
 }
 
 /**
@@ -71,6 +89,8 @@ export interface AccountRepository {
   /** Fails with a `DatabaseError` that names the place when the login of this address is damaged. */
   findLogin(loginName: string): Promise<LocalLogin | undefined>;
 
+  hasPassword(accountId: AccountId): Promise<boolean>;
+
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
   /** Whether there is an active admin, also one who has no way to sign in at the moment. */
   hasAdmin(): Promise<boolean>;
@@ -114,4 +134,10 @@ export interface AccountRepository {
    * password that is still going on gets none. False when the account has no password.
    */
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean>;
+  /**
+   * The same for somebody who has given the old password, and one new session begins in this step. False, and
+   * nothing is changed, when the account is not active or the old password is not its password any more. So
+   * of two changes at the same moment, one counts.
+   */
+  changePassword(change: PasswordChange): Promise<boolean>;
 }

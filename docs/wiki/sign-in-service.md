@@ -121,6 +121,8 @@ Each account goes with one person of the service. An admin who is not in `OIDC_A
 
 Under "Your account" somebody can also disconnect it again, with the password, as long as there is another way to sign in.
 
+**Changing the password** of an account that has one is under "Your account" as well, while passwords are on. It signs the person out everywhere else, also where they came in with the service. An account without a password changes nothing here: its password is that of the service.
+
 **Nobody gets into an account because of the same email address alone.** An account without a password, such as one from another service that you used before, cannot be connected yet.
 
 ## When groups change, and signing out

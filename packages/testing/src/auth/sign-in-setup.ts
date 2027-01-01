@@ -4,6 +4,7 @@ import {
   FailedSignIns,
   FirstAdmin,
   ForAWhile,
+  OwnPassword,
   PasswordSignIn,
   RefreshTokens,
   Secret,
@@ -156,6 +157,15 @@ export class SignInSetup {
       accounts: this.serviceAccountsWith(rules),
       askAgainAfterMs: 15 * 60_000,
       ...parts,
+    });
+  }
+
+  /** Changing the own password when these are the ways to sign in. */
+  ownPasswordWith(ways: WaysToSignIn = { password: true, service: SERVICE }): OwnPassword {
+    const { accountRepository: accounts, sessions, hasher, browsers, limits, failed } = this;
+    const { logger, timers, ids } = this;
+    return new OwnPassword({
+      ...{ accounts, sessions, hasher, browsers, limits, failed, logger, timers, ids, ways },
     });
   }
 

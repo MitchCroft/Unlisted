@@ -20,6 +20,7 @@ type NotSaid = Known<
   // Signing in
   | 'wrong-login'
   | 'passwords-off'
+  | 'no-password'
   | 'wrong-code'
   | 'nothing-to-set-up'
   | 'no-service'

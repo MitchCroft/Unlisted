@@ -7,6 +7,7 @@ import type {
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
+  PasswordChange,
   ServiceAccountRepository,
   ServiceRules,
   SessionRepository,
@@ -94,6 +95,14 @@ export const session = (tokenHash: string, accountId: AccountId): NewSession => 
   tokenHash,
   accountId,
   method: 'local',
+});
+
+/** Ann replaces the password with this hash. The name is the new hash, and that of the new session. */
+export const passwordChange = (oldHash: string, name: string): PasswordChange => ({
+  proven: { accountId: ann, passwordHash: oldHash },
+  passwordHash: name,
+  entry: entry(undefined, { action: 'password-changed', details: { account: ann } }),
+  session: { session: session(name, ann), entry: entry(), over: undefined },
 });
 
 /** The app's own rules on any accounts, with ids as the app makes them. */

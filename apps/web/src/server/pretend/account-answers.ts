@@ -1,15 +1,16 @@
-import { checkAllowable } from '@unlisted/core';
+import { Secret, checkAllowable, passwordProblems } from '@unlisted/core';
 import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import { pointsWith, type World } from './world.js';
 
-const who = ({ accountId, displayName, role, signedInWith }: World): WhoIsSignedIn => ({
-  id: accountId,
-  displayName,
+const who = (world: World): WhoIsSignedIn => ({
+  id: world.accountId,
+  displayName: world.displayName,
   email: 'zoe@example.org',
-  role,
-  signedInWith,
+  role: world.role,
+  signedInWith: world.signedInWith,
+  canChangePassword: world.takesPasswords && world.canDisconnect,
 });
 
 function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
@@ -49,6 +50,7 @@ export const accountAnswers: Answers<
   | 'whoIsSignedIn'
   | 'signIn'
   | 'signOut'
+  | 'changePassword'
   | 'makeFirstAdmin'
   | 'beginAtService'
   | 'signInSettings'
@@ -139,6 +141,20 @@ export const accountAnswers: Answers<
 
   signOut: ({ world }) => {
     world.signedIn = false;
+    return undefined;
+  },
+
+  changePassword: ({ world, asks: { body } }) => {
+    if (!world.takesPasswords) throw refuse('passwords-off', 403);
+    if (!world.canDisconnect) throw refuse('no-password');
+    const problems = passwordProblems(new Secret(body.newPassword));
+    if (problems.length > 0) {
+      throw new Refused(400, {
+        problems: problems.map((each) => ({ ...each, field: 'newPassword' })),
+      });
+    }
+    if (body.oldPassword === WRONG) throw refuse('wrong-password', 403);
+    world.signedInWith = 'local';
     return undefined;
   },
 

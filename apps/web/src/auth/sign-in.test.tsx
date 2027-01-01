@@ -295,7 +295,9 @@ describe('[first-run] the page to make the first admin', () => {
     expect(screen.getAllByText('Your account')[0]?.closest('[aria-current]')).not.toBeNull();
     expect(field('Email address')).toHaveAttribute('autocomplete', 'username');
     expect(field('Password')).toHaveAttribute('autocomplete', 'new-password');
-    expect(field('Password')).toHaveAccessibleDescription('At least 12 characters.');
+    expect(field('Password')).toHaveAccessibleDescription(
+      'At least 12 characters. A few random words work well.',
+    );
     await makeAccount();
     const login = { email: EMAIL, password: PASSWORD };
     expect(changes().map(({ url, body }) => [url, body])).toEqual([

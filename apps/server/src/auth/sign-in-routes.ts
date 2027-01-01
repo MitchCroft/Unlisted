@@ -7,6 +7,7 @@ import {
   type Door,
   type FirstAdmin,
   type FirstAdminRequest,
+  type OwnPassword,
   type PasswordAuthProvider,
   type Sessions,
   type SignInMethod,
@@ -26,6 +27,7 @@ export interface SignInRoutesDependencies {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
+  readonly ownPassword: Pick<OwnPassword, 'canChange'>;
   readonly signInCookies: SignInCookies;
   readonly config: Pick<AppConfig, 'baseUrl' | 'service'>;
   readonly sessionActors: Pick<SessionActorSource, 'pageTokenOf'>;
@@ -38,7 +40,7 @@ const WRONG_LOGIN = {
   reason: 'wrong-login',
   details: NO_DETAILS,
 } as const;
-const NO_PASSWORDS = {
+export const NO_PASSWORDS = {
   statusCode: 403,
   message: 'Nobody signs in with a password here. Use the sign-in service',
   reason: 'passwords-off',
@@ -66,8 +68,8 @@ export function installSignInRoutes(
   app: FastifyInstance,
   dependencies: SignInRoutesDependencies,
 ): void {
-  const { accounts, sessions, firstAdmin, passwordSignIn, signInCookies, sessionActors, config } =
-    dependencies;
+  const { accounts, sessions, firstAdmin, passwordSignIn, ownPassword } = dependencies;
+  const { signInCookies, sessionActors, config } = dependencies;
 
   app.route({
     ...optionsOf(ROUTES.door),
@@ -160,14 +162,15 @@ export function installSignInRoutes(
   });
 
   /** Says who is signed in, and gives the page what it has to bring along with each change. */
-  function greet(
+  async function greet(
     reply: FastifyReply,
     token: Secret,
     account: Account,
     signedInWith: SignInMethod,
-  ): WhoIsSignedIn {
-    reply.header(PAGE_HEADER, sessionActors.pageTokenOf(token));
+  ): Promise<WhoIsSignedIn> {
     const { id, displayName, email, role } = account;
-    return { id, displayName, email, role, signedInWith };
+    const canChangePassword = await ownPassword.canChange(id);
+    reply.header(PAGE_HEADER, sessionActors.pageTokenOf(token));
+    return { id, displayName, email, role, signedInWith, canChangePassword };
   }
 }

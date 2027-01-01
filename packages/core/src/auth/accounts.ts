@@ -155,7 +155,7 @@ export class Accounts {
 
   /**
    * Replaces the password of an account that has one, and signs it out everywhere. The caller has made sure
-   * that this is allowed: with the old password, or with a link for a new one.
+   * that this is allowed, for example with a link for a new one. With the old password, it is `OwnPassword`.
    */
   async setPassword(
     accountId: AccountId,

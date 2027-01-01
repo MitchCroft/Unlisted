@@ -170,6 +170,7 @@ describe('[first-start] with a sign-in service', { timeout: 30_000 }, () => {
       ...{ email: 'ada@example.org', role: 'admin' },
       // For the page about the own account: there is no password to change.
       signedInWith: 'service',
+      canChangePassword: false,
     });
     expect(await door()).toEqual(closed);
   });

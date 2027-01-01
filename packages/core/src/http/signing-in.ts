@@ -12,6 +12,8 @@ export const DOOR_ADDRESS = '/api/door';
 export const SESSION_ADDRESS = '/api/session';
 /** POST makes the first admin. */
 export const FIRST_ADMIN_ADDRESS = '/api/first-admin';
+/** POST changes the password of whoever is signed in. */
+export const OWN_PASSWORD_ADDRESS = '/api/account/password';
 /** POST begins to sign in through the sign-in service, and says where the browser has to go for it. */
 export const SERVICE_LOGIN_ADDRESS = '/api/oidc/login';
 /**
@@ -55,8 +57,10 @@ export interface WhoIsSignedIn {
   readonly displayName: string;
   readonly email: string;
   readonly role: AccountRole;
-  /** How this session began. An account that the service made has no password that anybody could change. */
+  /** How this session began. */
   readonly signedInWith: SignInMethod;
+  /** The account has a password, and people sign in with one here. An account that the service made has none. */
+  readonly canChangePassword: boolean;
 }
 
 /** Where the page has to send the browser. It is at the sign-in service, and for this browser only. */
@@ -153,6 +157,12 @@ export interface FirstAdminRequest extends SignInRequest {
   readonly displayName: string;
 }
 
+export interface PasswordChangeRequest {
+  /** It is asked for so that nobody can do this at a browser that was left open. */
+  readonly oldPassword: string;
+  readonly newPassword: string;
+}
+
 /** Why the server says no, for the page to go on from. The sentence for the person is beside it. */
 export type SignInRefusal =
   /** Email address or password: the answer does not say which. */
@@ -161,6 +171,8 @@ export type SignInRefusal =
   | { readonly reason: 'wait'; readonly details: { readonly seconds: number } }
   /** Nobody signs in with a password here. */
   | { readonly reason: 'passwords-off'; readonly details: Readonly<Record<string, never>> }
+  /** This account has no password, so there is none to change. */
+  | { readonly reason: 'no-password'; readonly details: Readonly<Record<string, never>> }
   | { readonly reason: 'wrong-code'; readonly details: Readonly<Record<string, never>> }
   /** An admin has a password already, or nobody signs in with one. */
   | { readonly reason: 'nothing-to-set-up'; readonly details: Readonly<Record<string, never>> }

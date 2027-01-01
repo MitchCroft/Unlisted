@@ -156,11 +156,11 @@ describe('[pretend-server] what it answers', () => {
       collect(await answered(server.send(route, asks)));
     }
     expect(names.size).toBeGreaterThan(80);
-    expect(
-      [...names].filter(
-        (name) => /password|token|secret|key$/i.test(name) && name !== 'takesPasswords',
-      ),
-    ).toEqual([]);
+    // Those two are a yes or a no, as the type check of the routes makes sure.
+    expect([...names].filter((name) => /password|token|secret|key$/i.test(name)).sort()).toEqual([
+      'canChangePassword',
+      'takesPasswords',
+    ]);
   });
 
   it('has a request for each list, and one for each thing that somebody can be asked', () => {

@@ -4,6 +4,7 @@ import {
   DOOR_ADDRESS,
   FIRST_ADMIN_ADDRESS,
   LONGEST_SETUP_CODE,
+  OWN_PASSWORD_ADDRESS,
   SERVICE_LOGIN_ADDRESS,
   SESSION_ADDRESS,
   type Door,
@@ -32,6 +33,16 @@ export const sessionRoutes = {
   }),
   /** Works also while nobody gets in with the session, because the sign-in service does not answer. */
   signOut: route<undefined>()({ method: 'DELETE', url: SESSION_ADDRESS, access: 'own-session' }),
+  /**
+   * Ends all sessions of the account, and the browser that asks gets a new one. 400 with a problem of
+   * `newPassword` when that one does not fit the rules.
+   */
+  changePassword: route<undefined>()({
+    method: 'POST',
+    url: OWN_PASSWORD_ADDRESS,
+    access: 'signed-in',
+    body: object({ oldPassword: password, newPassword: password }),
+  }),
   /** Signs nobody in: the page does that next, with the same words. */
   makeFirstAdmin: route<undefined>()({
     method: 'POST',

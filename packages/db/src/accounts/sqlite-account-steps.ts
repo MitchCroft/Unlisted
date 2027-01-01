@@ -1,14 +1,20 @@
 import { asAccountId } from '@unlisted/core';
-import type { AccountId, NewAuditEntry, WaysToSignIn } from '@unlisted/core';
-import { eq } from 'drizzle-orm';
+import type {
+  Account,
+  AccountId,
+  NewAuditEntry,
+  ProvenAccount,
+  WaysToSignIn,
+} from '@unlisted/core';
+import { and, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { toRow } from '../audit/audit-row.js';
 import * as schema from '../schema/sqlite.js';
-import { isActiveAdmin, isAdminWhoCanSignIn } from './account-row.js';
+import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
-const { account, auditEvent, session } = schema;
+const { account, auditEvent, localLogin, session } = schema;
 
 export type Database = BetterSQLite3Database<typeof schema>;
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -41,6 +47,21 @@ export const hasAdmin = (db: Pick<Database, 'select'>): boolean =>
 export function isLastAdmin(tx: Transaction, accountId: AccountId, ways: WaysToSignIn): boolean {
   const admins = adminsWhoCanSignIn(tx, ways);
   return admins.length === 1 && admins[0] === accountId;
+}
+
+/** The account, if it is active and this is still its password. */
+export function findProven(
+  tx: Transaction,
+  { accountId, passwordHash }: ProvenAccount,
+): Account | undefined {
+  const row = tx
+    .select({ account })
+    .from(account)
+    .innerJoin(localLogin, eq(localLogin.accountId, account.id))
+    .where(and(eq(account.id, accountId), eq(localLogin.passwordHash, passwordHash)))
+    .get();
+  const found = row && toAccount(row.account);
+  return found?.status === 'active' ? found : undefined;
 }
 
 export function endSessions(tx: Transaction, accountId: AccountId): void {

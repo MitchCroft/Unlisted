@@ -27,6 +27,7 @@ import {
   Mailboxes,
   NewPersonFolders,
   OpenQuestions,
+  OwnPassword,
   PasswordSignIn,
   PastedAnswers,
   People,
@@ -182,6 +183,7 @@ export interface Container {
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
+  readonly ownPassword: OwnPassword;
   /** The next four are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
@@ -334,6 +336,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     timers,
   };
   const passwordSignIn = ways.password ? new PasswordSignIn(forPasswords) : undefined;
+  const ownPassword = new OwnPassword({ ...forPasswords, ids, ways });
   const waiting = new ForAWhile<WaitingPerson>(timers);
   const serviceSignIn =
     fromService &&
@@ -424,6 +427,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     sessions,
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
     passwordSignIn,
+    ownPassword,
     signInService: fromService?.signInService,
     serviceSignIn,
     serviceConnections,

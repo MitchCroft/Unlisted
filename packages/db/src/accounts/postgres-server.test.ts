@@ -15,7 +15,15 @@ import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
 import { processOn, signInAgo, storedAbout } from './asking-test-support.js';
 import { createAccountRepository, createServiceAccountRepository } from './index.js';
-import { PASSWORD_ONLY, ann, entry, local, serviceAccountsOn, session } from './test-support.js';
+import {
+  PASSWORD_ONLY,
+  ann,
+  entry,
+  local,
+  passwordChange,
+  serviceAccountsOn,
+  session,
+} from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -404,6 +412,55 @@ describe
           ]);
           expect(await stored()).toBe(0);
           await one.accounts.enable(ann, entry());
+        }
+      });
+    });
+
+    it('[own-password] takes one of two changes at once, and leaves one session', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        let hash = 'hash-of-ann';
+        for (const round of rounds) {
+          // Both have looked at the same password before.
+          const change = (app: App, name: string) =>
+            app.accounts.changePassword(passwordChange(hash, `${round}-${name}`));
+          const both = await Promise.all([change(one, 'one'), change(two, 'two')]);
+          expect([...both].sort()).toEqual([false, true]);
+          hash = `${round}-${both[0] ? 'one' : 'two'}`;
+          expect(await two.accounts.findLogin('ann@example.org')).toMatchObject({
+            passwordHash: hash,
+          });
+          expect(await count(two)).toBe(1);
+          expect(await two.sessions.find(hash)).toMatchObject({ accountId: ann });
+        }
+      });
+    });
+
+    it('[own-password] leaves no session of a sign-in with the old one, and no old password', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        await one.accounts.addLocal(local(ann), entry());
+        for (const round of rounds) {
+          const hash = `hash-${round}`;
+          await one.accounts.setPassword(ann, hash, entry());
+          const [changed] = await Promise.all([
+            one.accounts.changePassword(passwordChange(hash, `${round}-new`)),
+            ...['a', 'b', 'c'].map((each) =>
+              two.sessions.add(session(`${round}-${each}`, ann), entry(), hash),
+            ),
+          ]);
+          expect(changed).toBe(true);
+          expect(await count(two)).toBe(1);
+          expect(await two.sessions.find(`${round}-new`)).toMatchObject({ accountId: ann });
+          // Somebody sets another one at the same moment: what they set is there in the end.
+          const [again] = await Promise.all([
+            one.accounts.changePassword(passwordChange(`${round}-new`, `${round}-newer`)),
+            two.accounts.setPassword(ann, `${round}-set`, entry()),
+          ]);
+          expect(typeof again).toBe('boolean');
+          expect(await one.accounts.findLogin('ann@example.org')).toMatchObject({
+            passwordHash: `${round}-set`,
+          });
+          expect(await count(two)).toBe(0);
         }
       });
     });

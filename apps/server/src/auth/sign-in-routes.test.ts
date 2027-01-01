@@ -48,6 +48,7 @@ describe('[sessions] signing in', () => {
       email: ANN,
       role: 'user',
       signedInWith: 'local',
+      canChangePassword: true,
     };
     expect([response.statusCode, response.json()]).toEqual([200, who]);
     const asked = await browser.ask('GET', SESSION_ADDRESS);
