@@ -73,6 +73,7 @@ function partsOn(database: TestDatabase) {
     logger,
     limits: DEFAULT_SESSION_LIMITS,
     ways: PASSWORD_ONLY,
+    service: undefined,
   });
   const accounts = new Accounts({ repository, hasher, ids, ways: PASSWORD_ONLY });
   const limits = new SignInLimits(timers);
@@ -190,6 +191,12 @@ describe('[local-accounts] a damaged value', () => {
     [`update session set last_seen_at = 'marker'`, 'session.last_seen_at'],
     [`update session set last_seen_at = 9000000000000000`, 'session.last_seen_at'],
     [`update session set method = 'marker'`, 'session.method'],
+    [`update session set answered_at = 'marker'`, 'session.answered_at'],
+    [`update session set asked_at = 9000000000000000`, 'session.asked_at'],
+    [
+      `update session set encrypted_refresh_token = cast('marker' as blob)`,
+      'session.encrypted_refresh_token',
+    ],
     [`update account set role = 'marker'`, 'account.role'],
   ])('makes a session nobody’s: %s', async (statement, place) => {
     const error = await damaged(statement, (database) =>
@@ -245,7 +252,7 @@ describe.each(testDatabases())('[sessions] a session in %s that was left behind'
   });
 });
 
-it.each(['started_at', 'last_seen_at'])(
+it.each(['started_at', 'last_seen_at', 'answered_at', 'asked_at'])(
   '[sessions] a session in Postgres with a time that never comes (%s) is nobody’s',
   async (column) => {
     const client = await emptyPostgres();

@@ -67,7 +67,11 @@ export const addedIdentity = (
 });
 
 /** The values that change, or undefined when none does, because a database takes no empty change. */
-export function changedValues({ role, email, address }: ServiceSignInStep<unknown>): {
+export function changedValues({
+  role,
+  email,
+  address,
+}: Pick<ServiceSignInStep<unknown>, 'role' | 'email' | 'address'>): {
   readonly account: Partial<Pick<AccountRow, 'role' | 'email'>> | undefined;
   readonly identity: Partial<IdentityRow> | undefined;
 } {

@@ -3,16 +3,17 @@ import type {
   Clock,
   NewAuditEntry,
   NewSession,
+  SessionQuestion,
   SessionRepository,
   SessionsOver,
   StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
-import { and, eq, lt, lte, not, or } from 'drizzle-orm';
+import { and, desc, eq, lt, lte, not, or } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { beganInAnotherWay, toSession } from './session-row.js';
-import { addSession } from './sqlite-session-steps.js';
+import { addSession, isAskedWith, isAsRead } from './sqlite-session-steps.js';
 
 const { account, localLogin, session } = schema;
 
@@ -72,6 +73,32 @@ export class SqliteSessionRepository implements SessionRepository {
         ),
       );
     return row && toSession(row);
+  }
+
+  async beginQuestion(read: StoredSession): Promise<SessionQuestion | undefined> {
+    const askedAt = this.clock.now();
+    const { changes } = await this.db.update(session).set({ askedAt }).where(isAsRead(read));
+    return changes === 0 ? undefined : { tokenHash: read.tokenHash, askedAt };
+  }
+
+  async keepRefreshToken(
+    question: SessionQuestion,
+    refreshToken: string | undefined,
+  ): Promise<void> {
+    await this.db
+      .update(session)
+      .set({ encryptedRefreshToken: refreshToken ?? null })
+      .where(isAskedWith(question));
+  }
+
+  async cameWithoutRefreshToken(): Promise<boolean> {
+    const [last] = await this.db
+      .select({ token: session.encryptedRefreshToken, answeredAt: session.answeredAt })
+      .from(session)
+      .where(eq(session.method, 'service'))
+      .orderBy(desc(session.startedAt), desc(session.tokenHash))
+      .limit(1);
+    return last?.token === null && last.answeredAt === null;
   }
 
   async touch(tokenHash: string): Promise<void> {
