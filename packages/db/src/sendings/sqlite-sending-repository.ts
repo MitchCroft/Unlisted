@@ -26,9 +26,11 @@ import type {
   KeptLetter,
   LetterInDoubt,
   NewAuditEntry,
+  PastedAnswer,
   PersonId,
   Said,
   SaidOnPage,
+  SameTextBefore,
   SendingBegin,
   SendingEnd,
   SendingRepository,
@@ -55,6 +57,7 @@ import {
 import { toRow } from '../audit/audit-row.js';
 import { counted, queued } from '../jobs/job-row.js';
 import { fromJson } from '../notifications/stored-json.js';
+import { addPastedInSqlite } from '../replies/pasted-answers.js';
 import { inPortions } from '../requests/request-row.js';
 import {
   answered,
@@ -154,7 +157,8 @@ export class SqliteSendingRepository implements SendingRepository {
     personId: PersonId,
     about: JobArguments,
     added: JobToQueue,
-  ): Promise<ReturnType<typeof decideAct>> {
+    answer?: Pick<PastedAnswer, 'ref' | 'text'>,
+  ): Promise<ReturnType<typeof decideAct> | SameTextBefore> {
     return this.alone(personId, (tx) => {
       const { id } = person;
       const unfinished = tx
@@ -168,6 +172,10 @@ export class SqliteSendingRepository implements SendingRepository {
         inDoubt: doubtsOf(tx, personId).map(({ state }) => state),
       });
       if (result === 'queued') {
+        const { createdAt: pastedAt, id: jobId, requestedBy: pastedBy } = added;
+        const same =
+          answer && addPastedInSqlite(tx, personId, { ...answer, jobId, pastedAt, pastedBy });
+        if (same !== undefined) return same;
         tx.insert(job)
           .values(queued({ ...added, personId, kind: 'act', arguments: about }))
           .run();

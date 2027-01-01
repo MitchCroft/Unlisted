@@ -351,7 +351,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ unclearMail, mailboxes: credentials, jobStarts },
     }),
     answersByHand: new AnswersByHand({
-      ...{ access, requests, jobs: jobRepository, letterDecisions, hash, clock },
+      ...{ access, requests, letterDecisions, hash },
       ...{ answers: adapters.pastedAnswers, replies: adapters.replies },
     }),
     looks: new MailboxLooks({
@@ -671,7 +671,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
   const pastedAnswers = new PastedAnswers({
     ...{ answers: repositories.pastedAnswers, gateway: onlyAnswering(gateway), keeper },
-    ...{ replies: repositories.replies, clock, logger },
+    ...{ replies: repositories.replies, logger },
   });
   const waitingForms = new ListWaitingForms({
     ...{ gateway: onlyListing(gateway), forms: repositories.waitingForms, hash, logger },

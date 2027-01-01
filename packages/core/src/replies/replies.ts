@@ -18,13 +18,12 @@ import { toStorable } from './reply-keeper.js';
 import type {
   Reply,
   ReplyId,
-  ReplyOrigin,
   ReplySummary,
   ReplyTexts,
   ShownReply,
   ShownSummary,
 } from './reply.js';
-import { wordsOf } from './same-text.js';
+import { withoutPageBreaks, wordsOf } from './same-text.js';
 
 export interface RepliesParts {
   readonly repository: ReplyRepository;
@@ -155,7 +154,8 @@ export class Replies {
           );
           if (isForOwnerOnly && !isOwner) return { ok: false, reason: 'only-the-owner' };
           const content = {
-            ...{ sender: '', subject: '', text, isCut: false, hasAttachments: false },
+            ...{ sender: '', subject: '', text: withoutPageBreaks(text) },
+            ...{ isCut: false, hasAttachments: false },
           };
           const result = await repository.pasteText(personId, id, toStorable(content), clock.now());
           return result === 'saved'
@@ -213,26 +213,32 @@ export class Replies {
     return { ok: true, replyTexts };
   }
 
-  /** Replies to one request that say the same, of which one was pasted and the other came by mail. */
+  /**
+   * Replies to one request that say the same, unless all of them came by mail. Words that were pasted beside a
+   * reply from the mailbox count as pasted, so two of those can be one answer as well.
+   */
   private async saidTwice(
     personId: PersonId,
     replies: readonly ReplySummary[],
   ): Promise<ReadonlySet<ReplyId>> {
     const kept = replies.filter(({ content }) => content === 'kept');
-    const refs = new Set(kept.filter(({ origin }) => origin === 'pasted').map(({ ref }) => ref));
-    const its = kept.filter(({ ref }) => refs.has(ref));
-    const origins = new Map<string, Set<ReplyOrigin>>();
-    const said = new Map<ReplyId, string>();
-    // Most people have none of both, and then no text is read.
-    if (!its.some(({ origin }) => origin === 'mailbox')) return new Set();
-    for (const { id, origin, ref } of its) {
-      const text = await this.textOf(personId, id);
+    // Most people have no request with a pasted one beside another one, and then no text is read.
+    const its = kept.filter(
+      ({ ref }) =>
+        kept.filter((each) => each.ref === ref).length > 1 &&
+        kept.some((each) => each.ref === ref && each.origin === 'pasted'),
+    );
+    const said = new Map<string, ReplySummary[]>();
+    for (const reply of its) {
+      const text = await this.textOf(personId, reply.id);
       if (text === undefined) continue;
-      const what = `${ref} ${wordsOf(text)}`;
-      said.set(id, what);
-      origins.set(what, (origins.get(what) ?? new Set()).add(origin));
+      const what = `${reply.ref} ${wordsOf(text)}`;
+      said.set(what, [...(said.get(what) ?? []), reply]);
     }
-    return new Set([...said].filter(([, what]) => origins.get(what)?.size === 2).map(([id]) => id));
+    const twice = [...said.values()].filter(
+      (same) => same.length > 1 && same.some(({ origin }) => origin === 'pasted'),
+    );
+    return new Set(twice.flatMap((same) => same.map(({ id }) => id)));
   }
 
   /** A damaged one is told when somebody opens it. */

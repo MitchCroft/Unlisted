@@ -34,6 +34,7 @@ export function fakeAdapters(
   const { clock, timers, logger, ids, accountRepository, sessionRepository, hasher } = setup;
   const people = new FakePersonRepository();
   const [jobRepository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
+  const pastedAnswers = new FakePastedAnswerRepository(jobRepository);
   return {
     clock,
     timers,
@@ -50,7 +51,7 @@ export function fakeAdapters(
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
-    pastedAnswers: new FakePastedAnswerRepository(jobRepository),
+    pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
     credentialRepository: new FakeCredentialRepository(),
     sendings: new FakeSendingRepository({
@@ -58,6 +59,7 @@ export function fakeAdapters(
       jobs: jobRepository,
       requests,
       audit: setup.audit,
+      pastedAnswers,
     }),
     accountRepository,
     sessionRepository,

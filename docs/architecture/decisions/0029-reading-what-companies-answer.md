@@ -89,16 +89,18 @@ Everything else says "read it in your mailbox". A wrong text beside a request is
 
 **Decision.** The person pastes the text beside the request that it answers. A job `act` with `add-reply` gives it to upstream **once**, and nothing tries it again by itself.
 
-| Step                                                                                         | If the app ends right after it                                                                                        |
-| -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 1. The route checks the text and stores it in `pasted_reply`, under the id of the job        | Without a job, the text goes at the next start, or with the next answer, once it is 10 minutes old                    |
-| 2. The job takes the text out. In the same step it is deleted, and a mark of its words stays | Nobody has the text any more. The next job finds no new reply in the record, so it can be pasted again                |
-| 3. Upstream gets it, and writes down what it means                                           | The next job finds one reply more than before, and stores it without the words. The same text is refused from then on |
-| 4. The reply is stored with its words, if the person wants texts to be kept                  | Only the mark is open, and the next job closes it. The reply is there once                                            |
+| Step                                                                                                             | If the app ends right after it                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1. The route checks the text, and stores it in `pasted_reply` in one step with its job (`SendingRepository.act`) | Both are there and the job runs, or none is and the person adds it again. A text never waits without a job            |
+| 2. The job takes the text out. In the same step it is deleted, and a mark of its words stays                     | Nobody has the text any more. The next job finds no new reply in the record, so it can be pasted again                |
+| 3. Upstream gets it, and writes down what it means                                                               | The next job finds one reply more than before, and stores it without the words. The same text is refused from then on |
+| 4. The reply is stored with its words, if the person wants texts to be kept                                      | Only the mark is open, and the next job closes it. The reply is there once                                            |
 
 **What became of a text is known from the record.** The mark (`pasted:…` in `seen_mail`) has the number of replies that upstream knew before. Before each job that could add a reply, the app looks at the marks that are still open: one reply more means that it was noted.
 
-**The same words for the same request are refused** once they were noted, while they wait, and when they are the kept text of a mail. Spaces, line breaks and capital letters make no difference. Someone who changes a word can still add it twice, and so can someone whose text from the mailbox was never fetched. If the same text is there from both ways, the history says that both may be the same (`mayBeTwice`).
+**The same words for the same request are refused** once they were noted, while a job waits or runs for them, and when they are the kept text of a mail. Spaces, line breaks and capital letters make no difference. Someone who changes a word can still add it twice, and so can someone whose text from the mailbox was never fetched. If the same text is there from both ways, the history says that both may be the same (`mayBeTwice`). That also holds for words that somebody pasted beside a reply from the mailbox.
+
+**Page breaks** in a text count as line breaks, because a scan has them. The server changes them before it stores or compares a text. Every other control character is refused.
 
 **A letter that still waits.** Upstream takes any answer as proof that the letter went. So the app refuses the answer with `still-waits`, and the page asks "Did you send this yourself?" (#268). Only a yes with the fingerprint of exactly that letter marks it as sent, in the same job and before the answer. If the letter is another one by then, nothing is marked and nothing is noted.
 
@@ -114,6 +116,7 @@ Everything else says "read it in your mailbox". A wrong text beside a request is
 
 - **"I submitted it"** marks the form as sent, **"it does not work"** and **"it asks for more"** put it on hold, and **"try again"** takes that back. Each is about the form that was on the screen.
 - **"It asks for my ID" can be said once for a request.** The second time could bring a final notice, as if the company had asked twice. The app knows it from the history.
+- **What the person says is no reply of the company.** When the request went before and the company has an address, upstream also notes a "Reply: …" for it. The app leaves that line out: it is no stored reply, it counts as no new one and it raises no message. The history shows only that the form demands an ID.
 
 **Not chosen**
 

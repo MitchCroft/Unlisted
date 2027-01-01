@@ -263,8 +263,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     if (problem === 'demands-id') {
       if (!waits && !(isOpen && request.via === 'form')) throw refused();
       request.log.push(FORM_DEMANDS_ID);
-      if (wentByMail) answer(person, { ref, kind: 'wants_id' });
-      else request.state = 'id_wall';
+      if (wentByMail) {
+        request.saidAt = request.log.length;
+        answer(person, { ref, kind: 'wants_id' });
+      } else request.state = 'id_wall';
       return;
     }
     const kind = problem === 'broken' ? 'form_broken' : 'form_details';
@@ -564,6 +566,8 @@ interface FakeRequest {
   readonly wentLines: WentLine[];
   /** Of the letters that were mailed. */
   readonly letterIds: string[];
+  /** The line of `log` for the demand that the person read in the form. No company wrote it. */
+  saidAt?: number;
 }
 
 const DAY = 24 * 60 * 60 * 1000;
@@ -880,7 +884,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     person.followUps.some((mail) => mail.ref === ref && mail.kind === kind);
   const replyLines = request.log.flatMap((text, line) => {
     const kind = /^Reply: (\w+)\.$/.exec(text)?.[1];
-    return kind === undefined ? [] : [{ line, kind }];
+    return kind === undefined || line === request.saidAt ? [] : [{ line, kind }];
   });
   return {
     ref,

@@ -2,7 +2,6 @@ import { describeError } from '../errors/describe-error.js';
 import type { PersonId, RequestRef } from '../ids.js';
 import type { JobHandler, JobHandlers, JobHold, JobResult } from '../jobs/job-handler.js';
 import type { Job, JobKind } from '../jobs/job.js';
-import type { Clock } from '../ports/clock.js';
 import type { JobRepository } from '../ports/job-repository.js';
 import type { Logger } from '../ports/logger.js';
 import type { HandedOver, PastedAnswerRepository } from '../ports/pasted-answer-repository.js';
@@ -18,13 +17,10 @@ export interface PastedAnswersParts {
   readonly gateway: Pick<UpstreamGateway, 'addReply' | 'readRecord'>;
   readonly keeper: Pick<ReplyKeeper, 'save'>;
   readonly replies: Pick<ReplyRepository, 'list' | 'find'>;
-  readonly clock: Clock;
   readonly logger: Logger;
 }
 
 const FAILED: JobResult = { outcome: 'failed' };
-/** A text is stored a moment before its job is. One that has no job after so long never gets one. */
-export const ORPHAN_AFTER_MS = 10 * 60_000;
 /** These can change which replies the removal tool knows. */
 const ADDS_REPLIES: readonly JobKind[] = ['act', 'read_replies'];
 
@@ -99,9 +95,9 @@ export class PastedAnswers {
 
   /** Call it at every start as well. It never fails: what it could not do is in the log. */
   async removeLeft(): Promise<void> {
-    const { answers, clock, logger } = this.parts;
+    const { answers, logger } = this.parts;
     try {
-      const left = await answers.removeLeft(new Date(clock.now().getTime() - ORPHAN_AFTER_MS));
+      const left = await answers.removeLeft();
       if (left > 0) logger.info('Deleted pasted answers whose job is over', { answers: left });
     } catch (error) {
       logger.error(

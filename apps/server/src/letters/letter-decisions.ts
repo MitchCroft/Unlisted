@@ -15,14 +15,15 @@ import {
   type FormProblem,
   type Job,
   type JobArguments,
-  type JobId,
   type JobRepository,
   type LetterId,
   type NamedLetter,
   type NewJob,
+  type PastedAnswer,
   type PersonId,
   type RequestRepository,
   type RunAnswer,
+  type SameTextBefore,
   type SendingRepository,
   type Sendings,
   type ShownOnPage,
@@ -300,24 +301,32 @@ export class LetterDecisions {
     return { ok: false, reason: isTold ? 'still-telling' : 'open-question' };
   }
 
+  /** Queues a job `act`, if nobody has approved letters meanwhile: the step that saves the job looks once more. */
+  private queueAct(actor: Actor, personId: PersonId, about: JobArguments): Promise<Started> {
+    return this.start(actor, personId, 'act', about, async (job) =>
+      whyNotQueued(await this.parts.sendings.act(personId, about, job)),
+    );
+  }
+
   /**
-   * Queues a job `act`, if nobody has approved letters meanwhile: the step that saves the job looks once more.
-   * `before` is done right before that, with the id that the job gets. When it says no, there is no job, and
-   * the caller knows why.
+   * As `queueAct`, and stores the answer that somebody pasted in the same step. The same words that wait
+   * already give the run of the first press.
    */
-  queueAct(
+  async queueAnswer(
     actor: Actor,
     personId: PersonId,
     about: JobArguments,
-    before: (jobId: JobId) => Promise<boolean> = () => Promise.resolve(true),
-  ): Promise<Started> {
-    return this.start(actor, personId, 'act', about, async (job) => {
-      if (!(await before(job.id))) return LETTERS_CHANGED.reason;
-      const result = await this.parts.sendings.act(personId, about, job);
-      if (result === 'queued') return undefined;
-      if (result === 'no-such-person') return 'no_such_person';
-      return result === 'on-their-way' ? ON_THEIR_WAY.reason : result;
+    answer: Pick<PastedAnswer, 'ref' | 'text'>,
+  ): Promise<Started | { readonly ok: false; readonly reason: 'same-answer' }> {
+    let same: SameTextBefore | undefined;
+    const started = await this.start(actor, personId, 'act', about, async (job) => {
+      const result = await this.parts.sendings.act(personId, about, job, answer);
+      if (typeof result === 'object') same = result;
+      return whyNotQueued(result);
     });
+    if (started.ok || same === undefined) return started;
+    const first = same.for && (await this.parts.jobs.find(personId, same.for));
+    return first ? { ok: true, run: runAnswer(first) } : { ok: false, reason: 'same-answer' };
   }
 
   /** Whether each of these waits exactly as it was shown, and is there once. */
@@ -419,6 +428,14 @@ export class LetterDecisions {
         kind,
       }));
   }
+}
+
+/** In the words of a refusal. The caller says more about the same text. */
+function whyNotQueued(result: Awaited<ReturnType<SendingRepository['act']>>): WhyNoJob | undefined {
+  if (typeof result === 'object') return LETTERS_CHANGED.reason;
+  if (result === 'queued') return undefined;
+  if (result === 'no-such-person') return 'no_such_person';
+  return result === 'on-their-way' ? ON_THEIR_WAY.reason : result;
 }
 
 /** Not how the app writes one, only what a database can look for. */

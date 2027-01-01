@@ -45,22 +45,30 @@ export class FakePastedAnswerRepository implements PastedAnswerRepository {
     for (const [mark, its] of this.given) if (its.personId === personId) this.given.delete(mark);
   }
 
-  add(personId: PersonId, answer: PastedAnswer): ReturnType<PastedAnswerRepository['add']> {
-    if (this.people?.has(personId) === false) {
-      return Promise.resolve({ added: false, because: 'no-such-person' });
-    }
+  /** For `FakeSendingRepository.act`, which adds the job, and for tests without one. */
+  async add(
+    personId: PersonId,
+    answer: PastedAnswer,
+  ): Promise<
+    | { readonly added: true }
+    | { readonly added: false; readonly because: 'no-such-person' }
+    | { readonly added: false; readonly because: 'same-text'; readonly for?: JobId }
+  > {
+    if (this.people?.has(personId) === false) return { added: false, because: 'no-such-person' };
     if (this.given.get(markOf(personId, answer))?.isDone === true) {
-      return Promise.resolve({ added: false, because: 'same-text' });
+      return { added: false, because: 'same-text' };
     }
-    const same = this.waiting.find(
+    const same = this.waiting.filter(
       (each) =>
         each.personId === personId && each.ref === answer.ref && isSameText(each.text, answer.text),
     );
-    if (same !== undefined) {
-      return Promise.resolve({ added: false, because: 'same-text', for: same.jobId });
+    for (const { jobId } of same) {
+      if (await this.isOpen(personId, jobId)) {
+        return { added: false, because: 'same-text', for: jobId };
+      }
     }
     this.waiting.push({ ...answer, personId });
-    return Promise.resolve({ added: true });
+    return { added: true };
   }
 
   refFor(personId: PersonId, jobId: JobId): Promise<RequestRef | undefined> {
@@ -107,15 +115,18 @@ export class FakePastedAnswerRepository implements PastedAnswerRepository {
     return Promise.resolve();
   }
 
-  async removeLeft(orphansBefore: Date): Promise<number> {
+  async removeLeft(): Promise<number> {
     const left: Waiting[] = [];
     for (const each of this.waiting) {
-      const state = (await this.jobs.find(each.personId, each.jobId))?.state;
-      const isOver = state === undefined ? each.pastedAt < orphansBefore : isEnded(state);
-      if (isOver) left.push(each);
+      if (!(await this.isOpen(each.personId, each.jobId))) left.push(each);
     }
     this.waiting = this.waiting.filter((each) => !left.includes(each));
     return left.length;
+  }
+
+  private async isOpen(personId: PersonId, jobId: JobId): Promise<boolean> {
+    const state = (await this.jobs.find(personId, jobId))?.state;
+    return state === 'queued' || state === 'running';
   }
 
   private of(personId: PersonId, jobId: JobId): Waiting | undefined {
@@ -123,6 +134,5 @@ export class FakePastedAnswerRepository implements PastedAnswerRepository {
   }
 }
 
-const isEnded = (state: Job['state']): boolean => state !== 'queued' && state !== 'running';
 const markOf = (personId: PersonId, { ref, text }: Pick<PastedAnswer, 'ref' | 'text'>): string =>
   JSON.stringify([personId, ref, wordsOf(text)]);

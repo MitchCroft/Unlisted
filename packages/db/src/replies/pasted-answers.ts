@@ -6,8 +6,9 @@ import type {
   PastedAnswerRepository,
   PersonId,
   RequestRef,
+  SameTextBefore,
 } from '@unlisted/core';
-import { and, eq, inArray, like, lt, notInArray, or, sql, type SQL } from 'drizzle-orm';
+import { and, eq, inArray, like, notInArray, sql, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import type { PostgresDatabase } from '../postgres.js';
 import * as postgresSchema from '../schema/postgres.js';
@@ -25,8 +26,7 @@ const markFor = (ref: string, text: string): string => `${beginFor(ref)}${markOf
 const beginFor = (ref: string): string => `${PASTED}${markOf(ref)}:`;
 
 const OPEN = ['queued', 'running'] as const;
-const NO_PERSON = { added: false, because: 'no-such-person' } as const;
-const SAME_TEXT = { added: false, because: 'same-text' } as const;
+const SAME_TEXT = { result: 'same-text' } as const;
 
 const rowOf = (
   personId: PersonId,
@@ -35,7 +35,7 @@ const rowOf = (
   ...{ id: jobId, personId, requestRef: ref, pastedBy, pastedAt, text },
 });
 
-/** The job that has the same words already, among the texts of a person. */
+/** The job that waits or runs for the same words, among the texts of a person that have such a job. */
 const jobWith = (
   waiting: readonly { readonly id: unknown; readonly ref: unknown; readonly text: unknown }[],
   { ref, text }: PastedAnswer,
@@ -74,35 +74,6 @@ export class SqlitePastedAnswerRepository implements PastedAnswerRepository {
     /** Takes what was deleted out of the files of the database. It never throws. */
     private readonly takeOutDeleted: () => void,
   ) {}
-
-  add(personId: PersonId, answer: PastedAnswer): ReturnType<PastedAnswerRepository['add']> {
-    const { pastedReply, person, seenMail } = sqliteSchema;
-    return this.alone((tx) => {
-      const its = eq(person.id, personId);
-      if (tx.select({ id: person.id }).from(person).where(its).get() === undefined) {
-        return NO_PERSON;
-      }
-      const mark = and(
-        eq(seenMail.personId, personId),
-        eq(seenMail.mail, markFor(answer.ref, answer.text)),
-      );
-      const given = tx
-        .select({ isDone: sql<unknown>`${seenMail.isDone}` })
-        .from(seenMail)
-        .where(mark)
-        .get();
-      if (given !== undefined && !isOpen(given.isDone)) return SAME_TEXT;
-      const waiting = tx
-        .select({ id: pastedReply.id, ref: pastedReply.requestRef, text: TEXT })
-        .from(pastedReply)
-        .where(eq(pastedReply.personId, personId))
-        .all();
-      const same = jobWith(waiting, answer);
-      if (same !== undefined) return { ...SAME_TEXT, for: same };
-      tx.insert(pastedReply).values(rowOf(personId, answer)).run();
-      return { added: true };
-    });
-  }
 
   async refFor(personId: PersonId, jobId: JobId): Promise<RequestRef | undefined> {
     const { pastedReply: its } = sqliteSchema;
@@ -172,22 +143,10 @@ export class SqlitePastedAnswerRepository implements PastedAnswerRepository {
     await this.deleting(and(eq(its.id, jobId), eq(its.personId, personId)));
   }
 
-  removeLeft(orphansBefore: Date): Promise<number> {
+  removeLeft(): Promise<number> {
     const { job, pastedReply: its } = sqliteSchema;
-    const jobs = this.db.select({ id: job.id }).from(job);
-    return this.deleting(
-      and(
-        notInArray(
-          its.id,
-          this.db.select({ id: job.id }).from(job).where(inArray(job.state, OPEN)),
-        ),
-        or(
-          inArray(its.id, jobs),
-          lt(its.pastedAt, orphansBefore),
-          sql`typeof(${its.pastedAt}) <> 'integer'`,
-        ),
-      ),
-    );
+    const open = this.db.select({ id: job.id }).from(job).where(inArray(job.state, OPEN));
+    return this.deleting(notInArray(its.id, open));
   }
 
   private async deleting(which: SQL | undefined): Promise<number> {
@@ -204,6 +163,36 @@ export class SqlitePastedAnswerRepository implements PastedAnswerRepository {
   }
 }
 
+/**
+ * In the step that saves the job (`SendingRepository.act`). Says why not when the same words were recorded for
+ * this request, or wait for another job.
+ */
+export function addPastedInSqlite(
+  tx: SqliteTransaction,
+  personId: PersonId,
+  answer: PastedAnswer,
+): SameTextBefore | undefined {
+  const { job, pastedReply, seenMail } = sqliteSchema;
+  const given = tx
+    .select({ isDone: sql<unknown>`${seenMail.isDone}` })
+    .from(seenMail)
+    .where(
+      and(eq(seenMail.personId, personId), eq(seenMail.mail, markFor(answer.ref, answer.text))),
+    )
+    .get();
+  if (given !== undefined && !isOpen(given.isDone)) return SAME_TEXT;
+  const waiting = tx
+    .select({ id: pastedReply.id, ref: pastedReply.requestRef, text: TEXT })
+    .from(pastedReply)
+    .innerJoin(job, eq(job.id, pastedReply.id))
+    .where(and(eq(pastedReply.personId, personId), inArray(job.state, OPEN)))
+    .all();
+  const same = jobWith(waiting, answer);
+  if (same !== undefined) return { ...SAME_TEXT, for: same };
+  tx.insert(pastedReply).values(rowOf(personId, answer)).run();
+  return undefined;
+}
+
 type SqliteTransaction = Parameters<
   Parameters<BetterSQLite3Database<typeof sqliteSchema>['transaction']>[0]
 >[0];
@@ -211,35 +200,34 @@ type SqliteTransaction = Parameters<
 const TEXT = sql<unknown>`${sqliteSchema.pastedReply.text}`;
 const COMMITTED = { isolationLevel: 'read committed' } as const;
 
+type PostgresTransaction = Parameters<Parameters<PostgresDatabase['transaction']>[0]>[0];
+
+/** As `addPastedInSqlite`. The caller has locked the person, so that two at the same moment take turns. */
+export async function addPastedInPostgres(
+  tx: PostgresTransaction,
+  personId: PersonId,
+  answer: PastedAnswer,
+): Promise<SameTextBefore | undefined> {
+  const { job, pastedReply, seenMail } = postgresSchema;
+  const mark = markFor(answer.ref, answer.text);
+  const [given] = await tx
+    .select({ isDone: seenMail.isDone })
+    .from(seenMail)
+    .where(and(eq(seenMail.personId, personId), eq(seenMail.mail, mark)));
+  if (given?.isDone === true) return SAME_TEXT;
+  const waiting = await tx
+    .select({ id: pastedReply.id, ref: pastedReply.requestRef, text: pastedReply.text })
+    .from(pastedReply)
+    .innerJoin(job, eq(job.id, pastedReply.id))
+    .where(and(eq(pastedReply.personId, personId), inArray(job.state, OPEN)));
+  const same = jobWith(waiting, answer);
+  if (same !== undefined) return { ...SAME_TEXT, for: same };
+  await tx.insert(pastedReply).values(rowOf(personId, answer));
+  return undefined;
+}
+
 export class PostgresPastedAnswerRepository implements PastedAnswerRepository {
   constructor(private readonly db: PostgresDatabase) {}
-
-  add(personId: PersonId, answer: PastedAnswer): ReturnType<PastedAnswerRepository['add']> {
-    const { pastedReply, person, seenMail } = postgresSchema;
-    return this.db.transaction(async (tx) => {
-      // Two at the same moment take turns, and the person stays until the end.
-      const people = await tx
-        .select({ id: person.id })
-        .from(person)
-        .where(eq(person.id, personId))
-        .for('no key update');
-      if (people.length === 0) return NO_PERSON;
-      const mark = markFor(answer.ref, answer.text);
-      const [given] = await tx
-        .select({ isDone: seenMail.isDone })
-        .from(seenMail)
-        .where(and(eq(seenMail.personId, personId), eq(seenMail.mail, mark)));
-      if (given?.isDone === true) return SAME_TEXT;
-      const waiting = await tx
-        .select({ id: pastedReply.id, ref: pastedReply.requestRef, text: pastedReply.text })
-        .from(pastedReply)
-        .where(eq(pastedReply.personId, personId));
-      const same = jobWith(waiting, answer);
-      if (same !== undefined) return { ...SAME_TEXT, for: same };
-      await tx.insert(pastedReply).values(rowOf(personId, answer));
-      return { added: true };
-    }, COMMITTED);
-  }
 
   async refFor(personId: PersonId, jobId: JobId): Promise<RequestRef | undefined> {
     const { pastedReply: its } = postgresSchema;
@@ -298,15 +286,12 @@ export class PostgresPastedAnswerRepository implements PastedAnswerRepository {
     await this.db.delete(its).where(and(eq(its.id, jobId), eq(its.personId, personId)));
   }
 
-  async removeLeft(orphansBefore: Date): Promise<number> {
+  async removeLeft(): Promise<number> {
     const { job, pastedReply: its } = postgresSchema;
     const open = this.db.select({ id: job.id }).from(job).where(inArray(job.state, OPEN));
-    const all = this.db.select({ id: job.id }).from(job);
     const rows = await this.db
       .delete(its)
-      .where(
-        and(notInArray(its.id, open), or(inArray(its.id, all), lt(its.pastedAt, orphansBefore))),
-      )
+      .where(notInArray(its.id, open))
       .returning({ id: its.id });
     return rows.length;
   }

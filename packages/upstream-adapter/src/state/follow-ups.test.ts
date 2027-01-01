@@ -432,7 +432,9 @@ describe('[events] the lines that say that something went', () => {
     const WRITTEN = '2026-12-05  Answer written (wants_id).';
     const LATER = '2026-12-09  Reply: done.';
     const linesOf = (log: readonly string[], broker = {}) =>
-      read({ request: { log }, broker }).replyLines?.map(({ line, kind }) => `${String(line)} ${kind}`);
+      read({ request: { log }, broker }).replyLines?.map(
+        ({ line, kind }) => `${String(line)} ${kind}`,
+      );
 
     it('have no reply for the line that upstream notes for those words', () => {
       expect(linesOf([WENT, ASKED, SAID, NOTED, WRITTEN, LATER])).toEqual(['1 use_form', '5 done']);

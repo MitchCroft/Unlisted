@@ -339,7 +339,10 @@ describe('[replies] one answer that came on two ways', () => {
     const it = await world();
     const text = typeof content === 'object' ? content.text : '';
     const ref = asRequestRef('req-0000000f');
-    await it.repository.add(ann, [pasted('r3', text, { ref }), pasted('r4', 'Other')]);
+    await it.repository.add(ann, [
+      ...[pasted('r3', text, { ref }), pasted('r5', 'More', { ref })],
+      pasted('r4', 'Other'),
+    ]);
     expect(await markedIn(it)).toEqual([]);
   });
 });

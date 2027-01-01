@@ -31,7 +31,6 @@ import {
   FakeMailCheck,
   FakeNameLookup,
   FakePersonFolders,
-  FakePastedAnswerRepository,
   FakeReplyTextReader,
   FakeTimers,
   FakeUpstreamGateway,
@@ -113,8 +112,8 @@ async function world(settings: Environment = {}) {
   }, signIn);
   const accounts = [owner, admin];
   const events = new FakeEventRepository(repositories.accessRepository, accounts).addPerson(ann);
-  const pastedAnswers = new FakePastedAnswerRepository(repositories.jobRepository);
-  const database: OpenRepositories = { ...repositories, events, pastedAnswers };
+  const { pastedAnswers } = repositories;
+  const database: OpenRepositories = { ...repositories, events };
   await database.people.add({
     id: ann,
     owner: owner.accountId,

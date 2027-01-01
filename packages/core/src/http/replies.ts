@@ -25,8 +25,8 @@ export interface ReplyLine {
    */
   readonly text: 'kept' | 'pasted' | NoContentBecause | ForOwnerOnly;
   /**
-   * Another reply to the same request says the same. One of them was pasted and the other came from the
-   * mailbox, so both can be one reply of the company.
+   * Another reply to the same request says the same, and not both came from the mailbox with their text. So both
+   * can be one reply of the company.
    */
   readonly mayBeTwice?: true;
 }

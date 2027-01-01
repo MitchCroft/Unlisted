@@ -1,5 +1,4 @@
 import {
-  ORPHAN_AFTER_MS,
   OneAtATime,
   fingerprintOf,
   formFingerprint,
@@ -7,11 +6,9 @@ import {
   isFormWaiting,
   refsNamedIn,
   whatToAct,
+  withoutPageBreaks,
   type AccessService,
   type Actor,
-  type Clock,
-  type JobId,
-  type JobRepository,
   type KnownRequest,
   type PastedAnswerRepository,
   type PersonId,
@@ -21,17 +18,14 @@ import {
   type TextHash,
 } from '@unlisted/core';
 import type { LetterDecisions, Started } from '../letters/letter-decisions.js';
-import { isOpen, runAnswer } from '../requests/run-answer.js';
 
 export interface AnswersByHandParts {
   readonly access: Pick<AccessService, 'authorise'>;
-  readonly answers: Pick<PastedAnswerRepository, 'add' | 'remove' | 'removeLeft'>;
-  readonly letterDecisions: Pick<LetterDecisions, 'unlessFree' | 'queueAct'>;
+  readonly answers: Pick<PastedAnswerRepository, 'removeLeft'>;
+  readonly letterDecisions: Pick<LetterDecisions, 'unlessFree' | 'queueAnswer'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly replies: Pick<ReplyRepository, 'list' | 'find'>;
-  readonly jobs: Pick<JobRepository, 'find'>;
   readonly hash: TextHash;
-  readonly clock: Clock;
 }
 
 export type AddAnswerResult =
@@ -68,7 +62,7 @@ export class AnswersByHand {
     const decision = await this.parts.access.authorise(actor, personId, 'manage');
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     return this.turns.run(personId, () =>
-      this.addAlone(actor, personId, { ref, sentMyself, text }),
+      this.addAlone(actor, personId, { ref, sentMyself, text: withoutPageBreaks(text) }),
     );
   }
 
@@ -77,7 +71,7 @@ export class AnswersByHand {
     personId: PersonId,
     { ref: wanted, sentMyself, text }: AnswerToAdd,
   ): Promise<AddAnswerResult> {
-    const { answers, clock, letterDecisions, replies, requests } = this.parts;
+    const { answers, letterDecisions, replies, requests } = this.parts;
     const stored = await requests.load(personId);
     const request = stored?.requests.find(({ ref }) => ref === wanted);
     if (stored === undefined || request === undefined) return NO_SUCH_REQUEST;
@@ -87,54 +81,35 @@ export class AnswersByHand {
     if (await hasText(replies, personId, ref, text)) return SAME_ANSWER;
     const waits = this.whatWaits(request, stored.waiting);
     // Nothing is marked for a letter that is not the one on the screen, or that does not wait any more.
-    if (sentMyself !== undefined && waits !== sentMyself) return LETTERS_CHANGED;
+    if (sentMyself !== undefined && waits?.fingerprint !== sentMyself) return LETTERS_CHANGED;
     if (sentMyself === undefined && waits !== undefined) return STILL_WAITS;
     const refusal = await letterDecisions.unlessFree(personId);
     if (refusal !== undefined) return refusal;
 
-    // One whose job could not begin must not stand in the way of the same words.
-    await answers.removeLeft(new Date(clock.now().getTime() - ORPHAN_AFTER_MS));
+    // A text whose job could not begin is of no use to anybody.
+    await answers.removeLeft();
     const about =
       sentMyself === undefined
         ? ({ action: 'add-reply' } as const)
         : whatToAct('add-reply', [{ ref, fingerprint: sentMyself }]);
-    let added: JobId | undefined;
-    let refused: { readonly because: string; readonly for?: JobId } | undefined;
-    const started = await letterDecisions.queueAct(actor, personId, about, async (jobId) => {
-      const given = { jobId, ref, pastedBy: actor.accountId, pastedAt: clock.now(), text };
-      const result = await answers.add(personId, given);
-      if (result.added) added = jobId;
-      else refused = result;
-      return result.added;
-    });
-    if (started.ok) return started;
-    if (added !== undefined) await answers.remove(personId, added);
-    return refused === undefined ? started : this.sameAgain(personId, refused);
+    return letterDecisions.queueAnswer(actor, personId, about, { ref, text });
   }
 
-  /** A second press gets the run of the first one. */
-  private async sameAgain(
-    personId: PersonId,
-    refused: { readonly because: string; readonly for?: JobId },
-  ): Promise<AddAnswerResult> {
-    if (refused.because === 'no-such-person') return { ok: false, reason: 'no_such_person' };
-    const first = refused.for && (await this.parts.jobs.find(personId, refused.for));
-    return first !== undefined && isOpen(first) ? { ok: true, run: runAnswer(first) } : SAME_ANSWER;
-  }
-
-  /** The fingerprint of the letter or form that the removal tool would take as sent. */
+  /** The letter or form that the removal tool would take as sent. Without a fingerprint, no page can show it. */
   private whatWaits(
     request: KnownRequest,
     waiting: readonly Parameters<typeof fingerprintOf>[0][],
-  ): string | undefined {
+  ): { readonly fingerprint: string | undefined } | undefined {
     const { hash } = this.parts;
     const { formText, ref, sentAt, state, via } = request;
     if (state !== 'draft') return undefined;
     const letter = waiting.find((each) => each.ref === ref && each.followUp === undefined);
-    if (letter !== undefined) return fingerprintOf(letter, hash);
-    if (isFormWaiting(request)) return formFingerprint({ ref, formText: formText ?? '' }, hash);
+    if (letter !== undefined) return { fingerprint: fingerprintOf(letter, hash) };
+    if (isFormWaiting(request)) {
+      return { fingerprint: formFingerprint({ ref, formText: formText ?? '' }, hash) };
+    }
     // It waits, and its text cannot be shown. So nobody can say that they sent exactly that.
-    return sentAt === undefined || via === 'form' ? 'not-known' : undefined;
+    return sentAt === undefined || via === 'form' ? { fingerprint: undefined } : undefined;
   }
 }
 

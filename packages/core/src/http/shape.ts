@@ -56,13 +56,14 @@ export const text = (atMost: number, atLeast = 1): Shape<string> => ({
 
 /**
  * Something that can have many lines. It has at least one character that is no space, and none that only
- * controls a machine, or that is half of one: no person types those, and not every program can take them.
+ * controls a machine, or that is half of one: no person types those, and not every program can take them. A page
+ * break is let in, because a scan has them. `withoutPageBreaks` takes them out before anything else happens.
  */
 export const longText = (atMost: number): Shape<string> => ({
   schema: { type: 'string', minLength: 1, maxLength: atMost, pattern: PLAIN_LINES },
 });
 const PLAIN_LINES =
-  '^(?=[\\s\\S]*\\S)[^\\u0000-\\u0008\\u000b\\u000c\\u000e-\\u001f\\u007f-\\u0084\\u0086-\\u009f\\p{Surrogate}]*$';
+  '^(?=[\\s\\S]*\\S)[^\\u0000-\\u0008\\u000b\\u000e-\\u001f\\u007f-\\u0084\\u0086-\\u009f\\p{Surrogate}]*$';
 
 /** An id, or a reference or a fingerprint that the server gave out. */
 export const id = text(100);

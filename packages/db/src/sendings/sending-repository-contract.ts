@@ -908,7 +908,7 @@ export function describeSendingRepositoryContract(
         action: 'mark-sent' | 'set-aside',
         letters: readonly WaitingLetter[],
         person = ann,
-      ): Promise<string> => {
+      ): ReturnType<SendingRepository['act']> => {
         const shown = letters.map((each) => ({
           ...idOf(each),
           fingerprint: fingerprintOf(each, testHash),

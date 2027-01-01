@@ -203,7 +203,13 @@ describe.skipIf(upstreamFolder === undefined)(
     it('[action-cards] shows the form of a company, and tells the tool what became of it', async (test) => {
       const its = await world(test);
       const { answers, ask, ended, form, inTool, personId, press, request, waiting } = its;
-      const { looks } = its.repositories;
+      const newReplies = async () => {
+        const look = await ended(await ask('POST', `/api/people/${personId}/replies/look`));
+        expect(look).toMatchObject({ kind: 'read_replies', state: 'done' });
+        return (await its.repositories.looks.find(personId))?.newReplies;
+      };
+      // The one that Alpha wrote before.
+      expect(await newReplies()).toBe(1);
       const delta = await waiting('Delta');
       await ended(await press(delta.ref, USE_FORM, delta.fingerprint));
       const shown = await request(delta.ref);
@@ -228,9 +234,7 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(once.replies).toEqual(['use_form']);
       const said = [`use_form: ${USE_FORM}`];
       expect(await answers(delta.ref)).toEqual(said);
-      const look = await ended(await ask('POST', `/api/people/${personId}/replies/look`));
-      expect(look).toMatchObject({ kind: 'read_replies', state: 'done' });
-      expect((await looks.find(personId))?.newReplies).toBe(0);
+      expect(await newReplies()).toBe(0);
       expect(await answers(delta.ref)).toEqual(said);
       const { timeline } = await request(delta.ref);
       const notes = timeline.flatMap((each) => (each.kind === 'note' ? [each.text] : []));

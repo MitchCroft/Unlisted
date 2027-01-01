@@ -105,7 +105,15 @@ describe('[http-messages] a text of many lines', () => {
   };
 
   it('can have lines, tabs, and letters and pictures of any kind', () => {
-    for (const good of ['a', 'a\fb', ' a\r\n\tb ', '\u0085a', '護照 😀', '\u202ea', 'x'.repeat(20)]) {
+    for (const good of [
+      'a',
+      'a\fb',
+      ' a\r\n\tb ',
+      '\u0085a',
+      '護照 😀',
+      '\u202ea',
+      'x'.repeat(20),
+    ]) {
       expect(problem(good), JSON.stringify(good)).toBeUndefined();
     }
   });

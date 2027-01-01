@@ -113,6 +113,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   const folders = new FakePersonFolders(people);
   await folders.setUp();
   const [jobRepository, requests] = [new RecordingJobs(), new FakeRequestRepository()];
+  const pastedAnswers = new FakePastedAnswerRepository(jobRepository);
   const parts = {
     people,
     folders,
@@ -125,7 +126,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     requests,
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
-    pastedAnswers: new FakePastedAnswerRepository(jobRepository),
+    pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
     events: new FakeEventRepository(people, []),
     sendings: new FakeSendingRepository({
@@ -133,6 +134,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
       jobs: jobRepository,
       requests,
       audit: setup.audit,
+      pastedAnswers,
     }),
   };
   for (const [who, displayName] of [
