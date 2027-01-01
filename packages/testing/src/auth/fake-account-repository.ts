@@ -1,4 +1,4 @@
-import { MOST_SESSIONS, checkAuditEntry } from '@unlisted/core';
+import { MOST_SESSIONS, checkAuditEntry, hasNewAdmin, loginNameOf } from '@unlisted/core';
 import type {
   Account,
   AccountAdded,
@@ -6,11 +6,17 @@ import type {
   AccountId,
   AccountRepository,
   AccountRole,
+  AdminsBefore,
   Clock,
+  FoundForService,
   LocalLogin,
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
+  ServiceAccountRepository,
+  ServiceAddress,
+  ServicePerson,
+  ServiceSignInStep,
   SessionRepository,
   SessionsOver,
   StoredSession,
@@ -19,16 +25,24 @@ import type {
 
 type Session = Omit<StoredSession, 'role'>;
 
+/** With which person of a sign-in service somebody signs in. */
+export interface FakeIdentity extends ServiceAddress {
+  readonly accountId: AccountId;
+  readonly issuer: string;
+  readonly subject: string;
+}
+
+type NewFakeIdentity = Pick<FakeIdentity, 'issuer'> & Partial<Omit<FakeIdentity, 'accountId'>>;
+
 /**
- * What the two fakes below share, as the real ones share a database. They pass the same contract suites as
+ * What the fakes below share, as the real ones share a database. They pass the same contract suites as
  * those (`packages/db/src/accounts` and `packages/db/src/sessions`).
  */
 export class FakeAccountData {
   readonly accounts = new Map<AccountId, Account>();
   readonly logins = new Map<string, LocalLogin>();
   readonly sessions = new Map<string, Session>();
-  /** Which service, by its issuer, each account signs in with. */
-  readonly identities: { readonly accountId: AccountId; readonly issuer: string }[] = [];
+  readonly identities: FakeIdentity[] = [];
   /** What was written into the audit trail. */
   readonly entries: NewAuditEntry[] = [];
 
@@ -39,6 +53,30 @@ export class FakeAccountData {
     checkAuditEntry(entry);
     if (this.entries.some(({ id }) => id === entry.id)) throw new Error('This id is taken');
     this.entries.push(structuredClone(entry));
+  }
+
+  /** As if this account had been connected with somebody of the service. */
+  connect(
+    accountId: AccountId,
+    { issuer, subject = 'any', email = 'any@example.org', isVerified = true }: NewFakeIdentity,
+  ): void {
+    this.identities.push({ accountId, issuer, subject, email, isVerified });
+  }
+
+  /** The active admins who can sign in in one of these ways. */
+  adminsWho({ password, service }: WaysToSignIn): readonly AccountId[] {
+    const { accounts, identities, logins } = this;
+    const canSignIn = (id: AccountId): boolean =>
+      (password && [...logins.values()].some(({ accountId }) => accountId === id)) ||
+      identities.some(({ accountId, issuer }) => accountId === id && issuer === service);
+    return [...accounts.values()]
+      .filter(({ id, role, status }) => role === 'admin' && status === 'active' && canSignIn(id))
+      .map(({ id }) => id);
+  }
+
+  isLastAdmin(accountId: AccountId, ways: WaysToSignIn): boolean {
+    const admins = this.adminsWho(ways);
+    return admins.length === 1 && admins[0] === accountId;
   }
 
   endSessions(accountId: AccountId): void {
@@ -70,15 +108,25 @@ export class FakeAccountRepository implements AccountRepository {
   }
 
   hasLocalAdmin(): Promise<boolean> {
-    return later(() => this.adminsWho({ password: true, service: undefined }).length > 0);
+    return later(() => this.data.adminsWho({ password: true, service: undefined }).length > 0);
   }
 
-  addFirstAdmin(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
-    return later(() =>
-      this.adminsWho({ password: true, service: undefined }).length > 0
-        ? 'has-admin'
-        : this.insert(account, entry),
-    );
+  adminsFrom(service: string): Promise<readonly AccountId[]> {
+    return later(() => this.data.adminsWho({ password: false, service }));
+  }
+
+  addFirstAdmin(
+    account: NewLocalAccount,
+    entry: NewAuditEntry,
+    before?: AdminsBefore,
+  ): Promise<AccountAdded> {
+    return later(() => {
+      const isThereOne =
+        this.data.adminsWho({ password: true, service: undefined }).length > 0 ||
+        (before !== undefined &&
+          hasNewAdmin(before, this.data.adminsWho({ password: false, service: before.service })));
+      return isThereOne ? 'has-admin' : this.insert(account, entry);
+    });
   }
 
   setRole(
@@ -91,7 +139,7 @@ export class FakeAccountRepository implements AccountRepository {
       const account = this.data.accounts.get(accountId);
       if (account === undefined) return 'no-such-account';
       if (account.role === role) return 'unchanged';
-      if (role !== 'admin' && this.isLast(accountId, ways)) return 'last-admin';
+      if (role !== 'admin' && this.data.isLastAdmin(accountId, ways)) return 'last-admin';
       this.data.record(entry);
       this.data.accounts.set(accountId, { ...account, role });
       return 'changed';
@@ -103,7 +151,7 @@ export class FakeAccountRepository implements AccountRepository {
       const account = this.data.accounts.get(accountId);
       if (account === undefined) return 'no-such-account';
       if (account.status === 'disabled') return 'unchanged';
-      if (this.isLast(accountId, ways)) return 'last-admin';
+      if (this.data.isLastAdmin(accountId, ways)) return 'last-admin';
       this.data.record(entry);
       this.data.accounts.set(accountId, { ...account, status: 'disabled' });
       this.data.endSessions(accountId);
@@ -142,20 +190,58 @@ export class FakeAccountRepository implements AccountRepository {
     this.data.logins.set(loginName, { accountId: account.id, passwordHash });
     return 'added';
   }
+}
 
-  private adminsWho({ password, service }: WaysToSignIn): readonly AccountId[] {
-    const { accounts, identities, logins } = this.data;
-    const canSignIn = (id: AccountId): boolean =>
-      (password && [...logins.values()].some(({ accountId }) => accountId === id)) ||
-      identities.some(({ accountId, issuer }) => accountId === id && issuer === service);
-    return [...accounts.values()]
-      .filter(({ id, role, status }) => role === 'admin' && status === 'active' && canSignIn(id))
-      .map(({ id }) => id);
-  }
+export class FakeServiceAccountRepository implements ServiceAccountRepository {
+  constructor(private readonly data: FakeAccountData) {}
 
-  private isLast(accountId: AccountId, ways: WaysToSignIn): boolean {
-    const admins = this.adminsWho(ways);
-    return admins.length === 1 && admins[0] === accountId;
+  signIn<Answer>(
+    { issuer, subject, loginName }: ServicePerson,
+    ways: WaysToSignIn,
+    decide: (found: FoundForService) => ServiceSignInStep<Answer>,
+  ): Promise<Answer> {
+    return later(() => {
+      const { accounts, identities, logins } = this.data;
+      const index = identities.findIndex(
+        (each) => each.issuer === issuer && each.subject === subject,
+      );
+      const identity = identities[index];
+      const account = identity && accounts.get(identity.accountId);
+      const { answer, add, role, email, address, endsSessions, entries } = decide({
+        known: account && {
+          account,
+          address: { email: identity.email, isVerified: identity.isVerified },
+          hasPassword: [...logins.values()].some(({ accountId }) => accountId === account.id),
+          isLastAdmin: this.data.isLastAdmin(account.id, ways),
+        },
+        isAddressTaken: [...accounts.values()].some(
+          (each) => each.id !== account?.id && loginNameOf(each.email) === loginName,
+        ),
+      });
+      // All of them are looked at before the first one is kept.
+      for (const entry of entries ?? []) checkAuditEntry(entry);
+      for (const entry of entries ?? []) this.data.record(entry);
+      if (add !== undefined) {
+        const { id, displayName } = add;
+        accounts.set(id, {
+          ...{ id, displayName, role: add.role },
+          ...{ email: add.address.email, status: 'active' },
+        });
+        this.data.connect(id, { issuer, subject, ...add.address });
+      }
+      if (account === undefined) return answer;
+      accounts.set(account.id, {
+        ...account,
+        role: role ?? account.role,
+        email: email ?? account.email,
+      });
+      if (address !== undefined) {
+        const { email: given, isVerified } = address;
+        identities[index] = { accountId: account.id, issuer, subject, email: given, isVerified };
+      }
+      if (endsSessions === true) this.data.endSessions(account.id);
+      return answer;
+    });
   }
 }
 

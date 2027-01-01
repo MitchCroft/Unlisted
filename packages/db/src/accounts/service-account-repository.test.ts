@@ -1,0 +1,274 @@
+import { randomUUID } from 'node:crypto';
+import type {
+  AccountId,
+  ExternalIdentity,
+  FoundForService,
+  ServicePerson,
+  ServiceSignInStep,
+  WaysToSignIn,
+} from '@unlisted/core';
+import { FakeServiceAuthProvider, SERVICE } from '@unlisted/testing';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import {
+  accountHarnesses,
+  ann,
+  ben,
+  cas,
+  entry,
+  idOf,
+  local,
+  refusedEntry,
+  session,
+  type AccountHarness,
+} from './test-support.js';
+
+const BOTH: WaysToSignIn = { password: true, service: SERVICE };
+const GROUPS = { adminGroup: 'unlisted-admins', userGroup: 'unlisted-users' };
+
+describe.each(accountHarnesses())(
+  '[contract-tests] ServiceAccountRepository: %s',
+  (_name, create) => {
+    let harness: AccountHarness;
+    beforeEach(async () => {
+      harness = await create();
+    });
+    afterEach(() => harness.close());
+
+    const who = (subject: string, more: Partial<ServicePerson> = {}): ServicePerson => ({
+      issuer: SERVICE,
+      subject,
+      loginName: `${subject}@example.org`,
+      ...more,
+    });
+    const signIn = (
+      person: ServicePerson,
+      step: Partial<ServiceSignInStep<unknown>> = {},
+      ways: WaysToSignIn = BOTH,
+    ): Promise<FoundForService> => {
+      let seen: FoundForService | undefined;
+      return harness.serviceAccounts
+        .signIn(person, ways, (found) => {
+          seen = found;
+          return { answer: undefined, ...step };
+        })
+        .then(() => {
+          if (seen === undefined) throw new Error('Nobody was asked');
+          return seen;
+        });
+    };
+    const add = (
+      id: AccountId,
+      person: ServicePerson,
+      more: Partial<NonNullable<ServiceSignInStep<unknown>['add']>> = {},
+    ): Promise<FoundForService> =>
+      signIn(person, {
+        add: {
+          id,
+          identityId: randomUUID(),
+          displayName: 'Zoë Example',
+          role: 'user',
+          address: { email: person.loginName, isVerified: true },
+          ...more,
+        },
+        entries: [entry()],
+      });
+    const isSignedIn = async (tokenHash: string): Promise<boolean> =>
+      (await harness.sessions.find(tokenHash)) !== undefined;
+
+    it('[oidc-matching] adds an account with its entry, and finds it again only by both of its names', async () => {
+      const nobodyYet = { known: undefined, isAddressTaken: false };
+      const details = { account: ann, role: 'admin' };
+      const account = { id: ann, displayName: 'Zoë Example', role: 'admin' } as const;
+      const address = { email: 'Ann@example.org', isVerified: false };
+      const found = await signIn(who('ann'), {
+        add: { ...account, identityId: randomUUID(), address },
+        entries: [entry('one', { action: 'account-added', details })],
+      });
+      expect(found).toEqual(nobodyYet);
+      const added = { ...account, email: 'Ann@example.org', status: 'active' };
+      expect(await harness.accounts.find(ann)).toEqual(added);
+      expect(await harness.entries()).toEqual([
+        { id: idOf('one'), accountId: undefined, action: 'account-added', details },
+      ]);
+      expect(await signIn(who('ann'))).toEqual({
+        known: { account: added, address, hasPassword: false, isLastAdmin: true },
+        isAddressTaken: false,
+      });
+      expect(await harness.accounts.findLogin('ann@example.org')).toBeUndefined();
+      for (const other of [
+        who('ANN'),
+        who('ann '),
+        who('_nn'),
+        who('%'),
+        who(''),
+        who('ann', { issuer: SERVICE.slice(0, -1) }),
+      ]) {
+        expect(await signIn({ ...other, loginName: 'x@example.org' })).toEqual(nobodyYet);
+      }
+    });
+
+    it('[oidc-matching] says whether another account has the address, however it is written', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann, { email: 'Ann@Example.org' }), entry());
+      await add(ben, who('ben'), { address: { email: 'ÉLAN@example.org', isVerified: false } });
+      for (const [loginName, isTaken] of [
+        ['ann@example.org', true],
+        ['élan@example.org', true],
+        ['elan@example.org', false],
+        ['nn@example.org', false],
+        ['%@example.org', false],
+      ] as const) {
+        expect(await signIn(who('new', { loginName }))).toMatchObject({ isAddressTaken: isTaken });
+      }
+      // Their own one is not another one's.
+      expect(await signIn(who('ben', { loginName: 'élan@example.org' }))).toMatchObject({
+        known: { account: { id: ben } },
+        isAddressTaken: false,
+      });
+      expect(await signIn(who('ben', { loginName: 'ann@example.org' }))).toMatchObject({
+        known: { account: { id: ben } },
+        isAddressTaken: true,
+      });
+    });
+
+    it('[oidc-matching] says whether it is the last admin who can sign in, and has a password', async () => {
+      const { accounts } = harness;
+      await add(ann, who('ann'), { role: 'admin' });
+      await add(cas, who('cas'));
+      const isLast = async (ways: WaysToSignIn, subject = 'ann') =>
+        (await signIn(who(subject), {}, ways)).known?.isLastAdmin;
+      expect(await isLast(BOTH)).toBe(true);
+      expect(await isLast(BOTH, 'cas')).toBe(false);
+      await accounts.addLocal(local(ben, { role: 'admin' }), entry());
+      expect(await isLast(BOTH)).toBe(false);
+      expect(await isLast({ password: false, service: SERVICE })).toBe(true);
+      await accounts.setRole(cas, 'admin', BOTH, entry());
+      await accounts.disable(ben, BOTH, entry());
+      expect(await isLast(BOTH)).toBe(false);
+      await accounts.disable(cas, BOTH, entry());
+      expect(await isLast(BOTH)).toBe(true);
+      await harness.connect(ben, 'ben');
+      expect(await signIn(who('ben'))).toMatchObject({
+        known: { hasPassword: true, account: { status: 'disabled' } },
+      });
+    });
+
+    it('[oidc-matching] changes what it is told to, and nothing of anybody else', async () => {
+      const { accounts, sessions } = harness;
+      for (const [id, name] of [
+        [ann, 'ann'],
+        [ben, 'ben'],
+      ] as const) {
+        await add(id, who(name));
+        await sessions.add(session(name, id), entry());
+      }
+      const others = await accounts.find(ben);
+      harness.clock.advanceMs(1);
+      await signIn(who('ann'), { role: 'admin', entries: [entry('right')] });
+      expect(await accounts.find(ann)).toMatchObject({ role: 'admin', email: 'ann@example.org' });
+      expect((await harness.entries()).at(-1)).toMatchObject({ id: idOf('right') });
+
+      const address = { email: 'new@example.org', isVerified: false };
+      await signIn(who('ann'), { address });
+      expect(await accounts.find(ann)).toMatchObject({ role: 'admin', email: 'ann@example.org' });
+      expect(await signIn(who('ann'))).toMatchObject({ known: { address } });
+      await signIn(who('ann'), { email: 'New@example.org' });
+      expect(await accounts.find(ann)).toMatchObject({ role: 'admin', email: 'New@example.org' });
+      expect(await signIn(who('ann'))).toMatchObject({ known: { address } });
+      expect(await isSignedIn('ann')).toBe(true);
+
+      await signIn(who('ann'), { endsSessions: true });
+      expect([await isSignedIn('ann'), await isSignedIn('ben')]).toEqual([false, true]);
+      expect(await accounts.find(ben)).toEqual(others);
+      expect(await signIn(who('ben'))).toMatchObject({
+        known: { address: { email: 'ben@example.org', isVerified: true } },
+      });
+    });
+
+    it('[audit-trail] does all of it or nothing', async () => {
+      const { accounts, sessions } = harness;
+      await add(ann, who('ann'));
+      await sessions.add(session('a', ann), entry());
+      const before = await harness.entries();
+      const all = {
+        role: 'admin',
+        email: 'new@example.org',
+        address: { email: 'new@example.org', isVerified: false },
+        endsSessions: true,
+      } as const;
+      await expect(
+        signIn(who('ann'), { ...all, entries: [entry(), refusedEntry()] }),
+      ).rejects.toThrow();
+      await expect(
+        signIn(who('ben'), {
+          add: {
+            id: ben,
+            identityId: randomUUID(),
+            displayName: 'Ben Example',
+            role: 'user',
+            address: { email: 'ben@example.org', isVerified: true },
+          },
+          entries: [refusedEntry()],
+        }),
+      ).rejects.toThrow();
+      await expect(
+        harness.serviceAccounts.signIn(who('ann'), BOTH, () => {
+          throw new Error('made-up');
+        }),
+      ).rejects.toThrow('made-up');
+      expect(await accounts.find(ann)).toMatchObject({ role: 'user', email: 'ann@example.org' });
+      expect(await signIn(who('ann'))).toMatchObject({
+        known: { address: { email: 'ann@example.org', isVerified: true } },
+      });
+      expect(await isSignedIn('a')).toBe(true);
+      expect(await accounts.find(ben)).toBeUndefined();
+      expect(await signIn(who('ben'))).toMatchObject({ known: undefined });
+      expect(await harness.entries()).toEqual(before);
+    });
+
+    describe('with the rules of the app', () => {
+      const ada: ExternalIdentity = {
+        ...new FakeServiceAuthProvider().person,
+        groups: [GROUPS.adminGroup],
+      };
+
+      it('[oidc-matching] makes one account for somebody who comes twice at the same moment', async () => {
+        const accounts = harness.withRules(GROUPS, BOTH);
+        const answers = await Promise.all([1, 2, 3].map(() => accounts.accountFor(ada)));
+        expect(new Set(answers.map((each) => JSON.stringify(each))).size).toBe(1);
+        expect(answers[0]).toMatchObject({ ok: true });
+        expect((await harness.entries()).map(({ action }) => action)).toEqual(['account-added']);
+      });
+
+      it('[first-start] has one outcome when the one-time code is used at the same moment', async () => {
+        const service = harness.withRules(GROUPS, BOTH);
+        const typed = local(ann, { role: 'admin', email: ada.email, loginName: ada.email });
+        const [fromService, withCode] = await Promise.all([
+          service.accountFor(ada),
+          harness.accounts.addFirstAdmin(typed, entry(), { service: SERVICE, admins: [] }),
+        ]);
+        expect([fromService.ok, withCode]).toEqual(
+          fromService.ok ? [true, 'has-admin'] : [false, 'added'],
+        );
+        expect(await harness.accounts.adminsFrom(SERVICE)).toHaveLength(fromService.ok ? 1 : 0);
+        expect((await harness.accounts.find(ann)) === undefined).toBe(fromService.ok);
+      });
+
+      it('[oidc-matching] leaves an admin when the other one loses the right at the same moment', async () => {
+        const service = harness.withRules(GROUPS, BOTH);
+        const first = await service.accountFor(ada);
+        if (!first.ok) throw new Error('refused');
+        await harness.accounts.addLocal(local(ben, { role: 'admin' }), entry());
+        const [answer, changed] = await Promise.all([
+          service.accountFor({ ...ada, groups: [GROUPS.userGroup] }),
+          harness.accounts.setRole(ben, 'user', BOTH, entry()),
+        ]);
+        expect(answer).toEqual(first);
+        const roles = await Promise.all(
+          [first.accountId, ben].map(async (id) => (await harness.accounts.find(id))?.role),
+        );
+        expect(roles).toEqual(changed === 'changed' ? ['admin', 'user'] : ['user', 'admin']);
+      });
+    });
+  },
+);

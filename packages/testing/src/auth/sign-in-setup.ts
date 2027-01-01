@@ -5,6 +5,7 @@ import {
   FirstAdmin,
   PasswordSignIn,
   Secret,
+  ServiceAccounts,
   Sessions,
   SignInLimits,
   asAccountId,
@@ -13,6 +14,8 @@ import type {
   AccountId,
   AccountRole,
   NewAuditEntry,
+  NewLogin,
+  ServiceRules,
   SessionLimits,
   SignInResult,
   WaysToSignIn,
@@ -20,10 +23,12 @@ import type {
 import { FakeAuditRepository } from '../fake-audit-repository.js';
 import { FakeClock } from '../fake-clock.js';
 import { FakeTimers } from '../fake-timers.js';
+import { SERVICE } from '../oidc/fake-service-auth-provider.js';
 import { RecordingLogger } from '../recording-logger.js';
 import {
   FakeAccountData,
   FakeAccountRepository,
+  FakeServiceAccountRepository,
   FakeSessionRepository,
 } from './fake-account-repository.js';
 import { FakeKnownBrowsers } from './fake-known-browsers.js';
@@ -61,6 +66,7 @@ export class SignInSetup {
   readonly data = new FakeAccountData(this.clock);
   readonly accountRepository = new FakeAccountRepository(this.data);
   readonly sessionRepository = new FakeSessionRepository(this.data);
+  readonly serviceAccountRepository = new FakeServiceAccountRepository(this.data);
   readonly hasher = new FakePasswordHasher();
   readonly tokens = new FakeTokenGenerator();
   readonly browsers = new FakeKnownBrowsers(this.clock);
@@ -89,6 +95,24 @@ export class SignInSetup {
     return new FirstAdmin({ accounts, tokens, timers, logger, ways });
   }
 
+  /** Who gets in from the made-up service. Without other rules, everybody does. */
+  serviceAccountsWith(
+    rules: Partial<ServiceRules> = {},
+    ways: WaysToSignIn = { password: true, service: SERVICE },
+  ): ServiceAccounts {
+    const { serviceAccountRepository: repository, ids, failed, logger, timers } = this;
+    return new ServiceAccounts({
+      ...{ repository, ids, failed, logger, timers },
+      ways: { ...ways, service: SERVICE },
+      rules: { automaticAccounts: true, ...rules },
+    });
+  }
+
+  /** What somebody types to get an account with this address. */
+  typed(email: string): NewLogin {
+    return { displayName: 'Ann Example', email, password: new Secret(this.password) };
+  }
+
   /** The same sessions with other limits. */
   sessionsWith(limits: SessionLimits): Sessions {
     const { sessionRepository: repository, tokens, ids, clock, logger } = this;
@@ -97,8 +121,7 @@ export class SignInSetup {
 
   /** An account that signs in with this address. */
   async addAccount(email: string, role: AccountRole = 'user'): Promise<AccountId> {
-    const typed = { displayName: 'Ann Example', email, password: new Secret(this.password) };
-    const added = await this.accounts.add(this.admin, typed, role);
+    const added = await this.accounts.add(this.admin, this.typed(email), role);
     if (!added.ok) throw new Error('The account was not added');
     return added.accountId;
   }

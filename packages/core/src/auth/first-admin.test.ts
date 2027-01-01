@@ -92,7 +92,7 @@ describe('[first-run] the code for the first admin', () => {
   it('is made when the only admins come from a sign-in service, to get back in', async () => {
     const accountId = await app.addAccount('ben@example.org', 'admin');
     app.data.logins.clear();
-    app.data.identities.push({ accountId, issuer: 'https://id.example.org' });
+    app.data.connect(accountId, { issuer: 'https://id.example.org' });
     const code = await shown();
     expect((await setUp(code)).ok).toBe(true);
     expect(admins()).toHaveLength(2);
