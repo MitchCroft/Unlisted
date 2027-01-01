@@ -131,7 +131,6 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
       ['an empty other address', { otherEmails: ['zoe@example.net', ' '] }],
       ['the first address among the others', { otherEmails: ['Requests@example.org'] }],
       ['nothing to search by', { otherEmails: [] }],
-      ['a place that is not on the list', { place: 'Marker Land' }],
       ['a hidden character', { city: 'marker\u0007' }],
     ])('refuses %s, says nothing of it, and changes nothing', async ([, change], test) => {
       const { gateway, person } = await create(test.onTestFinished);

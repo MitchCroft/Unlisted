@@ -18,6 +18,10 @@ export const JOB_FAILURES = [
   'no-details',
   /** Nobody has said yet whether some letters went. Only for a job that has not changed anything. */
   'letters-in-doubt',
+  /** This version does not know where the person lives, so it did nothing for them (JOB-09). */
+  'unknown-place',
+  /** Nor the law of one of their requests, so no mail was sent or read (JOB-09). */
+  'unknown-law',
   /** The person's folder is gone or cannot be used, or it is not the one that the last job left. */
   'folder',
   /** The machine refused: its disk is full, or it cannot limit what the job can do. */
@@ -83,6 +87,13 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'letters-in-doubt':
     'This did not start: nobody has said yet whether some letters were sent. Answer that first, and ' +
     'then start it again.',
+  'unknown-place':
+    'This version of Unlisted does not know the place in the details, so it did nothing. Ask whoever runs ' +
+    'Unlisted to run the newer version again, or choose another place in the details.',
+  'unknown-law':
+    'Some requests were made with a newer version of Unlisted, and this version does not know the law in ' +
+    'them. So it sent nothing and read nothing. Ask whoever runs Unlisted to run the newer version again, ' +
+    'and then start this again. Choosing another place in the details does not help.',
   folder:
     'Unlisted cannot use the folder of this person as it is. Starting this again does not help. Ask ' +
     `whoever runs Unlisted. ${ONE_LETTER}`,
@@ -151,6 +162,12 @@ export function whyAnswerFailed(reason: JobFailure | undefined): string {
   switch (reason) {
     case 'not-started':
       return 'This did not start, so the answer was not noted. Add it again.';
+    case 'unknown-place':
+      return (
+        'This version of Unlisted does not know the place in the details, so the answer was not noted. Ask ' +
+        'whoever runs Unlisted to run the newer version again, or choose another place in the details. Then ' +
+        'add the answer again.'
+      );
     case 'letters-changed':
       return 'Something had changed since you looked, so the answer was not noted. Look at it again.';
     default:
@@ -173,6 +190,9 @@ export function jobFailureOf(thrown: unknown): JobFailure {
     case 'unreadable-record':
     case 'other-mail-settings':
       return 'folder';
+    case 'unknown-place':
+    case 'unknown-law':
+      return thrown.problem;
     case 'disk':
     case 'no-sandbox':
       return 'system';

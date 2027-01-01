@@ -180,7 +180,10 @@ async function job(
   return id;
 }
 const done = (day: number): JobEnd => ({ state: 'done', exitCode: 0, finishedAt: at(day) });
-const failed = (day: number, failure: 'wrong-password' | 'upstream'): JobEnd => ({
+const failed = (
+  day: number,
+  failure: 'wrong-password' | 'upstream' | 'unknown-place' | 'unknown-law',
+): JobEnd => ({
   state: 'failed',
   exitCode: 1,
   finishedAt: at(day),
@@ -925,6 +928,19 @@ describe('[job-cycle] what the app did for a person', () => {
       at: at(4).toISOString(),
       outcome: expect.stringContaining('The mailbox did not accept the password.') as string,
       problemCode: 'MAILBOX-02',
+    });
+  });
+
+  it.each([
+    ['place', 'unknown-place', 'run the newer version again, or choose another'],
+    ['law in a request', 'unknown-law', 'Choosing another place in the details does not help'],
+  ] as const)('says what helps when this version does not know the %s', async (_, why, words) => {
+    const it = await ready();
+    await job(it, 'read_replies', 3, failed(4, why));
+    const [refused] = await runs(it);
+    expect(refused).toMatchObject({
+      outcome: expect.stringContaining(words) as string,
+      problemCode: 'JOB-09',
     });
   });
 
