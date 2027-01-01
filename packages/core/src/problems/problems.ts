@@ -104,6 +104,15 @@ export const PROBLEM_CODES = {
   'PROXY-02': 'A reverse proxy does not say who the visitor is',
   'PROXY-03': 'A reverse proxy gives something that is not an IP address',
 
+  // The sign-in service, and who gets in through it.
+  'SIGNIN-01': 'The sign-in service does not say which groups somebody is in',
+  'SIGNIN-02': 'Somebody is in none of the groups that may use Unlisted',
+  'SIGNIN-03':
+    'An email address from the sign-in service belongs to an account that is there already',
+  'SIGNIN-04': 'The only admin is not in the group for admins any more',
+  'SIGNIN-05': 'The sign-in service gives an address or an id that Unlisted cannot use',
+  'SIGNIN-06': 'Somebody from the sign-in service gets no account by themselves',
+
   // The pages that the browser shows.
   'WEB-01': 'The pages of Unlisted are missing or cannot be read',
 } as const;

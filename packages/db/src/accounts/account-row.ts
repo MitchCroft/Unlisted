@@ -1,11 +1,21 @@
-import { asAccountId } from '@unlisted/core';
-import type { Account, LocalLogin, NewLocalAccount, WaysToSignIn } from '@unlisted/core';
+import { asAccountId, loginNameOf } from '@unlisted/core';
+import type {
+  Account,
+  LocalLogin,
+  NewLocalAccount,
+  NewServiceAccount,
+  ServiceAddress,
+  ServicePerson,
+  ServiceSignInStep,
+  WaysToSignIn,
+} from '@unlisted/core';
 import { sql, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
 type AccountRow = typeof schema.account.$inferSelect;
 type LoginRow = typeof schema.localLogin.$inferSelect;
+type IdentityRow = typeof schema.identity.$inferSelect;
 
 /** Whatever else is stored as a role or a status, it gives nobody a right. */
 export const toAccount = ({ id, displayName, email, role, status }: AccountRow): Account => ({
@@ -21,7 +31,7 @@ export const toLogin = ({ accountId, passwordHash }: LoginRow): LocalLogin => ({
   passwordHash,
 });
 
-export function addedAccount(account: NewLocalAccount, now: Date): AccountRow {
+export function addedAccount(account: Omit<Account, 'status'>, now: Date): AccountRow {
   const { id, displayName, email, role } = account;
   return { id, displayName, email, role, status: 'active', createdAt: now, updatedAt: now };
 }
@@ -31,6 +41,54 @@ export const addedLogin = ({ id, loginName, passwordHash }: NewLocalAccount): Lo
   loginName,
   passwordHash,
 });
+
+export const toAddress = ({ emailAtLogin, emailVerified }: IdentityRow): ServiceAddress => ({
+  email: emailAtLogin,
+  isVerified: emailVerified,
+});
+
+const addressValues = ({
+  email,
+  isVerified,
+}: ServiceAddress): Pick<IdentityRow, 'emailAtLogin' | 'emailVerified'> => ({
+  emailAtLogin: email,
+  emailVerified: isVerified,
+});
+
+export const addedIdentity = (
+  { id, identityId, address }: NewServiceAccount,
+  { issuer, subject }: ServicePerson,
+): IdentityRow => ({
+  id: identityId,
+  accountId: id,
+  issuer,
+  subject,
+  ...addressValues(address),
+});
+
+/** The values that change, or undefined when none does, because a database takes no empty change. */
+export function changedValues({ role, email, address }: ServiceSignInStep<unknown>): {
+  readonly account: Partial<Pick<AccountRow, 'role' | 'email'>> | undefined;
+  readonly identity: Partial<IdentityRow> | undefined;
+} {
+  return {
+    account:
+      role === undefined && email === undefined
+        ? undefined
+        : { ...(role === undefined ? {} : { role }), ...(email === undefined ? {} : { email }) },
+    identity: address && addressValues(address),
+  };
+}
+
+/**
+ * Whether somebody else has this address. It compares in the app, because a database does not know the same
+ * rules for capitals: SQLite knows only those of the letters a to z. There are few accounts.
+ */
+export const isTaken = (
+  loginName: string,
+  accounts: readonly Pick<AccountRow, 'id' | 'email'>[],
+  by: string | undefined,
+): boolean => accounts.some(({ id, email }) => id !== by && loginNameOf(email) === loginName);
 
 /** Which accounts are admins who can sign in, in one of these ways. */
 export function isAdminWhoCanSignIn({ password, service }: WaysToSignIn): SQL {
@@ -49,7 +107,3 @@ export function isAdminWhoCanSignIn({ password, service }: WaysToSignIn): SQL {
   ];
   return sql`account.role = 'admin' and account.status = 'active' and (${sql.join(ways, sql` or `)})`;
 }
-
-/** Whether nobody could manage the app without this account. */
-export const isTheOnly = (admins: readonly { readonly id: string }[], accountId: string): boolean =>
-  admins.length === 1 && admins[0]?.id === accountId;

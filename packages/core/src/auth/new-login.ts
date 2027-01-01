@@ -23,7 +23,7 @@ export interface AccountProblem {
  */
 const SHORTEST_PASSWORD = 12;
 const LONGEST_PASSWORD = 256;
-const LONGEST_NAME = 200;
+export const LONGEST_NAME = 200;
 
 export const accountProblem = (
   field: AccountField,

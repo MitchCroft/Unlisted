@@ -36,6 +36,10 @@ If `outbox` belongs to another user or cannot be closed, the job does not start.
 
 The one way in which this reaches further: a folder that an administrator has mounted there from elsewhere is closed too, and so also at its own place.
 
+**Files that an earlier job left.** Upstream writes each file under a name such as `tmpab12_xyz` first, and then moves it to its place. When it is killed in between, that file stays, with a copy of the person's record or of a letter in it, and nothing ever reads it. So once the limits hold, and before the job runs, the launcher removes such files directly in the job's folder and in `outbox`, and two that the app itself writes before a send to try the room on the disk, when they are a day old ([#312](https://github.com/MitchCroft/Unlisted/issues/312)). It does that in the launcher because it has to hold upstream's own lock meanwhile, which Node cannot do, and because a mistake could then reach nothing outside this folder.
+
+It removes only an ordinary file of the app's own user that has no other name, and follows no link. It removes none when another run still holds the lock after a second, when the disk has no locks, or when there is no record. The app starts no job on a record that is damaged or is not the one that the last job left, so then everything stays for whoever looks at it. The copy of the record from before a mailbox check lies beside the folder and is never touched. Whatever goes wrong here stops no job. The log gets the number of files, or that an error ended the look for them, and no name.
+
 **What each job is given** comes from its own environment, in `upstreamCommand`:
 
 - **To read:** the folder that upstream is installed in, and the file with the certificates for mail servers if the job gets a mailbox. Python loads modules from the folder, after those of its standard library. A `.pth` file in it, which Python would run at each start in an ordinary folder for packages, is never looked at. Compiled files (`__pycache__`) are never used either, because nobody compares them with the list of the installation: a damaged one would run in the place of the right code. So Python compiles upstream, and what upstream loads of the standard library, for each job. That took about 0.3 seconds on the machine where we measured it.
@@ -57,7 +61,8 @@ The filter lists what is refused, not what is allowed. A list of allowed calls w
 2. leaves the group of the program that started it, gives up all rights, closes its memory to other processes, and ties itself to the app;
 3. sets the limits on files and ports, and then the filter;
 4. tries both from the inside: it reads a folder, opens a socket, connects to a port and starts a program that must all be refused. A kernel that says "done" and does nothing is noticed here;
-5. runs the job.
+5. removes the files that an earlier job left in the folder;
+6. runs the job.
 
 ## When the app ends
 

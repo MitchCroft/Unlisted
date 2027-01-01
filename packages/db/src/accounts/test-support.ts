@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { asAccountId, asAuditEntryId } from '@unlisted/core';
+import { ServiceAccounts, asAccountId, asAuditEntryId } from '@unlisted/core';
 import type {
   AccountId,
   AccountRepository,
@@ -7,19 +7,26 @@ import type {
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
+  ServiceAccountRepository,
+  ServiceRules,
   SessionRepository,
+  WaysToSignIn,
 } from '@unlisted/core';
 import {
   FakeAccountData,
   FakeAccountRepository,
   FakeClock,
+  FakeServiceAccountRepository,
   FakeSessionRepository,
+  FakeTimers,
+  RecordingLogger,
+  SERVICE,
 } from '@unlisted/testing';
 import { entry as auditEntry, idOf } from '../audit/audit-repository-contract.js';
 import { testDatabases } from '../requests/test-support.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { START, seedAccounts, type openTestSqlite } from '../test-support.js';
-import { createAccountRepository } from './index.js';
+import { createAccountRepository, createServiceAccountRepository } from './index.js';
 
 /** Helpers for the tests of accounts and of sessions. All data is synthetic. */
 
@@ -27,10 +34,15 @@ import { createAccountRepository } from './index.js';
 export interface AccountHarness {
   readonly accounts: AccountRepository;
   readonly sessions: SessionRepository;
-  /** The one that both use. It begins at `START`. */
+  readonly serviceAccounts: ServiceAccountRepository;
+  /** The one that all use. It begins at `START`. */
   readonly clock: FakeClock;
   /** What stands in the audit trail, the oldest first. */
   entries(): Promise<readonly Pick<AuditEntry, 'id' | 'accountId' | 'action' | 'details'>[]>;
+  /** The app's own rules for those who come through `SERVICE`, on these accounts. */
+  withRules(rules: Partial<ServiceRules>, ways: WaysToSignIn): ServiceAccounts;
+  /** Lets an account that is there sign in through `SERVICE` too, as the person with this name there. */
+  connect(accountId: AccountId, subject: string): Promise<void>;
   /** An active admin without a password, who signs in with the service of this issuer. */
   addServiceAdmin(accountId: AccountId, issuer: string): Promise<void>;
   close(): Promise<void>;
@@ -84,14 +96,44 @@ export const session = (tokenHash: string, accountId: AccountId): NewSession => 
   method: 'local',
 });
 
+/** The app's own rules on any accounts, with ids as the app makes them. */
+export const serviceAccountsOn = (
+  repository: ServiceAccountRepository,
+  rules: Partial<ServiceRules>,
+  ways: WaysToSignIn,
+): ServiceAccounts =>
+  new ServiceAccounts({
+    repository,
+    ids: { newId: () => randomUUID() },
+    failed: { add: () => undefined },
+    logger: new RecordingLogger(),
+    timers: new FakeTimers(),
+    ways: { ...ways, service: SERVICE },
+    rules: { automaticAccounts: true, ...rules },
+  });
+
 async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarness> {
   const database = await open();
   const { db, schema } = database;
   const clock = new FakeClock(START);
+  const serviceAccounts = createServiceAccountRepository(database, clock);
+  const connect = async (accountId: AccountId, subject: string, issuer: string): Promise<void> => {
+    await db.insert(schema.identity).values({
+      id: randomUUID(),
+      accountId,
+      issuer,
+      subject,
+      emailAtLogin: 'any@example.org',
+      emailVerified: true,
+    });
+  };
   return {
     accounts: createAccountRepository(database, clock),
     sessions: createSessionRepository(database, clock),
+    serviceAccounts,
     clock,
+    withRules: (rules, ways) => serviceAccountsOn(serviceAccounts, rules, ways),
+    connect: (accountId, subject) => connect(accountId, subject, SERVICE),
     async entries() {
       const { id, accountId, action, details } = schema.auditEvent;
       const rows = await db
@@ -106,27 +148,10 @@ async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarn
       }));
     },
     async addServiceAdmin(accountId, issuer) {
-      const id = randomUUID();
       const [account] = seedAccounts([accountId]);
       if (account === undefined) throw new Error('No account was made');
       await db.insert(schema.account).values({ ...account, role: 'admin' });
-      await db.insert(schema.authProvider).values({
-        id,
-        kind: 'oidc',
-        config: {},
-        enabled: true,
-        allowedEmailDomains: [],
-        groupRules: {},
-      });
-      await db.insert(schema.identity).values({
-        id,
-        accountId,
-        providerId: id,
-        issuer,
-        subject: id,
-        emailAtLogin: 'any@example.org',
-        emailVerified: true,
-      });
+      await connect(accountId, randomUUID(), issuer);
     },
     close: () => database.close(),
   };
@@ -135,10 +160,17 @@ async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarn
 function fakeHarness(): AccountHarness {
   const clock = new FakeClock(START);
   const data = new FakeAccountData(clock);
+  const serviceAccounts = new FakeServiceAccountRepository(data);
   return {
     accounts: new FakeAccountRepository(data),
     sessions: new FakeSessionRepository(data),
+    serviceAccounts,
     clock,
+    withRules: (rules, ways) => serviceAccountsOn(serviceAccounts, rules, ways),
+    connect: (accountId, subject) => {
+      data.connect(accountId, { issuer: SERVICE, subject });
+      return Promise.resolve();
+    },
     entries: () =>
       Promise.resolve(
         data.entries.map(({ id, accountId, action, details }) => ({
@@ -152,7 +184,7 @@ function fakeHarness(): AccountHarness {
       const [account] = seedAccounts([accountId]);
       if (account === undefined) throw new Error('No account was made');
       data.accounts.set(accountId, { ...account, role: 'admin', status: 'active' });
-      data.identities.push({ accountId, issuer });
+      data.connect(accountId, { issuer });
       return Promise.resolve();
     },
     close: () => Promise.resolve(),

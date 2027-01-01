@@ -123,7 +123,10 @@ describe('[isolation-rule-7] the page "On hold" of an admin', () => {
   });
 
   it('sends one request, however often somebody presses', async () => {
-    const pretend = holding(onHold());
+    let answerNow: () => void = () => undefined;
+    const pretend = new PretendServer(() => new Promise((resolve) => (answerNow = resolve)));
+    pretend.world.onHold = [onHold()];
+    // The answer waits for the test, so that a slow machine changes nothing.
     pretend.behave({ kind: 'slow', ms: 20 }, 'useWhatIsThere');
     const { changes } = await openApp(PAGE, pretend);
     await press('Use what is there…');
@@ -132,6 +135,7 @@ describe('[isolation-rule-7] the page "On hold" of an admin', () => {
     const yes = screen.getByRole('button', { name: 'Use what is there' });
     expect(yes).toBeDisabled();
     fireEvent.click(yes);
+    answerNow();
     await waitFor(() => {
       expect(title()).toHaveTextContent('goes on');
     });
