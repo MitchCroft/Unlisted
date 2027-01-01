@@ -81,12 +81,30 @@ export function noteAnswer(world: World, of: PersonWorld, { ref, text }: Given):
   }));
 }
 
+/** As the real server gives it, but no hash: the browser has one only on a safe address. */
+const markOf = (text: string): string =>
+  `${String(text.length)}-${String([...text].reduce((sum, one) => (sum * 31 + (one.codePointAt(0) ?? 0)) % 1_000_003, 7))}`;
+
+export const withMark = (reply: ReplyAnswer): ReplyAnswer =>
+  reply.text === 'pasted' && reply.content !== undefined
+    ? { ...reply, textMark: markOf(reply.content.text) }
+    : reply;
+
 /** The words of a reply, in the list and in the history of its request. */
-export function pasteBeside(of: PersonWorld, replyId: string, text: string): ReplyAnswer {
+export function pasteBeside(
+  of: PersonWorld,
+  replyId: string,
+  text: string,
+  insteadOf: string | undefined,
+): ReplyAnswer {
   const reply = of.replies.find(({ id }) => id === replyId);
   if (reply === undefined) throw new Refused(404);
   if (of.person.replyTexts === 'nothing') throw refuse('texts-off');
   if (reply.text === 'kept') throw refuse('has-text');
+  const { textMark } = withMark(reply);
+  if (textMark !== undefined && textMark !== insteadOf && reply.content?.text !== text) {
+    throw refuse('text-changed');
+  }
   const pasted = {
     ...reply,
     text: 'pasted',
@@ -100,7 +118,7 @@ export function pasteBeside(of: PersonWorld, replyId: string, text: string): Rep
         : entry,
     ),
   }));
-  return pasted;
+  return withMark(pasted);
 }
 
 /** What somebody said about the form with this fingerprint, if it is the one that is there. */

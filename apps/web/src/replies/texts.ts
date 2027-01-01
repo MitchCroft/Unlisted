@@ -126,6 +126,16 @@ export const texts = {
   textLabel: 'The text of the reply',
   textBelow:
     'It is only for the timeline. It changes nothing about the request. Everybody who may see this person can read it.',
+  changeTheText: 'Change the text',
+  changeTextOf: (day: string) => `Change the text of the reply of ${day}`,
+  changeBelow:
+    'This changes only the text in the timeline. The request stays as it is, also where Unlisted read the old text to decide what comes next.',
+  throwChangeAway: 'Throw your change away?',
+  throwChangeAwayText: 'The old text stays.',
+  textChanged:
+    'Another text was saved here after you opened this one. If you save again, yours takes its place. This is there now:',
+  textChangedUnseen:
+    'Another text was saved here after you opened this one, and Unlisted cannot show it right now. Try again later.',
   saveText: 'Save the text',
   textSaved: 'The text is saved',
   textNotSaved: 'The text is not saved',

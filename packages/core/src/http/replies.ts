@@ -39,6 +39,8 @@ export interface ReplyAnswer extends ReplyLine {
    * the owner of the person gets such a text, and with it this.
    */
   readonly namedOnlyInText?: true;
+  /** Of words that somebody pasted, to send back as `insteadOf` with a change. */
+  readonly textMark?: string;
   /** The removal tool wrote an answer, and knows no address for it. The person can send it. Not told yet. */
   readonly answerToSendByHand: { readonly subject: string; readonly text: string } | undefined;
 }
@@ -114,13 +116,16 @@ export const replyRoutes = {
   /**
    * Words for the history only. The removal tool never gets them. They take the place of words that were
    * pasted before, and never of a text from the mailbox (`has-text`).
+   *
+   * `insteadOf` is the `textMark` of the words that the page showed, and left out when it showed none. If others
+   * are there by now, nothing changes (`text-changed`). Show those, and send the mark of them after that.
    */
   pasteReplyText: route<ReplyAnswer>()({
     takesLongText: true,
     method: 'PUT',
     url: '/api/people/:personId/replies/:replyId/text',
     access: { person: 'manage' },
-    body: object({ text: pasted }),
+    body: object({ text: pasted, insteadOf: optional(id) }),
   }),
   /**
    * "Add an answer": one that came by post, by phone or in the spam. The removal tool gets it once, and nobody

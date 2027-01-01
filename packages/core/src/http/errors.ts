@@ -91,6 +91,8 @@ export interface Refusals extends SignInRefusals {
   'same-answer': NoDetails;
   /** This reply has its text from the mailbox, and nobody writes over that. */
   'has-text': NoDetails;
+  /** Somebody pasted other words beside this reply since. Show those first. See `pasteReplyText`. */
+  'text-changed': NoDetails;
   /** The person wants no text of replies to be kept, so there is nothing to paste beside one. */
   'texts-off': NoDetails;
   /** A job of this person is still running, or was cut off some minutes ago. Try again soon. */
@@ -151,6 +153,7 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'still-waits': true,
   'same-answer': true,
   'has-text': true,
+  'text-changed': true,
   'texts-off': true,
   'work-not-over': true,
   'confirm-take-back': true,
