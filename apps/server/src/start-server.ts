@@ -12,6 +12,7 @@ import { buildApp } from './app.js';
 import { SessionCleanup } from './auth/session-cleanup.js';
 import {
   compose,
+  composeStartCheck,
   composeWorker,
   type Adapters,
   type Container,
@@ -84,6 +85,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     createFolders,
     createGateway,
     createMailboxTester,
+    checkUpstream,
     alwaysLogger,
     showSetupCode,
     appVersion,
@@ -121,12 +123,15 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       createMailboxTester,
       secretBox: container.secretBox,
       access: container.access,
+      lettersSoFar: container.lettersSoFar,
       mailServers: container.mailServers,
       daily: config.daily,
       repositories: database,
     });
     await worker.setUp();
-    const app = buildApp(container, fromJobs);
+    const checked = { folders, worker, repositories: database, findJobLimits, checkUpstream };
+    const startCheck = composeStartCheck(container, checked);
+    const app = buildApp(container, { ...fromJobs, startCheck });
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);
     const isCodeChosen = setupCode === undefined && (await container.firstAdmin.isOpen());

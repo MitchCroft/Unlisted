@@ -3,7 +3,7 @@ import { ROUTES, type Overview as OverviewAnswer, type PersonLine } from '@unlis
 import { useAskAbout } from '../navigation/account.js';
 import { pageOf } from '../navigation/people.js';
 import { PersonFrame } from '../navigation/person-frame.js';
-import { useLookAgain } from '../server/use-look-again.js';
+import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import { useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { longDay, moment, until } from '../time/dates.js';
@@ -39,6 +39,8 @@ export function Overview(props: {
   const failed = useLookAgain(
     overview?.running !== undefined,
     loaded.state === 'there' ? loaded.again : undefined,
+    // The letters are written within seconds, once the companies are known.
+    overview?.running?.kind === 'prepare' ? EACH_SECOND : undefined,
   );
   return (
     <PersonFrame

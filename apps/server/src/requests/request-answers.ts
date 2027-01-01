@@ -20,6 +20,8 @@ import {
   type RequestRef,
   type RequestRepository,
   type ROUTES,
+  type RunAnswer,
+  type RunNeeds,
   type SendingRepository,
   type StatusContext,
   type Stuck,
@@ -29,6 +31,7 @@ import {
 import type { HistoryLine } from '@unlisted/upstream-adapter';
 import { waitingLetterAnswer } from '../letters/waiting-letter.js';
 import type { KnownPlaces } from '../people/known-places.js';
+import type { LettersSoFar } from '../worker/letters-so-far.js';
 import { DamageReports } from './damage-reports.js';
 import { filtered, lineOf, linesOf, sorted, summaryOf, type Wanted } from './request-lines.js';
 import { isOpen, openJobOf, runAnswer } from './run-answer.js';
@@ -50,6 +53,7 @@ export interface RequestAnswersParts {
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
+  readonly lettersSoFar: Pick<LettersSoFar, 'of'>;
   readonly hash: TextHash;
   readonly clock: Clock;
   readonly logger: Logger;
@@ -98,7 +102,7 @@ export class RequestAnswers {
     const answer = {
       readAt,
       ...summaryOf(lines),
-      running: open && runAnswer(open),
+      running: open && this.runAnswer(open),
       stuck: hold ? 'on-hold' : await this.stuck(found.ok ? found.person : undefined, jobs),
       hold,
       damaged,
@@ -161,8 +165,12 @@ export class RequestAnswers {
     const jobs = await this.parts.jobs.listNewest(personId, MOST_RUNS);
     const needs = await this.runsNeed.of(personId, jobs);
     const results = await this.runResults.of(personId, jobs);
-    const runs = jobs.map((job) => runAnswer(job, needs.get(job.id), results.get(job.id)));
+    const runs = jobs.map((job) => this.runAnswer(job, needs.get(job.id), results.get(job.id)));
     return { ok: true, answer: { runs } };
+  }
+
+  private runAnswer(job: Job, needs?: RunNeeds, result?: string): RunAnswer {
+    return runAnswer(job, needs, result, this.parts.lettersSoFar.of(job));
   }
 
   private async readLines(actor: Actor, personId: PersonId) {

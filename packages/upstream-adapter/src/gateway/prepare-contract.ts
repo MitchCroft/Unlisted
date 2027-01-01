@@ -41,6 +41,21 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
       for (const { text } of waiting) expect(text).toContain('Full legal name: Zoë Example\n');
     });
 
+    it('says how many letters are there while it writes them', async (test) => {
+      const { gateway, person } = await newPersonIn(await create(test.onTestFinished));
+      const heard: number[] = [];
+      const { letters, forms } = await gateway.prepare(
+        person,
+        { brokers: 'people-search', workContacts: false, mayHaveGone: [] },
+        NEVER_STOPS,
+        (count) => heard.push(count),
+      );
+      expect(forms).toBeGreaterThan(0);
+      expect(heard.at(-1)).toBe(letters);
+      expect(heard).toEqual([...new Set(heard)].sort((one, other) => one - other));
+      expect((await gateway.readRecord(person)).waiting).toHaveLength(letters);
+    });
+
     it('writes only to people-search brokers for the small set, and to every broker for all', async (test) => {
       const harness = await newPersonIn(await create(test.onTestFinished));
       const { gateway, person } = harness;

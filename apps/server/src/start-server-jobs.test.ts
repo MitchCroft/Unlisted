@@ -44,6 +44,7 @@ import { fakeRepositories } from './fake-repositories.test-helper.js';
 import { NodeTextHash } from './infrastructure/node-text-hash.js';
 import { as, signedInByHeader } from './test-support.js';
 import { Worker } from './worker/worker.js';
+import type { StartCheck } from './start-check/start-check.js';
 import type { ServerGateway } from './worker/writing-gateway.js';
 import { startServer, type RunningServer, type ServerParts } from './start-server.js';
 
@@ -62,11 +63,15 @@ const POLL_MS = 2_000;
 /** Is called when the web framework closes. */
 const onClose = vi.hoisted(() => vi.fn<() => Promise<void>>());
 /** What the web framework was given last. */
-const given = vi.hoisted(() => ({ onHold: undefined as PeopleOnHold | undefined }));
+const given = vi.hoisted(() => ({
+  onHold: undefined as PeopleOnHold | undefined,
+  startCheck: undefined as StartCheck | undefined,
+}));
 vi.mock('./app.js', async (importOriginal) => {
   const real = await importOriginal<typeof App>();
   const buildApp: typeof real.buildApp = (...parts) => {
     given.onHold = parts[1]?.onHold;
+    given.startCheck = parts[1]?.startCheck;
     const app = real.buildApp(...parts);
     app.addHook('onClose', () => onClose());
     return app;
@@ -82,6 +87,14 @@ afterEach(async () => {
   vi.restoreAllMocks();
   for (const step of undo.splice(0)) await step();
 });
+
+/** What an admin sees of the settings after a start. */
+async function checkAfter(start: () => Promise<RunningServer>) {
+  await start();
+  const answer = await given.startCheck?.look(admin, 'http://localhost:3000');
+  if (answer === undefined) throw new Error('Expected the check for admins');
+  return answer.points;
+}
 
 /** Ann, whose folder is not there yet, and everything around the server in memory. */
 async function world(settings: Environment = {}) {
@@ -140,6 +153,7 @@ async function world(settings: Environment = {}) {
     appVersion: '0.0.0-test',
     openDatabase: () => Promise.resolve(database),
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
+    checkUpstream: () => Promise.resolve(),
     createFolders: () => folders,
     createGateway: ({ runs }) => {
       /** Tells of each call, as the real one does, so that the check of the records knows what is left. */
@@ -263,6 +277,24 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
       expect.arrayContaining(['setProfile', 'prepare']),
     );
     await expect(folders.open(ann)).resolves.toContain(ann);
+  });
+
+  it('[dashboard] knows how many letters are written until the list has them, and not any longer', async () => {
+    const { database, queue, start, timers } = await world();
+    const stateOf = await queue('prepare');
+    const { container } = await start();
+    const written = () => container.lettersSoFar.of({ id: asJobId('job-1'), state: 'running' });
+    const seen: unknown[] = [];
+    const save = database.requests.save.bind(database.requests);
+    vi.spyOn(database.requests, 'save').mockImplementation((...given) => {
+      seen.push(written());
+      return save(...given);
+    });
+    await timers.advance(0);
+    expect(await stateOf()).toBe('done');
+    // The companies of the fake: two with an address, and one with only a form.
+    expect(seen.at(-1)).toBe(2);
+    expect(written()).toBeUndefined();
   });
 
   it('does a job that a request has started, once', async () => {
@@ -695,6 +727,17 @@ describe('[job-cycle] a start without jobs', () => {
         fields: expect.objectContaining({ problemCode: 'DISK-02' }) as unknown,
       }),
     );
+  });
+
+  it('[start-check] says so until the next start, also once the folders are there', async () => {
+    const { folders, start } = await world();
+    const right = await checkAfter(start);
+    expect(right.map(({ state }) => state)).toEqual(Array(5).fill('right'));
+    vi.spyOn(folders, 'setUp').mockRejectedValueOnce(
+      new PersonFolderError('no-data', 'The folders are not there', 'everybody'),
+    );
+    const later = await checkAfter(start);
+    expect(later[1]).toMatchObject({ what: 'data', state: 'wrong', problem: { code: 'DISK-02' } });
   });
 
   it.each(['listen', 'the folders'])('starts no job when the start fails: %s', async (what) => {

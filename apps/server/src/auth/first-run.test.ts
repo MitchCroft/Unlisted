@@ -68,6 +68,7 @@ async function start(
       appVersion: '0.0.0-test',
       openDatabase: openRepositories,
       findJobLimits: () => Promise.resolve({ kind: 'full' }),
+      checkUpstream: () => Promise.resolve(),
       showSetupCode: (code: Secret) => {
         codes.push(code.reveal());
       },

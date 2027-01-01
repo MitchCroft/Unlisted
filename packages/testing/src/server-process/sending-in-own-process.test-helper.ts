@@ -12,6 +12,7 @@ import {
 import { loadConfig } from '../../../../apps/server/src/config.js';
 import { AesGcmSecretBox } from '../../../../apps/server/src/infrastructure/aes-gcm-secret-box.js';
 import { ConsoleLogger } from '../../../../apps/server/src/infrastructure/console-logger.js';
+import { LettersSoFar } from '../../../../apps/server/src/worker/letters-so-far.js';
 import { NodeTimers } from '../../../jobs/src/index.js';
 import { FakeAllowedMailServers } from '../fake-allowed-mail-servers.js';
 import { FakeNameLookup } from '../fake-name-lookup.js';
@@ -126,6 +127,7 @@ async function main(): Promise<void> {
       logger,
     }),
     secretBox: new AesGcmSecretBox(config.masterKey),
+    lettersSoFar: new LettersSoFar(),
     daily: config.daily,
     repositories: withSteps(database),
   });

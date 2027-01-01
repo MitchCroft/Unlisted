@@ -289,6 +289,30 @@ describe('[dashboard] how the work goes', () => {
     expect(document.body).toHaveTextContent(/Last updated today, \d+:\d\d (am|pm)\./);
   });
 
+  it('[first-letters] counts them while they are written, and not any more afterwards', async () => {
+    const running = { ...run('run-9', 'prepare'), state: 'running' } as const;
+    const { pretend } = await openApp(`/people/${ZOE}`, work({ running }));
+    /** They take seconds, so the page looks each second. */
+    const look = async (more: Parameters<typeof work>[0]) => {
+      pretend.world.of(ZOE).work = more;
+      act(() => {
+        vi.advanceTimersByTime(1000);
+      });
+      await settled();
+    };
+    // Nothing is there yet, so there is no number.
+    expect(document.body).not.toHaveTextContent('written so far');
+    await look({ running: { ...running, lettersWritten: 1 } });
+    expect(document.body).toHaveTextContent('1 letter is written so far');
+    await look({ running: { ...running, lettersWritten: 44 } });
+    const number = screen.getByText('44 letters are written so far');
+    // Not read out each time, and no total, because nobody knows it.
+    expect(number.closest('[role="status"]')).toBeNull();
+    expect(number).not.toHaveTextContent(' of ');
+    await look({});
+    expect(document.body).not.toHaveTextContent('written so far');
+  });
+
   it('says that a job is running, looks again by itself, and stops when it has ended', async () => {
     const running = {
       ...run('run-9', 'read_replies'),

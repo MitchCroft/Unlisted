@@ -238,6 +238,8 @@ describe('[sessions] what was typed', () => {
     type('Email address', EMAIL);
     type('Password', PASSWORD);
     await press('Make my account');
+    fireEvent.click(screen.getByRole('link', { name: 'Go to the requests' }));
+    await settled();
     await openAccount();
     await press('Sign out');
     await signIn();
@@ -280,7 +282,7 @@ describe('[first-run] the page to make the first admin', () => {
     await press('Make my account');
   };
 
-  it('asks for the code and the account, makes it, signs in and leads into the set-up', async () => {
+  it('asks for the code and the account, makes it, signs in, and leads through the check into the set-up', async () => {
     const { changes } = await openApp('/', fresh());
     expect(heading('Welcome to Unlisted')).toHaveFocus();
     expect(screen.getByText('The code').closest('[aria-current]')).not.toBeNull();
@@ -300,6 +302,11 @@ describe('[first-run] the page to make the first admin', () => {
       [ROUTES.makeFirstAdmin.url, { code: 'the-code', displayName: 'Dia Example', ...login }],
       [ROUTES.signIn.url, login],
     ]);
+    // The check comes first, and is there again after a reload.
+    expect(heading('Everything is ready')).toHaveFocus();
+    expect(window.location.pathname).toBe('/admin/start-check');
+    fireEvent.click(screen.getByRole('link', { name: 'Set up my requests' }));
+    await settled();
     expect(heading('Set up your requests')).toHaveFocus();
     // Whoever has nobody yet can get to their account from here too.
     await openAccount();
@@ -340,7 +347,7 @@ describe('[first-run] the page to make the first admin', () => {
     expect(field('Your name')).toHaveValue('Dia Example');
     await press('Make my account');
     expect(changes()).toHaveLength(3);
-    expect(heading('Set up your requests')).toBeInTheDocument();
+    expect(heading('Everything is ready')).toBeInTheDocument();
   });
 
   it('says at once that something too long is not the code, such as the whole line of the log', async () => {

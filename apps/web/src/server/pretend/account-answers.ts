@@ -1,7 +1,7 @@
 import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
-import type { World } from './world.js';
+import { pointsWith, type World } from './world.js';
 
 const who = ({ accountId, displayName, role }: World): WhoIsSignedIn => ({
   id: accountId,
@@ -43,8 +43,14 @@ export const accountAnswers: Answers<
   | 'removeChannel'
   | 'testChannel'
   | 'peopleOnHold'
+  | 'startCheck'
   | 'useWhatIsThere'
 > = {
+  startCheck: ({ world, asks: { query } }) => {
+    const found = world.checks.length > 1 ? world.checks.shift() : world.checks[0];
+    return { address: query?.openedAt ?? '', hasMailboxes: false, points: pointsWith(found ?? {}) };
+  },
+
   peopleOnHold: ({ world }) => ({ people: world.onHold }),
 
   useWhatIsThere: ({ world, asks: { params, body } }) => {

@@ -19,8 +19,16 @@ const DONE: Readonly<Record<JobKind, string>> = {
   test_mailbox: 'The test has ended. The page of the mailbox says what came out.',
 };
 
-/** `needs` comes from `RunsNeed`, and `result` from `RunResults`. A job that was only just queued has none. */
-export function runAnswer(job: Job, needs?: RunNeeds, result?: string): RunAnswer {
+/**
+ * `needs` comes from `RunsNeed`, and `result` from `RunResults`. A job that was only just queued has none, and
+ * has written nothing.
+ */
+export function runAnswer(
+  job: Job,
+  needs?: RunNeeds,
+  result?: string,
+  lettersWritten?: number,
+): RunAnswer {
   const { id, kind, state, createdAt, startedAt, finishedAt, failure } = job;
   return {
     id,
@@ -35,6 +43,7 @@ export function runAnswer(job: Job, needs?: RunNeeds, result?: string): RunAnswe
           : undefined,
     problemCode: failure === 'wrong-password' ? mailProblemCode(failure) : undefined,
     needs,
+    lettersWritten,
   };
 }
 

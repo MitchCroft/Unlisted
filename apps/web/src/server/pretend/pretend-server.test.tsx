@@ -146,6 +146,7 @@ describe('[pretend-server] what it answers', () => {
       const asks = {
         params: values,
         ...(name === 'consentWording' ? { query: { givenFor: 'self' } } : {}),
+        ...(name === 'startCheck' ? { query: { openedAt: 'https://unlisted.example.org' } } : {}),
       };
       collect(await answered(server.send(route, asks)));
     }

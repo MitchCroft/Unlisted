@@ -148,6 +148,9 @@ export const texts = {
     test_mailbox: 'Unlisted is testing the mailbox',
   } satisfies Record<JobKind, string>,
   runningText: 'This page shows what is new as soon as it is there.',
+  /** Without a total, because nobody knows it before the last one is written. */
+  lettersWritten: (count: number) =>
+    count === 1 ? '1 letter is written so far' : `${String(count)} letters are written so far`,
   notAgain: 'Unlisted could not look again just now. What you see may be a little older.',
   stuck: {
     'no-details': {

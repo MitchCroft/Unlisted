@@ -98,12 +98,17 @@ export function Running(props: {
 }): ReactElement | null {
   const { running, failed } = props;
   if (running === undefined) return null;
+  const written = running.lettersWritten ?? 0;
   return (
-    <div role="status">
-      <Note title={running.state === 'queued' ? texts.soon : texts.running[running.kind]}>
-        <p>{failed ? texts.notAgain : texts.runningText}</p>
-      </Note>
-    </div>
+    <>
+      <div role="status">
+        <Note title={running.state === 'queued' ? texts.soon : texts.running[running.kind]}>
+          <p>{failed ? texts.notAgain : texts.runningText}</p>
+        </Note>
+      </div>
+      {/* Outside of what a screen reader reads out by itself, because it changes every few seconds. */}
+      {written === 0 ? null : <p className="ui-count">{texts.lettersWritten(written)}</p>}
+    </>
   );
 }
 
