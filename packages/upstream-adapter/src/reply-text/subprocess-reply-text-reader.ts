@@ -141,7 +141,7 @@ export class SubprocessReplyTextReader implements ReplyTextReader {
   private logNotRead(mails: readonly FoundMail[]): void {
     const counts: Partial<Record<NotReadBecause, number>> = {};
     for (const mail of mails) {
-      if (mail.outcome === 'read' || !FAILED.has(mail.because)) continue;
+      if (mail.outcome !== 'not-read' || !FAILED.has(mail.because)) continue;
       counts[mail.because] = (counts[mail.because] ?? 0) + 1;
     }
     if (Object.keys(counts).length === 0) return;

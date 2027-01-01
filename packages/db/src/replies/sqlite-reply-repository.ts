@@ -198,9 +198,9 @@ export class SqliteReplyRepository implements ReplyRepository {
       const its = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
       if (its === undefined) return false;
       const { done, otherwise, texts, tried } = whatToSave(personId, its.texts, fetched);
-      for (const { id, receivedAt, storedAt, content } of texts) {
+      for (const { id, receivedAt, storedAt, content, forOwnerOnly = false } of texts) {
         tx.update(reply)
-          .set({ ...contentColumns(content), receivedAt, storedAt })
+          .set({ ...contentColumns(content), receivedAt, storedAt, forOwnerOnly })
           .where(and(eq(reply.id, id), waitForText(personId)))
           .run();
       }

@@ -306,6 +306,26 @@ export function describeReplyRepositoryContract(
         expect(await repository.removeOld(lookOn(100.5))).toBe(0);
       });
 
+      it('keeps with its text that only the owner of the person gets it', async () => {
+        await repository.add(ann, [later('r1', 2), later('r2', 3)]);
+        const texts = [{ ...text('r1'), forOwnerOnly: true as const }, text('r2')];
+        await repository.addTexts(ann, fetched({ texts, done: ['a'], all: ['a'] }));
+        const marks = (await repository.list(ann)).replies.map((its) => [its.id, its.forOwnerOnly]);
+        expect(marks.sort()).toEqual([
+          ['r1', true],
+          ['r2', false],
+        ]);
+        expect(await repository.find(ann, id('r1'))).toMatchObject({
+          ...{ forOwnerOnly: true, content: content() },
+        });
+        // No other one changes it, and it stays when the text goes.
+        await repository.addTexts(ann, fetched({ texts: [text('r1')], all: ['a'] }));
+        await repository.chooseReplyTexts(ann, 'nothing', 2);
+        expect(await repository.find(ann, id('r1'))).toMatchObject({
+          ...{ forOwnerOnly: true, content: 'switched-off' },
+        });
+      });
+
       it('waits no more once there is no mail left to ask for', async () => {
         await repository.add(ann, [later('r1', 2)]);
         const all = ['a', 'b'];
