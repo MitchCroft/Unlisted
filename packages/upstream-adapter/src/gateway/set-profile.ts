@@ -22,5 +22,5 @@ export async function setProfile(job: PersonJob, profile: PersonProfile): Promis
   };
   // After an update this call also takes in the new broker list. `fdb_status` before it would do that
   // too, but it leaves an empty record for a new person whose details are then refused.
-  await job.run((upstream) => askFirst(upstream, 'fdb_setup', details));
+  await job.run((upstream) => askFirst(upstream, 'fdb_setup', details), { newPlace: place });
 }

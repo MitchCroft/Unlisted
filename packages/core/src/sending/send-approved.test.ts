@@ -289,6 +289,27 @@ describe('[review-approve] letters that the person set aside', () => {
     expect(entries.filter(({ action }) => action === 'letter-skipped')).toHaveLength(1);
   });
 
+  it('stay where they are for a place that this version does not know, and that is the reason', async () => {
+    const it = await sendJob();
+    const waiting = await setAsideFirst(it);
+    const error = new UpstreamError('unknown-place', 'Another version knows it', 'JOB-09');
+    const gateway = { ...bound(it.gateway), setAside: () => Promise.reject(error) };
+    expect(await it.run({ parts: { gateway } })).toMatchObject({
+      outcome: 'failed',
+      failure: 'unknown-place',
+    });
+    await expectNothingWent(it, 'unknown-place');
+    expect(await it.waiting()).toEqual(waiting);
+    expect(it.logger.entries).toContainEqual(
+      expect.objectContaining({
+        fields: expect.objectContaining({
+          failure: 'unknown-place',
+          problemCode: 'JOB-09',
+        }) as unknown,
+      }),
+    );
+  });
+
   it('keep everything from going when the removal tool says yes and still has one', async () => {
     const it = await sendJob();
     await setAsideFirst(it);
@@ -801,6 +822,18 @@ describe('[failure-contract] a send that does not get to its end', () => {
         error: new UpstreamError('busy', 'Another one'),
         failure: 'nothing-sent',
         stopped: 'busy',
+        inDoubt: 0,
+      },
+      {
+        error: new UpstreamError('unknown-place', 'Another version knows it', 'JOB-09'),
+        failure: 'unknown-place',
+        stopped: 'unknown-place',
+        inDoubt: 0,
+      },
+      {
+        error: new UpstreamError('unknown-law', 'Another version knows it', 'JOB-09'),
+        failure: 'unknown-law',
+        stopped: 'unknown-law',
         inDoubt: 0,
       },
       // A mistake in the app. Nobody can say what it did before.

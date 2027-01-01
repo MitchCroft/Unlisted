@@ -17,6 +17,16 @@ export async function readUpstreamRecord(home: string): Promise<UpstreamRecord |
   return toRecord(await readStateFile(home));
 }
 
+/**
+ * The place in the person's details, as upstream has it. Undefined when it has no details of them, or none
+ * with a place.
+ */
+export async function readPlace(home: string): Promise<unknown> {
+  const bytes = await readStateFile(home);
+  const profile = bytes && own(parseJsonRecord(decode(bytes)), 'profile');
+  return isRecord(profile) ? own(profile, 'place') : undefined;
+}
+
 /** The record in this file, or undefined when there is no such file. */
 export async function readRecordAt(file: string): Promise<UpstreamRecord | undefined> {
   return toRecord(await readRecordFile(file));

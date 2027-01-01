@@ -727,6 +727,8 @@ describe('[review-approve] what became of a send', () => {
     ['not-allowed', undefined],
     ['not-set-aside', 'APP-01'],
     ['cut-off', 'APP-01'],
+    ['unknown-place', 'JOB-09'],
+    ['unknown-law', 'JOB-09'],
     ['wrong-password', 'MAILBOX-02'],
     ['addresses-refused', 'MAILBOX-07'],
   ] satisfies [SendStop, string | undefined][])(

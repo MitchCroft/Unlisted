@@ -6,6 +6,7 @@ import type {
   RequestRef,
   UnconfirmedMail,
   UpstreamRecord,
+  UpstreamRequest,
 } from '@unlisted/core';
 import { oneLine } from '../reply-text/seen-text.js';
 import { isRecord, isStrings, own, type JsonRecord } from '../state/json.js';
@@ -60,7 +61,7 @@ export async function readReplies(
   let answer: Answer | undefined;
   let stopped: ReadRepliesResult['stopped'];
   try {
-    answer = await job.runWithMail(mailbox, async (upstream) => {
+    answer = await job.runWithMail(mailbox, openRequests, async (upstream) => {
       await requireRecord(job);
       await beginWithMail(upstream, hold);
       const record = job.leftRecord();
@@ -160,6 +161,18 @@ export async function readReplies(
     ...(stopped === undefined ? {} : { stopped }),
   };
 }
+
+/** The company has said what came of it, or the letter never got there. */
+const ENDED: readonly string[] = ['done', 'no_record', 'bounced'];
+
+/** The requests that went and that still wait for an outcome. */
+const openRequests = ({ requests }: UpstreamRecord): readonly UpstreamRequest[] =>
+  requests.filter(({ ownPhoneCompany, sentAt, state, via }) => {
+    // Elsewhere, upstream goes on until the company says that it deleted too.
+    const isOptOutEnough = via === 'form' || ownPhoneCompany;
+    const hasEnded = ENDED.includes(state) || (state === 'suppressed' && isOptOutEnough);
+    return sentAt !== undefined && !hasEnded;
+  });
 
 interface Changes extends Pick<ReadRepliesResult, 'replies' | 'takenAsSent'> {
   /** How much mail upstream now counts as read that it did not before. */

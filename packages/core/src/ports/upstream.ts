@@ -678,6 +678,18 @@ export type UpstreamProblem =
    */
   | 'other-mail-settings'
   /**
+   * This version does not know the place of the person, most likely because they chose it in a newer one.
+   * Upstream was not started and the mail server was not asked, so nothing changed. It is so for every job
+   * until the newer version runs again, or `setProfile` gets a place that is on the list. `JOB-09`.
+   */
+  | 'unknown-place'
+  /**
+   * The same for the law of a request, once the person has another place: only for a send while the first
+   * letter of such a request waits, and for a look for replies while such a request that went is open. Until
+   * the newer version runs again, no other place changes that. `JOB-09`.
+   */
+  | 'unknown-law'
+  /**
    * The system did not read or save something, for example because the disk is full. Part of the work
    * may be saved.
    */

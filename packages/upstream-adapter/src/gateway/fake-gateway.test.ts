@@ -18,6 +18,7 @@ import {
   describeGatewayContract,
   requestIn,
   twoLetters,
+  UNKNOWN_PLACE,
   type GatewayHarness,
 } from './gateway-contract.js';
 
@@ -137,6 +138,19 @@ async function createHarness(): Promise<FakeHarness> {
       gateway.brokers.some(({ key, peopleSearch }) => key === brokerKey && peopleSearch),
     sellersOfWorkContacts: () =>
       new Set(gateway.brokers.filter(({ workContacts }) => workContacts).map(({ key }) => key)),
+    chosePlaceOfNewerVersion: async () => {
+      const { knowsPlace } = gateway;
+      gateway.knowsPlace = () => true;
+      const details = { name: 'Zoë Example', email: 'zoe@example.org', place: UNKNOWN_PLACE };
+      await gateway.setProfile(person, details, NEVER_STOPS);
+      gateway.knowsPlace = knowsPlace;
+    },
+    lawOfNewerVersion: (ref) => {
+      gateway.unknownLaws.add(ref);
+      return () => {
+        gateway.unknownLaws.delete(ref);
+      };
+    },
     waitingTimeIsOver: () => {
       clock.advanceMs(40 * 24 * 60 * 60 * 1000);
     },

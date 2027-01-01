@@ -2,7 +2,7 @@
 
 **Status:** accepted, 31 Dec 2026 (#255). The owner chose it over saying only that a job failed, with two additions: a job that was cut off is told apart from one that never started, and one sentence for each reason says what to do.
 
-**Decision.** A job that fails gets one of eighteen words in its record (`JOB_FAILURES` in `core/src/jobs`). `whyJobFailed` has the sentence for each. The runner tells people of every failed job once, with the event `job_failed`, which carries the same word. Handlers never raise that event.
+**Decision.** A job that fails gets one of the words below in its record (`JOB_FAILURES` in `core/src/jobs`). `whyJobFailed` has the sentence for each. The runner tells people of every failed job once, with the event `job_failed`, which carries the same word. Handlers never raise that event.
 
 | Word                    | When                                                                                                                                                                  |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -10,6 +10,8 @@
 | `not-allowed`           | Whoever asked for it may not manage the person any more                                                                                                               |
 | `no-details`            | Nobody has filled in the details of the person. The handler says so before it calls upstream                                                                          |
 | `letters-in-doubt`      | Nobody has said yet whether some letters went ([0024](0024-approvals-and-open-questions.md)). Upstream was not told to do anything                                    |
+| `unknown-place`         | This version does not know the place of the person, so upstream was not started (JOB-09)                                                                              |
+| `unknown-law`           | This version does not know the law of a letter that waits, or of an open request, so no mail was sent or read (JOB-09)                                                |
 | `folder`                | The person's folder is missing, damaged, or not the one that the last job left ([0012](0012-no-job-on-another-copy.md)). It can also turn out after letters have gone |
 | `system`                | The disk is full or refuses something, or no sandbox can be made                                                                                                      |
 | `cut-off`               | The app that ran it is gone, or had no database for a minute. Something may have been sent                                                                            |
