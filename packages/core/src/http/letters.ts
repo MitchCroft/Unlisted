@@ -31,6 +31,12 @@ export interface WaitingLetterAnswer
    * `mayArriveTwice`, and the server asks for that (`may-arrive-twice`).
    */
   readonly didNotWork?: LetterAction;
+  /**
+   * Only for a reminder in `LettersToCheck`: the company did answer, and the app could not tell what the answer
+   * means (`isNotClear`). `at` is when the newest such answer came. The letter says nothing of it, so say it
+   * beside the letter and in the last question. It can be sent all the same.
+   */
+  readonly answeredUnclearly?: { readonly at: IsoTime };
 }
 
 /** Why "Send" is off, the first thing to do something about first. */
@@ -129,7 +135,10 @@ export type Sending =
       readonly went: readonly NamedLetter[];
       /** How many may go today. */
       readonly of: number;
-      /** So many more were approved, and wait for another day and another approval. Left out for none. */
+      /**
+       * So many more were approved, and wait for another day and another approval. Left out for none, and right
+       * after the last one went, when only what came of them is stored.
+       */
       readonly forAnotherDay?: number;
     }
   | SendingEnded;
@@ -166,10 +175,14 @@ export interface SendingEnded {
   /** Nothing happened to these, and they still wait. They need another press on "Send". */
   readonly stillWait: readonly NamedLetter[];
   /**
-   * So many of `stillWait` wait only because no more could go on that day. Say that they wait for another day,
-   * and not that they did not go. Left out for none, and when something stopped the send.
+   * So many first letters of `stillWait` had no turn, although nothing stopped the send. Do not say that they did
+   * not go, as if something had failed. Left out for none, and when something stopped the send.
+   *
+   * Nearly always the limit of that day held them back. That is not stored, and the limit can be another one
+   * since. Upstream also keeps some back by its rules by region, without a word. So do not name a reason as if it
+   * were known.
    */
-  readonly forAnotherDay?: number;
+  readonly hadNoTurn?: number;
   /**
    * Why not everything had its turn. Most of these are no failure, and then there is no code: say what has
    * changed. With `no-consent` and `consent-changed`, the letters wait for somebody's OK.

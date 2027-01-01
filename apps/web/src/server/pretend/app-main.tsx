@@ -54,6 +54,7 @@ import {
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
  * only so many more may go today.
+ * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -206,6 +207,13 @@ if (going !== null && zoe !== undefined) {
   const later = zoe.letters.length - of;
   const held = later === 0 ? {} : { forAnotherDay: later };
   zoe.sending = { state: 'running', id: 'send-1', went, of, ...held };
+}
+if (asked.has('answered') && zoe !== undefined) {
+  zoe.letters = zoe.letters.map((letter) =>
+    letter.kind === 'reminder'
+      ? { ...letter, answeredUnclearly: { at: '2026-12-12T10:00:00.000Z' } }
+      : letter,
+  );
 }
 if (asked.has('undone') && zoe !== undefined) {
   const [aside, sent] = zoe.letters.slice(3, 5);

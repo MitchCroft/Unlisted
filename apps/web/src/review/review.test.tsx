@@ -267,14 +267,30 @@ describe('[review-approve] a reminder to a company that did answer', () => {
     const { pretend } = answered(COMPANY.reminder, COMPANY.other);
     await openApp(page(), pretend);
     await press('Send all 12 letters…');
-    for (const company of [COMPANY.reminder, COMPANY.other]) {
-      expect(screen.getByRole('dialog')).toHaveTextContent(`${company} ${SAYS}`);
-    }
-    await answer('Cancel');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      `${COMPANY.reminder} did answer, on 12 December. ${COMPANY.other} did answer, on 12 December. ` +
+        'Read whether the reminders still fit.',
+    );
+    await answer('Go back');
     await setAside(COMPANY.reminder);
     await press(/^Send .*…$/);
     expect(screen.getByRole('dialog')).not.toHaveTextContent(`${COMPANY.reminder} did answer`);
     expect(screen.getByRole('dialog')).toHaveTextContent(`${COMPANY.other} ${SAYS}`);
+  });
+
+  it('names five at most, and says how many more did', async () => {
+    const { pretend } = withLetters(12, (of) => {
+      of.letters = of.letters.map((letter, index) =>
+        index < 7
+          ? { ...letter, kind: 'reminder', answeredUnclearly: { at: '2026-12-12T10:00:00.000Z' } }
+          : letter,
+      );
+    });
+    await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    const said = screen.getByRole('dialog').textContent;
+    expect(said.match(/did answer, on 12 December/g)).toHaveLength(5);
+    expect(said).toContain('So did 2 more.');
   });
 
   it('asks nothing about it when no company has answered like that', async () => {
@@ -630,6 +646,7 @@ describe('[review-approve] sending', () => {
     );
     expect(main()).not.toHaveTextContent(/did not go|of 40|every letter|All of them went/);
     expect(button('Check the 36 letters that wait')).toBeEnabled();
+    expect(main()).toHaveTextContent('No more can go today, so look again on another day.');
   });
 
   it.each([0, 2, 500])(
@@ -661,12 +678,14 @@ describe('[review-approve] sending', () => {
       await press('What came of the last letters');
     };
     await open();
-    expect(main()).toHaveTextContent('No more can go today, so look at them again on another day.');
+    expect(main()).toHaveTextContent(
+      'Nothing happened to them. No more can go today, so look again on another day.',
+    );
     // That day has come.
     of.today = { limit: 50, left: 50, isOneMoreUsed: false };
     await open();
     expect(main()).toHaveTextContent(
-      'Nothing happened to them. Look at them, then press Send again.',
+      'Nothing happened to them. Look again, then press Send once more.',
     );
     expect(main()).not.toHaveTextContent('another day');
   });
@@ -683,7 +702,7 @@ describe('[review-approve] sending', () => {
       expect(main()).toHaveTextContent(
         'Nothing happened to them. Only whoever added this person can send them.',
       );
-      expect(main()).not.toHaveTextContent(/look at them|press Send again/i);
+      expect(main()).not.toHaveTextContent(/look again|press Send/i);
     },
   );
 

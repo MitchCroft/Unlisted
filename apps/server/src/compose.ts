@@ -496,7 +496,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
-      ...{ remindersWait, keptBackReminders },
+      ...{ remindersWait, keptBackReminders, replies },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions,

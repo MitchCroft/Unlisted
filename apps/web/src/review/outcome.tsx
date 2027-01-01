@@ -34,11 +34,13 @@ import {
   useNarrow,
   type IconName,
 } from '../ui/index.js';
-import { endingOf, kindTexts, onlyCounted, stillThere, within } from './plan.js';
+import { endingOf, kindTexts, onlyCounted, planOf, stillThere, within } from './plan.js';
 import { texts, whyNot } from './texts.js';
 import { NotSetAside, useSetAside } from './use-set-aside.js';
 
 type Said = keyof typeof texts.noted;
+
+const NONE_ASIDE: ReadonlySet<string> = new Set();
 
 const GROUPS: readonly (readonly [keyof typeof texts.group, IconName])[] = [
   ['open', 'warning'],
@@ -62,7 +64,7 @@ export function OutcomeList(props: {
 }): ReactElement {
   const { personId, ended, isOther, open, now } = props;
   const narrow = useNarrow();
-  const { elsewhere, later, title } = endingOf(ended);
+  const { elsewhere, title } = endingOf(ended);
   const counted = onlyCounted(ended);
   const isCounted = new Set(counted.map(partOf));
   const groups: Readonly<Record<keyof typeof texts.group, readonly NamedLetter[]>> = {
@@ -97,11 +99,7 @@ export function OutcomeList(props: {
         return letters.length === 0 ? null : (
           <RowGroup
             key={name}
-            title={
-              name === 'stillWait' && later === letters.length
-                ? texts.groupAnotherDay
-                : texts.group[name]
-            }
+            title={texts.group[name]}
             icon={icon}
             indent={false}
             count={letters.length}
@@ -287,9 +285,13 @@ export function OutcomePane(props: {
         <Card title={texts.restWaits(ended.stillWait.length, false)}>
           <p>
             {stopped === undefined
-              ? ending.later === ended.stillWait.length
-                ? texts.restAnotherDay
-                : texts.restNoTurn
+              ? `${texts.restNoTurn(ended.stillWait.length)} ${
+                  !owner
+                    ? whyNot('only-the-owner')
+                    : planOf(list, NONE_ASIDE).goes === 0
+                      ? texts.restNotToday
+                      : texts.restNow
+                }`
               : saysItself
                 ? texts.restLater
                 : texts.restText}
