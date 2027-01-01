@@ -467,7 +467,18 @@ describe
       );
 
       const toolsIn = ({ entries }: RecordingLogger): unknown[] =>
-        entries.filter(({ level }) => level === 'info').map(({ fields }) => fields['tool']);
+        entries.flatMap(({ level, fields }) =>
+          level === 'info' && 'tool' in fields ? [fields['tool']] : [],
+        );
+      /** The entry that says that upstream used the list that came with it. */
+      const USED_ITS_OWN = {
+        level: 'info',
+        message:
+          'The public registry gave no list of companies, so the one that came with the app is used',
+        fields: {},
+      };
+      const aboutTheList = ({ entries }: RecordingLogger): unknown[] =>
+        entries.filter(({ message }) => message === USED_ITS_OWN.message);
       const problemsIn = ({ entries }: RecordingLogger): unknown[] =>
         entries.filter(({ level }) => level !== 'info');
       const ONE_LETTER = {
@@ -492,9 +503,9 @@ describe
         /** The one entry about a job that went on with the list that was there. */
         const WENT_ON = {
           level: 'warn',
-          message: 'Upstream job failed',
+          message:
+            'Letters are written from the list of companies that is there, without a newer one',
           fields: {
-            failure: 'not-finished',
             reason: expect.stringMatching(
               /5 minutes in fdb_import_brokers.*cppa\.ca\.gov.*goes on with the list that is there/,
             ) as string,
@@ -531,6 +542,7 @@ describe
             'first-letter',
           ]);
           expect(problemsIn(logger)).toEqual([WENT_ON]);
+          expect(aboutTheList(logger)).toEqual([]);
           const text = JSON.stringify(logger.entries);
           expect(text).not.toMatch(/marker/i);
           for (const personal of [zoe.home, person, ...requests.map(({ ref }) => ref)]) {
@@ -543,6 +555,7 @@ describe
           const [silent, logger] = silentFor(zoe);
           expect(await silent.prepare(person, ONE_LETTER, NEVER_STOPS)).toEqual(WROTE_ONE);
           expect(problemsIn(logger)).toEqual([]);
+          expect(aboutTheList(logger)).toEqual([USED_ITS_OWN]);
         });
 
         it.for(DECISIONS)('%s is done as the first job after an update', async (decide, test) => {
@@ -605,6 +618,7 @@ describe
             const gateway = gatewayFor(zoe, installation, undefined, { logger });
             expect(await gateway.prepare(person, ONE_LETTER, NEVER_STOPS)).toEqual(WROTE_ONE);
             expect(problemsIn(logger)).toEqual([]);
+            expect(aboutTheList(logger)).toEqual(does === 'answers' ? [] : [USED_ITS_OWN]);
             expect(toolsIn(logger)).toEqual([
               'fdb_import_brokers',
               'fdb_business',
