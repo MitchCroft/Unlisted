@@ -554,6 +554,82 @@ export function describeReplyRepositoryContract(
       });
     });
 
+    describe('[reply-text] what somebody pasted', () => {
+      const words = (text: string): ReplyContent => content({ sender: '', subject: '', text });
+      const without = (its: string) => mail(reply(its, 'alpha', { content: undefined }));
+      const paste = (its: string, text: string, on = START, personId = ann) =>
+        repository.pasteText(personId, id(its), words(text), on);
+
+      it('is kept with a new reply unless the person wants no text', async () => {
+        const pasted = (its: string) =>
+          reply(its, 'alpha', { content: words(its), origin: 'pasted' });
+        await repository.chooseReplyTexts(ann, 'pasted', 0);
+        await repository.add(ann, [{ mailId: undefined, reply: pasted('r1') }]);
+        expect(await repository.find(ann, id('r1'))).toMatchObject({
+          ...{ origin: 'pasted', content: words('r1') },
+        });
+        expect((await repository.list(ann)).replies).toMatchObject([{ origin: 'pasted' }]);
+        await repository.chooseReplyTexts(ann, 'nothing', 1);
+        await repository.add(ann, [{ mailId: undefined, reply: pasted('r2') }]);
+        for (const its of ['r1', 'r2']) expect(await contentOf(its)).toBe('switched-off');
+      });
+
+      it('stands beside a reply that has no text, and can be written again', async () => {
+        await repository.add(ann, [without('r1'), without('r2')]);
+        for (const text of ['One', 'Two']) {
+          expect(await paste('r1', text)).toBe('saved');
+          expect(await repository.find(ann, id('r1'))).toMatchObject({
+            ...{ origin: 'pasted', kind: 'wants_id', content: words(text) },
+          });
+        }
+        expect(await repository.find(ann, id('r2'))).toMatchObject({
+          ...{ origin: 'mailbox', content: 'not-fetched' },
+        });
+      });
+
+      it('never takes the place of a text from the mailbox, or of "nothing"', async () => {
+        await repository.add(ann, [mail(reply('r1')), without('r2')]);
+        expect(await paste('r1', 'One')).toBe('has-text');
+        expect(await contentOf('r1')).toEqual(content());
+        await repository.chooseReplyTexts(ann, 'nothing', 1);
+        for (const [its, still] of [
+          ['r1', 'switched-off'],
+          ['r2', 'not-fetched'],
+        ] as const) {
+          expect(await paste(its, 'One')).toBe('switched-off');
+          expect(await contentOf(its)).toBe(still);
+        }
+      });
+
+      it('is not written over by a look that gets the text later', async () => {
+        const line = { place: 1, text: 'Reply: wants_id.' };
+        const later = reply('r1', 'alpha', { content: 'later', line });
+        await repository.add(ann, [{ mailId: undefined, reply: later }]);
+        expect(await paste('r1', 'One')).toBe('saved');
+        expect(await repository.listWithoutText(ann)).toEqual([]);
+        const texts = [{ id: id('r1'), receivedAt: START, storedAt: START, content: content() }];
+        await repository.addTexts(ann, { texts, done: [], tried: [], all: [] });
+        expect(await contentOf('r1')).toEqual(words('One'));
+      });
+
+      it('[retention] goes after its time, from the day on which it was pasted', async () => {
+        await repository.add(ann, [without('r1')]);
+        await paste('r1', 'One', daysLater(50));
+        await repository.removeOld(lookOn(140));
+        await repository.removeOld(lookOn(149));
+        expect(await contentOf('r1')).toEqual(words('One'));
+        await repository.removeOld(lookOn(151));
+        await repository.removeOld(lookOn(160));
+        expect(await contentOf('r1')).toBe('too-old');
+      });
+
+      it('[isolation-rule-1] is only for a reply of this person', async () => {
+        await repository.add(ann, [without('r1')]);
+        expect(await paste('r1', 'One', START, ben)).toBe('no-such-reply');
+        expect(await contentOf('r1')).toBe('not-fetched');
+      });
+    });
+
     describe('[retention] content that is too old', () => {
       it('goes after its time, of everybody, and the rest of the reply stays', async () => {
         const [old, young] = [reply('r1'), reply('r3', 'alpha', { storedAt: daysLater(50) })];

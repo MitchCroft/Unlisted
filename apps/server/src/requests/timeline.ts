@@ -24,10 +24,12 @@ export interface Happened {
  */
 export function timelineOf(happened: Happened): TimelineEntry[] {
   const { request, replies, history } = happened;
-  const alsoStored = linesOfReplies(history, replies);
+  const said = linesForOwnWords(history);
+  const shown = history.filter((line) => !said.has(line));
+  const alsoStored = linesOfReplies(shown, replies);
   const entries = [
     ...inOrder([
-      ...history
+      ...shown
         .filter((line) => !alsoStored.has(line))
         .map(({ day, text }) => ({ kind: 'note', at: timeOf(day), text }) as const),
     ]),
@@ -54,6 +56,7 @@ export const replyLine = (reply: ShownSummary, company: string): ReplyLine => ({
   isRead: reply.readAt !== undefined,
   waitsToBeRead: waitsToBeRead(reply),
   text: reply.origin === 'pasted' && reply.content === 'kept' ? 'pasted' : reply.content,
+  ...(reply.mayBeTwice === true ? { mayBeTwice: true } : {}),
 });
 
 interface Placed {
@@ -104,6 +107,23 @@ function formsOf({ request, sent, history }: Happened): TimelineEntry[] {
         : timeOf(day),
     text: index === forms.length - 1 ? request.formText : undefined,
   }));
+}
+
+/**
+ * When the person says that a form demands an ID, upstream writes that down and can note a reply for it right
+ * after. No company wrote that one. If it was a company after all, its stored reply is shown by itself.
+ */
+function linesForOwnWords(history: readonly HistoryLine[]): ReadonlySet<HistoryLine> {
+  const lines = new Set<HistoryLine>();
+  let demand: HistoryLine | undefined;
+  for (const line of history) {
+    if (line.isIdDemandOfForm) demand = line;
+    else if (line.replyKind !== undefined) {
+      if (demand?.day === line.day && demand !== undefined) lines.add(line);
+      demand = undefined;
+    }
+  }
+  return lines;
 }
 
 const DAY_IN_MS = 24 * 60 * 60 * 1000;

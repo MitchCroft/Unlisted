@@ -449,8 +449,13 @@ export function describeFormsAndRepliesContract(create: CreateGatewayHarness): v
         await harness.letterWent(letter.ref);
         await harness.brokerAsksFor('their form', letter.ref);
         const forms = await gateway.listForms(person, NEVER_STOPS);
+        const { replyLines } = await requestIn(harness, letter.ref);
 
         await gateway.reportForm(person, letter.ref, problem, NEVER_STOPS);
+
+        // The person said it, and the company wrote nothing.
+        expect(replyLines).toHaveLength(1);
+        expect((await requestIn(harness, letter.ref)).replyLines).toEqual(replyLines);
 
         const { waiting } = await gateway.readRecord(person);
         expect(waiting).toMatchObject([

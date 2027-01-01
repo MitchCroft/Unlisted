@@ -52,6 +52,14 @@ describe('[review-approve] [manual-send] what somebody decided about letters, an
     ).toEqual([]);
   });
 
+  it('has the letter that somebody said they had sent when they pasted its answer', () => {
+    const one = job('failed', about('add-reply', ONE));
+    const without = job('failed', { action: 'add-reply' });
+    expect(undoneDecisions([one, without])).toEqual([
+      { jobId: one.id, action: 'mark-sent', letter: { ref: ONE } },
+    ]);
+  });
+
   it('can be about any letter when it cannot be read, so it counts as "I sent this myself"', () => {
     for (const damaged of [undefined, 'marker', [], {}, about('mark-sent', 'marker'), { a: 1 }]) {
       const one = job('failed', damaged);

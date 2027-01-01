@@ -14,6 +14,7 @@ import {
   type ReplyRepository,
 } from '../ports/reply-repository.js';
 import type { ProblemCode } from '../problems/problems.js';
+import { toStorable } from './reply-keeper.js';
 import type {
   Reply,
   ReplyId,
@@ -22,6 +23,7 @@ import type {
   ShownReply,
   ShownSummary,
 } from './reply.js';
+import { withoutPageBreaks, wordsOf } from './same-text.js';
 
 export interface RepliesParts {
   readonly repository: ReplyRepository;
@@ -70,6 +72,10 @@ export type ChooseTextsResult =
       readonly replies: number;
     };
 
+export type PasteTextResult =
+  | ReplyResult
+  | { readonly ok: false; readonly reason: 'has-text' | 'texts-off' | 'only-the-owner' };
+
 const NO_SUCH_REPLY = { ok: false, reason: 'no-such-reply' } as const;
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
 /** A text that can be about anything is only for the owner. Helpers see that there is one. */
@@ -102,7 +108,13 @@ export class Replies {
       const list = await this.parts.repository.list(personId, ref);
       this.reportDamaged(personId, ref, list.damaged);
       const known = await this.withoutPromise(personId, list.replies);
-      const replies = known.map((reply) => shownTo(isOwner, reply));
+      const twice = await this.saidTwice(personId, list.replies);
+      const replies = known.map((reply) => {
+        const shown = shownTo(isOwner, reply);
+        return twice.has(reply.id) && shown.content === 'kept'
+          ? { ...shown, mayBeTwice: true as const }
+          : shown;
+      });
       return { ok: true, isOwner, ...list, replies };
     });
   }
@@ -119,6 +131,40 @@ export class Replies {
       const isThere = await repository.markRead(personId, id, clock.now());
       return isThere ? this.read(personId, id, isOwner) : NO_SUCH_REPLY;
     });
+  }
+
+  /**
+   * Words that somebody pastes beside a reply, for the history only. Nothing else gets them. They are kept as
+   * long as the texts from the mailbox.
+   */
+  async pasteText(
+    actor: Actor,
+    personId: PersonId,
+    id: ReplyId,
+    text: string,
+  ): Promise<PasteTextResult> {
+    return this.ifAllowed(actor, personId, 'manage', (isOwner) =>
+      this.unlessDamaged(
+        personId,
+        `the choice of ${personId}`,
+        async (): Promise<PasteTextResult> => {
+          const { clock, repository } = this.parts;
+          const isForOwnerOnly = (await repository.list(personId)).replies.some(
+            (reply) => reply.id === id && reply.forOwnerOnly,
+          );
+          if (isForOwnerOnly && !isOwner) return { ok: false, reason: 'only-the-owner' };
+          const content = {
+            ...{ sender: '', subject: '', text: withoutPageBreaks(text) },
+            ...{ isCut: false, hasAttachments: false },
+          };
+          const result = await repository.pasteText(personId, id, toStorable(content), clock.now());
+          return result === 'saved'
+            ? this.read(personId, id, isOwner)
+            : { ok: false, reason: result === 'switched-off' ? 'texts-off' : result };
+        },
+        CHOICE_DAMAGED,
+      ),
+    );
   }
 
   /** How the text of what companies write gets into the app for this person. */
@@ -165,6 +211,45 @@ export class Replies {
       await this.note(actor, personId, { texts: replyTexts, deleted });
     }
     return { ok: true, replyTexts };
+  }
+
+  /**
+   * Replies to one request that say the same, unless all of them came by mail. Words that were pasted beside a
+   * reply from the mailbox count as pasted, so two of those can be one answer as well.
+   */
+  private async saidTwice(
+    personId: PersonId,
+    replies: readonly ReplySummary[],
+  ): Promise<ReadonlySet<ReplyId>> {
+    const kept = replies.filter(({ content }) => content === 'kept');
+    // Most people have no request with a pasted one beside another one, and then no text is read.
+    const its = kept.filter(
+      ({ ref }) =>
+        kept.filter((each) => each.ref === ref).length > 1 &&
+        kept.some((each) => each.ref === ref && each.origin === 'pasted'),
+    );
+    const said = new Map<string, ReplySummary[]>();
+    for (const reply of its) {
+      const text = await this.textOf(personId, reply.id);
+      if (text === undefined) continue;
+      const what = `${reply.ref} ${wordsOf(text)}`;
+      said.set(what, [...(said.get(what) ?? []), reply]);
+    }
+    const twice = [...said.values()].filter(
+      (same) => same.length > 1 && same.some(({ origin }) => origin === 'pasted'),
+    );
+    return new Set(twice.flatMap((same) => same.map(({ id }) => id)));
+  }
+
+  /** A damaged one is told when somebody opens it. */
+  private async textOf(personId: PersonId, id: ReplyId): Promise<string | undefined> {
+    try {
+      const content = (await this.parts.repository.find(personId, id))?.content;
+      return typeof content === 'object' ? content.text : undefined;
+    } catch (error) {
+      if (error instanceof UnreadableReplyError) return undefined;
+      throw error;
+    }
   }
 
   /** What was saved is saved all the same when this fails. The log then has what the entry would have. */

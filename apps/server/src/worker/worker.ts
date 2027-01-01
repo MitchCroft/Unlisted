@@ -4,6 +4,7 @@ import {
   PersonFolderError,
   type Logger,
   type NewPersonFolders,
+  type PastedAnswers,
   type PersonFolders,
   type ReplyKeeper,
   type UpToDate,
@@ -14,6 +15,7 @@ export interface WorkerParts {
   readonly folders: Pick<PersonFolders, 'setUp'>;
   readonly newFolders: Pick<NewPersonFolders, 'makeMissing'>;
   readonly replies: Pick<ReplyKeeper, 'removeOld'>;
+  readonly pastedAnswers: Pick<PastedAnswers, 'removeLeft'>;
   /** Its handlers and its queue are the guarded ones (`RecordCheck.guard`). */
   readonly runner: Pick<JobRunner, 'start' | 'stop'>;
   /** The one that the handlers use. Alone it does what they could not. */
@@ -37,8 +39,9 @@ export class Worker {
    * Throws only the errors of the database.
    */
   async setUp(): Promise<void> {
-    const { folders, logger, newFolders, replies } = this.parts;
+    const { folders, logger, newFolders, pastedAnswers, replies } = this.parts;
     await replies.removeOld();
+    await pastedAnswers.removeLeft();
     try {
       await folders.setUp();
     } catch (error) {

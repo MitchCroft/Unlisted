@@ -2,6 +2,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import {
   check,
   list,
+  longText,
   object,
   oneOf,
   optional,
@@ -94,5 +95,36 @@ describe('[http-messages] a shape checks what comes from outside', () => {
   it('stops after 20 problems', () => {
     const result = check(list(yesOrNo, 1000), Array(1000).fill('x'));
     expect(result.ok ? [] : result.problems).toHaveLength(20);
+  });
+});
+
+describe('[http-messages] a text of many lines', () => {
+  const problem = (value: string) => {
+    const result = check(object({ text: longText(20) }), { text: value });
+    return result.ok ? undefined : result.problems[0]?.message;
+  };
+
+  it('can have lines, tabs, and letters and pictures of any kind', () => {
+    for (const good of [
+      'a',
+      'a\fb',
+      ' a\r\n\tb ',
+      '\u0085a',
+      '護照 😀',
+      '\u202ea',
+      'x'.repeat(20),
+    ]) {
+      expect(problem(good), JSON.stringify(good)).toBeUndefined();
+    }
+  });
+
+  it('has something in it, and nothing that no person types', () => {
+    const controls = [0, 7, 8, 11, 14, 27, 31, 127, 128, 132, 134, 155, 159];
+    const odd = controls.map((code) => `a${String.fromCharCode(code)}b`);
+    for (const bad of [' \n ', ' \f ', ...odd, 'a\ud800', '\udc00a']) {
+      expect(problem(bad), JSON.stringify(bad)).toContain('This is empty, or has a character');
+    }
+    expect(problem('')).toBeDefined();
+    expect(problem('x'.repeat(21))).toBe('This is too long');
   });
 });

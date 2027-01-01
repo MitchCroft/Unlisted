@@ -1,5 +1,12 @@
 import type { PersonId, RequestRef } from '../ids.js';
-import type { Reply, ReplyContent, ReplyId, ReplySummary, ReplyTexts } from '../replies/reply.js';
+import type {
+  Reply,
+  ReplyContent,
+  ReplyId,
+  ReplyOrigin,
+  ReplySummary,
+  ReplyTexts,
+} from '../replies/reply.js';
 import type { RetentionLook } from '../replies/retention.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 
@@ -31,6 +38,11 @@ export interface NewReply {
    * already is left alone. Undefined for a reply that upstream does not know.
    */
   readonly line?: LineOfReply;
+  /**
+   * `pasted` when somebody pasted it for the removal tool. Its content is kept unless the person wants none.
+   * Left out for one from the mailbox.
+   */
+  readonly origin?: ReplyOrigin;
 }
 
 export interface LineOfReply {
@@ -109,6 +121,15 @@ export class UnreadableReplyError extends DatabaseError {
   }
 }
 
+/** What came of words that somebody pasted beside a reply. Only after `saved` has anything changed. */
+export type PasteResult =
+  | 'saved'
+  | 'no-such-reply'
+  /** The text is from the mailbox. Nobody writes over what the company really wrote. */
+  | 'has-text'
+  /** The person wants no text to be kept. */
+  | 'switched-off';
+
 /** What came of a choice about the text of replies. */
 export type ChosenReplyTexts =
   | {
@@ -174,6 +195,17 @@ export interface ReplyRepository {
    * `UnreadableReplyError` when the reply is damaged.
    */
   find(personId: PersonId, id: ReplyId): Promise<Reply | undefined>;
+  /**
+   * Stores these words as the text of a reply that has none, or in place of words that were pasted before.
+   * They count as pasted, and are kept from `storedAt` on. What counts is what the person wants at this moment:
+   * fails with an `UnreadableReplyError` when that is damaged.
+   */
+  pasteText(
+    personId: PersonId,
+    id: ReplyId,
+    content: ReplyContent,
+    storedAt: Date,
+  ): Promise<PasteResult>;
   /** The first time stays. False when the person has no such reply. */
   markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean>;
   /**

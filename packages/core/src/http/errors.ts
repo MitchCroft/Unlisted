@@ -77,6 +77,19 @@ export interface Refusals extends SignInRefusals {
    * aside. Do not remember a yes: it is for these letters and this press.
    */
   'may-arrive-twice': { readonly letters: readonly NamedLetter[] };
+  /**
+   * Nothing was noted: the text names only these requests, which are to other companies than the one that it
+   * was pasted beside.
+   */
+  'which-request': { readonly refs: readonly string[] };
+  /** Nothing was noted: the letter or the form of this request still waits here. See `addReply`. */
+  'still-waits': NoDetails;
+  /** Nothing was noted: these words were added to this request before, or are its text from the mailbox. */
+  'same-answer': NoDetails;
+  /** This reply has its text from the mailbox, and nobody writes over that. */
+  'has-text': NoDetails;
+  /** The person wants no text of replies to be kept, so there is nothing to paste beside one. */
+  'texts-off': NoDetails;
   /** A job of this person is still running, or was cut off some minutes ago. Try again soon. */
   'work-not-over': NoDetails;
   /** Not so many mailboxes use this server as the page said. Ask again, with this number. */
@@ -118,6 +131,11 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'look-failed': true,
   'another-look': true,
   'may-arrive-twice': true,
+  'which-request': true,
+  'still-waits': true,
+  'same-answer': true,
+  'has-text': true,
+  'texts-off': true,
   'work-not-over': true,
   'confirm-take-back': true,
   'folder-unreadable': true,

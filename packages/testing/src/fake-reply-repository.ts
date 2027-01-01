@@ -4,6 +4,7 @@ import type {
   FetchedTexts,
   NewReply,
   NoContentBecause,
+  PasteResult,
   PersonId,
   ReadInLook,
   Reply,
@@ -124,8 +125,8 @@ export class FakeReplyRepository implements ReplyRepository {
         personId,
         reply: {
           ...rest,
-          ...{ readAt: undefined, origin: 'mailbox', forOwnerOnly: false },
-          content: contentToKeep(texts, content),
+          ...{ readAt: undefined, origin: rest.origin ?? 'mailbox', forOwnerOnly: false },
+          content: contentToKeep(texts, content, rest.origin),
         },
         line,
         storedAt,
@@ -211,6 +212,22 @@ export class FakeReplyRepository implements ReplyRepository {
       : answer(stored.reply);
   }
 
+  async pasteText(
+    personId: PersonId,
+    id: ReplyId,
+    content: ReplyContent,
+    storedAt: Date,
+  ): Promise<PasteResult> {
+    const stored = this.stored.get(id);
+    if (stored?.personId !== personId) return 'no-such-reply';
+    if ((await this.replyTexts(personId)) === 'nothing') return 'switched-off';
+    const { reply } = stored;
+    if (isContent(reply) && reply.origin === 'mailbox') return 'has-text';
+    const pasted = { ...reply, origin: 'pasted', content: structuredClone(content) } as const;
+    this.stored.set(id, { ...stored, storedAt, notedAt: undefined, reply: pasted });
+    return 'saved';
+  }
+
   markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean> {
     const stored = this.stored.get(id);
     if (stored?.personId !== personId) return Promise.resolve(false);
@@ -291,9 +308,10 @@ const isSame = (one: NewReply['line'], other: NewReply['line']): boolean =>
 function contentToKeep(
   texts: ReplyTexts | 'damaged',
   content: NewReply['content'],
+  origin: NewReply['origin'],
 ): ReplyContent | NoContentBecause {
   if (texts === 'nothing') return OFF;
-  if (texts === 'pasted') return 'not-fetched';
+  if (texts === 'pasted' && origin !== 'pasted') return 'not-fetched';
   return content === 'later' ? 'not-yet' : (content ?? 'not-fetched');
 }
 

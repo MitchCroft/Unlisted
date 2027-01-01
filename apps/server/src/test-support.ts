@@ -6,11 +6,13 @@ import {
   FakeFolderDetails,
   FakeJobRepository,
   FakePersonFolders,
+  FakePastedAnswerRepository,
   FakePersonRepository,
   FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
+  FakeWaitingFormRepository,
   SignInSetup,
   type RecordingLogger,
 } from '@unlisted/testing';
@@ -34,6 +36,7 @@ export function fakeAdapters(
   const { serviceAccountRepository } = setup;
   const people = new FakePersonRepository();
   const [jobRepository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
+  const pastedAnswers = new FakePastedAnswerRepository(jobRepository);
   return {
     clock,
     timers,
@@ -50,6 +53,8 @@ export function fakeAdapters(
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
+    pastedAnswers,
+    waitingForms: new FakeWaitingFormRepository(),
     credentialRepository: new FakeCredentialRepository(),
     allowedMailServers: new FakeAllowedMailServers(),
     sendings: new FakeSendingRepository({
@@ -57,6 +62,7 @@ export function fakeAdapters(
       jobs: jobRepository,
       requests,
       audit: setup.audit,
+      pastedAnswers,
     }),
     accountRepository,
     serviceAccountRepository,

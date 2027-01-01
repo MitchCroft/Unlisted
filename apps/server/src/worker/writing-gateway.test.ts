@@ -1,7 +1,14 @@
 import { asPersonId } from '@unlisted/core';
 import { EVERY_BROKER, FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
-import { onlyForServer, onlyReading, onlyWriting, withoutReadingMail } from './writing-gateway.js';
+import {
+  onlyAnswering,
+  onlyForServer,
+  onlyListing,
+  onlyReading,
+  onlyWriting,
+  withoutReadingMail,
+} from './writing-gateway.js';
 
 /** All data is synthetic. */
 const ann = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
@@ -11,8 +18,8 @@ describe('[job-cycle] what the server can use of upstream', () => {
     const upstream = new FakeUpstreamGateway();
     const all: object = onlyForServer(upstream);
     expect(Object.keys(all).sort()).toEqual([
-      ...['markSent', 'prepare', 'readRecord', 'readReplies'],
-      ...['sendQueued', 'setAside', 'setProfile'],
+      ...['addReply', 'listForms', 'markSent', 'prepare', 'readRecord', 'readReplies'],
+      ...['reportForm', 'sendQueued', 'setAside', 'setProfile'],
     ]);
     const reading: object = onlyReading(upstream);
     expect(Object.keys(reading).sort()).toEqual(['readRecord', 'readReplies']);
@@ -27,6 +34,7 @@ describe('[job-cycle] what the server can use of upstream', () => {
       'markSent',
       'prepare',
       'readRecord',
+      'reportForm',
       'sendQueued',
       'setAside',
       'setProfile',
@@ -38,6 +46,12 @@ describe('[job-cycle] what the server can use of upstream', () => {
     const gateway: object = onlyWriting(new FakeUpstreamGateway());
     expect(Object.keys(gateway).sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
     expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);
+  });
+
+  it('lets only what is for pasted answers add one, and only what lists forms do that', () => {
+    const upstream = new FakeUpstreamGateway();
+    expect(Object.keys(onlyAnswering(upstream)).sort()).toEqual(['addReply', 'readRecord']);
+    expect(Object.keys(onlyListing(upstream)).sort()).toEqual(['listForms', 'readRecord']);
   });
 
   it('passes on the rest as it is', async () => {

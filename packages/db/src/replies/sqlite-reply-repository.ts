@@ -2,9 +2,11 @@ import { FIRST_LETTERS, MOST_TRIES, asReplyId, asRequestRef, retentionStep } fro
 import type {
   ChosenReplyTexts,
   FetchedTexts,
+  PasteResult,
   PersonId,
   ReadInLook,
   Reply,
+  ReplyContent,
   ReplyId,
   ReplyList,
   ReplyRepository,
@@ -45,6 +47,7 @@ import {
   toList,
   toReply,
   toReplyTexts,
+  whatToPaste,
   whatToSave,
   withDoubt,
   withoutText,
@@ -255,6 +258,28 @@ export class SqliteReplyRepository implements ReplyRepository {
         isCut: toFlag(isCut),
         hasAttachments: toFlag(hasAttachments),
       });
+    });
+  }
+
+  pasteText(
+    personId: PersonId,
+    id: ReplyId,
+    content: ReplyContent,
+    storedAt: Date,
+  ): Promise<PasteResult> {
+    return this.deleting((tx) => {
+      const its = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
+      const row = tx
+        .select({ origin: SUMMARY.origin, hasText: CONTENT })
+        .from(reply)
+        .where(itsReply(personId, id))
+        .get();
+      const { columns, result } = whatToPaste(personId, its?.texts, row, content, storedAt);
+      if (columns !== undefined) {
+        tx.update(reply).set(columns).where(itsReply(personId, id)).run();
+      }
+      // The words from before are gone when there were some.
+      return { result, deleted: columns !== undefined && row?.hasText ? 1 : 0 };
     });
   }
 

@@ -4,11 +4,13 @@ import {
   FakeEventRepository,
   FakeFolderDetails,
   FakeJobRepository,
+  FakePastedAnswerRepository,
   FakePersonRepository,
   FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
+  FakeWaitingFormRepository,
   SignInSetup,
 } from '@unlisted/testing';
 import type { OpenRepositories } from './compose.js';
@@ -17,9 +19,10 @@ import type { OpenRepositories } from './compose.js';
 export function fakeRepositories(
   close: OpenRepositories['close'] = () => Promise.resolve(),
   { accountRepository, serviceAccountRepository, sessionRepository, audit } = new SignInSetup(),
-): OpenRepositories {
+): OpenRepositories & { readonly pastedAnswers: FakePastedAnswerRepository } {
   const people = new FakePersonRepository();
   const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
+  const pastedAnswers = new FakePastedAnswerRepository(jobs);
   return {
     accessRepository: people,
     accountRepository,
@@ -36,8 +39,10 @@ export function fakeRepositories(
     requests,
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
-    sendings: new FakeSendingRepository({ people, jobs, requests, audit }),
+    sendings: new FakeSendingRepository({ people, jobs, requests, audit, pastedAnswers }),
     events: new FakeEventRepository(people, []),
+    pastedAnswers,
+    waitingForms: new FakeWaitingFormRepository(),
     close,
   };
 }

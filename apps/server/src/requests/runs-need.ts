@@ -32,6 +32,13 @@ export class RunsNeed {
         if (letters.length > 0) needs.set(id, { reason: 'letters-stayed', letters });
       }
     }
+    for (const { failure, id, kind } of jobs) {
+      if (kind !== 'act') continue;
+      // The page that added the text has been told the requests at once. This is for the rare case in which
+      // only the job found them, and it keeps nothing of the text.
+      if (failure === 'which-request') needs.set(id, { reason: failure, refs: [] });
+      if (failure === 'still-waits') needs.set(id, { reason: failure });
+    }
     const send = jobs.find(({ kind }) => kind === 'send_approved');
     if (send?.state === 'failed' && (await this.isWithoutOk(personId, send.id))) {
       needs.set(send.id, { reason: 'your-ok' });

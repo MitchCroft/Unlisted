@@ -8,14 +8,23 @@ export interface HistoryLine {
   readonly replyKind: string | undefined;
   /** The line says that the person submitted a form. */
   readonly isForm: boolean;
+  /** The line says that the form of the company demands an identity document. */
+  readonly isIdDemandOfForm: boolean;
 }
 
 const LINE = /^(\d{4}-\d{2}-\d{2}) {2}(.*)$/s;
 /** Upstream writes this line for each reply that it reads, and nothing else in it. */
 const REPLY = /^Reply: (\w+)\.$/;
 const FORM = /^(?:Form|Reminder form) submitted\. /;
+const FORM_DEMANDS_ID = 'Their form demands an identity document.';
 
 export function readHistoryLine(line: string): HistoryLine {
   const [, day, text = line] = LINE.exec(line) ?? [];
-  return { day, text, replyKind: REPLY.exec(text)?.[1], isForm: FORM.test(text) };
+  return {
+    day,
+    text,
+    replyKind: REPLY.exec(text)?.[1],
+    isForm: FORM.test(text),
+    isIdDemandOfForm: text === FORM_DEMANDS_ID,
+  };
 }

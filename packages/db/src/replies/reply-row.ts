@@ -5,6 +5,7 @@ import type {
   FetchedTexts,
   NewReply,
   NoContentBecause,
+  PasteResult,
   PersonId,
   ReadInLook,
   Reply,
@@ -243,7 +244,7 @@ export function replyRows(
       return true;
     })
     .flatMap(({ reply }) => (reply === undefined ? [] : [reply]))
-    .map(({ id, ref, receivedAt, storedAt, kind, content, line }, index) => ({
+    .map(({ id, ref, receivedAt, storedAt, kind, content, line, origin }, index) => ({
       id,
       personId,
       requestRef: ref,
@@ -252,10 +253,10 @@ export function replyRows(
       storedAt,
       class: kind,
       readAt: null,
-      ...contentColumns(contentToKeep(personId, content, chosen)),
+      ...contentColumns(contentToKeep(personId, content, chosen, origin)),
       historyLine: line?.place ?? null,
       lineHash: line === undefined ? null : hashOfLine(line.text),
-      origin: 'mailbox',
+      origin: origin ?? 'mailbox',
       forOwnerOnly: false,
     }));
 }
@@ -267,13 +268,31 @@ function contentToKeep(
   personId: PersonId,
   content: NewReply['content'],
   chosen: unknown,
+  origin: NewReply['origin'],
 ): ReplyContent | NoContentBecause {
   const isText = typeof content === 'object';
   const texts = isText ? toReplyTexts(personId, chosen) : chosenIn(chosen);
   if (texts === 'nothing') return 'switched-off';
-  if (texts === 'pasted') return 'not-fetched';
+  if (texts === 'pasted' && origin !== 'pasted') return 'not-fetched';
   // Also while the choice is damaged. Then no text is fetched until somebody has chosen again.
   return content === 'later' ? 'not-yet' : (content ?? 'not-fetched');
+}
+
+/** What `pasteText` may do, by what is there. Without `columns` it changes nothing. */
+export function whatToPaste(
+  personId: PersonId,
+  chosen: unknown,
+  row: { readonly origin: unknown; readonly hasText: unknown } | undefined,
+  content: ReplyContent,
+  storedAt: Date,
+): { readonly result: PasteResult; readonly columns?: Partial<ReplyRow> } {
+  if (row === undefined) return { result: 'no-such-reply' };
+  if (toReplyTexts(personId, chosen) === 'nothing') return { result: 'switched-off' };
+  // SQLite has a number for a flag. An origin that is damaged says nothing about who wrote the text.
+  const hasText = row.hasText === true || row.hasText === 1;
+  if (hasText && row.origin !== 'pasted') return { result: 'has-text' };
+  const columns = { ...contentColumns(content), origin: 'pasted', storedAt } as const;
+  return { result: 'saved', columns };
 }
 
 /** What `addTexts` has to save, by what the person wants at this moment. */

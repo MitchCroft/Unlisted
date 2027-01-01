@@ -14,14 +14,18 @@ import type { SendingRepository } from '../ports/sending-repository.js';
 import type { TextHash } from '../ports/text-hash.js';
 import {
   UpstreamError,
+  type FormProblem,
   type LetterId,
   type ShownLetter,
   type UpstreamGateway,
   type UpstreamRecord,
+  type UpstreamRequest,
 } from '../ports/upstream.js';
+import type { PastedAnswers } from '../replies/pasted-answers.js';
 import type { KeptLetter } from '../requests/request.js';
 import { storedLetter } from '../requests/stored-text.js';
 import { fingerprintOf, formFingerprint } from './fingerprints.js';
+import { isFormOnHold, isFormWaiting } from './list-waiting-forms.js';
 import { letterName, type LetterInDoubt } from './sending.js';
 import type { ShownOnPage } from './sendings.js';
 
@@ -30,7 +34,9 @@ export interface ActOnLettersParts {
   readonly sendings: Pick<SendingRepository, 'listInDoubt'>;
   readonly requests: Pick<RequestRepository, 'load' | 'addSent'>;
   readonly audit: Pick<AuditRepository, 'add' | 'list'>;
-  readonly gateway: Pick<UpstreamGateway, 'readRecord' | 'setAside' | 'markSent'>;
+  readonly gateway: Pick<UpstreamGateway, 'readRecord' | 'setAside' | 'markSent' | 'reportForm'>;
+  /** What gives a pasted answer to the removal tool. */
+  readonly answers: Pick<PastedAnswers, 'run'>;
   readonly hash: TextHash;
   readonly ids: IdGenerator;
   readonly logger: Logger;
@@ -39,7 +45,10 @@ export interface ActOnLettersParts {
 type Action = 'set-aside' | 'mark-sent';
 
 /** What an `act` job gets for letters and forms, as the page showed them. */
-export const whatToAct = (action: Action, shown: readonly ShownOnPage[]): JobArguments => ({
+export const whatToAct = (
+  action: NonNullable<JobArguments['action']>,
+  shown: readonly ShownOnPage[],
+): JobArguments => ({
   action,
   letters: shown.map(({ followUp, ref }) => (followUp === undefined ? ref : `${ref}:${followUp}`)),
   shown: shown.map(({ fingerprint }) => fingerprint),
@@ -64,6 +73,9 @@ interface Done {
  *
  * With `mark-sent` and no letters, it is about every letter in doubt of which the person said that it went
  * or counts as sent. `Sendings.answer` queues that.
+ *
+ * With `add-reply`, somebody pasted an answer. If its letter still waits here and they said that they sent
+ * exactly that one, it is marked first. If that does not work, the answer goes nowhere.
  */
 export class ActOnLetters implements JobHandler {
   constructor(private readonly parts: ActOnLettersParts) {}
@@ -71,6 +83,8 @@ export class ActOnLetters implements JobHandler {
   async run(job: Job, hold: JobHold): Promise<JobResult> {
     const { action, letters, shown } = job.arguments;
     if (action === 'mark-sent' && letters === undefined) return this.tellWhatWent(job, hold);
+    if (action === 'report-form') return this.reportForm(job, hold);
+    if (action === 'add-reply') return this.addAnswer(job, hold);
     const isKnown = action === 'set-aside' || action === 'mark-sent';
     if (isKnown && letters !== undefined && letters.length === shown?.length) {
       return this.act(
@@ -80,8 +94,55 @@ export class ActOnLetters implements JobHandler {
         hold,
       );
     }
-    this.parts.logger.warn('A job was not done: it does not say what to do', { jobId: job.id });
+    return this.notClear(job);
+  }
+
+  private notClear({ id: jobId }: Job): JobResult {
+    this.parts.logger.warn('A job was not done: it does not say what to do', { jobId });
     return { outcome: 'failed', failure: 'not-started' };
+  }
+
+  private async addAnswer(job: Job, hold: JobHold): Promise<JobResult> {
+    const { letters, shown } = job.arguments;
+    if (letters === undefined) return this.parts.answers.run(job, hold);
+    const [[name], [fingerprint]] = [letters, shown ?? []];
+    const isOne = letters.length === 1 && shown?.length === 1 && name !== undefined;
+    if (!isOne) return this.notClear(job);
+    const marked = await this.act('mark-sent', new Map([[name, fingerprint]]), job, hold);
+    if (marked.outcome !== 'done') return marked;
+    const { saveFirst } = marked;
+    const added = await this.parts.answers.run(job, hold);
+    return { ...added, ...(saveFirst === undefined ? {} : { saveFirst }) };
+  }
+
+  /** What the person says about a form, as it was on their screen. */
+  private async reportForm(job: Job, hold: JobHold): Promise<JobResult> {
+    const { gateway, hash, logger } = this.parts;
+    const { id: jobId, personId } = job;
+    const { letters, problem, shown } = job.arguments;
+    const [name, fingerprint] = [letters?.[0], shown?.[0]];
+    const isOne = letters?.length === 1 && shown?.length === 1;
+    if (!isOne || fingerprint === undefined || problem === undefined) return this.notClear(job);
+    const { requests } = await gateway.readRecord(personId);
+    const form = requests.find(({ ref }) => ref === name);
+    const isThere =
+      form !== undefined &&
+      canReport(problem, form) &&
+      formFingerprint({ ref: form.ref, formText: form.formText ?? '' }, hash) === fingerprint;
+    if (!isThere) return { outcome: 'failed', failure: 'letters-changed' };
+    if (!(await hold.confirm())) return { outcome: 'failed' };
+    try {
+      await gateway.reportForm(personId, form.ref, problem, hold.stop);
+    } catch (error) {
+      if (!(error instanceof UpstreamError) || error.problem !== 'refused') throw error;
+      logger.warn('The removal tool did not take what was said about a form', {
+        jobId,
+        ...describeError(error),
+      });
+      return { outcome: 'failed', failure: 'letters-changed' };
+    }
+    logger.info('The removal tool was told what is wrong with a form', { jobId });
+    return { outcome: 'done' };
   }
 
   private async act(
@@ -244,6 +305,18 @@ export class ActOnLetters implements JobHandler {
   }
 }
 
+/**
+ * Whether this can be said of the form now. That it demands an identity document is said once: a second time
+ * can make the removal tool write a final notice, as if the company had asked twice.
+ */
+export const canReport = (
+  problem: FormProblem,
+  request: Pick<UpstreamRequest, 'formText' | 'state' | 'formDemandsId'>,
+): boolean => {
+  if (problem === 'try-again') return isFormOnHold(request);
+  return isFormWaiting(request) && !(problem === 'demands-id' && request.formDemandsId === true);
+};
+
 /** Upstream's name for a letter or a form, as `JobArguments.letters` has it. */
 const nameInJob = ({ followUp, ref }: LetterId): string =>
   followUp === undefined ? ref : `${ref}:${followUp}`;
@@ -251,7 +324,7 @@ const nameInJob = ({ followUp, ref }: LetterId): string =>
 /** Every letter and form that waits, by its name. */
 function whatWaits({ requests, waiting }: UpstreamRecord): ReadonlyMap<string, Found> {
   const forms = requests
-    .filter(({ formText, state }) => formText !== undefined && ['draft', 'form'].includes(state))
+    .filter(isFormWaiting)
     .map(({ formText = '', ref }): Found => ({ id: { ref }, shown: { ref, formText } }));
   const letters = waiting.map((letter): Found => ({ id: letter, shown: letter }));
   return new Map([...forms, ...letters].map((each) => [nameInJob(each.id), each]));

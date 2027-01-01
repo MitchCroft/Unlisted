@@ -18,6 +18,7 @@ import {
   FailedSignIns,
   FirstAdmin,
   HoldMessages,
+  ListWaitingForms,
   MailServerCheck,
   MailServersForAdmins,
   MailboxLooks,
@@ -26,6 +27,7 @@ import {
   NewPersonFolders,
   OpenQuestions,
   PasswordSignIn,
+  PastedAnswers,
   People,
   PeopleOnHold,
   ReadReplies,
@@ -55,6 +57,7 @@ import {
   type EventRepository,
   type FolderDetails,
   type IdGenerator,
+  type JobHandlers,
   type JobRepository,
   type KnownBrowsers,
   type KnownPeople,
@@ -65,6 +68,7 @@ import {
   type OpenJobs,
   type PasswordAuthProvider,
   type PasswordHasher,
+  type PastedAnswerRepository,
   type PersonFolders,
   type PersonRepository,
   type MailboxLookRepository,
@@ -79,6 +83,7 @@ import {
   type Timers,
   type TokenGenerator,
   type UpstreamRuns,
+  type WaitingFormRepository,
 } from '@unlisted/core';
 import {
   createAccountRepository,
@@ -90,6 +95,7 @@ import {
   createJobRepository,
   createKnownPeople,
   createOpenJobs,
+  createPastedAnswerRepository,
   createPersonRepository,
   createMailboxLookRepository,
   createReplyRepository,
@@ -97,6 +103,7 @@ import {
   createSendingRepository,
   createServiceAccountRepository,
   createSessionRepository,
+  createWaitingFormRepository,
   databasePort,
   openDatabase,
   type DatabaseOptions,
@@ -133,6 +140,7 @@ import { FewerCompanies } from './people/fewer-companies.js';
 import { KnownPlaces } from './people/known-places.js';
 import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
+import { AnswersByHand } from './replies/answers-by-hand.js';
 import { ReplyAnswers } from './replies/reply-answers.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import { lookAtService } from './start-check/sign-in-service.js';
@@ -143,7 +151,9 @@ import { JobStarts } from './worker/job-starts.js';
 import { LettersSoFar } from './worker/letters-so-far.js';
 import { Worker } from './worker/worker.js';
 import {
+  onlyAnswering,
   onlyForServer,
+  onlyListing,
   onlyReading,
   onlyWriting,
   withoutReadingMail,
@@ -187,6 +197,8 @@ export interface Container {
   readonly replies: Replies;
   /** What the pages see of the replies, and "Check now". */
   readonly replyAnswers: ReplyAnswers;
+  /** "Add an answer": one that came by post, by phone or in the spam. */
+  readonly answersByHand: AnswersByHand;
   readonly looks: MailboxLooks;
   /** For `composeWorker`, which fills it. It is in memory only. */
   readonly unclearMail: UnclearMail;
@@ -344,6 +356,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const unclearMail = new UnclearMail(clock);
   const letterDecisions = new LetterDecisions({
     ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
+    readHistoryLine,
     decide: new Sendings({
       ...{ access, requests, sendings, remindersWait, hash, clock, ids },
       ...{ people: adapters.people, mailboxes: credentials },
@@ -379,6 +392,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       people,
       ...{ unclearMail, mailboxes: credentials, jobStarts },
     }),
+    answersByHand: new AnswersByHand({
+      ...{ access, requests, letterDecisions, hash },
+      ...{ answers: adapters.pastedAnswers, replies: adapters.replies },
+    }),
     looks: new MailboxLooks({
       ...{ repository: adapters.looks, jobs: jobRepository, access, clock },
     }),
@@ -411,6 +428,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       events: adapters.events,
       mailboxes: credentials,
       looks: adapters.looks,
+      forms: adapters.waitingForms,
       places,
       readHistoryLine,
       hash,
@@ -448,6 +466,9 @@ export interface Repositories {
   readonly looks: MailboxLookRepository;
   readonly sendings: SendingRepository;
   readonly events: EventRepository;
+  /** Texts on their way to the removal tool. Each goes when its job has ended. */
+  readonly pastedAnswers: PastedAnswerRepository;
+  readonly waitingForms: WaitingFormRepository;
 }
 
 /** Those that `compose` needs. The others are for the jobs. */
@@ -468,7 +489,9 @@ export type UsedByRequests =
   | 'replies'
   | 'looks'
   | 'sendings'
-  | 'events';
+  | 'events'
+  | 'pastedAnswers'
+  | 'waitingForms';
 
 export interface OpenRepositories extends Repositories {
   readonly close: () => Promise<void>;
@@ -496,6 +519,8 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     looks: createMailboxLookRepository(database),
     sendings: createSendingRepository(database, options.clock),
     events: createEventRepository(database),
+    pastedAnswers: createPastedAnswerRepository(database),
+    waitingForms: createWaitingFormRepository(database),
     close: () => database.close(),
   };
 }
@@ -693,39 +718,53 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const afterJobs = new AfterJobs({ upToDate, repository: requests, timers });
   // `AfterJobs` is around the questions: the look at the record that they take tells nobody what is new.
   // Both are inside the check, so that the person is still held, and only a folder that was checked is read.
+  const pastedAnswers = new PastedAnswers({
+    ...{ answers: repositories.pastedAnswers, gateway: onlyAnswering(gateway), keeper },
+    ...{ replies: repositories.replies, logger },
+  });
+  const waitingForms = new ListWaitingForms({
+    ...{ gateway: onlyListing(gateway), forms: repositories.waitingForms, hash, logger },
+  });
+  // What became of an older pasted answer is noted before anything can add another reply, and the forms are
+  // listed at the end, when nothing changes them any more.
+  const listing = (own: JobHandlers) => waitingForms.around(pastedAnswers.around(own));
   const handlers = afterJobs.around(
-    questions.guard({
-      ...createWritingHandlers({
-        ...{ people, folderDetails, questions, remindersWait, lettersSoFar, logger },
-        gateway: onlyWriting(gateway),
+    questions.guard(
+      listing({
+        ...createWritingHandlers({
+          ...{ people, folderDetails, questions, remindersWait, lettersSoFar, logger },
+          gateway: onlyWriting(gateway),
+        }),
+        send_approved: new SendApproved({
+          ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
+          ...{ people, remindersWait, requests, sendings },
+          mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
+          daily: needs.daily,
+        }),
+        act: new ActOnLetters({
+          answers: pastedAnswers,
+          ...{ access, audit, gateway: sending, hash, ids, logger, requests, sendings },
+        }),
+        read_replies: new ReadReplies({
+          ...{ people, keeper, clock, logger, looks: repositories.looks },
+          mailboxes: new StoredMailboxesToLookInto(credentialRepository, reader, hash),
+          gateway: onlyReading(gateway),
+          reader: needs.createReplyReader({ mailServers, logger }),
+          unclearMail: needs.unclearMail,
+        }),
       }),
-      send_approved: new SendApproved({
-        ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
-        ...{ people, remindersWait, requests, sendings },
-        mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
-        daily: needs.daily,
-      }),
-      act: new ActOnLetters({
-        ...{ access, audit, gateway: sending, hash, ids, logger, requests, sendings },
-      }),
-      read_replies: new ReadReplies({
-        ...{ people, keeper, clock, logger, looks: repositories.looks },
-        mailboxes: new StoredMailboxesToLookInto(credentialRepository, reader, hash),
-        gateway: onlyReading(gateway),
-        reader: needs.createReplyReader({ mailServers, logger }),
-        unclearMail: needs.unclearMail,
-      }),
-    }),
+    ),
   );
   const guarded = check.guard(
     // Around all that, so that the number stays until the list of the requests has the letters.
     lettersSoFar.around(handlers),
-    repositories.jobRepository,
+    pastedAnswers.forgetWith(repositories.jobRepository),
   );
   const worker = new Worker({
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     replies: keeper,
+    pastedAnswers,
     // The queue has to be the guarded one too. With the plain one, nobody gets a second job.
     runner: new JobRunner({
       ...guarded,
