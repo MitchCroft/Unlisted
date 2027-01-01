@@ -311,17 +311,17 @@ describe
         expect(await person.request(letter)).toEqual(request);
       });
 
-      it('sets a waiting answer aside by itself when the broker points to its form again', async (test) => {
+      it('keeps a waiting answer when the broker points to its form again after it was submitted', async (test) => {
         const [person, letter] = await overdue(test);
         await reply(person, letter, USE_FORM);
         await person.call('fdb_mark_sent', { refs: letter.ref });
         await reply(person, letter, ID_DEMAND);
         expect(await queued(person)).toEqual(['answer-wants_id']);
         await reply(person, letter, USE_FORM);
-        expect(await queued(person)).toEqual([]);
+        expect(await queued(person)).toEqual(['answer-wants_id']);
         const request = await person.request(letter);
-        expect(request).toMatchObject({ state: 'answered', answers: [] });
-        expect(request.log.join()).toContain('Answer wants id set aside, not sent.');
+        expect(request).toMatchObject({ state: 'answered', answers: ['wants_id'] });
+        expect(request.log.join()).not.toContain('set aside');
       });
 
       it('keeps an answer in the queue when an opt-out is reported after a form follow-up', async (test) => {

@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import {
+  type AnswersFrom,
   areSameLetters,
   asRequestRef,
   UpstreamError,
@@ -389,6 +390,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     let hasConsent = true;
     for (const letter of going) {
       if (isTwoInARow()) break;
+      // It went off the queue with the one that bounced.
+      if (bounced.some(({ ref }) => ref === letter.ref)) continue;
       // One alone ends nothing until all follow-ups and the first of the first letters had their turn.
       if (letter.followUp === undefined && letter !== first[0] && isInDoubt()) break;
       hasConsent = (await this.consentOf(personId)) === consent;
@@ -560,6 +563,8 @@ interface FakeRequest {
   /** The address that the broker named instead of the one on the list. */
   movedTo?: string;
   bouncedTo?: string;
+  /** The person said so, at any time before. */
+  formSubmitted?: boolean;
   /** What became of the newest answer, unless it waits. */
   answer?: Extract<AnswerProgress, 'sent' | 'set_aside'>;
   readonly log: string[];
@@ -746,6 +751,7 @@ function goBack(request: FakeRequest): void {
 function bounce(person: FakePerson, { ref, to }: WaitingLetter): void {
   const request = requestOf(person, ref);
   for (const mail of person.followUps.filter((each) => each.ref === ref)) setAside(person, mail);
+  request.log.push(`Bounced: ${to} does not exist.`);
   request.bouncedTo = to;
   request.state = request.broker.form === undefined ? 'bounced' : 'form';
   if (request.state === 'form') {
@@ -779,6 +785,7 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
     // Upstream forgets the letter once the form went.
     request.sentLetter = 'unknown';
   }
+  if (request.via === 'form') request.formSubmitted = true;
   const isReminder = request.remindedAt !== undefined;
   if (isReminder) request.remindedAt = now;
   if (isReminder && request.via === 'form') request.reminderSent = true;
@@ -808,11 +815,15 @@ function answer(person: FakePerson, reply: BrokerReply): BrokerReply {
   const { ref, kind } = reply;
   const request = requestOf(person, ref);
   request.log.push(`Reply: ${kind}.`);
+  if (hasResult(request) && TOO_LATE.includes(kind)) return reply;
+  // The person has done that, so this is most likely the same automatic mail again.
+  if (kind === 'use_form' && request.formSubmitted === true && request.state !== 'form') {
+    return reply;
+  }
   if (!CHANGES_NOTHING.includes(kind)) {
     // What waits for the broker is out of date now.
     for (const mail of person.followUps.filter((each) => each.ref === ref)) setAside(person, mail);
   }
-  if (hasResult(request) && TOO_LATE.includes(kind)) return reply;
   if (kind === 'use_form' && request.broker.form !== undefined) {
     request.state = 'form';
     if (request.via === 'email') request.letterText = request.text;
@@ -897,9 +908,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
     ...(replyLines.length === 0 ? {} : { replyLines }),
     ...(request.log.includes(FORM_DEMANDS_ID) ? { formDemandsId: true } : {}),
-    ...(broker.email === undefined
-      ? {}
-      : { answersFrom: { address: broker.email, domains: [broker.email.split('@')[1] ?? ''] } }),
+    ...(broker.email === undefined ? {} : { answersFrom: answersFrom(broker.email) }),
     ...(request.letterIds.length === 0 ? {} : { letterIds: [...request.letterIds] }),
     sendRefused: false,
     answer: waits('answer') ? 'queued' : (request.answer ?? 'not_sent'),
@@ -914,4 +923,9 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(bouncedTo === undefined ? {} : { bouncedTo }),
     ...(via === 'form' ? { formText: request.text } : {}),
   };
+}
+
+function answersFrom(address: string): AnswersFrom {
+  const ownDomains = [address.split('@')[1] ?? ''];
+  return { address, ownDomains, domains: ownDomains };
 }

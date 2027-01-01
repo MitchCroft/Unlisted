@@ -133,6 +133,8 @@ export const texts = {
   reply: 'the reply',
   from: 'From',
   subject: 'Subject',
+  onlyInText:
+    'Only the text of this mail names the request, so parts of it can be about something else. Nobody but you sees it here.',
   isCut: 'Only the start of the text is here. The whole mail is in the mailbox.',
   attachment: 'There was an attachment. It is only in the mailbox.',
   noText: {

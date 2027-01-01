@@ -87,7 +87,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       zoe.receive({
         from,
         subject: 'Your request',
-        body: `marker ${done} You wrote: [${alpha.ref}]`,
+        body: `${done} You wrote: [${alpha.ref}]`,
         messageId: '<quote@alpha.example.org>',
       });
       zoe.receive({
@@ -140,15 +140,21 @@ describe.skipIf(upstreamDirectory === undefined)(
       const found = Object.fromEntries(
         mails.map((mail) => [
           mail.mailId.replace(/^sha256:.*/, 'without an id'),
-          mail.outcome === 'read' ? [mail.ref, mail.content.text] : [mail.because, mail.ref],
+          mail.outcome === 'not-read'
+            ? [mail.because, mail.ref]
+            : [mail.ref, mail.content.text, ...(mail.outcome === 'read' ? [] : [mail.outcome])],
         ]),
       );
       expect(found).toEqual({
         '<thread@alpha.example.org>': [alpha.ref, `${done} Alpha.`],
         '<stranger@other.example.com>': [alpha.ref, 'From somebody else.'],
         '<receipt@alpha.example.org>': ['names-no-request', undefined],
-        // Upstream acts on this one, and the rule of #169 does not give its text.
-        '<quote@alpha.example.org>': ['only-in-text', alpha.ref],
+        // Upstream acts on this one too. Its text is only for the owner of the person (#474).
+        '<quote@alpha.example.org>': [
+          alpha.ref,
+          `${done} You wrote: [${alpha.ref}]`,
+          'named-in-text',
+        ],
         '<number@gamma.example.org>': [
           gamma.ref,
           'We received it. Your reference number is PRV-7K2M9QXA4.',

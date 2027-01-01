@@ -375,6 +375,83 @@ describe('[replies] [reply-text] the texts of a look', () => {
   });
 });
 
+describe('[replies] [reply-text] a reply that names the request only in its text', () => {
+  const inText = { outcome: 'named-in-text', content: content({ text: 'It is gone.' }) } as const;
+  const marks = async (world: World): Promise<readonly string[]> =>
+    (await world.stored())
+      .map((reply) => `${textOf(reply)}, ${reply.forOwnerOnly ? 'owner' : 'all'}`)
+      .sort();
+
+  it('is stored with its text and a mark, and others are as before', async () => {
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    world.receive(alpha, 'done', inText);
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    await world.look();
+    expect(await marks(world)).toEqual(['It is gone., owner', 'We got it., all']);
+    expect(JSON.stringify(world.logger.entries)).not.toContain('It is gone.');
+  });
+
+  it('has no text when that was not fetched in the look that read it', async () => {
+    const world = await lettersWent();
+    const { look } = world.reader;
+    world.receive(twoOf(world)[0], 'done', inText);
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    await world.look();
+    expect(await marks(world)).toEqual(['not-yet, all']);
+    world.reader.look = look;
+    await world.look();
+    expect(await marks(world)).toEqual(['not-fetched, all']);
+  });
+
+  it('does not get to a reply of an earlier look whose mail is gone', async () => {
+    const world = await lettersWent();
+    const [alpha] = twoOf(world);
+    const { look } = world.reader;
+    world.receive(alpha, 'received', notThere('not-found'));
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    await world.look();
+    world.reader.look = look;
+    await world.look({ parts: { gateway: readsWithoutLine(world, alpha) } });
+    expect(await marks(world)).toEqual(['not-fetched, all']);
+  });
+
+  it('does not get the text of a mail of an earlier look when its own mail is gone', async () => {
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    const { look } = world.reader;
+    const gateway = readsWithoutLine(world, alpha);
+    // A reply waits for its text, so the other mail of this look is left for the next one.
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    await world.look({ parts: { gateway } });
+    world.reader.look = look;
+    world.receive(alpha, 'done', notThere('not-found'));
+    await world.look({ parts: { gateway } });
+    expect(world.reader.asked.at(-1)?.mailIds).toContain(LATER);
+    expect(await marks(world)).toEqual(['We got it., all', 'not-fetched, all']);
+  });
+
+  const LATER = '<later@broker.example.org>';
+  /** From the next look on, the tool has read one more such mail, and writes nothing about it. */
+  function readsWithoutLine({ gateway, reader }: World, ref: RequestRef) {
+    const senderAddress = gateway.brokers[0]?.email ?? '';
+    const about = { mailId: LATER, withThisId: 1, ref, receivedAt: NOW, senderAddress };
+    reader.mails.set(LATER, [{ ...about, ...inText }]);
+    let isRead = false;
+    return {
+      readRecord: async (...given: Parameters<typeof gateway.readRecord>) => {
+        const record = await gateway.readRecord(...given);
+        return isRead ? { ...record, mailRead: [...record.mailRead, LATER] } : record;
+      },
+      readReplies: (...given: Parameters<typeof gateway.readReplies>) => {
+        isRead = true;
+        return gateway.readReplies(...given);
+      },
+    };
+  }
+});
+
 /** Mail of companies that names no request. */
 function otherMail({ reader }: World, count: number): readonly string[] {
   const ids = Array.from({ length: count }, (_, index) => `<other-${String(index)}@example.org>`);

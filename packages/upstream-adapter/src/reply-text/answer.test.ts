@@ -22,6 +22,7 @@ const READ = {
   attachments: false,
   arrived: 1_798_000_000,
 };
+const ABOUT = { mailId: '<1@example.net>', withThisId: 1 };
 const END = { step: 'read', missing: [], failure: null };
 const told = (...lines: readonly unknown[]): ReturnType<typeof toldBy> =>
   toldBy(lines.map((line) => JSON.stringify(line)).join('\n'), asked);
@@ -67,6 +68,22 @@ describe('[untrusted-content] the answer of the program that takes mail apart', 
           },
         ],
       ],
+    ]);
+  });
+
+  it('has the text of a mail that names the request only there apart from the others', () => {
+    const inText = { ...READ, is: 'only-in-text', at: [0, 7] };
+    expect(told(inText, END).mails.get(0)).toMatchObject([
+      { outcome: 'named-in-text', ref: REF, place: [0, 7], content: { text: 'Hello' } },
+    ]);
+    // Without a whole text there is none.
+    for (const odd of [{ text: 5 }, { address: null }, { text: undefined, from: undefined }]) {
+      expect(told({ ...inText, ...odd }, END).mails.get(0)).toEqual([
+        { ...ABOUT, outcome: 'not-read', because: 'only-in-text', ref: REF },
+      ]);
+    }
+    expect(told({ ...inText, request: null }, END).mails.get(0)).toEqual([
+      { ...ABOUT, outcome: 'not-read', because: 'only-in-text' },
     ]);
   });
 

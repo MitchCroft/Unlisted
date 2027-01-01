@@ -5,6 +5,7 @@ import { asReplyId } from '../replies/reply.js';
 import {
   isOfCompany,
   matchTexts,
+  type MailNamedInText,
   MOST_TEXTS_OF_A_REQUEST,
   type MailWithText,
   type ToMatch,
@@ -14,6 +15,7 @@ const ALPHA = asRequestRef('req-0000000a');
 const BRAVO = asRequestRef('req-0000000b');
 const from = (name: string) => ({
   address: `privacy@${name}.example.org`,
+  ownDomains: [`${name}.example.org`],
   domains: [`${name}.example.org`, 'platform.example.net'],
 });
 const REQUESTS = [
@@ -36,6 +38,12 @@ function mail(mailId: string, more: Partial<MailWithText> = {}): MailWithText {
     ...more,
   };
 }
+/** The same, where only the text names the request. */
+const inText = (mailId: string, more: Partial<MailNamedInText> = {}): MailNamedInText => ({
+  ...mail(mailId),
+  outcome: 'named-in-text',
+  ...more,
+});
 const notRead = (mailId: string, because: NotReadBecause, ref = ALPHA): FoundMail => ({
   ...{ mailId, withThisId: 1, outcome: 'not-read', because, ref },
 });
@@ -50,12 +58,15 @@ function match(replies: number, found: readonly FoundMail[], more: Partial<ToMat
     requests: REQUESTS,
     cameBack: new Map(),
     isAll: true,
+    newReplies: new Set(['r1', 'r2', 'r3'].map(asReplyId)),
+    newMails: new Set(found.map(({ mailId }) => mailId)),
     ...more,
   });
   return {
     ...others,
     ...{ done: [...done].sort(), tried: [...tried].sort() },
     texts: texts.map(({ id, mail: its }) => `${id}: ${its.mailId}`),
+    forOwnerOnly: texts.filter(({ forOwnerOnly }) => forOwnerOnly).map(({ id }) => id),
   };
 }
 
@@ -70,6 +81,7 @@ describe('[replies] [reply-text] which text belongs to which reply', () => {
       texts: ['r1: z', 'r2: a', 'r3: m'],
       done: ['a', 'm', 'z'],
       tried: [],
+      forOwnerOnly: [],
     });
   });
 
@@ -130,6 +142,62 @@ function withoutPlace({ place: _, ...rest }: MailWithText): MailWithText {
   return rest;
 }
 
+describe('[replies] [reply-text] a mail that names the request only in its text', () => {
+  it('has its text for the owner only, when nothing else is possible', () => {
+    expect(match(1, [inText('a')])).toMatchObject({
+      ...{ texts: ['r1: a'], forOwnerOnly: ['r1'], done: ['a'], tried: [] },
+    });
+  });
+
+  const elsewhere = 'privacy@platform.example.net';
+  const shared = { address: 'alpha.privacy@mail.example.net', ownDomains: [], domains: [] };
+  it.each<[string, readonly FoundMail[], Partial<ToMatch>]>([
+    ['another mail names the request in its text', [inText('a'), inText('b')], {}],
+    ['a stranger does', [inText('a'), inText('b', { senderAddress: 'x@example.net' })], {}],
+    ['one without a text does', [inText('a'), notRead('b', 'only-in-text')], {}],
+    ['one that cannot be read does', [inText('a'), notRead('b', 'unreadable')], {}],
+    ['another mail names it in its subject', [inText('a'), mail('b')], {}],
+    [
+      'a stranger names it in the subject',
+      [inText('a'), mail('b', { senderAddress: 'x@example.net' })],
+      {},
+    ],
+    ['two mails have one id', [inText('a', { withThisId: 2 })], {}],
+    ['a stranger wrote it', [inText('a', { senderAddress: 'x@example.net' })], {}],
+    ['a service for many companies wrote it', [inText('a', { senderAddress: elsewhere })], {}],
+    [
+      'the company has no domain of its own',
+      [inText('a', { senderAddress: shared.address })],
+      { requests: [{ ref: ALPHA, answersFrom: shared }] },
+    ],
+    [
+      'a program of the mail server wrote it',
+      [inText('a', { senderAddress: 'mailer-daemon@alpha.example.org' })],
+      {},
+    ],
+    ['a letter of the request came back', [inText('a')], { cameBack: new Map([[ALPHA, 1]]) }],
+    ['the reply is from an earlier look', [inText('a')], { newReplies: new Set() }],
+    ['the mail is from an earlier look', [inText('a')], { newMails: new Set() }],
+  ])('has none when %s', (_what, found, more) => {
+    expect(match(1, found, more)).toMatchObject({ texts: [], tried: [] });
+  });
+
+  it('has none when there are more replies, or when not all mail was there', () => {
+    expect(match(2, [inText('a')])).toMatchObject({ texts: [], done: ['a'] });
+    expect(match(2, [inText('a'), inText('b')]).texts).toEqual([]);
+    expect(match(2, [inText('a'), mail('b')]).texts).toEqual([]);
+    expect(match(1, [inText('a')], { isAll: false })).toMatchObject({ texts: [], tried: ['a'] });
+  });
+
+  it('takes the place of no other one', () => {
+    // As before: one mail more than replies, unless a letter came back.
+    const found = [mail('a'), inText('b')];
+    expect(match(1, found).texts).toEqual([]);
+    const cameBack = new Map([[ALPHA, 1]]);
+    expect(match(1, found, { cameBack })).toMatchObject({ texts: ['r1: a'], forOwnerOnly: [] });
+  });
+});
+
 describe('[replies] whether a sender is one of the company', () => {
   it.each([
     ['privacy@alpha.example.org', true],
@@ -148,7 +216,7 @@ describe('[replies] whether a sender is one of the company', () => {
   });
 
   it('is so for the address itself, also where anybody can have one', () => {
-    const its = { address: 'alpha.privacy@mail.example.net', domains: [] };
+    const its = { address: 'alpha.privacy@mail.example.net', ownDomains: [], domains: [] };
     expect(isOfCompany('alpha.privacy@mail.example.net', its)).toBe(true);
     expect(isOfCompany('somebody@mail.example.net', its)).toBe(false);
   });

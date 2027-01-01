@@ -330,6 +330,7 @@ function recordOf(all: readonly Company[]): UpstreamRecord {
         replyLines: replies.map(({ kind }, index) => ({ line: sent.length + index, kind })),
         answersFrom: {
           address: `privacy@${ref}.example.org`,
+          ownDomains: [`${ref}.example.org`],
           domains: [`${ref}.example.org`],
         },
         wentLines: sent.map(({ followUp }, line) => ({

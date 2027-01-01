@@ -108,12 +108,12 @@ export class Replies {
       const list = await this.parts.repository.list(personId, ref);
       this.reportDamaged(personId, ref, list.damaged);
       const known = await this.withoutPromise(personId, list.replies);
-      const twice = await this.saidTwice(personId, list.replies);
+      // Only by what whoever asks may see: that two texts are the same says something about both.
+      const seen = list.replies.filter(({ forOwnerOnly }) => isOwner || !forOwnerOnly);
+      const twice = await this.saidTwice(personId, seen);
       const replies = known.map((reply) => {
         const shown = shownTo(isOwner, reply);
-        return twice.has(reply.id) && shown.content === 'kept'
-          ? { ...shown, mayBeTwice: true as const }
-          : shown;
+        return twice.has(reply.id) ? { ...shown, mayBeTwice: true as const } : shown;
       });
       return { ok: true, isOwner, ...list, replies };
     });

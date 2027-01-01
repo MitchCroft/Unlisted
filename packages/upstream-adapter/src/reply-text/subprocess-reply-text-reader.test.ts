@@ -119,19 +119,116 @@ describe.skipIf(!machine?.landlock)(
       named([], 'Hello', `You wrote: [${REF}]`);
       named([], 'Undelivered', `Message-ID: ${LETTER}`);
       const textOnly = mails.length;
+      expect(textOnly - given).toBe(2);
       named([], '[req-00000000]');
       named(['In-Reply-To: <letter-10@example.org>']);
       named(['In-Reply-To: <a-letter-1@example.org>']);
       named([], 'req-1a2b3c4');
       const found = await bench.readAll(mails);
       expect(
-        found.map((each) =>
-          each.outcome === 'read' ? each.ref : [each.because, ...(each.ref ? [each.ref] : [])],
-        ),
+        found.map((each) => {
+          if (each.outcome === 'read') return each.ref;
+          const is = each.outcome === 'not-read' ? each.because : each.outcome;
+          return [is, ...(each.ref ? [each.ref] : [])];
+        }),
       ).toEqual([
         ...[REF, REF, REF, REF, OTHER_REF, OTHER_REF],
-        ...Array.from({ length: textOnly - given }, () => ['only-in-text', REF]),
+        // The second one names it in no way that a person knows.
+        ...[
+          ['named-in-text', REF],
+          ['only-in-text', REF],
+        ],
         ...Array.from({ length: mails.length - textOnly }, () => ['names-no-request']),
+      ]);
+    });
+
+    it('is there, apart, where only the text that can be seen names one request', async () => {
+      const text = `marker. You wrote: [${REF}]`;
+      const html = 'Content-Type: text/html; charset=utf-8';
+      const parts = (...each: readonly string[]): string =>
+        [...each.map((part) => `--b\n${part}`), '--b--'].join('\n');
+      const mixed = 'Content-Type: multipart/mixed; boundary=b';
+      const other = 'Content-Type: multipart/alternative; boundary=b';
+      const plain = 'Content-Type: text/plain\n\n';
+      const odd = { subject: 'Your request' };
+      const cases: readonly (readonly [string, Parameters<typeof mail>[2]])[] = [
+        // Given.
+        [text, {}],
+        [text.toUpperCase(), {}],
+        [`<p>marker <b>${REF}</b></p>`, { headers: [html] }],
+        [`marker ${REF} and again ${REF}`, {}],
+        // It names another one as well, also one that is not known here, or where nobody sees it.
+        [`${text} [${OTHER_REF}]`, {}],
+        [`${text} [req-00000000]`, {}],
+        [text, { subject: '=?utf-8?q?About_req-0000=300000?=' }],
+        [`<p>${text}</p><p hidden>${OTHER_REF}</p>`, { headers: [html] }],
+        [parts(`${plain}${text}`, `${plain}${OTHER_REF}`), { headers: [mixed] }],
+        // The same, where only the page shows it in one piece.
+        [`<p>${text}</p><p>${OTHER_REF.replace('-', '&#45;')}</p>`, { headers: [html] }],
+        [`<p>${text}</p><p>req-<b>0000</b>0000</p>`, { headers: [html] }],
+        [`<p>${text}</p><p>req-\u200b00000000</p>`, { headers: [html] }],
+        [`<p>${text}</p><p hidden>req-<b>0000</b>&#48;000</p>`, { headers: [html] }],
+        [parts(`${plain}${text}`, `${html}\n\n<p>req&#45;00000000</p>`), { headers: [other] }],
+        // Nobody sees it.
+        [`<p>marker</p><p style="display:none">${REF}</p>`, { headers: [html] }],
+        [parts(`${plain}marker`, `${plain}${REF}`), { headers: [mixed] }],
+        ['marker', { headers: [`X-About: ${REF}`] }],
+        // It is not whole, or the name comes after what is kept of it.
+        [`${text}\n${'a\n'.repeat(1_100_000)}`, {}],
+        [`marker${'a\n'.repeat(50_001)}${REF}`, {}],
+        // A report that a letter did not arrive.
+        [text, { from: 'Mail <MAILER-DAEMON@alpha.example.net>' }],
+        [text, { from: 'postmaster@alpha.example.net' }],
+        [text, { headers: ['X-Failed-Recipients: privacy@alpha.example.net'] }],
+        [
+          parts(`${plain}${text}`, 'Content-Type: message/delivery-status\n\nAction: failed\n'),
+          { headers: ['Content-Type: multipart/report; boundary=b'] },
+        ],
+        [
+          parts(`${plain}${text}`, `Content-Type: message/rfc822\n\nSubject: x\n\n${REF}`),
+          { headers: [mixed] },
+        ],
+        [
+          parts(`${plain}${text}`, `Content-Type: text/rfc822-headers\n\nSubject: ${REF}`),
+          { headers: [mixed] },
+        ],
+      ];
+      const found = await bench.readAll(
+        cases.map(([body, more], at) =>
+          mail(`<${String(at)}@alpha.example.net>`, body, { ...odd, ...more }),
+        ),
+      );
+      const given = found.map(({ outcome }) => outcome === 'named-in-text');
+      expect(given).toEqual(cases.map((_, at) => at < 4));
+      expect(found[0]).toMatchObject({
+        ...{ ref: REF, receivedAt: ARRIVED, place: [0, 101], withThisId: 1 },
+        ...{ senderAddress: 'privacy@alpha.example.net', content: { text } },
+      });
+      expect(JSON.stringify(found.slice(4))).not.toContain('marker');
+      expect(JSON.stringify(bench.logger.entries)).not.toContain('marker');
+    });
+
+    it('is not there when the text has the id of a letter of another request as well', async () => {
+      const [first, second] = LETTERS;
+      if (first === undefined || second === undefined) throw new Error('Two letters went');
+      const letters = [first, { ...second, mailIds: ['<letter-9@example.org>'] }];
+      const body = (letter: string): string => `You wrote: [${REF}]\nMessage-ID: ${letter}`;
+      const headers = ['Content-Type: text/html'];
+      const mails = [
+        mail('<0@alpha.example.net>', body('<letter-9@example.org>'), { subject: 'Hello' }),
+        mail('<1@alpha.example.net>', body(LETTER), { subject: 'Hello' }),
+        mail('<2@alpha.example.net>', body('&lt;letter-9@example.org&gt;'), {
+          ...{ subject: 'Hello', headers },
+        }),
+      ];
+      const { port } = await bench.server({ inbox: mails });
+      const mailIds = [0, 1, 2].map((at) => `<${String(at)}@alpha.example.net>`);
+      const question = { mailIds, letters };
+      const found = await bench.reader().read(mailboxAt(port), question, NEVER_STOPS);
+      expect(found.mails).toMatchObject([
+        { because: 'only-in-text', ref: REF },
+        { outcome: 'named-in-text', ref: REF },
+        { because: 'only-in-text', ref: REF },
       ]);
     });
 
@@ -258,10 +355,9 @@ describe.skipIf(!machine?.landlock)(
       ];
       const server = await bench.server({ inbox: [mail(quoted, THANKS)] });
       const { mails } = await bench.read(server, [...odd, quoted]);
-      expect(mails.map((each) => (each.outcome === 'read' ? each.outcome : each.because))).toEqual([
-        ...odd.map(() => 'odd-id'),
-        'read',
-      ]);
+      expect(
+        mails.map((each) => (each.outcome === 'not-read' ? each.because : each.outcome)),
+      ).toEqual([...odd.map(() => 'odd-id'), 'read']);
       const asked = server.talk.filter((line) => line.startsWith('UID SEARCH'));
       const inQuotes = quoted.replace(/["\\]/g, '\\$&');
       expect(new Set(asked)).toEqual(new Set([`UID SEARCH HEADER Message-ID "${inQuotes}"`]));
@@ -287,7 +383,7 @@ describe.skipIf(!machine?.landlock)(
           });
         }),
       );
-      return found.map((each) => (each.outcome === 'read' ? each.content.text : each.because));
+      return found.map((each) => (each.outcome === 'not-read' ? each.because : each.content.text));
     };
 
     it('shows a page as plain text, and nothing that a person would not see', async () => {

@@ -2,9 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { answersFromReader, PLATFORMS } from './answers-from.js';
 
 const of = (broker: unknown) => answersFromReader({ brokers: { alpha: broker } })('alpha');
-/** The domains of the company itself. */
-const own = (broker: unknown) =>
-  of(broker)?.domains.filter((domain) => !PLATFORMS.includes(domain));
+const own = (broker: unknown) => of(broker)?.ownDomains;
 
 describe('[replies] whose mail counts as an answer of a company', () => {
   it('is that of its mail domain, of its pages and of the services for such requests', () => {
@@ -20,6 +18,13 @@ describe('[replies] whose mail counts as an answer of a company', () => {
       'alpha.example.com',
       'rights.alpha.example.net',
       ...PLATFORMS,
+    ]);
+    // Without the services, which write for many companies.
+    expect(alpha?.ownDomains).toEqual([
+      'alpha.example.org',
+      'alpha.example.net',
+      'alpha.example.com',
+      'rights.alpha.example.net',
     ]);
   });
 

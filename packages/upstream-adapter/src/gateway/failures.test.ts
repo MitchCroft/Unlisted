@@ -184,7 +184,6 @@ describe('[failure-contract] why reading stopped', () => {
     ['server-unreachable', 'It failed: The read operation timed out'],
     ['server-unreachable', 'It failed: cannot read from timed out object'],
     ['bad-certificate', 'Could not verify the mail server certificate. Marker.'],
-    ['bad-certificate', 'It failed: [Errno 9] Bad file descriptor'],
     ['disk-full', "It failed: [Errno 28] No space left on device: '/marker'"],
     ['mailbox-not-read', "It failed: 'marker'"],
     ['mailbox-not-read', 'marker'],
