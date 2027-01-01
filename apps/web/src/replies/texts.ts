@@ -61,29 +61,112 @@ export const texts = {
   notMarked: 'It is not marked as read',
   notKnownMarked: 'Unlisted does not know whether it is marked as read',
 
+  // Words that came another way
+  cancel: 'Cancel',
+  pasteFirst: 'Paste or type what they wrote first.',
+  tooLong: 'This is too long. Leave out what is not part of their answer.',
+  notText:
+    'There is a character in it that is not text. Copy it once more without formatting, or type it.',
+  keptNowhere: 'The text stays on this page until it is saved, and nowhere else in the browser.',
+  throwAway: 'Throw this text away?',
+  throwAwayText: 'It is not saved.',
+  yesThrowAway: 'Throw it away',
+
+  // An answer that Unlisted did not find
+  addTitle: 'Add an answer',
+  addText:
+    'For an answer that came by post or by phone, that was in the spam, or that Unlisted did not find.',
+  lookFirst:
+    'Did it come by email? Look for it first. An answer that is found there and added here counts twice, as if they had written two times.',
+  answerLabel: 'What they wrote or said',
+  answerBelow:
+    'Copy their words as they are. Unlisted decides from them what comes next, and you cannot change that here later.',
+  answerSeen: 'Everybody who may see this person can read them.',
+  answerNotKept: 'The text itself is not kept, as was chosen for this person.',
+  addIt: 'Add this answer',
+  adding: 'Adding it',
+  noted: 'The answer is noted',
+  takenAs: (meaning: string) => `Unlisted takes it to mean: “${meaning}”.`,
+  seeTimeline: 'The timeline says what Unlisted takes it to mean.',
+  notAdded: 'The answer is not noted',
+  notThere: 'The answer is not in the timeline',
+  notKnownAdded: 'Unlisted does not know whether it has the answer',
+  notKnownAddedText:
+    'Look at the timeline of this request. If the answer is not there, add the same text again: it counts once.',
+  likelyThere:
+    'The answer got lost. A new answer is in the timeline now, and it is most likely this one. If you add the same text again, it counts once.',
+  requestGone:
+    'This request is not here any more. Its letter was set aside, or the company was taken out. If you still need the text, copy it first.',
+  sameAnswer: 'Unlisted has this answer already',
+  sameAnswerText: 'It is in the timeline of this request, and counts once.',
+  otherRequest: 'This looks like an answer about another request',
+  otherRequestText:
+    'It names the reference of another request, so nothing is noted here. Copy the text first, and add it there.',
+  findCompany: 'Find the company',
+
+  // A letter that waits although they answered
+  didYou: 'Did you send exactly this letter yourself?',
+  didYouForm: 'Did you send this text through their form yourself?',
+  didYouText:
+    'They can only answer something that they got, and Unlisted did not send this. If you did, it is noted as sent, together with their answer.',
+  yesLetter: 'Yes, I sent this letter',
+  yesForm: 'Yes, I sent it',
+  noneSent: 'No, I did not',
+  to: 'To',
+  subject: 'Subject',
+  waitsUnseen:
+    'A letter of this request still waits, and Unlisted cannot show it right now. So it cannot ask whether you sent it. Try again later.',
+  nothingNoted: 'Nothing is noted',
+  nothingNotedText:
+    'Without a letter they had nothing to answer here. It may answer another company, so look for the right one and add it there. Copy the text first.',
+
+  // The text of a reply whose text is not here
+  addTheText: 'Add the text',
+  textOf: (day: string) => `The text of the reply of ${day}`,
+  textLabel: 'The text of the reply',
+  textBelow:
+    'It is only for the timeline. It changes nothing about the request. Everybody who may see this person can read it.',
+  saveText: 'Save the text',
+  textSaved: 'The text is saved',
+  textNotSaved: 'The text is not saved',
+  textNotKnown: 'Unlisted does not know whether the text is saved',
+  textAgain: 'The answer got lost. If you save it again, it is there once.',
+  textWhyNot: {
+    'has-text': 'The text of this reply is here by now. You see it in the timeline.',
+    'texts-off': 'By now no text is kept for this person. Whoever added them chose that.',
+    unreadable: 'What is stored of this reply cannot be read. Ask your admin.',
+  },
+
   // What becomes of the texts
   question: 'The text of each reply',
   way: {
     'read-by-the-app': {
       label: 'Unlisted reads them',
       small: () => 'You find each text here, beside your letter.',
+      smallByHand: () => '',
     },
     pasted: {
       label: 'I add them myself',
       small: (mailbox: string) =>
-        `Unlisted shows only that a reply came. You read it in ${mailbox}.`,
+        `Unlisted shows that a reply came. You can copy its text here from ${mailbox}.`,
+      smallByHand: () => 'You add each answer to its request, and its text stays here.',
     },
     nothing: {
       label: 'No text is kept',
       small: (mailbox: string) =>
         `Unlisted shows only that a reply came. You read it in ${mailbox}.`,
+      smallByHand: () =>
+        'You can still add an answer, so that Unlisted knows of it. Its text is not kept.',
     },
   } satisfies Record<
     ReplyTexts,
-    { readonly label: string; readonly small: (mailbox: string) => string }
+    {
+      readonly label: string;
+      readonly small: (mailbox: string) => string;
+      /** Without a mailbox nothing tells Unlisted that a reply came. */
+      readonly smallByHand: () => string;
+    }
   >,
-  /** Without a mailbox nothing tells Unlisted that a reply came. */
-  smallByHand: (mailbox: string) => `You read the replies in ${mailbox}.`,
   yourMailbox: 'your mailbox',
   theMailbox: 'the mailbox',
   saving: 'Saving',

@@ -29,6 +29,16 @@ describe('[timeline] a line of the history', () => {
   });
 
   it.each([
+    ['Answer form broken sent.', 'broken'],
+    ['Answer form details sent.', 'asks-for-more'],
+    ['Answer form broken set aside, not sent.', undefined],
+    ['Form or verification link broken.', undefined],
+    ['Answer wants id sent.', undefined],
+  ])('says what the company was told about its form: %s', (text, toldThem) => {
+    expect(readHistoryLine(`2026-12-29  ${text}`)).toEqual({ ...plain, text, toldThem });
+  });
+
+  it.each([
     'no day here',
     '',
     '29.12.2026  Another way to write a day',

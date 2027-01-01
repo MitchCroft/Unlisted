@@ -45,7 +45,7 @@ export interface LetterDecisionsParts {
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly jobStarts: Pick<JobStarts, 'add'>;
   readonly hash: TextHash;
-  readonly readHistoryLine: (line: string) => Pick<HistoryLine, 'isIdDemandOfForm'>;
+  readonly readHistoryLine: (line: string) => Pick<HistoryLine, 'isIdDemandOfForm' | 'toldThem'>;
   readonly timers: Pick<Timers, 'now'>;
 }
 
@@ -270,7 +270,10 @@ export class LetterDecisions {
       const { formText, log, state } = form;
       const isSame = formFingerprint({ ref: form.ref, formText }, hash) === fingerprint;
       if (said === 'submitted') return isSame && isFormWaiting(form);
-      const isSaid = log.some((line) => readHistoryLine(line).isIdDemandOfForm);
+      const history = log.map(readHistoryLine);
+      // The removal tool would refuse it, each time.
+      if (history.some(({ toldThem }) => toldThem === said)) return false;
+      const isSaid = history.some(({ isIdDemandOfForm }) => isIdDemandOfForm);
       const asItIs = { formText, state, ...(isSaid ? { formDemandsId: true as const } : {}) };
       return isSame && canReport(said, asItIs);
     });
