@@ -29,6 +29,7 @@ import {
   credentialRepositoryFor,
   type SqliteAppDatabase,
 } from '@unlisted/db';
+import { eq } from 'drizzle-orm';
 import { NodeTextHash } from '../../infrastructure/node-text-hash.js';
 import {
   ANN,
@@ -263,4 +264,10 @@ export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promis
 /** Nobody looks into a mailbox before that. */
 export async function afterTheSetUp({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.person).set({ status: 'set-up' });
+}
+
+/** Every request ended with a refusal, and no letter waits, so all that is left is to complain. */
+export async function withAComplaint({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.requestView).set({ state: 'refused' });
+  await db.delete(schema.letter).where(eq(schema.letter.status, 'waiting'));
 }

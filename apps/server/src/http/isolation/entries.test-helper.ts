@@ -1,7 +1,12 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
 import { HOUSEHOLDS, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
-import { afterTheSetUp, withAFailedLook, withAnOpenQuestion } from './stored.test-helper.js';
+import {
+  afterTheSetUp,
+  withAComplaint,
+  withAFailedLook,
+  withAnOpenQuestion,
+} from './stored.test-helper.js';
 
 const DETAILS = {
   name: 'Zoe Example',
@@ -111,6 +116,11 @@ export const ENTRIES: Entries = {
   'GET /api/people/:personId/requests': { who: 'view' },
   'GET /api/people/:personId/requests/:ref': { who: 'view' },
   'GET /api/people/:personId/runs': { who: 'view' },
+  'PUT /api/people/:personId/requests/:ref/complaint': {
+    who: 'manage',
+    before: withAComplaint,
+    body: { isPutAway: true },
+  },
 
   'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },
   'GET /api/people/:personId/replies': { who: 'view' },
