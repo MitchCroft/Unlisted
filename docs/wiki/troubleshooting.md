@@ -1760,7 +1760,7 @@ To spare others that: **if the address in the service is another one, sign in wi
 
 **How to check.** `another-person` and `not-anew` can happen once to anybody. Let them try again after a minute. With `time-unknown` it is the same for everybody, so look into the help of your service for `auth_time` or `max_age`.
 
-**How to fix it.**
+**How to fix it.** It depends on `why`:
 
 - `time-unknown`: if the service can put `auth_time` into the ID token, switch that on. Authentik always does it. In Keycloak it belongs to the client scope `basic`. If your service cannot do it, nobody gets a first password in this way.
 - `not-anew`: if it goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question.

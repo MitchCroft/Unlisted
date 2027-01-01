@@ -166,6 +166,13 @@ describe('[own-password] the first password of an account from the service', () 
     expect(hashes()).toHaveLength(1);
   });
 
+  it('is used up by it, also when the account has no password again', async () => {
+    const key = await signedIn();
+    expect(await choose(key)).toMatchObject({ ok: true });
+    app.data.logins.clear();
+    expect(await choose(key)).toEqual({ ok: false, reason: 'sign-in-again' });
+  });
+
   it('stays usable while too many others wait, or the password does not fit', async () => {
     const key = await signedIn();
     app.hasher.isBusy = true;

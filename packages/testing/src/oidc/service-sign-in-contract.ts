@@ -206,6 +206,7 @@ export function describeServiceSignInContract(
       expect(await its.provider.completeLogin(without)).toEqual({
         who: ada(),
         refreshToken: undefined,
+        signedInAgoMs: 0,
       });
     });
 
