@@ -151,6 +151,17 @@ describe('[retention] how long the texts of replies are kept', () => {
     );
   });
 
+  it('does not say either that all stay when the answer about the older ones got lost', async () => {
+    const pretend = withTexts([200], 30);
+    await openSetUp(pretend);
+    // Chosen on another page, so nothing asks here.
+    pretend.world.of(ZOE).person.textsKeptFor = 91;
+    pretend.behave({ kind: 'loses-answer' }, 'chooseTextsKeptFor');
+    await choose('91');
+    expect(mailbox()).toHaveTextContent('Saved. Texts are kept for 3 months.');
+    expect(mailbox()).not.toHaveTextContent('All texts that are still there');
+  });
+
   it('calls each time what it is', async () => {
     await openSetUp(withTexts([], 730));
     const DAYS = { days: 1, months: 365 / 12, years: 365 };
