@@ -1745,7 +1745,7 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 
 **How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
 
-**If it has no password, it cannot be disconnected yet,** also not by an admin. That is so when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. They go on with the password of the first account for now, and everything in it is still there. So `PASSWORD_SIGN_IN` must not be `false` for them.
+If it has no password, **it cannot be disconnected yet,** also not by an admin. That is so when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. They go on with the password of the first account for now, and everything in it is still there. So `PASSWORD_SIGN_IN` must not be `false` for them.
 
 To spare others that: **if the address in the service is another one, sign in with the password and connect under "Your account" first, and do not press the button before that.**
 
