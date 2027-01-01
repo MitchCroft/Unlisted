@@ -20,8 +20,8 @@ Every service asks for about the same:
 | ------------------------------------ | ---------------------------------------------------------------------------------- |
 | Kind of app                          | A web app with a secret, often called "confidential"                               |
 | Return address, or "redirect URI"    | `https://unlisted.example.org/api/oidc/callback`, letter by letter                 |
-| What it may ask for, or "scopes"     | `openid`, `profile` and `email`                                                    |
-| Way to sign in, or "flow"            | Authorization code                                                                 |
+| What it may ask for, or "scopes"     | `openid`, `profile`, `email` and `offline_access`                                  |
+| Way to sign in, or "flow"            | Authorization code. If there is a list of "grant types", "refresh token" too       |
 | Key that the answers are signed with | One of the kind RS256 or ES256. Signing with the client secret does not work       |
 | Groups                               | One for admins and one for everybody who may use Unlisted. The names are up to you |
 
@@ -38,14 +38,14 @@ The return address is the one in `UNLISTED_URL`, with `/api/oidc/callback` after
 5. As the client type, take **Confidential**. Copy the client ID and the client secret.
 6. Add the redirect URI `https://unlisted.example.org/api/oidc/callback`, of the kind **Strict** and **Authorization**. If you leave it empty, Authentik takes the first address that comes along.
 7. **See that a signing key is chosen,** such as the one that Authentik has made for itself. Without one, it signs with the client secret, and Unlisted refuses the answers (`SIGNIN-11`). Leave the **encryption key** empty, under **Advanced protocol settings**. Unlisted cannot read answers that are encrypted.
-8. Leave the scopes there as they are, with `openid`, `profile` and `email` among them. The names of the groups come with `profile`. Leave the **issuer mode** as it is too: each provider has an issuer of its own.
+8. **Add the scope `offline_access` there,** to the **Selected Scopes**. Leave `openid`, `profile` and `email` among them: the names of the groups come with `profile`. If there is a list of **Grant Types**, see that **Refresh token** is on. Without these two, people have to sign in again after 8 hours (`SIGNIN-14`), or after about 15 minutes (`SIGNIN-15`). Leave the **issuer mode** as it is too: each provider has an issuer of its own.
 9. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
 
 The address for `OIDC_ISSUER` is then `https://auth.example.org/application/o/unlisted/`. **The slash at the end is a part of it.**
 
 **From version 2025.10 on, Authentik says of each email address that it is not verified,** unless you change that there. [Its documentation](https://github.com/goauthentik/authentik/blob/version-2026.11/website/docs/add-secure-apps/providers/oauth2/verify-email-address.mdx) says how. For Unlisted this matters in two cases: with `OIDC_ALLOWED_DOMAINS` nobody new gets an account, and when somebody's address changes in Authentik, Unlisted keeps the old one.
 
-**Other services** such as Keycloak, Authelia, Google or Microsoft Entra take the same steps under other names; look which field has the groups, and with Microsoft take the address for your own organisation.
+**Other services** such as Keycloak, Authelia, Google or Microsoft Entra take the same steps under other names. Look which field has the groups. If the service does not know `offline_access`, leave it out: people then have to sign in again after 8 hours. With Microsoft, take the address for your own organisation.
 
 ## 2. Tell Unlisted about the service
 
@@ -105,10 +105,17 @@ After that you see a page that checks the settings. It also says whether the ser
 - **With `OIDC_USER_GROUP`, only people in that group, or in the one for admins.** Everybody else reads "You do not have access". Write the names of the groups exactly as the service does, also capitals.
 - **Without `OIDC_USER_GROUP`, everybody whom the service signs in may use Unlisted.** With `OIDC_AUTO_ACCOUNTS`, each of them gets an account. With a service that is open to the world, such as Google, that is anybody. Use a group or `OIDC_ALLOWED_DOMAINS` there.
 - **Without `OIDC_AUTO_ACCOUNTS`, nobody new gets in,** only the first admin. Others read "There is no account for you yet".
-- **The group for admins decides who is an admin,** for everybody who comes through the service, each time that they sign in. The last admin who can sign in keeps the right. The log says so (`SIGNIN-04`).
+- **The group for admins decides who is an admin,** for everybody who comes through the service, when they sign in and while they are signed in. The last admin who can sign in keeps the right. The log says so (`SIGNIN-04`).
 - **Somebody who has an account with a password already** goes on with the password. The service does not let them in with the same email address (`SIGNIN-03`), because Unlisted cannot know whether it is the same person.
 
-**Taking somebody out of a group does not sign them out.** Unlisted asks the service only when somebody signs in. Until then they stay in, and an admin stays an admin, for 30 days at most. To make that shorter, set `SESSION_MAX_HOURS`, for example to `24`.
+**A change of the groups reaches people who are signed in, too.** While somebody uses Unlisted, it asks the service again every 15 minutes:
+
+- **In none of the groups any more:** they are signed out.
+- **No admin any more:** they lose that right, and stay signed in.
+- **The service does not answer:** they go on for an hour at most after its last answer. After that they can go on as soon as it answers again.
+- **The service gives no refresh token:** then Unlisted cannot ask, and people have to sign in again after 8 hours. The log says so (`SIGNIN-14`).
+
+To keep somebody out at once, disable their account in Unlisted. And write the groups into the settings of Unlisted, not only into the service: a rule there that counts only when somebody signs in does not reach those who are signed in.
 
 **Signing out of Unlisted does not sign out of the service.** On a computer that several people use, the next one could press the button and come in as the person before. Sign out of the service there too.
 
@@ -139,26 +146,27 @@ An admin with a password is worth having for such a day, if passwords are on.
 
 They go under `environment:` in `docker-compose.override.yml`, as above. Values have no quotes of their own, but `true`, `false` and numbers need them in this file.
 
-| Setting                      | Example                                            | What it does                                                                                                                |
-| ---------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `OIDC_ISSUER`                | `https://auth.example.org/application/o/unlisted/` | The address of the service, as it calls itself. Not the one that ends with `/.well-known/openid-configuration`              |
-| `OIDC_CLIENT_ID`             | `the-client-id`                                    | The name by which the service knows Unlisted                                                                                |
-| `OIDC_CLIENT_SECRET_FILE`    | `/run/secrets/oidc_secret`                         | The file with the secret                                                                                                    |
-| `OIDC_CLIENT_SECRET`         | `the-client-secret`                                | The secret itself, in place of the file                                                                                     |
-| `OIDC_NAME`                  | `Our home`                                         | What the button says: "Sign in with Our home". 60 characters at most                                                        |
-| `OIDC_ADMIN_GROUP`           | `unlisted-admins`                                  | Whoever is in it is an admin                                                                                                |
-| `OIDC_USER_GROUP`            | `unlisted-users`                                   | Only people in it, or in the one for admins, may use Unlisted                                                               |
-| `OIDC_AUTO_ACCOUNTS`         | `'true'`                                           | Somebody new gets an account at the first sign-in. Off if absent, and always on without passwords                           |
-| `OIDC_ALLOWED_DOMAINS`       | `example.org, family.example.org`                  | Only verified addresses at these domains get a new account                                                                  |
-| `PASSWORD_SIGN_IN`           | `'false'`                                          | Nobody signs in with a password                                                                                             |
-| `OIDC_SCOPES`                | `openid profile email groups`                      | What Unlisted asks for. `openid profile email` if absent. Some services give the groups only with one more                  |
-| `OIDC_GROUPS_CLAIM`          | `roles`                                            | The field of the answer that has the groups. `groups` if absent                                                             |
-| `OIDC_NAME_CLAIM`            | `nickname`                                         | The field that has the name. `name` if absent                                                                               |
-| `OIDC_EMAIL_CLAIM`           | `mail`                                             | The field that has the email address. `email` if absent                                                                     |
-| `OIDC_EMAIL_VERIFIED_CLAIM`  | `mail_verified`                                    | The field that says whether that address is verified. `email_verified` if absent. Set it too if you have set the one before |
-| `OIDC_SECRET_IN`             | `form`                                             | `header` or `form`: where Unlisted shows its secret. Only if the service refuses it (`SIGNIN-10`)                           |
-| `OIDC_ALLOW_PRIVATE_ADDRESS` | `'true'`                                           | The service is in your own network. Without it, Unlisted connects to addresses on the internet only (`SIGNIN-08`)           |
-| `OIDC_ALLOW_HTTP`            | `'true'`                                           | The service has no `https`. Read the next part first                                                                        |
+| Setting                      | Example                                            | What it does                                                                                                                               |
+| ---------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `OIDC_ISSUER`                | `https://auth.example.org/application/o/unlisted/` | The address of the service, as it calls itself. Not the one that ends with `/.well-known/openid-configuration`                             |
+| `OIDC_CLIENT_ID`             | `the-client-id`                                    | The name by which the service knows Unlisted                                                                                               |
+| `OIDC_CLIENT_SECRET_FILE`    | `/run/secrets/oidc_secret`                         | The file with the secret                                                                                                                   |
+| `OIDC_CLIENT_SECRET`         | `the-client-secret`                                | The secret itself, in place of the file                                                                                                    |
+| `OIDC_NAME`                  | `Our home`                                         | What the button says: "Sign in with Our home". 60 characters at most                                                                       |
+| `OIDC_ADMIN_GROUP`           | `unlisted-admins`                                  | Whoever is in it is an admin                                                                                                               |
+| `OIDC_USER_GROUP`            | `unlisted-users`                                   | Only people in it, or in the one for admins, may use Unlisted                                                                              |
+| `OIDC_AUTO_ACCOUNTS`         | `'true'`                                           | Somebody new gets an account at the first sign-in. Off if absent, and always on without passwords                                          |
+| `OIDC_ALLOWED_DOMAINS`       | `example.org, family.example.org`                  | Only verified addresses at these domains get a new account                                                                                 |
+| `PASSWORD_SIGN_IN`           | `'false'`                                          | Nobody signs in with a password                                                                                                            |
+| `OIDC_ASK_AGAIN_MINUTES`     | `'5'`                                              | After so many minutes, the service is asked again about somebody who is signed in. From 1 to 30, and 15 if absent                          |
+| `OIDC_SCOPES`                | `openid profile email groups`                      | What Unlisted asks for. `openid profile email` if absent, and `offline_access` by itself. Some services give the groups only with one more |
+| `OIDC_GROUPS_CLAIM`          | `roles`                                            | The field of the answer that has the groups. `groups` if absent                                                                            |
+| `OIDC_NAME_CLAIM`            | `nickname`                                         | The field that has the name. `name` if absent                                                                                              |
+| `OIDC_EMAIL_CLAIM`           | `mail`                                             | The field that has the email address. `email` if absent                                                                                    |
+| `OIDC_EMAIL_VERIFIED_CLAIM`  | `mail_verified`                                    | The field that says whether that address is verified. `email_verified` if absent. Set it too if you have set the one before                |
+| `OIDC_SECRET_IN`             | `form`                                             | `header` or `form`: where Unlisted shows its secret. Only if the service refuses it (`SIGNIN-10`)                                          |
+| `OIDC_ALLOW_PRIVATE_ADDRESS` | `'true'`                                           | The service is in your own network. Without it, Unlisted connects to addresses on the internet only (`SIGNIN-08`)                          |
+| `OIDC_ALLOW_HTTP`            | `'true'`                                           | The service has no `https`. Read the next part first                                                                                       |
 
 **Do not change `OIDC_ISSUER` later.** It is stored with everybody who has signed in, and with another address they are all somebody new to Unlisted.
 

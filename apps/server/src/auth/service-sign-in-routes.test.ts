@@ -556,6 +556,7 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
         allowedDomains: ['example.org'],
         allowsHttp: false,
         allowsPrivateAddress: false,
+        askAgainMinutes: 15,
       },
     });
   });

@@ -9,7 +9,7 @@ export function describeSignIn({
 }: Pick<AppConfig, 'service' | 'waysToSignIn'>): SignInSettingsAnswer {
   const takesPasswords = waysToSignIn.password;
   if (service === undefined) return { takesPasswords };
-  const { name, connection, rules, allowsPrivateAddress } = service;
+  const { name, connection, rules, allowsPrivateAddress, askAgainAfterMs } = service;
   const { issuer, clientId, claims, redirectUri, scope } = checkSettings(connection);
   return {
     takesPasswords,
@@ -27,6 +27,7 @@ export function describeSignIn({
       allowedDomains: rules.allowedDomains,
       allowsHttp: connection.allowHttp === true,
       allowsPrivateAddress,
+      askAgainMinutes: askAgainAfterMs / 60_000,
     },
   };
 }
