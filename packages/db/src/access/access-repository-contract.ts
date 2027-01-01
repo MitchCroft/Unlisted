@@ -9,6 +9,8 @@ export interface AccessRepositoryHarness {
   grant(personId: PersonId, accountId: AccountId, right: PersonRight): Promise<void>;
   /** For an account that was given a right on the person. */
   permit(personId: PersonId, accountId: AccountId, permission: string): Promise<void>;
+  setStatus(accountId: AccountId, status: string): Promise<void>;
+  removeAccount(accountId: AccountId): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -99,6 +101,23 @@ export function describeAccessRepositoryContract(
       await harness?.grant(first, carol, 'manage');
       expect(await repository.findGrant(first, bob)).toMatchObject({ right: 'view' });
       expect(await repository.findGrant(first, carol)).toMatchObject({ right: 'manage' });
+    });
+
+    it('says of each account whether it is active, and nothing of others', async () => {
+      await harness?.setStatus(alice, 'disabled');
+      await harness?.setStatus(carol, 'one from a later version');
+      expect(await Promise.all([alice, bob, carol].map((id) => repository.isActive(id)))).toEqual([
+        false,
+        true,
+        false,
+      ]);
+      await harness?.setStatus(alice, 'active');
+      expect(await repository.isActive(alice)).toBe(true);
+    });
+
+    it('says the same of an account that is gone as of one that is disabled', async () => {
+      await harness?.removeAccount(carol);
+      expect(await repository.isActive(carol)).toBe(false);
     });
 
     it('treats ids as plain values, not as query text', async () => {

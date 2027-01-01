@@ -12,6 +12,7 @@ import '../../ui/ui.css';
 import { App } from '../../App.js';
 import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { giveLetters, giveRequests } from './many-requests.js';
+import { giveTrails } from './made-up-trails.js';
 import { ENDS } from './made-up-sends.js';
 import { PretendServer } from './pretend-server.js';
 import { keepRemindersBack } from './request-answers.js';
@@ -59,9 +60,12 @@ import {
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
+ * `trail=120` has so many entries of who did what for Zoe and of her own sign-ins, some of which cannot be read, and
+ * `kept=90` says that they go after so many days.
  * `look=failed` has a look for replies that did not work, so reminders wait, and with `look=on` a look that
  * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
- * what is stored of the choice about the texts cannot be read.
+ * what is stored of the choice about the texts cannot be read. With `old-texts`, her replies came in November,
+ * and the first one in May, so a time for the texts asks first when it is not long enough.
  * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
  * any more whether she did, and with `left-out=over` the time after it is over too.
  * Loading the page again leads to the real app, because the address is that of a page then.
@@ -238,6 +242,9 @@ if (behind !== null && zoe !== undefined) {
   zoe.folderBehind = true;
   if (behind === 'now') zoe.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
 }
+const trail = asked.get('trail');
+if (trail !== null && zoe !== undefined) giveTrails(pretend.world, zoe, Number(trail));
+pretend.world.auditKeptForDays = Number(asked.get('kept') ?? 0) || undefined;
 const look = asked.get('look');
 if (look !== null && zoe !== undefined) {
   const begun = { ...run('run-9', 'read_replies'), outcome: undefined };
@@ -265,6 +272,12 @@ if (asked.has('link') && zoe !== undefined) {
         ? { ...entry, reply: { ...entry.reply, ...wantsLink } }
         : entry,
     ),
+  }));
+}
+if (asked.has('old-texts') && zoe !== undefined) {
+  zoe.replies = zoe.replies.map((reply, at) => ({
+    ...reply,
+    receivedAt: at === 0 ? '2026-05-20T08:00:00.000Z' : '2026-11-20T08:00:00.000Z',
   }));
 }
 if (asked.has('damaged-choice') && zoe !== undefined) {

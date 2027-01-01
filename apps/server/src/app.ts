@@ -1,5 +1,6 @@
 import Fastify, { type FastifyInstance } from 'fastify';
 import { installVisitorAddress } from './app-visitor-address.js';
+import { installAuditRoutes } from './audit/audit-routes.js';
 import { installConnectingRoutes } from './auth/connecting-routes.js';
 import { installServiceSignInRoutes } from './auth/service-sign-in-routes.js';
 import { installFirstPasswordRoutes } from './auth/first-password-routes.js';
@@ -70,6 +71,7 @@ export function buildApp(
   installMailServerRoutes(app, container);
   installRepliesRoutes(app, container);
   installAnswersRoutes(app, container);
+  installAuditRoutes(app, container);
   if (startCheck !== undefined) installStartCheckRoutes(app, startCheck);
 
   installWebApp(app, container.webApp);

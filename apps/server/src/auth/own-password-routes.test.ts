@@ -117,7 +117,7 @@ describe('changing the own password', () => {
     ];
     expect(setup.data.entries.slice(-2)).toMatchObject([
       { action: 'password-changed', accountId: ada, details: { account: ada } },
-      { action: 'login', accountId: ada, details: {} },
+      { action: 'login-with-password', accountId: ada, details: {} },
     ]);
     await setup.failed.stop();
     await setup.timers.advance(60 * 60_000);

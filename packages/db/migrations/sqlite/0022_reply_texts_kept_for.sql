@@ -1,0 +1,1 @@
+ALTER TABLE `person` ADD `reply_texts_kept_for` integer DEFAULT 365;

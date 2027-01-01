@@ -19,6 +19,7 @@ import type {
   ReplyAnswer,
   RequestAnswer,
   RequestLine,
+  RefusedSignInsAnswer,
   RunAnswer,
   SaidToHaveGone,
   Sending,
@@ -28,6 +29,8 @@ import type {
   SignInSettingsAnswer,
   StartCheckPoint,
   StatusView,
+  TrailAnswer,
+  TrailLine,
   WaitingLetterAnswer,
   WhatToDo,
   WhoIsSignedIn,
@@ -96,6 +99,8 @@ export interface PersonWorld {
   requests: readonly RequestAnswer[];
   replies: readonly ReplyAnswer[];
   runs: readonly RunAnswer[];
+  /** Who did what, the newest first. */
+  trail: readonly TrailLine[];
   /** What the overview says of the work, apart from what follows from the rest. */
   work?: Pick<
     Partial<Overview>,
@@ -307,6 +312,7 @@ const zoe = (): PersonWorld => ({
     workContacts: false,
     hasLetters: true,
     replyTexts: 'read-by-the-app',
+    textsKeptFor: 365,
   },
   consents: [
     {
@@ -353,6 +359,7 @@ const zoe = (): PersonWorld => ({
     run('run-2', 'read_replies', day(20)),
     run('run-1', 'prepare', day(1)),
   ],
+  trail: [],
 });
 
 /** Somebody who has only been added. The account helps them, and may not do everything. */
@@ -378,6 +385,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
       workContacts: false,
       hasLetters: true,
       replyTexts: 'read-by-the-app',
+      textsKeptFor: 365,
     },
     consents: [],
     mailbox: { state: 'none', settings: undefined, test: { state: 'never' } },
@@ -388,6 +396,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
     requests: [],
     replies: [],
     runs: [],
+    trail: [],
   };
 }
 
@@ -596,6 +605,10 @@ export class World {
   /** For the page of the admins. */
   signInSettings: SignInSettingsAnswer = { takesPasswords: true };
   needsHttps = false;
+  /** What the signed-in account did, and what was done to it, the newest first. */
+  ownTrail: readonly TrailLine[] = [];
+  refusedSignIns: RefusedSignInsAnswer = { lastWeek: 0, all: 0, damaged: 0 };
+  auditKeptForDays: number | undefined;
   accountId = 'account-1';
   displayName = 'Zoe';
   role: WhoIsSignedIn['role'] = 'admin';
@@ -628,3 +641,19 @@ export class World {
     return `${what}-new-${String(this.count)}`;
   }
 }
+
+/** One page of a trail. The cursor says how many entries are older, so that new ones change nothing. */
+export function trailPage(
+  { auditKeptForDays: keptForDays }: World,
+  all: readonly TrailLine[],
+  after: string | undefined,
+): TrailAnswer {
+  const begin = after === undefined ? 0 : all.length - Number(after);
+  const older = all.length - begin - TRAIL_PAGE;
+  return {
+    lines: all.slice(begin, begin + TRAIL_PAGE),
+    next: older > 0 ? String(older) : undefined,
+    keptForDays,
+  };
+}
+const TRAIL_PAGE = 50;

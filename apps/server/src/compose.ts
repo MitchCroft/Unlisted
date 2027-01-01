@@ -136,6 +136,7 @@ import {
   checkInstalledVersion,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
+import { AuditAnswers } from './audit/audit-answers.js';
 import { connectionRule } from './auth/connection-rule.js';
 import { SessionActorSource } from './auth/session-actor-source.js';
 import { SignInCookies } from './auth/sign-in-cookies.js';
@@ -230,6 +231,7 @@ export interface Container {
   readonly setUpEnd: SetUpEnd;
   /** The only way for a request to see the requests of a person, and what the app did for them. */
   readonly requestAnswers: RequestAnswers;
+  readonly auditAnswers: AuditAnswers;
   /** The job that writes them counts them, and the overview shows it. The same one for both. */
   readonly lettersSoFar: LettersSoFar;
   /** The jobs, the daily look and the pages use the same one. It is in memory only. */
@@ -497,6 +499,11 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, people, mailboxes, jobStarts, places },
       repository: adapters.people,
     }),
+    auditAnswers: new AuditAnswers({
+      ...{ access, accounts, requests, clock, logger },
+      audit: adapters.auditRepository,
+      keptForDays: config.auditKeptForDays,
+    }),
     lettersSoFar,
     largeRecords,
     requestAnswers: new RequestAnswers({
@@ -744,7 +751,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, folders, ids, lettersSoFar, logger, mailServers, repositories, timers } =
     needs;
   const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
-  const { accountRepository: accounts, requests, sendings } = repositories;
+  const { requests, sendings } = repositories;
   const runs = new RunRecords();
   const holds = new HoldMessages({
     repository: repositories.events,
@@ -826,7 +833,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
           gateway: onlyWriting(gateway),
         }),
         send_approved: new SendApproved({
-          ...{ access, accounts, clock, folderDetails, gateway: sending, hash, ids, logger },
+          ...{ access, clock, folderDetails, gateway: sending, hash, ids, logger },
           ...{ keptBackReminders, people, remindersWait, requests, sendings },
           mailboxes: new StoredMailboxes(credentialRepository, reader, hash),
           daily: needs.daily,

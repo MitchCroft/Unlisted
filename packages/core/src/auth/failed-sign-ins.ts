@@ -20,6 +20,8 @@ interface Stretch {
 
 /** How long failures are counted before they become one entry. */
 const STRETCH_MS = 60 * 60_000;
+/** A timer comes a little late, and that is not one more minute. */
+const LATE_MS = 1_000;
 /** More does not fit into an audit entry. */
 const MOST = 100_000;
 
@@ -87,10 +89,9 @@ export class FailedSignIns {
   private async write(stretch: Stretch): Promise<void> {
     const { audit, ids, logger, timers } = this.parts;
     const { failure, since, count } = stretch;
-    const stretchOf = {
-      times: Math.min(count, MOST),
-      minutes: Math.min(Math.ceil((timers.now() - since) / 60_000), MOST),
-    };
+    // So many minutes before the time of the entry was the first try (`triedAt`).
+    const minutes = Math.max(0, Math.ceil((timers.now() - since - LATE_MS) / 60_000));
+    const stretchOf = { times: Math.min(count, MOST), minutes: Math.min(minutes, MOST) };
     const entry = {
       id: asAuditEntryId(ids.newId()),
       personId: undefined,

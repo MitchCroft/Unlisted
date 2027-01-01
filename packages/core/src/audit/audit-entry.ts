@@ -9,7 +9,8 @@ export const asAuditEntryId = (value: string): AuditEntryId => value as AuditEnt
  * What a detail can be: a whole number from 0 to 100,000, yes or no, a random id of the app, upstream's
  * reference of a request, or one of the words that stand here.
  */
-type DetailForm = 'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [string, ...string[]];
+export type DetailForm =
+  'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [string, ...string[]];
 
 /**
  * Everything that the audit trail can say: each action, with exactly the details that it has. An entry
@@ -26,7 +27,11 @@ type DetailForm = 'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [s
  *   change, whoever shows the trail has to cope with both.
  */
 export const AUDIT_ACTIONS = {
+  /** From before the app wrote down with what it was (#437). Nothing writes it any more. */
   login: {},
+  /** Somebody got into the account of the entry. Who that was, nobody knows. */
+  'login-with-password': {},
+  'login-with-service': {},
   /**
    * With a name that no account has, or without a look at the name. This and the next one are one entry
    * for a stretch of time, written when that is over (#73, #423). The words after the first two are for
@@ -48,11 +53,18 @@ export const AUDIT_ACTIONS = {
     times: 'count',
     minutes: 'count',
   },
-  /** Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. */
+  /**
+   * Somebody tried to get into `account`. Nobody knows who, so it is not the account of the entry. Where
+   * somebody was signed in already and a password was asked for once more, it has a word of its own:
+   * `wrong-old-password` when they wanted to change it, and `wrong-password-to-connect` when they wanted to
+   * connect or disconnect the sign-in service.
+   */
   'login-refused-to-account': {
     account: 'app-id',
     why: [
       'wrong-password',
+      'wrong-old-password',
+      'wrong-password-to-connect',
       'account-not-active',
       'no-access',
       'groups-missing',
@@ -117,6 +129,15 @@ export const AUDIT_ACTIONS = {
     texts: ['read-by-the-app', 'pasted', 'nothing'],
     deleted: 'count',
   },
+  /**
+   * How long the texts are kept from now on. `days` is 0 with `until-deleted`. So many `texts` were older than
+   * that, and go with one of the next looks unless somebody chooses a time that is long enough before.
+   */
+  'reply-texts-time-chosen': {
+    keep: ['for-days', 'until-deleted'],
+    days: 'count',
+    texts: 'count',
+  },
   'autopilot-switched': { on: 'yes-or-no' },
   /** `account` is the one that the person is shared with. */
   'sharing-granted': { account: 'app-id' },
@@ -127,7 +148,7 @@ export const AUDIT_ACTIONS = {
 
 export type AuditAction = keyof typeof AUDIT_ACTIONS;
 
-type ValueOf<Form> = Form extends readonly (infer Word)[]
+export type ValueOf<Form> = Form extends readonly (infer Word)[]
   ? Word
   : Form extends 'count'
     ? number
@@ -211,7 +232,7 @@ function hasForm(value: unknown, form: DetailForm): boolean {
 }
 
 /** Whether the list has this action, and exactly these details for it. */
-function isOnTheList(action: unknown, details: unknown): boolean {
+export function isOnTheList(action: unknown, details: unknown): boolean {
   if (typeof action !== 'string' || !Object.hasOwn(AUDIT_ACTIONS, action)) return false;
   if (typeof details !== 'object' || details === null || Array.isArray(details)) return false;
   const forms = Object.entries<DetailForm>(AUDIT_ACTIONS[action as AuditAction]);

@@ -58,7 +58,10 @@ describe('[oidc-login] signing in through the service', () => {
       role: 'user',
     });
     expect((await browser.ask('GET', ROUTES.people.url)).json()).toMatchObject({ people: [] });
-    expect(setup.data.entries.map(({ action }) => action)).toEqual(['account-added', 'login']);
+    expect(setup.data.entries.map(({ action }) => action)).toEqual([
+      'account-added',
+      'login-with-service',
+    ]);
   });
 
   it('gives a new session each time, and ends the one that the browser had', async () => {

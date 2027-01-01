@@ -63,6 +63,14 @@ describe('[audit-trail] failed sign-ins', () => {
     expect(details()).toHaveLength(1);
   });
 
+  it('do not seem to begin earlier because the timer was a moment late', async () => {
+    const { failed, timers } = app;
+    failed.add({ why: 'wrong-password', account: ann });
+    await timers.advance(2 * 60_000 + 20);
+    await failed.stop();
+    expect(details()).toMatchObject([{ times: 1, minutes: 2 }]);
+  });
+
   it('are all written when the app ends, also those that are just being written', async () => {
     const { audit, failed, timers } = app;
     let finish = (): void => undefined;

@@ -109,6 +109,8 @@ export interface World {
   ) => Promise<LightMyRequestResponse>;
   /** Somebody of the owner whose folder is there, with a manager and a viewer. */
   readonly addPerson: (id?: PersonId, given?: Partial<NewPerson>) => Promise<void>;
+  readonly audit: SignInSetup['audit'];
+  readonly accounts: SignInSetup['accountRepository'];
   /** What was written into the audit trail since. */
   readonly written: () => readonly Written[];
 }
@@ -215,5 +217,6 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     changeLettersADay: (letters) => {
       daily.letters = letters;
     },
+    ...{ audit: setup.audit, accounts: setup.accountRepository },
   };
 }

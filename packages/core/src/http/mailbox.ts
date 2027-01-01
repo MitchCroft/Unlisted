@@ -2,6 +2,7 @@ import type { MailSettings } from '../mail/mail-settings.js';
 import type { ProblemCode } from '../problems/problems.js';
 import type { MailProblem } from '../ports/upstream.js';
 import { REPLY_TEXTS, type ReplyTexts } from '../replies/reply.js';
+import { FEWEST_KEPT_FOR_DAYS, MOST_KEPT_FOR_DAYS, type KeptFor } from '../replies/retention.js';
 import { route, type IsoTime } from './route.js';
 import { list, object, oneOf, optional, text, wholeNumber, type Shape } from './shape.js';
 
@@ -50,6 +51,14 @@ const settings: Shape<MailSettings> = object({
 
 const url = '/api/people/:personId/mailbox';
 
+export interface KeptForAnswer {
+  readonly textsKeptFor: KeptFor;
+  /** So many texts are older than that, and go with one of the next looks. */
+  readonly older: number;
+  /** Those are still there until then at least. Undefined when there are none, or they can go before. */
+  readonly stayUntil: IsoTime | undefined;
+}
+
 export const mailboxRoutes = {
   mailbox: route<MailboxAnswer>()({ method: 'GET', url, access: { person: 'manage' } }),
   /** Saves it and starts a test. The password only ever goes in. */
@@ -89,6 +98,21 @@ export const mailboxRoutes = {
     ownerOnly: true,
     body: object({
       replyTexts: oneOf(...REPLY_TEXTS),
+      deletes: optional(wholeNumber(0, 1_000_000)),
+    }),
+  }),
+  /**
+   * For how long the texts are kept. `for-days` needs `days`, so that a number that got lost is never taken for
+   * something else. `deletes` is as above: the texts that are older than that, which go with one of the next looks.
+   */
+  chooseTextsKeptFor: route<KeptForAnswer>()({
+    method: 'PUT',
+    url: '/api/people/:personId/reply-texts/kept-for',
+    access: { person: 'manage' },
+    ownerOnly: true,
+    body: object({
+      keep: oneOf('for-days', 'until-deleted'),
+      days: optional(wholeNumber(FEWEST_KEPT_FOR_DAYS, MOST_KEPT_FOR_DAYS)),
       deletes: optional(wholeNumber(0, 1_000_000)),
     }),
   }),

@@ -90,6 +90,21 @@ describe('[outbound-urls] the mail servers that the app may use', () => {
   });
 });
 
+describe('[audit-trail] how far back the audit trail goes', () => {
+  it.each([
+    ['', undefined],
+    ['400', 400],
+  ])('is said on the pages as AUDIT_KEPT_FOR_DAYS=%s says it', async (value, keptForDays) => {
+    const limited = loadConfig({ ...SETTINGS, AUDIT_KEPT_FOR_DAYS: value });
+    const { auditAnswers } = compose(limited, adapters);
+    expect(await auditAnswers.ofAccount(admin, undefined)).toMatchObject({
+      ok: true,
+      answer: { lines: [], keptForDays },
+    });
+    expect((await auditAnswers.refusedSignIns(admin))?.keptForDays).toBe(keptForDays);
+  });
+});
+
 describe('[review-approve] which letters have gone so far', () => {
   it('are those that the removal tool has noted as gone, and not one that came back', async () => {
     const zoe = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');

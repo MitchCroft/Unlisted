@@ -2,7 +2,7 @@ import { Secret, checkAllowable, passwordProblems } from '@unlisted/core';
 import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
-import { pointsWith, type World } from './world.js';
+import { pointsWith, trailPage, type World } from './world.js';
 
 const who = (world: World): WhoIsSignedIn => ({
   id: world.accountId,
@@ -83,7 +83,16 @@ export const accountAnswers: Answers<
   | 'allowedMailServers'
   | 'allowMailServer'
   | 'takeBackMailServer'
+  | 'ownTrail'
+  | 'refusedSignIns'
 > = {
+  ownTrail: ({ world, asks: { query } }) => trailPage(world, world.ownTrail, query?.after),
+
+  refusedSignIns: ({ world }) => ({
+    ...world.refusedSignIns,
+    keptForDays: world.auditKeptForDays,
+  }),
+
   startCheck: ({ world, asks: { query } }) => {
     const found = world.checks.length > 1 ? world.checks.shift() : world.checks[0];
     return { address: query?.openedAt ?? '', hasMailboxes: false, points: pointsWith(found ?? {}) };
