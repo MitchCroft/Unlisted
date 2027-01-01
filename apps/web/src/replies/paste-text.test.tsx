@@ -282,7 +282,7 @@ describe('[reply-text] a text that somebody added by hand', () => {
     await press(CHANGE);
     type(typed);
     await press(SAVE);
-    expect(field()).toHaveAccessibleDescription(expect.stringContaining(says));
+    expect(field()).toHaveAccessibleDescription(new RegExp(says));
     expect(field()).toHaveValue(typed);
     expect(changes()).toEqual([]);
   });
