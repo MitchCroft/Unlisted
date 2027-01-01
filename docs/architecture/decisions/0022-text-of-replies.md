@@ -11,7 +11,7 @@
 **A mail that names the request only in its text is given apart** (`named-in-text`, the owner's decision of 31 December 2026, [#474](https://github.com/MitchCroft/Unlisted/issues/474)). Upstream acts on such a mail too, for example on an answer with a copy of the letter below it. The rest of it can be about other business between the person and the company, so **only the owner of the person gets its text**. A helper, also with "manage", sees only that a reply is there. [Decision 0029](0029-reading-what-companies-answer.md#check-now) says when the app uses one. The program gives the text only when:
 
 - a person can see our reference in the text that is kept;
-- no other reference is anywhere in the mail, also not a hidden one, or one that is not known here, and no id of a letter of another request;
+- no other reference is anywhere in the mail, also not a hidden one, or one that is not known here, and no id of a letter of another request. The program looks for them in the mail as it was written, in the text that is kept, and in all words of each page, because a page can write a reference with an entity or with a tag inside of it;
 - the whole mail was read, so nothing that was cut off names another one;
 - it is no report about a letter: no `mailer-daemon` or `postmaster`, no `X-Failed-Recipients`, no part that is a report or another mail.
 

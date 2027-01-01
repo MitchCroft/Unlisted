@@ -26,6 +26,7 @@ import email
 import email.policy
 import email.utils
 import hashlib
+import html
 import html.parser
 import imaplib
 import json
@@ -390,6 +391,11 @@ def words_of(part):
         return (part.get_payload(decode=True) or b'').decode('utf-8', 'replace')
 
 
+def read_plainly(words):
+    """All words of a page, also those that nobody sees, without what stands between them."""
+    return tidy(html.unescape(re.sub(r'<[^<>]*>', '', words)))
+
+
 def text_of(mail):
     """The text that a person sees, and the part of the mail that it is from."""
     for kind in ('plain', 'html'):
@@ -454,7 +460,10 @@ def take_apart(raw, requests):
         said = tuple(told.values())
         if request is None:
             return {'is': 'something-else', 'request': None, 'said': said}
-        words += ' ' + told['subject'].lower()
+        # Also as a person reads it: a page can write a name with an entity, or with a tag inside of it.
+        pieces = [words, told['subject'], text]
+        pieces += [read_plainly(words_of(each)) for each in parts if each.get_content_maintype() == 'text']
+        words = ' '.join(pieces).lower()
         is_sure = is_whole and requests.is_only_one(request, words, told['text'])
         is_given = is_sure and not is_report(mail, told['address'])
         return {'is': 'only-in-text', 'request': request, **(told if is_given else {}), 'said': said}
