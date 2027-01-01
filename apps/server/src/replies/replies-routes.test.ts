@@ -244,6 +244,19 @@ describe('[replies] one reply', () => {
     }
   });
 
+  it('does not say about a pasted text what is true only of a mail', async () => {
+    const it = await withReplies();
+    it.replies.makeForOwnerOnly(asReplyId('r1'));
+    await it.replies.chooseReplyTexts(ZOE, 'nothing', 2);
+    await it.replies.chooseReplyTexts(ZOE, 'pasted', 0);
+    const pasted = await it.ask(owner, 'PUT', `${REPLIES}/r1/text`, { text: MARKER });
+    expect(pasted.statusCode).toBe(200);
+    const answer = await body<ReplyAnswer>(it, owner, '/r1');
+    expect(answer).toMatchObject({ text: 'pasted', content: { text: MARKER } });
+    expect(answer).not.toHaveProperty('namedOnlyInText');
+    expect(await body(it, viewer, '/r1')).toMatchObject({ text: 'for-owner-only' });
+  });
+
   it('is not found under another id, or for somebody else', async () => {
     const it = await withReplies();
     for (const [who, id, method, path] of [
