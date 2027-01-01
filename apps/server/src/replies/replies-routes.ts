@@ -48,7 +48,8 @@ export function installRepliesRoutes(
 
   addRoute(app, ROUTES.pasteReplyText, async ({ actor, personId, params, body, reply }) => {
     const id = asReplyId(params.replyId ?? '');
-    const result = await replyAnswers.pasteText(actor, personId, id, body.text);
+    const { text, insteadOf } = body;
+    const result = await replyAnswers.pasteText(actor, personId, id, text, insteadOf);
     return result.ok ? result.answer : no(reply, result);
   });
 
@@ -95,6 +96,13 @@ function no(reply: FastifyReply, result: No): FastifyReply {
         statusCode: 409,
         message: 'Unlisted has the text of this reply from the mailbox, so nothing was changed',
         reason: 'has-text',
+        details: {},
+      });
+    case 'text-changed':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'Somebody has changed the text of this reply since. Load it again first',
+        reason: 'text-changed',
         details: {},
       });
     case 'texts-off':

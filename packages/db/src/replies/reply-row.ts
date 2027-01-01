@@ -282,15 +282,21 @@ function contentToKeep(
 export function whatToPaste(
   personId: PersonId,
   chosen: unknown,
-  row: { readonly origin: unknown; readonly hasText: unknown } | undefined,
+  row: { readonly origin: unknown; readonly hasText: unknown; readonly text: unknown } | undefined,
   content: ReplyContent,
   storedAt: Date,
+  /** What whoever pasted it had seen. */
+  before: string | undefined,
 ): { readonly result: PasteResult; readonly columns?: Partial<ReplyRow> } {
   if (row === undefined) return { result: 'no-such-reply' };
   if (toReplyTexts(personId, chosen) === 'nothing') return { result: 'switched-off' };
   // SQLite has a number for a flag. An origin that is damaged says nothing about who wrote the text.
   const hasText = row.hasText === true || row.hasText === 1;
   if (hasText && row.origin !== 'pasted') return { result: 'has-text' };
+  // One that is damaged can be shown to nobody, so it may be replaced.
+  if (isText(row.text) && row.text !== before && row.text !== content.text) {
+    return { result: 'changed' };
+  }
   const columns = { ...contentColumns(content), origin: 'pasted', storedAt } as const;
   return { result: 'saved', columns };
 }

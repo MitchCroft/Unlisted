@@ -17,7 +17,14 @@ import {
   type WhyNotSend,
 } from '@unlisted/core';
 import type { Answers } from './answers.js';
-import { checkAnswer, checkForm, noteAnswer, noteForm, pasteBeside } from './by-hand-answers.js';
+import {
+  checkAnswer,
+  checkForm,
+  noteAnswer,
+  noteForm,
+  pasteBeside,
+  withMark,
+} from './by-hand-answers.js';
 import { Refused, refuse } from './refused.js';
 import {
   NOW,
@@ -630,7 +637,8 @@ export const requestAnswers: Answers<
     return undefined;
   },
 
-  reply: ({ of, asks: { params } }) => found(of.replies.find(({ id }) => id === params.replyId)),
+  reply: ({ of, asks: { params } }) =>
+    withMark(found(of.replies.find(({ id }) => id === params.replyId))),
 
   markReplyRead: ({ of, asks: { params } }) => {
     const isDamaged = of.requests.some(({ damagedToRead }) =>
@@ -650,7 +658,8 @@ export const requestAnswers: Answers<
     return start(world, of, 'act');
   },
 
-  pasteReplyText: ({ of, asks: { params, body } }) => pasteBeside(of, params.replyId, body.text),
+  pasteReplyText: ({ of, asks: { params, body } }) =>
+    pasteBeside(of, params.replyId, body.text, body.insteadOf),
 
   addReply: ({ world, of, asks: { params, body } }) => {
     const given = { ref: params.ref, text: body.text, sentMyself: body.sentMyself };

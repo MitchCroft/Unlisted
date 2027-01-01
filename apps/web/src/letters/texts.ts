@@ -13,6 +13,7 @@ type NotSaid = Known<
   | 'still-waits'
   | 'same-answer'
   | 'has-text'
+  | 'text-changed'
   | 'texts-off'
   // They have a sentence with the time, or a question for each letter.
   | 'wait'

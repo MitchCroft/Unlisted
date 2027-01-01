@@ -461,7 +461,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     replyAnswers: new ReplyAnswers({
       ...{ access, replies, requests, jobs: jobRepository, looks: adapters.looks },
       people,
-      ...{ unclearMail, mailboxes: credentials, jobStarts },
+      ...{ unclearMail, mailboxes: credentials, jobStarts, hash },
     }),
     answersByHand: new AnswersByHand({
       ...{ access, requests, letterDecisions, hash },
