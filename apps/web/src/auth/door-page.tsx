@@ -6,7 +6,7 @@ import { texts } from './texts.js';
 /** A page before the app. It has no address of its own, so it does by itself what `Pages` does for others. */
 export function DoorPage(props: {
   readonly title: string;
-  readonly lead?: string;
+  readonly lead?: string | undefined;
   readonly aside?: ReactNode;
   readonly children?: ReactNode;
 }): ReactElement {

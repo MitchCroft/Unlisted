@@ -158,8 +158,6 @@ const READING: readonly Row[] = [
   [HELD, 'busy', BUSY],
   [NOT_TRUSTED, 'bad-certificate', CERTIFICATE],
   [PASSWORD_CHARACTERS, 'wrong-password', MAIL_WORDS.passwordCharacters],
-  // What is left when STARTTLS fails. The certificate is the likely reason.
-  [/^\[Errno 9\] /, 'bad-certificate', 'the connection to the mail server cannot be encrypted'],
   [/^The mailbox refused STARTTLS/, 'server-unreachable', NOT_OFFERED],
   [NO_PASSWORDS, 'server-unreachable', NOT_OFFERED],
   [CONNECTING, 'server-unreachable', NO_CONNECTION],

@@ -54,31 +54,29 @@ export function outcomes(
 export interface CallOutcome extends Outcome {
   /** The call was told to send it. All others only waited beside it. */
   readonly isInCall: boolean;
-  /** It is off the queue, and one of its request bounced: upstream takes the others off along with it. */
+  /**
+   * It is off the queue, and it or another one of its request bounced. Upstream takes the others off along
+   * with that one, and tries none of them after it.
+   */
   readonly isWithBounced: boolean;
 }
 
-/**
- * What a call did with all that waited when it began. `isFinished` says that it came to the end of its
- * letters. Until then, it has been through all letters before the last one that it wrote something about.
- */
+/** What a call did with all that waited when it began, or has done so far. */
 export function callOutcomes(
   inCall: readonly LetterId[],
   before: UpstreamRecord,
   after: UpstreamRecord,
-  isFinished: boolean,
 ): readonly CallOutcome[] {
   const names = new Set(inCall.map(nameOf));
   const all = outcomes(before.waiting, before, after);
-  const passed = isFinished ? all.length : all.findLastIndex(({ fate }) => fate !== undefined);
   const bounced = new Set(all.filter(({ fate }) => fate === 'bounced').map((o) => o.letter.ref));
-  return all.map((outcome, at) => {
-    const { letter, waits, fate } = outcome;
-    const isInCall = names.has(nameOf(letter));
-    const isWithBounced = !waits && bounced.has(letter.ref);
-    // Upstream still tries it, and has no line for one that the mail server then took.
-    const wentWithoutLine = fate === undefined && isWithBounced && isInCall && at < passed;
-    return { ...outcome, isInCall, isWithBounced, ...(wentWithoutLine ? { fate: 'sent' } : {}) };
+  return all.map((outcome) => {
+    const { letter, waits } = outcome;
+    return {
+      ...outcome,
+      isInCall: names.has(nameOf(letter)),
+      isWithBounced: !waits && bounced.has(letter.ref),
+    };
   });
 }
 
@@ -92,7 +90,7 @@ export function endedInRefusals(all: readonly Outcome[]): boolean {
 }
 
 /** The letters after the last one that upstream wrote something about. It went past all others. */
-export const afterTheLast = (all: readonly Outcome[]): readonly Outcome[] =>
+export const afterTheLast = (all: readonly CallOutcome[]): readonly CallOutcome[] =>
   all.slice(all.findLastIndex(({ fate }) => fate !== undefined) + 1);
 
 /**
@@ -100,17 +98,21 @@ export const afterTheLast = (all: readonly Outcome[]): readonly Outcome[] =>
  *
  * It takes the first letters after the follow-ups, and those that the mail server refused before after
  * all others. `first` is how many first letters it was told to take. It counts only those that it does
- * not keep back, and the record does not tell which ones these are.
+ * not keep back, and the record does not tell which ones these are. One that it passes over because another
+ * one of its request bounced is among them.
  */
 export function isThrough(
-  all: readonly Outcome[],
+  all: readonly CallOutcome[],
   first: number,
   isNoMatter: (letter: WaitingLetter) => boolean,
 ): boolean {
   const isFirst = ({ letter }: Outcome): boolean => letter.followUp === undefined;
-  const firstTold = all.filter((each) => isFirst(each) && each.fate !== undefined).length;
+  const isTold = (each: CallOutcome): boolean =>
+    each.fate !== undefined || (each.isWithBounced && each.isInCall);
+  const firstTold = all.filter((each) => isFirst(each) && isTold(each)).length;
   return afterTheLast(all).every(
-    (each) => (isFirst(each) && firstTold >= first) || isNoMatter(each.letter),
+    (each) =>
+      each.isWithBounced || (isFirst(each) && firstTold >= first) || isNoMatter(each.letter),
   );
 }
 
@@ -127,11 +129,8 @@ export function newLines(
     .map((line) => line.replace(/^\S+ {2}/, ''));
 }
 
-/**
- * A first letter that goes after another one of its request bounced: upstream has put a form in its
- * place by then, and writes that this was submitted.
- */
-const SENT = /^(?:(?:Sent|Form submitted|Reminder form submitted)\. |(.+) sent\.$)/;
+/** A first letter has no name there. */
+const SENT = /^(?:Sent\. |(.+) sent\.$)/;
 
 function* fatesOf(
   letters: readonly WaitingLetter[],

@@ -39,4 +39,4 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-This text is an exact copy of the `LICENSE` file in the package `fuck-data-brokers` `1.0.0.post202612301158`. Check it against the pinned version whenever the pin changes, and add a row above whenever more of upstream's data or wording is copied here.
+This text is an exact copy of the `LICENSE` file in the package `fuck-data-brokers` `1.0.0.post202612311641`. Check it against the pinned version whenever the pin changes, and add a row above whenever more of upstream's data or wording is copied here.

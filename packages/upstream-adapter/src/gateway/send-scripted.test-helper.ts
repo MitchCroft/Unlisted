@@ -9,7 +9,8 @@ export type Taken = 'taken' | 'no such address' | 'not now' | 'kept back by upst
 
 /**
  * `fdb_send` as the pinned release does it, without mail: follow-ups, then as many first letters as it
- * may, each saved before the next. It ends after three refusals in a row. `server` can end the run with a
+ * may, each saved before the next. After a bounce it passes over all others of that request, without a
+ * pause. It ends after three refusals in a row. `server` can end the run with a
  * failure of the tool, or by throwing. `atTheEnd` is what upstream says when the mail server answers the
  * end of the connection with an error: that takes the place of what it would have said. Unless a failure
  * says how many letters upstream recorded in this call, that is put before it.
@@ -25,6 +26,7 @@ export const sending =
     let recorded = 0;
     let refusedInARow = 0;
     let isFirst = true;
+    const bounced = new Set<string>();
     const failure = (words: string): ToolResult => {
       const reason = atTheEnd ?? words;
       const isCounted = recorded === 0 || /^\d+ (?:recorded|sent) /.test(reason);
@@ -35,19 +37,16 @@ export const sending =
     };
     for (const letter of waiting) {
       if (letter.followUp === undefined && !first.includes(letter)) continue;
+      if (bounced.has(letter.ref)) continue;
       if (!isFirst) await scripted.betweenLetters?.();
       if (scripted.isInterrupted) return failure('marker');
       const what = server(letter);
       if (typeof what === 'object') return what.ok ? what : failure(what.reason);
       if (what === 'kept back by upstream') continue;
       isFirst = false;
+      if (what === 'no such address') bounced.add(letter.ref);
+      if (what !== 'not now') recorded += 1;
       scripted.edit((state) => {
-        const { ref, followUp } = letter;
-        // It does not count a follow-up that a bounce took off the queue before.
-        const isQueued =
-          followUp === undefined ||
-          state.mail.some((mail) => mail['ref'] === ref && mail['label'] === followUp);
-        if (what === 'no such address' || (what === 'taken' && isQueued)) recorded += 1;
         note(state, letter, what);
       });
       refusedInARow = what === 'not now' ? refusedInARow + 1 : 0;
@@ -89,10 +88,9 @@ function note(state: EditedState, { ref, followUp, to }: WaitingLetter, what: Ta
       lines.push(`Bounced: ${to} does not exist.`);
     } else if (followUp !== undefined) {
       clear((label) => label === followUp, 'sent');
-    } else if (request['state'] !== 'bounced') {
-      const how = request['state'] === 'form' ? 'Form submitted' : 'Sent';
+    } else {
       Object.assign(request, { state: 'sent', sent_at: 1_798_506_900, due_at: 1_801_098_900 });
-      lines.push(`${how}. They have until 2027-01-28.`);
+      lines.push('Sent. They have until 2027-01-28.');
       clear(() => true, 'sent');
     }
   }

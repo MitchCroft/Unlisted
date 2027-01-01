@@ -34,7 +34,6 @@ import {
   idOf,
   isThrough,
   nameOf,
-  outcomes,
   type CallOutcome,
   type Fate,
   type Outcome,
@@ -66,8 +65,7 @@ const TIME_LIMIT = { toConnect: 120 * SECOND, forEachLetter: 30 * SECOND } as co
  * more: upstream takes follow-ups along with every call, those last.
  *
  * What went is told from the record alone. Upstream saves it after each letter, so at most one letter
- * went without a trace: the one it was at when it was cut off, or could not save. Only what waits for the
- * same request as a letter that bounced can go without one too.
+ * went without a trace: the one it was at when it was cut off, or could not save.
  *
  * It also ends in the middle of a batch, in the pause between two letters, when the mail server refuses two
  * addresses in a row or the person's consent ends (`SendWatch`). Nothing is in doubt then.
@@ -213,7 +211,7 @@ class Sending {
       .finally(() => this.watch?.end());
     const after = answer.ok ? this.leftRecord() : this.recordDespite(batch, answer.reason);
     const before = this.fates.size;
-    const { isClear } = this.settle(batch, after, answer.ok);
+    const { isClear } = this.settle(batch, after);
     if (!isClear) {
       throw new MailStop({
         stopped: 'interrupted',
@@ -227,11 +225,13 @@ class Sending {
 
   /** What the record tells while a call is under way. It notes nothing. */
   private soFar({ record, letters }: Batch, now: UpstreamRecord): SoFar {
-    const all = callOutcomes(letters, record, now, false);
+    const all = callOutcomes(letters, record, now);
     const isRefusing = hasRefusedTwoInARow([...this.tried, ...this.triedIn(all)]);
     return {
       told: all.filter(({ fate }) => fate !== undefined).length,
-      isThrough: all.every(({ fate, isInCall }) => fate !== undefined || !isInCall),
+      isThrough: all.every(
+        ({ fate, isInCall, isWithBounced }) => fate !== undefined || !isInCall || isWithBounced,
+      ),
       why: isRefusing ? new MailStop(ADDRESSES_REFUSED) : undefined,
     };
   }
@@ -246,18 +246,11 @@ class Sending {
     const said = sendingFailure(reason);
     const after = this.leftOrLogged();
     if (after === undefined) throw new MailStop(said);
-    const all = outcomes(record.waiting, record, after).filter(({ letter }) =>
+    const all = callOutcomes(letters, record, after).filter(({ letter }) =>
       isSentByUpstream(letter),
     );
     const told = all.filter(({ fate }) => fate === 'sent' || fate === 'bounced').length;
-    // Upstream counts a first letter that went after another one of its request bounced, without a line.
-    const batch = new Set(letters.map(nameOf));
-    const offQueue = all.filter(({ letter, fate, waits }) => {
-      return fate === undefined && !waits && isFirstLetter(letter) && batch.has(nameOf(letter));
-    });
-    if (said.recorded !== told) {
-      throw new MailStop(whatItMeans(said, told + offQueue.length));
-    }
+    if (said.recorded !== told) throw new MailStop(whatItMeans(said, told));
 
     // Upstream can say something else then: the mail server's answer to the end of the connection.
     const isInARow = said.letter !== 'unclear' && endedInRefusals(all);
@@ -268,9 +261,9 @@ class Sending {
     // After any other failure, a letter that was refused before can be the one that it was at.
     const isNoMatter = ({ ref }: WaitingLetter): boolean => isInARow && hadRefused.has(ref);
     if (!isThrough(all, first, isNoMatter)) throw new MailStop(failure);
-    for (const name of afterTheLast(all).map(({ letter }) => nameOf(letter))) {
+    for (const { letter, isInCall } of afterTheLast(all)) {
       // Any other one is for a later batch, or `limit` holds it back.
-      if (batch.has(name)) this.passedOver.add(name);
+      if (isInCall) this.passedOver.add(nameOf(letter));
     }
     this.wentOn.add(new MailStop(isInARow ? failure : { ...failure, ...ENDED_AFTER_ALL }));
     return after;
@@ -298,7 +291,7 @@ class Sending {
       this.end = { stopped, mayHaveGone: 'any' };
       return;
     }
-    const { isClear, untold } = this.settle(this.underway, after, false);
+    const { isClear, untold } = this.settle(this.underway, after);
     if (!isClear) {
       this.end = { stopped, mayHaveGone: 'any' };
       return;
@@ -309,13 +302,9 @@ class Sending {
       this.end = { stopped, mayHaveGone: 'none' };
       return;
     }
-    const waiting = untold.filter(({ waits }) => waits).map(({ letter }) => letter);
-    // Upstream took the others off its queue when another one of their request bounced. It can have sent any
-    // of them without a line, up to the first one that still waits: it did not get past that one.
-    const next = this.isAnyKeptBack ? -1 : untold.findIndex(({ waits }) => waits);
-    const offQueue = (next < 0 ? untold : untold.slice(0, next)).filter(({ waits }) => !waits);
-    const at = offQueue.length === 0 ? this.whereItStopped(failure, waiting) : undefined;
-    const inDoubt = offQueue.length + (failure.letter === 'unclear' && waiting.length > 0 ? 1 : 0);
+    const waiting = untold.map(({ letter }) => letter);
+    const at = this.whereItStopped(failure, waiting);
+    const mayHaveGone = failure.letter === 'unclear' && waiting.length > 0 ? 'one' : 'none';
     // What it said to that letter before is no longer all there is to say.
     if (at !== undefined) this.fates.delete(nameOf(at));
     const hasAll = untold.length === 0;
@@ -328,7 +317,7 @@ class Sending {
         : hasAll && this.nextBatch(after) === undefined
           ? {}
           : { stopped }),
-      mayHaveGone: inDoubt === 0 ? 'none' : inDoubt === 1 ? 'one' : 'any',
+      mayHaveGone,
       ...(at === undefined ? {} : { stoppedAt: idOf(at) }),
     };
   }
@@ -466,23 +455,21 @@ class Sending {
 
   /**
    * Notes what one call did. `untold` are the letters of the batch that upstream may not have come to, in
-   * order: it wrote nothing about them. It is not clear when one of them no longer waits for a reason that
-   * the app does not know.
+   * order: it wrote nothing about them, and they still wait. It is not clear when one of them no longer waits
+   * for a reason that the app does not know.
    */
   private settle(
     { record, letters }: Batch,
     after: UpstreamRecord,
-    isFinished: boolean,
   ): { readonly isClear: boolean; readonly untold: readonly Outcome[] } {
-    const all = callOutcomes(letters, record, after, isFinished);
+    const all = callOutcomes(letters, record, after);
     this.tried.push(...this.triedIn(all));
     let isClear = true;
     for (const { letter, waits, fate, isWithBounced } of all) {
       const name = nameOf(letter);
       if (!waits) this.gone.add(name);
-      // Refused for its text, and then taken off the queue because another one of its request bounced.
-      const isLost = isWithBounced && (fate === undefined || fate === 'refused');
-      const became = isLost ? 'bounced' : fate;
+      // Also when it was refused for its text before. One that went before the other bounced did go.
+      const became = isWithBounced && fate !== 'sent' ? 'bounced' : fate;
       if (became === undefined) {
         isClear &&= waits;
         continue;
@@ -491,7 +478,10 @@ class Sending {
       this.fates.delete(name);
       this.fates.set(name, { id: idOf(letter), fate: became });
     }
-    return { isClear, untold: all.filter(({ fate, isInCall }) => isInCall && fate === undefined) };
+    const untold = all.filter(
+      ({ fate, isInCall, isWithBounced }) => isInCall && fate === undefined && !isWithBounced,
+    );
+    return { isClear, untold };
   }
 
   /** What the mail server said to the letters of one call. A second refusal of the same one says nothing new. */
@@ -531,8 +521,8 @@ const ENDED_AFTER_ALL: MailFailure = {
 };
 
 /** When upstream counted another number of letters than it wrote down. */
-function whatItMeans(failure: SendingFailure, mostTold: number): SendingFailure {
-  if (failure.recorded <= mostTold || failure.stopped === 'disk-full') {
+function whatItMeans(failure: SendingFailure, told: number): SendingFailure {
+  if (failure.recorded <= told || failure.stopped === 'disk-full') {
     return { ...failure, letter: 'unclear' };
   }
   return {

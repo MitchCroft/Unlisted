@@ -2,7 +2,7 @@
 
 Drafts for the owner to read. **Nothing here has been sent.** Opening, posting or sending any of it to the upstream project or its author needs the owner's separate approval, one proposal at a time.
 
-All of them are written against `1.0.0.post202612281558`, which was the pinned release then. The pinned release since, `1.0.0.post202612301158`, has none of them. Check a draft against the newest release before it goes out.
+All of them are written against `1.0.0.post202612281558`, which was the pinned release then. The pinned release since, `1.0.0.post202612311641`, has none of them. Check a draft against the newest release before it goes out.
 
 ## The order I would send them
 

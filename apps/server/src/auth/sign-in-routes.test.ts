@@ -42,7 +42,13 @@ beforeEach(async () => {
 describe('[sessions] signing in', () => {
   it('says who that is, and gives the browser a session', async () => {
     const response = await browser.signIn(ANN, setup.password);
-    const who = { id: ann, displayName: 'Ann Example', email: ANN, role: 'user' };
+    const who = {
+      id: ann,
+      displayName: 'Ann Example',
+      email: ANN,
+      role: 'user',
+      signedInWith: 'local',
+    };
     expect([response.statusCode, response.json()]).toEqual([200, who]);
     const asked = await browser.ask('GET', SESSION_ADDRESS);
     expect([asked.statusCode, asked.json()]).toEqual([200, who]);

@@ -19,6 +19,7 @@ const COUNTED = [
   'us_other',
   'canada_other',
   'eu',
+  'germany',
   'spain',
   'uk',
   'australia',

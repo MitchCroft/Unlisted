@@ -25,6 +25,7 @@ export const texts = {
   unknownGroup: 'State not known',
   start: 'Start',
   onHold: 'On hold',
+  signingIn: 'Signing in',
   servers: 'Servers',
   nobodyYet: 'Nobody added yet',
 

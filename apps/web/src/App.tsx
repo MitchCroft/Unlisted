@@ -3,10 +3,13 @@ import { PeopleOnHold, PersonOnHold } from './admin/on-hold.js';
 import { StartCheck } from './admin/start-check.js';
 import { Servers } from './admin/servers.js';
 import { texts as serverTexts } from './admin/servers-texts.js';
+import { SignInSettings } from './admin/sign-in-settings.js';
+import { texts as signInTexts } from './admin/sign-in-settings-texts.js';
 import { texts as checkTexts } from './admin/start-check-texts.js';
 import { texts as adminTexts } from './admin/texts.js';
 import { AccountPage } from './auth/account-page.js';
 import { ACCOUNT } from './auth/address.js';
+import type { LeaveTo } from './auth/leave-to.js';
 import type { OtherTabs } from './auth/tabs.js';
 import { texts as authTexts } from './auth/texts.js';
 import { Companies } from './dashboard/companies.js';
@@ -17,7 +20,7 @@ import { SentLetters } from './letters/sent.js';
 import { texts as letterTexts } from './letters/texts.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
-import { ON_HOLD, SERVERS, START_CHECK, nameOfGroup } from './navigation/places.js';
+import { ON_HOLD, SERVERS, SIGN_IN, START_CHECK, nameOfGroup } from './navigation/places.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
 import { NewSetUp, SetUpOf } from './onboarding/set-up.js';
@@ -51,6 +54,7 @@ const screens: readonly Screen[] = [
     show: ({ person = '' }) => <Runs personId={person} />,
   },
   { address: START_CHECK, title: checkTexts.tab, show: () => <StartCheck /> },
+  { address: SIGN_IN, title: signInTexts.title, show: () => <SignInSettings /> },
   { address: SERVERS, title: serverTexts.title, show: () => <Servers /> },
   { address: ON_HOLD, title: adminTexts.title, show: () => <PeopleOnHold /> },
   {
@@ -134,6 +138,8 @@ export function App(props: {
   /** The browser's own, or that of the pretend server. */
   readonly fetch: Fetch;
   readonly tabs: OtherTabs;
+  /** Sends the browser to an address outside of the app, for the sign-in service. */
+  readonly leaveTo: LeaveTo;
 }): ReactElement {
   return (
     <SignedIn {...props}>
