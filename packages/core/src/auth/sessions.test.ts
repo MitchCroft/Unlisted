@@ -98,7 +98,10 @@ describe('[sessions] a session', () => {
     const fromService = await app.sessions.start(accountId, 'service');
     if (fromService === undefined) throw new Error('No session was started');
     service.asksFailWith = 'not-reached';
-    const closed = app.sessionsWith(DEFAULT_SESSION_LIMITS, { password: false, service: undefined });
+    const closed = app.sessionsWith(DEFAULT_SESSION_LIMITS, {
+      password: false,
+      service: undefined,
+    });
     for (const [each, method] of [
       [token, 'local'],
       [fromService, 'service'],
