@@ -88,7 +88,7 @@ const NO_OTHER_WAY = { ok: false, reason: 'no-other-way' } as const;
 
 /**
  * Connects an account that has a password with somebody from the sign-in service, and disconnects it again
- * (docs/decisions/0033-connecting-accounts.md). Both need the password, which also works for this while
+ * (docs/architecture/decisions/0033-connecting-accounts.md). Both need the password, which also works for this while
  * nobody can sign in with one. So nobody gets an account by an address, or by a browser that somebody else
  * has left open.
  *

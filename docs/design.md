@@ -179,7 +179,8 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `account` | id (uuid), display name, email, role (`admin`, `user`), status, timestamps | A login |
 | `local_login` | account id, address to sign in with (unique), hash of the password | For accounts that sign in with a password |
 | `session` | hash of the token, account id, how somebody signed in, start, last use | Who is signed in. The token itself is only in the browser. |
-| `identity` | account id, issuer, subject, email at login, email verified | With which person of a sign-in service an account signs in. Unique on (issuer, subject). One account may have several. |
+| `identity` | account id, issuer, subject, email at login, email verified | With which person of a sign-in service an account signs in. Unique on (issuer, subject), and on (account id, issuer). An account can have one for each service that was ever set. |
+| `disconnected_identity` | issuer, subject, account id | Whom somebody has disconnected from their account, so that the service does not lead back to it by itself |
 | `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Not used: the sign-in service is set in the environment ([Generic OIDC](#generic-oidc)) |
 | `person` | id (random uuid), owner account id, display name, the details that letters state (full name, email, other emails, whether the first one is only for replies, city, region, country, jurisdiction) and their version, starting set of brokers, whether sellers of work contact details are written to, review mode, autopilot flag, status (`active`, and `set-up` once the set-up is finished), when their folder was made, the version of the details that upstream has in it (empty when nobody knows) | Someone whose data is being removed. Names their upstream folder. |
 | `consent` | person id, number, version of the details, given by (account id), given at, given for (`self`, `guardian`), the whole wording | Every consent that was given. Never changed, and deleted only with the person. |
@@ -250,7 +251,7 @@ Decided by the owner on 30 and 31 December 2026 ([#15](https://github.com/MitchC
 - **There is one service, and its whole connection is set in the environment,** so that nobody can change by accident who gets in: the name on the button, the address (issuer), the client id, the secret (also as a file), the scopes, and the names of the claims for email, name and groups. The admin page shows what is set, without the secret, and changes nothing. That page is **Signing in** in the menu of an admin. It shows the exact return address to register too: `BASE_URL` with `/api/oidc/callback` after it. The settings are under [Configuration](#configuration-of-the-sign-in-service).
 - **Two groups can be set:** one for admins, and one for everybody who may use the app. Being in the first is enough. Both are looked at with every sign-in. Whoever is in neither sees "You do not have access", and their open sessions end. Losing the admin right counts at once in all sessions. Without a group for users, everybody whom the service signs in passes. Without one for admins, admins are made in the app.
 - **An answer that does not say which groups somebody is in, although a group is set, is not "in no group".** The person sees the same page, and the log has a code of its own for it.
-- **Signing in with a password can be switched off.** Then there are no invitations, and accounts are made automatically. The app refuses to start if that leaves nobody who could become an admin, or get in at all. **An app that is in use should not do that before [#449](https://github.com/MitchCroft/Unlisted/issues/449):** whoever has an account with a password is refused by then, also an admin, and each start says so in the log ([START-36](wiki/troubleshooting.md#start-36-passwords-are-switched-off-and-some-accounts-have-no-other-way-to-sign-in)). The way back is to switch passwords on again.
+- **Signing in with a password can be switched off.** Then there are no invitations, and accounts are made automatically. The app refuses to start if that leaves nobody who could become an admin, or get in at all. Whoever has an account with a password can still connect it with the service then, by giving that password once. Each start says how many accounts are not connected ([START-36](wiki/troubleshooting.md#start-36-passwords-are-switched-off-and-some-accounts-have-no-other-way-to-sign-in)). The way back is to switch passwords on again.
 
 How a login works ([decision 0030](architecture/decisions/0030-signing-in-with-a-service.md)):
 
@@ -287,7 +288,7 @@ There is a service as soon as `OIDC_ISSUER` is set, and it needs the first three
 On every OIDC login the app first asks the two groups whether the person may come in, and then looks for their account, in this order ([decision 0031](architecture/decisions/0031-who-gets-in-through-the-service.md)):
 
 1. **The identity (issuer, subject) is known:** sign in with its account, unless that is disabled.
-2. **Not known, but an account has the same address:** nothing is made and nothing is connected by itself. How somebody connects it is in [#449](https://github.com/MitchCroft/Unlisted/issues/449): with its password once, or, if the operator allows it, when the address is confirmed on both sides. Until that is built, they are refused.
+2. **Not known, but an account has the same address:** nothing is made and nothing is connected by itself. The page asks for the password of that account once, and then it is connected ([Connecting an account](#connecting-an-account)).
 3. **Not known, and accounts are made automatically:** create an account and identity, then start onboarding. With a list of allowed email domains, only for an address at one of them that the service vouches for. While sign-in with a password is off, accounts are always made automatically. While there is no admin, somebody of the group for admins gets one in any case (decided by the owner on 1 January 2027, [#164](https://github.com/MitchCroft/Unlisted/issues/164)).
 4. **Otherwise:** deny. The person reads "There is no account for you yet".
 
@@ -299,6 +300,18 @@ Rules that must hold:
 - The first person of the group for admins who signs in becomes the first admin. That ends the one-time code. Of two at the same moment, one becomes the first admin.
 - Subject is the stable key. A changed email at the identity provider updates the stored email but does not change who the account is. The new one counts only when the service vouches for it, and never when another account has it. Until then the old one stays.
 - A name, an address and a subject from the service are text from outside. They are checked before anything is stored.
+
+### Connecting an account
+
+Decided by the owner on [#449](https://github.com/MitchCroft/Unlisted/issues/449). How it is kept safe is in [decision 0033](architecture/decisions/0033-connecting-accounts.md).
+
+- **An account with a password is connected by giving that password once:** after signing in at the service with the address of the account, or under **Your account**. The password is asked for in both cases. It works for that also while signing in with a password is off.
+- **One person of the service for each account.** An account that has one already takes no second one, and somebody who has another account here keeps that one. Nothing is moved or deleted by connecting or disconnecting.
+- **If an admin would lose the right by it,** because they are not in the group for admins, the page says so first.
+- **Disconnecting** is under **Your account** too, with the password. It is refused if the account has no other way to sign in. After that, the service leads to the account again only with the password.
+- **A move to another service** connects nobody by itself. Each start and the page **Signing in** say how many accounts belong to another service ([START-37](wiki/troubleshooting.md#start-37-some-accounts-belong-to-another-sign-in-service-than-the-one-that-is-set)).
+
+Not built yet: a setting that makes a matching address enough when it is confirmed on both sides (it needs [#455](https://github.com/MitchCroft/Unlisted/issues/455)), and a way for an admin to disconnect somebody.
 
 ### Sessions
 
