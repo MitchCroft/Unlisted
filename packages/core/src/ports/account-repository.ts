@@ -37,6 +37,13 @@ export interface WaysToSignIn {
   readonly service: string | undefined;
 }
 
+/** The admins from the sign-in service who were there when a code for the first admin was made. */
+export interface AdminsBefore {
+  /** The issuer of the service. */
+  readonly service: string;
+  readonly admins: readonly AccountId[];
+}
+
 export type AccountAdded =
   | 'added'
   /** Nothing was added: somebody signs in with this address already. */
@@ -67,8 +74,18 @@ export interface AccountRepository {
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
   /** Whether there is an active admin with a password. */
   hasLocalAdmin(): Promise<boolean>;
-  /** The same as `addLocal`, only while `hasLocalAdmin` says no. Of several at once, one gets through. */
-  addFirstAdmin(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
+  /** The active admins who can sign in through the service with this issuer. */
+  adminsFrom(service: string): Promise<readonly AccountId[]>;
+  /**
+   * The same as `addLocal`, only while `hasLocalAdmin` says no, and while `adminsFrom` gives nobody who was
+   * not there `before`. Without that one, admins from a service do not matter. Of several at once, one gets
+   * through, also when the other one comes from the service.
+   */
+  addFirstAdmin(
+    account: NewLocalAccount,
+    entry: NewAuditEntry,
+    before?: AdminsBefore,
+  ): Promise<AccountAdded>;
 
   /**
    * Refuses to take the right from the last admin who can sign in, also when two are asked for at the same

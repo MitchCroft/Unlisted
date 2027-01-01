@@ -7,6 +7,7 @@ import type {
   Account,
   AccountChanged,
   AccountRepository,
+  AdminsBefore,
   WaysToSignIn,
 } from '../ports/account-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
@@ -79,18 +80,27 @@ export class Accounts {
     );
   }
 
+  /** The admins who can sign in through this service at this moment, for the next two. */
+  async adminsFrom(service: string): Promise<AdminsBefore> {
+    return { service, admins: await this.parts.repository.adminsFrom(service) };
+  }
+
   /** Whether `addFirstAdmin` can still make one. */
-  async needsFirstAdmin(): Promise<boolean> {
-    return !(await this.parts.repository.hasLocalAdmin());
+  async needsFirstAdmin(before?: AdminsBefore): Promise<boolean> {
+    const { repository } = this.parts;
+    if (await repository.hasLocalAdmin()) return false;
+    if (before === undefined) return true;
+    return !hasNewAdmin(before, await repository.adminsFrom(before.service));
   }
 
   /**
    * For whoever has shown that the app is theirs, for example with the code from its log. Works only while
-   * no active admin has a password, also when it is asked several times at the same moment.
+   * no active admin has a password, and no other admin has come from the sign-in service than those of
+   * `before`, also when it is asked several times at the same moment.
    */
-  addFirstAdmin(typed: NewLogin): Promise<AddAccountResult> {
+  addFirstAdmin(typed: NewLogin, before?: AdminsBefore): Promise<AddAccountResult> {
     return this.save(typed, 'admin', undefined, (...added) =>
-      this.parts.repository.addFirstAdmin(...added),
+      this.parts.repository.addFirstAdmin(...added, before),
     );
   }
 
@@ -179,6 +189,10 @@ export class Accounts {
     return { id: asAuditEntryId(this.parts.ids.newId()), personId: undefined, accountId };
   }
 }
+
+/** Whether one of the admins from the service was not there `before`. */
+export const hasNewAdmin = (before: AdminsBefore, now: readonly AccountId[]): boolean =>
+  now.some((admin) => !before.admins.includes(admin));
 
 const answer = (changed: AccountChanged): ChangeAccountResult =>
   changed === 'changed' || changed === 'unchanged' ? { ok: true } : { ok: false, reason: changed };

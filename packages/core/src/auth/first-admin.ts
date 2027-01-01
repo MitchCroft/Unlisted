@@ -1,6 +1,6 @@
 import { Secret } from '../credentials/secret.js';
 import type { AccountId } from '../ids.js';
-import type { WaysToSignIn } from '../ports/account-repository.js';
+import type { AdminsBefore, WaysToSignIn } from '../ports/account-repository.js';
 import type { Logger } from '../ports/logger.js';
 import { TooManyPasswordsError } from '../ports/password-hasher.js';
 import type { Timers } from '../ports/timers.js';
@@ -21,7 +21,7 @@ export interface SetUp extends NewLogin {
 
 export type SetUpResult =
   | { readonly ok: true; readonly accountId: AccountId }
-  /** There is nothing to set up: an admin has a password, or nobody signs in with one. */
+  /** There is nothing to set up: there is an admin, or nobody signs in with a password. */
   | { readonly ok: false; readonly reason: 'closed' }
   | { readonly ok: false; readonly reason: 'wrong-code' }
   | { readonly ok: false; readonly reason: 'wait'; readonly seconds: number }
@@ -32,7 +32,7 @@ export type SetUpResult =
     };
 
 export interface FirstAdminParts {
-  readonly accounts: Pick<Accounts, 'needsFirstAdmin' | 'addFirstAdmin'>;
+  readonly accounts: Pick<Accounts, 'needsFirstAdmin' | 'addFirstAdmin' | 'adminsFrom'>;
   readonly tokens: TokenGenerator;
   readonly timers: Timers;
   readonly logger: Logger;
@@ -46,12 +46,15 @@ const CLOSED = { ok: false, reason: 'closed' } as const;
  * they can read: it stands in the log, or they chose it themselves. A stranger who finds a new copy of the
  * app on the internet does not have it.
  *
- * The code is there only while no active admin has a password, and works once. The app keeps only its hash,
- * in memory, so a restart makes another one. The same way leads back in when a sign-in service is broken
- * that all admins came from.
+ * The code is there only while no active admin has a password, and works once. It also ends when somebody
+ * becomes an admin through the sign-in service. The app keeps only its hash, in memory, so a restart makes
+ * another one. The same way leads back in when a sign-in service is broken that all admins came from: those
+ * who were there at the start do not count.
  */
 export class FirstAdmin {
   private codeHash: string | undefined;
+  /** The admins who were there when the code was made. */
+  private before: AdminsBefore | undefined;
   /** Of its own, so that nobody who tries passwords keeps the operator waiting here. */
   private readonly limits: SignInLimits;
   private readonly wrongCodes: OnceAnHour;
@@ -68,7 +71,8 @@ export class FirstAdmin {
   async open(chosen: Secret | undefined): Promise<Secret | undefined> {
     const { accounts, tokens, ways } = this.parts;
     this.codeHash = undefined;
-    if (!ways.password || !(await accounts.needsFirstAdmin())) return undefined;
+    this.before = ways.service === undefined ? undefined : await accounts.adminsFrom(ways.service);
+    if (!ways.password || !(await accounts.needsFirstAdmin(this.before))) return undefined;
     const code = chosen ?? tokens.newToken();
     this.codeHash = this.hashOf(code);
     return chosen === undefined ? code : undefined;
@@ -77,8 +81,8 @@ export class FirstAdmin {
   /** Whether somebody with the code can make an admin now. */
   async isOpen(): Promise<boolean> {
     if (this.codeHash === undefined) return false;
-    if (await this.parts.accounts.needsFirstAdmin()) return true;
-    // Another copy of the app has made one.
+    if (await this.parts.accounts.needsFirstAdmin(this.before)) return true;
+    // Another copy of the app has made one, or one has come from the service.
     this.codeHash = undefined;
     return false;
   }
@@ -97,7 +101,7 @@ export class FirstAdmin {
     // Whoever has the code guesses nothing.
     attempt.notChecked();
     try {
-      const added = await this.parts.accounts.addFirstAdmin(typed);
+      const added = await this.parts.accounts.addFirstAdmin(typed, this.before);
       if (!added.ok && added.reason === 'invalid') return added;
       // Only now, because a mistake in the form must not use the code up. Of two at the same moment, the
       // database lets one through.

@@ -1,0 +1,174 @@
+import { asAuditEntryId, type NewAuditEntry } from '../../audit/audit-entry.js';
+import { asAccountId, type AccountId } from '../../ids.js';
+import type {
+  FoundForService,
+  KnownServiceAccount,
+  ServiceAddress,
+  ServiceSignInStep,
+} from '../../ports/service-account-repository.js';
+import { loginNameOf } from '../login-name.js';
+import type { CheckedPerson } from './service-answer.js';
+import { domainOf, type Access, type ServiceRules } from './service-rules.js';
+
+/** Why somebody from the service does not get in. The log and the audit trail have the same words. */
+export type ServiceRefusal =
+  /** They are in neither of the two groups. */
+  | 'no-access'
+  /** A group is set, and the answer does not say which ones they are in. */
+  | 'groups-missing'
+  /** Their account is disabled. */
+  | 'account-not-active'
+  /** An account has their address, and nobody knows whether it is theirs. Nothing was connected or made. */
+  | 'address-has-account'
+  /** They may use the app, have no account, and get none by signing in. */
+  | 'no-account'
+  /** As `no-account`: there is a list of domains, and the service does not vouch for their address. */
+  | 'address-not-confirmed'
+  /** As `no-account`: the domain of their address is not on the list. */
+  | 'domain-not-allowed'
+  /** What the service gives is no address. */
+  | 'address-unusable'
+  /** What the service gives cannot say who it is. */
+  | 'subject-unusable';
+
+/** The same for the audit trail, with the account that they have, if they have one. */
+export type ServiceFailure =
+  | {
+      readonly why: 'no-access' | 'groups-missing' | 'account-not-active';
+      readonly account: AccountId;
+    }
+  | { readonly why: Exclude<ServiceRefusal, 'account-not-active'> };
+
+/** What was not done about somebody who has an account. Whoever runs the app can do something about it. */
+export type NotDone =
+  /** They are in no group for admins any more, and nobody else is an admin who can sign in. */
+  | 'last-admin-stays'
+  /** Their new address is that of another account. */
+  | 'new-address-has-account'
+  /** The service does not vouch for their new address, so the old one stays (#455). */
+  | 'new-address-not-confirmed';
+
+export interface Decided {
+  /** The account, or why they do not get in. */
+  readonly result: AccountId | ServiceFailure;
+  readonly notDone: readonly NotDone[];
+}
+
+export interface Asked {
+  readonly person: CheckedPerson;
+  readonly access: Access | undefined;
+  readonly rules: ServiceRules;
+  /** Whether somebody without an account can get one by signing in. */
+  readonly makesAccounts: boolean;
+  readonly newId: () => string;
+}
+
+/**
+ * The rules, without anything around them (docs/design.md, Matching and auto-provisioning). Call it only
+ * inside the step that does what it says, because what was found can change right after.
+ */
+export function decideAccount(found: FoundForService, asked: Asked): ServiceSignInStep<Decided> {
+  return found.known === undefined
+    ? decideNew(found.isAddressTaken, asked)
+    : decideKnown(found.known, found.isAddressTaken, asked);
+}
+
+function decideKnown(
+  known: KnownServiceAccount,
+  isAddressTaken: boolean,
+  { person, access, newId }: Asked,
+): ServiceSignInStep<Decided> {
+  const { account } = known;
+  const refused = (why: 'account-not-active' | 'groups-missing'): { readonly answer: Decided } => ({
+    answer: { result: { why, account: account.id }, notDone: [] },
+  });
+  if (account.status !== 'active') return refused('account-not-active');
+  // Not the same as being in no group, so nobody loses anything by it.
+  if (access === undefined) return refused('groups-missing');
+
+  const wanted =
+    access.isAdmin === undefined ? account.role : access.isAdmin ? 'admin' : ('user' as const);
+  const isRightKept = wanted === 'user' && known.isLastAdmin;
+  const role = wanted === account.role || isRightKept ? undefined : wanted;
+  const notDone: NotDone[] = isRightKept ? ['last-admin-stays'] : [];
+  const entries: NewAuditEntry[] = [];
+  const write = (action: 'admin-right-given' | 'admin-right-taken' | 'address-changed'): void => {
+    entries.push({ ...nobodyHere(newId), action, details: { account: account.id } });
+  };
+  if (role !== undefined) write(role === 'admin' ? 'admin-right-given' : 'admin-right-taken');
+  if (!access.mayEnter) {
+    const result = { why: 'no-access', account: account.id } as const;
+    return { answer: { result, notDone }, role, endsSessions: true, entries };
+  }
+
+  const address = nextAddress(known.address, person, isAddressTaken);
+  const isAddressNew = typeof address === 'object' && address.email !== known.address.email;
+  if (typeof address === 'string') notDone.push(address);
+  // Whoever has a password signs in with the address of the account, so that one changes only here.
+  const email = isAddressNew && !known.hasPassword ? address.email : undefined;
+  if (email !== undefined) write('address-changed');
+  return {
+    answer: { result: account.id, notDone },
+    role,
+    email,
+    address: typeof address === 'string' ? undefined : address,
+    entries,
+  };
+}
+
+/** What becomes of the stored address, or why it stays. Undefined when the service says the same as before. */
+function nextAddress(
+  before: ServiceAddress,
+  { address: now, loginName }: CheckedPerson,
+  isTaken: boolean,
+): ServiceAddress | NotDone | undefined {
+  if (loginNameOf(before.email) === loginName) {
+    // It counts as confirmed only for as long as the service says so.
+    return before.isVerified === now.isVerified
+      ? undefined
+      : { email: before.email, isVerified: now.isVerified };
+  }
+  if (isTaken) return 'new-address-has-account';
+  return now.isVerified ? now : 'new-address-not-confirmed';
+}
+
+function decideNew(
+  isAddressTaken: boolean,
+  { person, access, rules, makesAccounts, newId }: Asked,
+): ServiceSignInStep<Decided> {
+  const why = whyNoneIsMade(isAddressTaken, { person, access, rules, makesAccounts });
+  if (why !== undefined) return { answer: { result: { why }, notDone: [] } };
+  const id = asAccountId(newId());
+  const role = access?.isAdmin === true ? 'admin' : 'user';
+  const { address, displayName } = person;
+  return {
+    answer: { result: id, notDone: [] },
+    add: { id, identityId: newId(), displayName, role, address },
+    entries: [{ ...nobodyHere(newId), action: 'account-added', details: { account: id, role } }],
+  };
+}
+
+function whyNoneIsMade(
+  isAddressTaken: boolean,
+  { person, access, rules, makesAccounts }: Omit<Asked, 'newId'>,
+): Exclude<ServiceRefusal, 'account-not-active'> | undefined {
+  if (access === undefined) return 'groups-missing';
+  if (!access.mayEnter) return 'no-access';
+  // Before anything about new accounts: somebody who has one already is not to get another, empty one.
+  if (isAddressTaken) return 'address-has-account';
+  if (!makesAccounts) return 'no-account';
+  if (rules.allowedDomains === undefined) return undefined;
+  if (!person.address.isVerified) return 'address-not-confirmed';
+  return rules.allowedDomains.includes(domainOf(person.loginName))
+    ? undefined
+    : 'domain-not-allowed';
+}
+
+/** The groups and the service decide, and nobody who has an account here. */
+const nobodyHere = (
+  newId: () => string,
+): Readonly<Pick<NewAuditEntry, 'id' | 'personId' | 'accountId'>> => ({
+  id: asAuditEntryId(newId()),
+  personId: undefined,
+  accountId: undefined,
+});

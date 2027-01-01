@@ -111,7 +111,7 @@ describe('[logging] stored values stay out of SQLite errors', () => {
         ...schema,
         identityRelations: relations(schema.identity, ({ one }) => ({
           provider: one(schema.authProvider, {
-            fields: [schema.identity.providerId],
+            fields: [schema.identity.issuer],
             references: [schema.authProvider.id],
           }),
         })),
@@ -119,10 +119,10 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     });
     keepValuesOutOfErrors(db);
     client.exec(
-      `CREATE TABLE identity (id, account_id, provider_id, issuer, subject, email_at_login, email_verified);
+      `CREATE TABLE identity (id, account_id, issuer, subject, email_at_login, email_verified);
        CREATE TABLE auth_provider (id, kind, config, encrypted_secret, enabled, auto_provision,
          allowed_email_domains, group_rules, default_role);
-       INSERT INTO identity (id, provider_id) VALUES ('identity-1', 'provider-1')`,
+       INSERT INTO identity (id, issuer) VALUES ('identity-1', 'provider-1')`,
     );
     db.run(DAMAGED_PROVIDER);
     const read = () => db.query.identity.findMany({ with: { provider: true } });
@@ -137,13 +137,9 @@ describe('[logging] stored values stay out of SQLite errors', () => {
   it('says which constraint a statement broke, without the values it carried', async () => {
     const { db } = await openTestSqlite();
     db.insert(schema.account).values(markedAccount).run();
-    db.run(sql`insert into auth_provider
-      (id, kind, config, enabled, allowed_email_domains, group_rules)
-      values ('provider-1', 'local', '{}', 1, '[]', '{}')`);
     const identity = {
       id: 'identity-1',
       accountId: markedAccount.id,
-      providerId: 'provider-1',
       issuer: MARKER,
       subject: MARKER,
       emailAtLogin: markedAccount.email,

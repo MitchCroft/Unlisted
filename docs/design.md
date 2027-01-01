@@ -179,8 +179,8 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `account` | id (uuid), display name, email, role (`admin`, `user`), status, timestamps | A login |
 | `local_login` | account id, address to sign in with (unique), hash of the password | For accounts that sign in with a password |
 | `session` | hash of the token, account id, how somebody signed in, start, last use | Who is signed in. The token itself is only in the browser. |
-| `identity` | account id, provider id, issuer, subject, email at login, email verified | One way an account signs in. Unique on (issuer, subject). One account may have several. |
-| `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Login methods. The sign-in service is set in the environment and not here ([Generic OIDC](#generic-oidc)) |
+| `identity` | account id, issuer, subject, email at login, email verified | With which person of a sign-in service an account signs in. Unique on (issuer, subject). One account may have several. |
+| `auth_provider` | kind (`local`, `oidc`), non-secret config, encrypted secret (an OIDC client secret), enabled, auto-provision flag, allowed email domains, group rules, default role | Not used: the sign-in service is set in the environment ([Generic OIDC](#generic-oidc)) |
 | `person` | id (random uuid), owner account id, display name, the details that letters state (full name, email, other emails, whether the first one is only for replies, city, region, country, jurisdiction) and their version, starting set of brokers, whether sellers of work contact details are written to, review mode, autopilot flag, status (`active`, and `set-up` once the set-up is finished), when their folder was made, the version of the details that upstream has in it (empty when nobody knows) | Someone whose data is being removed. Names their upstream folder. |
 | `consent` | person id, number, version of the details, given by (account id), given at, given for (`self`, `guardian`), the whole wording | Every consent that was given. Never changed, and deleted only with the person. |
 | `consent_taken_back` | person id, number of the consent, taken back by (account id), taken back at | Which consents were taken back. Never changed, and deleted only with the person. |
@@ -259,21 +259,21 @@ How a login works ([decision 0030](architecture/decisions/0030-signing-in-with-a
 
 ### Matching and auto-provisioning
 
-On every OIDC login the app looks up the identity by (issuer, subject), in this order:
+On every OIDC login the app first asks the two groups whether the person may come in, and then looks for their account, in this order ([decision 0031](architecture/decisions/0031-who-gets-in-through-the-service.md)):
 
-1. **Found:** sign in.
-2. **Not found, auto-provisioning on and allow rules pass:** create an account and identity, then start onboarding.
-3. **Not found, but an admin-invited account exists with the same email,** and the provider reports the email as verified, and the admin enabled "link on verified email": link the identity to that account.
-4. **Otherwise:** deny. Somebody who may use the app, but has no account while none is made automatically, reads "There is no account for you yet".
-
-How accounts that exist already are connected is still to be decided ([#449](https://github.com/MitchCroft/Unlisted/issues/449)), and can change this order.
+1. **The identity (issuer, subject) is known:** sign in with its account, unless that is disabled.
+2. **Not known, but an account has the same address:** nothing is made and nothing is connected by itself. How somebody connects it is in [#449](https://github.com/MitchCroft/Unlisted/issues/449): with its password once, or, if the operator allows it, when the address is confirmed on both sides. Until that is built, they are refused.
+3. **Not known, and accounts are made automatically:** create an account and identity, then start onboarding. With a list of allowed email domains, only for an address at one of them that the service vouches for. While sign-in with a password is off, accounts are always made automatically.
+4. **Otherwise:** deny. The person reads "There is no account for you yet".
 
 Rules that must hold:
 
 - Never link or match by an unverified email. That is an account takeover route.
-- Allow rules: allowed email domains, and the two groups above.
-- An account that signs in through the service becomes or stops being an admin only through the group that is set in the environment, and never through another claim. Accounts with a password keep the rights that they have in the app.
-- Subject is the stable key. A changed email at the identity provider updates the stored email but does not change who the account is.
+- An account that signs in through the service becomes or stops being an admin only through the group that is set in the environment, and never through another claim. Without that group, the service changes no right. Accounts with a password only keep the rights that they have in the app.
+- The last admin who can really sign in keeps the right, also when the group says otherwise. The log says so.
+- The first person of the group for admins who signs in becomes the first admin. That ends the one-time code. Of two at the same moment, one becomes the first admin.
+- Subject is the stable key. A changed email at the identity provider updates the stored email but does not change who the account is. The new one counts only when the service vouches for it, and never when another account has it. Until then the old one stays.
+- A name, an address and a subject from the service are text from outside. They are checked before anything is stored.
 
 ### Sessions
 
