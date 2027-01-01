@@ -11,14 +11,13 @@ import { useIsOwn } from '../navigation/account.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
-import { Card, Facts, Section, SmallText } from '../ui/index.js';
+import type { Again } from '../server/use-server.js';
+import { Button, Card, Section, SmallText } from '../ui/index.js';
 import { Complaint } from './complaint.js';
+import { FormCard } from './form-card.js';
 import { texts } from './texts.js';
 
-/**
- * What the request asks somebody to do, and the way there. The second part of #186 puts the steps for a form in
- * here. Until they are there, the card says so.
- */
+/** What the request asks somebody to do, and the way there. */
 export function ToDoCard(props: {
   readonly person: PersonLine;
   readonly request: RequestAnswer;
@@ -26,20 +25,36 @@ export function ToDoCard(props: {
   readonly reply: ReplyLine | undefined;
   /** Where somebody can read it. Undefined while nobody knows yet. */
   readonly readIn: 'app' | 'mailbox' | undefined;
+  /** Opens the form for an answer that Unlisted did not find. Undefined while it is open. */
+  readonly onAnswer: (() => void) | undefined;
+  /** Asks for the request once more. */
+  readonly again: Again;
   /** Something about the request is different now. */
   readonly onChanged: (says?: string) => void;
 }): ReactElement | null {
-  const { person, request, reply, readIn, onChanged } = props;
+  const { person, request, reply, readIn, onAnswer, again, onChanged } = props;
   const isOwn = useIsOwn(person.id);
   const mailbox = isOwn ? texts.yourMailbox : texts.theMailbox;
-  const { toDo, waiting, form } = request;
+  const { toDo, waiting } = request;
   const card = (title: string, text: string, more: ReactNode) => (
     <Card look="soft" title={title}>
       <p>{text}</p>
       {more}
     </Card>
   );
-  const complaint = <Complaint person={person} request={request} onChanged={onChanged} />;
+  /** A letter that says that they did not answer is wrong if they did. */
+  const didAnswer = onAnswer && (
+    <div>
+      <Button look="link" onClick={onAnswer}>
+        {texts.didAnswer}
+      </Button>
+    </div>
+  );
+  const complaint = (
+    <Complaint person={person} request={request} onChanged={onChanged}>
+      {didAnswer}
+    </Complaint>
+  );
   if (toDo === undefined) {
     return request.complaintPutAway === true && person.mayDo !== 'view' ? (
       complaint
@@ -50,7 +65,6 @@ export function ToDoCard(props: {
   if (person.mayDo === 'view') return null;
   if (toDo === 'complain') return complaint;
   const wantsLink = whatReplyNeeds(reply?.kind ?? '') === 'link';
-  const notHere = <SmallText>{texts.notHere}</SmallText>;
   const send = (label: string, page: (id: string) => string) =>
     isOwner(person) ? (
       <LeadsTo personId={person.id} page={page} label={label} />
@@ -71,7 +85,10 @@ export function ToDoCard(props: {
         texts.letterReady[letter?.kind ?? 'other'],
         (letter && didNotWorkText(letter)?.text(letter.company)) ??
           (letter?.wentAlready === undefined ? texts.letterText : texts.wentAlready),
-        send(texts.checkIt, pageOf.letters),
+        <>
+          {send(texts.checkIt, pageOf.letters)}
+          {letter?.kind === 'reminder' || letter?.kind === 'final-notice' ? didAnswer : null}
+        </>,
       );
     }
     case 'details':
@@ -96,22 +113,7 @@ export function ToDoCard(props: {
       );
     }
     case 'fill-in-form':
-      return card(
-        texts.formTitle,
-        texts.formText,
-        <>
-          {form === undefined ? null : (
-            <Facts
-              facts={[
-                // Only the words: a company chose the address, and nothing has looked at it.
-                { name: texts.formPage, value: form.page },
-                { name: texts.formAsks, value: form.asksFor },
-              ].filter(({ value }) => value !== undefined && value !== '')}
-            />
-          )}
-          {notHere}
-        </>,
-      );
+      return <FormCard person={person} request={request} again={again} onChanged={onChanged} />;
     case 'read-reply':
       if (reply?.text === 'for-owner-only') {
         return card(texts.othersReadTitle, texts.othersReadText(person.displayName), null);

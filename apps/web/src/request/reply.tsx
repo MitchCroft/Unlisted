@@ -57,16 +57,10 @@ export function ShownWords(props: {
           <p>{texts.noTextHere}</p>
         ) : (
           <>
-            {onlyWords ? null : (
-              <Facts
-                facts={[
-                  { name: texts.from, value: content.sender },
-                  { name: texts.subject, value: content.subject },
-                ]}
-              />
-            )}
+            {onlyWords || facts(content).length === 0 ? null : <Facts facts={facts(content)} />}
             <PlainText text={content.text} />
             <Hints text={content.text} />
+            {reply.text === 'pasted' ? <SmallText>{texts.byHand}</SmallText> : null}
             {content.isCut ? <SmallText>{texts.isCut}</SmallText> : null}
             {content.hasAttachments ? <SmallText>{texts.attachment}</SmallText> : null}
           </>
@@ -75,6 +69,13 @@ export function ShownWords(props: {
     </WhenLoaded>
   );
 }
+
+/** An answer that somebody added has neither. */
+const facts = ({ sender, subject }: { readonly sender: string; readonly subject: string }) =>
+  [
+    { name: texts.from, value: sender },
+    { name: texts.subject, value: subject },
+  ].filter(({ value }) => value.trim() !== '');
 
 /** What the text does not show by itself. Each is quiet, because it is true of every mail. */
 function Hints({ text }: { readonly text: string }): ReactElement {

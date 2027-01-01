@@ -301,7 +301,7 @@ describe('[action-cards] the form of a company, over HTTP', () => {
         { label: 'Country', value: 'UK' },
         { label: 'phone kind', value: 'x' },
       ],
-      ...{ fingerprint: printOf('4'), canDemandId: true },
+      ...{ fingerprint: printOf('4'), canDemandId: true, toldThem: [] },
     });
     expect(await shown(it, '4')).not.toHaveProperty('formOnHold');
     const onHold = await shown(it, '5');
@@ -359,6 +359,19 @@ describe('[action-cards] the form of a company, over HTTP', () => {
     const response = await it.ask(owner, 'POST', url('4', '/form-problem'), body);
     expect(response.json()).toMatchObject({ reason: 'letters-changed' });
     expect(await jobsOf(it)).toEqual([]);
+  });
+
+  it('says what the company was told already, and does not tell it a second time', async () => {
+    const it = await world();
+    const log = ['2026-12-20  Answer form broken sent.'];
+    await store(it, [], { changed: [form('4', { log })] });
+    await it.waitingForms.save(ZOE, [listed('4')]);
+    expect((await shown(it, '4')).form?.toldThem).toEqual(['broken']);
+    const report = (problem: string) =>
+      it.ask(owner, 'POST', url('4', '/form-problem'), { fingerprint: printOf('4'), problem });
+    expect((await report('broken')).json()).toMatchObject({ reason: 'letters-changed' });
+    expect(await jobsOf(it)).toEqual([]);
+    expect((await report('asks-for-more')).statusCode).toBe(202);
   });
 });
 

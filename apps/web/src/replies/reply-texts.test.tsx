@@ -169,15 +169,21 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
     expect(radio(NONE)).toBeChecked();
   });
 
-  it('promises only what is there for replies that somebody reads in the mailbox', async () => {
+  it('says what each way does, with a mailbox and without one', async () => {
     await openSetUp(atTheMailbox());
     expect(mailbox()).toHaveTextContent(
-      /I add them myself ?Unlisted shows only that a reply came\. You read it in your mailbox\./,
+      /I add them myself ?Unlisted shows that a reply came\. You can copy its text here from your mailbox\./,
     );
-    expect(mailbox()).not.toHaveTextContent('Later you can');
+    expect(mailbox()).toHaveTextContent(
+      /No text is kept ?Unlisted shows only that a reply came\. You read it in your mailbox\./,
+    );
     await press('I send every letter myself', 'radio');
-    expect(mailbox()).toHaveTextContent('You read the replies in your mailbox.');
-    expect(mailbox()).not.toHaveTextContent('Later you can');
+    expect(mailbox()).toHaveTextContent(
+      /I add them myself ?You add each answer to its request, and its text stays here\./,
+    );
+    expect(mailbox()).toHaveTextContent(
+      /No text is kept ?You can still add an answer.*Its text is not kept\./,
+    );
   });
 
   /** Lets the answer of one route wait until somebody lets it go on. */

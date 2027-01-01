@@ -4,7 +4,7 @@ import type { MayDo, Overview, RecordProblem, SetUpStep, Stuck, WhatToDo } from 
 import { giveRequests } from '../server/pretend/many-requests.js';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
-import { BEN, NOW, ZOE, run } from '../server/pretend/world.js';
+import { BEN, NOW, ZOE, refOf, run, waitingLetter } from '../server/pretend/world.js';
 import { setNarrow } from '../ui/narrow.test-helper.js';
 
 beforeEach(() => {
@@ -473,5 +473,139 @@ describe('[accessibility] the overview on a phone', () => {
     fireEvent.click(within(pane()).getByRole('link', { name: 'Back to Overview' }));
     await settled();
     expect(heading('6 things to do')).toHaveFocus();
+  });
+});
+
+describe('[dashboard] [add-answer] [form] the company beside the list, while nobody has chosen one', () => {
+  const company = () => within(pane()).getByRole('heading', { level: 2 }).textContent;
+  const inPane = () => within(pane());
+  const pressIn = async (name: string | RegExp) => {
+    fireEvent.click(inPane().getByRole('button', { name }));
+    await settled();
+  };
+  const field = () => inPane().getByRole('textbox', { name: 'What they wrote or said' });
+  const typed = async (text: string) => {
+    await pressIn('Add an answer');
+    fireEvent.change(field(), { target: { value: text } });
+  };
+  /** Opens the overview of somebody for whom only these wait, the first one on top. */
+  const only = async (...which: readonly number[]) => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.filter((_, at) => which.includes(at));
+    const opened = await openApp(`/people/${ZOE}`, pretend);
+    return { ...opened, of };
+  };
+  /** Two companies with a form, and nothing else to do. */
+  const twoForms = async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.flatMap((one, at) =>
+      at === 2 ? [one, { ...one, ref: refOf(90), company: 'Second Form Example' }] : [],
+    );
+    return { ...(await openApp(`/people/${ZOE}`, pretend)), of };
+  };
+  const back = async () => {
+    await act(async () => {
+      const moved = new Promise((resolve) => {
+        window.addEventListener('popstate', resolve, { once: true });
+      });
+      window.history.back();
+      await moved;
+    });
+    await settled();
+  };
+
+  it.each(['I submitted it', 'It asks for my ID', 'It does not work'])(
+    'stays after "%s", so that no second press is about another form',
+    async (name) => {
+      const { changes } = await twoForms();
+      expect(company()).toBe('Made-up Data');
+      await pressIn(name);
+      expect(company()).toBe('Made-up Data');
+      expect(inPane().queryByRole('button', { name })).toBeNull();
+      expect(changes()).toHaveLength(1);
+      expect(things()).toContainEqual(
+        expect.stringContaining('Fill in the form of Second Form Example'),
+      );
+      expect(window.location.pathname).toBe(`/people/${ZOE}`);
+    },
+  );
+
+  it('stays after its reply is marked as read', async () => {
+    await only(5, 2);
+    expect(company()).toBe('Test Address Book');
+    await pressIn('Mark as read');
+    expect(company()).toBe('Test Address Book');
+    expect(screen.getByText('Marked as read')).toBeVisible();
+    expect(things()).toEqual([expect.stringContaining('Fill in the form of')]);
+  });
+
+  it('stays after somebody sent its letter themselves', async () => {
+    const { of } = await only(1, 9);
+    of.takesLong = true;
+    expect(company()).toBe('Sample Directory');
+    await pressIn('I sent it');
+    of.requests = of.requests.map((one) =>
+      one.ref === refOf(1) ? { ...one, toDo: undefined, waiting: [] } : one,
+    );
+    of.finishWork?.();
+    vi.advanceTimersByTime(1000);
+    await settled();
+    expect(things()).toEqual([expect.stringContaining('Look at Unknown Example')]);
+    expect(company()).toBe('Sample Directory');
+    expect(screen.getByText('Letter to Sample Directory sent by you')).toBeVisible();
+  });
+
+  it('stays after an answer, with what it was taken to mean', async () => {
+    await only(5, 2);
+    await typed('Your records are deleted.');
+    await pressIn('Add this answer');
+    expect(company()).toBe('Test Address Book');
+    expect(pane()).toHaveTextContent('The answer is noted');
+    expect(pane()).toHaveTextContent('“They say it is done”');
+    expect(things()).toEqual([expect.stringContaining('Fill in the form of')]);
+  });
+
+  it('stays with the words that were typed when something more urgent comes', async () => {
+    const { of } = await only(2);
+    await typed('By post: made-up words');
+    const urgent = new PretendServer().world.of(ZOE).requests[0];
+    if (urgent === undefined) throw new Error('There is no such request');
+    of.requests = [urgent, ...of.requests];
+    of.letters = [waitingLetter(0)];
+    const list = screen.getByRole('list', { name: 'To do' }).closest<HTMLElement>('.ui-list');
+    if (list === null) throw new Error('There is no list');
+    fireEvent.click(within(list).getByRole('button', { name: 'Check now' }));
+    await settled();
+    expect(things()[0]).toContain('Check the letter to');
+    expect(company()).toBe('Made-up Data');
+    expect(field()).toHaveValue('By post: made-up words');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('stays with the words that were typed when the window gets narrow for a while', async () => {
+    await only(2);
+    await typed('By post: made-up words');
+    act(() => {
+      setNarrow(true);
+    });
+    act(() => {
+      setNarrow(false);
+    });
+    expect(field()).toHaveValue('By post: made-up words');
+  });
+
+  it('goes when somebody chooses another one, and the way back leads to what comes first then', async () => {
+    await twoForms();
+    await pressIn('I submitted it');
+    await press(/Fill in the form of Second/);
+    expect(company()).toBe('Second Form Example');
+    expect(window.location.pathname).toBe(`/people/${ZOE}/${refOf(90)}`);
+    await pressIn('It does not work');
+    expect(company()).toBe('Second Form Example');
+    await back();
+    expect(window.location.pathname).toBe(`/people/${ZOE}`);
+    expect(company()).toBe('Second Form Example');
   });
 });

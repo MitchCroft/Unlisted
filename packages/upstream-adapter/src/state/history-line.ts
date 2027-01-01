@@ -10,6 +10,11 @@ export interface HistoryLine {
   readonly isForm: boolean;
   /** The line says that the form of the company demands an identity document. */
   readonly isIdDemandOfForm: boolean;
+  /**
+   * The line says that a letter about this problem with the form went. Upstream does not take the same one a
+   * second time for the request.
+   */
+  readonly toldThem: 'broken' | 'asks-for-more' | undefined;
 }
 
 const LINE = /^(\d{4}-\d{2}-\d{2}) {2}(.*)$/s;
@@ -17,6 +22,10 @@ const LINE = /^(\d{4}-\d{2}-\d{2}) {2}(.*)$/s;
 const REPLY = /^Reply: (\w+)\.$/;
 const FORM = /^(?:Form|Reminder form) submitted\. /;
 const FORM_DEMANDS_ID = 'Their form demands an identity document.';
+const TOLD_THEM: ReadonlyMap<string, HistoryLine['toldThem']> = new Map([
+  ['Answer form broken sent.', 'broken'],
+  ['Answer form details sent.', 'asks-for-more'],
+]);
 
 export function readHistoryLine(line: string): HistoryLine {
   const [, day, text = line] = LINE.exec(line) ?? [];
@@ -26,5 +35,6 @@ export function readHistoryLine(line: string): HistoryLine {
     replyKind: REPLY.exec(text)?.[1],
     isForm: FORM.test(text),
     isIdDemandOfForm: text === FORM_DEMANDS_ID,
+    toldThem: TOLD_THEM.get(text),
   };
 }

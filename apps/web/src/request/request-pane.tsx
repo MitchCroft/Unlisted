@@ -1,22 +1,35 @@
-import type { ReactElement } from 'react';
-import { ROUTES, type PersonLine, type RequestAnswer, type WhatToDo } from '@unlisted/core';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+import {
+  ROUTES,
+  type PersonLine,
+  type ReplyLine,
+  type RequestAnswer,
+  type WhatToDo,
+} from '@unlisted/core';
 import { useAccount } from '../navigation/account.js';
+import { AddAnswer } from '../replies/add-answer.js';
 import { KeepKeys } from '../replies/keep-keys.js';
+import { PasteText, canPasteText } from '../replies/paste-text.js';
+import { texts as replyTexts } from '../replies/texts.js';
 import { useCatchUp } from '../server/use-catch-up.js';
-import { useAnswer } from '../server/use-server.js';
+import { useAnswer, type Again } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { fullDay, longDay } from '../time/dates.js';
 import {
+  Button,
+  Buttons,
   Details,
   EventNotes,
   Facts,
+  Note,
   PageTitle,
   Said,
   Section,
+  SmallText,
   StatusLabel,
   useSaid,
 } from '../ui/index.js';
-import { notesIn } from './events.js';
+import { hasText, meaningOf, notesIn } from './events.js';
 import { ShownWords, readInOf, useWords } from './reply.js';
 import { Timeline } from './timeline.js';
 import { ToDoCard } from './to-do-card.js';
@@ -53,6 +66,17 @@ export function RequestPane(props: {
   const say = props.say ?? sayHere;
   const loaded = useAnswer(ROUTES.request, { params: { personId: person.id, ref: request } });
   const { catchUp } = useCatchUp(loaded.state === 'there' ? loaded.again : undefined);
+  // The list beside it says this too, and only this page may have asked again.
+  const stands =
+    loaded.state === 'there'
+      ? JSON.stringify([loaded.answer.status, loaded.answer.toDo])
+      : undefined;
+  const stood = useRef(stands);
+  useEffect(() => {
+    if (stands === undefined || stands === stood.current) return;
+    if (stood.current !== undefined) onChanged?.();
+    stood.current = stands;
+  }, [stands, onChanged]);
   if (
     loaded.state === 'failed' &&
     loaded.failure.kind === 'answer' &&
@@ -71,6 +95,7 @@ export function RequestPane(props: {
             person={person}
             request={answer}
             now={now}
+            again={catchUp}
             onChanged={(says) => {
               say(says);
               void catchUp();
@@ -89,10 +114,17 @@ function Whole(props: {
   readonly person: PersonLine;
   readonly request: RequestAnswer;
   readonly now: Date;
+  /** Asks for the request once more. */
+  readonly again: Again;
   /** With what there is to say about it. */
   readonly onChanged: (says?: string) => void;
 }): ReactElement {
-  const { person, request, now, onChanged } = props;
+  const { person, request, now, again, onChanged } = props;
+  // They are here and not beside what opens them, so that no newer answer takes the words away.
+  const [isAdding, setIsAdding] = useState(false);
+  const [noted, setNoted] = useState<{ readonly kind: string | undefined }>();
+  const [pasting, setPasting] = useState<ReplyLine>();
+  const mayAdd = person.mayDo !== 'view';
   // Whoever has to act on their words needs them first.
   const replies = request.timeline.flatMap((entry) =>
     entry.kind === 'reply' ? [entry.reply] : [],
@@ -103,12 +135,41 @@ function Whole(props: {
         : undefined) ?? replies.at(-1))
     : undefined;
   const words = useWords(person.id, above);
+  const isMissing = replies.some((reply) => !hasText(reply));
+  const whole = useAnswer(
+    ROUTES.person,
+    isMissing ? { params: { personId: person.id } } : undefined,
+  );
+  const chosen = whole.state === 'there' ? whole.answer.replyTexts : undefined;
+  const addText = (reply: ReplyLine): ReactElement | null =>
+    pasting !== undefined || !canPasteText(person, reply, chosen) ? null : (
+      <Buttons>
+        <Button
+          onClick={() => {
+            setPasting(reply);
+          }}
+        >
+          {replyTexts.addTheText}
+        </Button>
+      </Buttons>
+    );
+  /** What was said about an answer is not about what is done after it. */
+  const changed = (says?: string) => {
+    setNoted(undefined);
+    onChanged(says);
+  };
+  const openAnswer = () => {
+    setNoted(undefined);
+    setIsAdding(true);
+  };
   return (
     <KeepKeys>
       <StatusLabel status={request.status} />
       {above === undefined ? null : (
         <Section title={texts.wroteOn(longDay(above.receivedAt))}>
           <ShownWords reply={above} from={words} />
+          {above.mayBeTwice === true ? <SmallText>{texts.mayBeTwice}</SmallText> : null}
+          {addText(above)}
         </Section>
       )}
       <ToDoCard
@@ -116,9 +177,61 @@ function Whole(props: {
         request={request}
         reply={above}
         readIn={above && readInOf(above, words)}
-        onChanged={onChanged}
+        onAnswer={isAdding ? undefined : openAnswer}
+        again={again}
+        onChanged={changed}
       />
-      <Timeline person={person} request={request} above={above?.id} now={now} onRead={onChanged} />
+      {pasting === undefined ? null : (
+        <PasteText
+          person={person}
+          reply={pasting}
+          onSaved={() => {
+            setPasting(undefined);
+            changed(replyTexts.textSaved);
+          }}
+          onChanged={changed}
+          onCancel={() => {
+            setPasting(undefined);
+          }}
+        />
+      )}
+      {noted === undefined ? null : (
+        <Note kind="done" title={replyTexts.noted}>
+          <p>
+            {noted.kind === undefined
+              ? replyTexts.seeTimeline
+              : replyTexts.takenAs(meaningOf(noted.kind))}
+          </p>
+        </Note>
+      )}
+      {!mayAdd ? null : isAdding ? (
+        <AddAnswer
+          person={person}
+          request={request}
+          now={now}
+          again={again}
+          onNoted={(kind) => {
+            setIsAdding(false);
+            setNoted({ kind });
+            onChanged();
+          }}
+          onCancel={() => {
+            setIsAdding(false);
+          }}
+        />
+      ) : (
+        <Buttons>
+          <Button onClick={openAnswer}>{texts.addAnswer}</Button>
+        </Buttons>
+      )}
+      <Timeline
+        person={person}
+        request={request}
+        above={above?.id}
+        now={now}
+        addText={addText}
+        onRead={changed}
+      />
       <ForExperts request={request} />
     </KeepKeys>
   );
