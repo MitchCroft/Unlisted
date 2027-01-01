@@ -107,6 +107,7 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'passwords-off': true,
   'no-password': true,
   'wrong-code': true,
+  'will-be-second-account': true,
   'nothing-to-set-up': true,
   'no-service': true,
   'service-not-ready': true,

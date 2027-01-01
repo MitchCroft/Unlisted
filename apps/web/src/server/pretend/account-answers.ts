@@ -159,9 +159,12 @@ export const accountAnswers: Answers<
   },
 
   makeFirstAdmin: ({ world, asks: { body } }) => {
-    if (!world.needsFirstAdmin) throw refuse('nothing-to-set-up');
+    if (!(world.takesCode ?? world.needsFirstAdmin)) throw refuse('nothing-to-set-up');
     if (body.code === WRONG) throw refuse('wrong-code', 403);
-    world.needsFirstAdmin = false;
+    if (body.email === world.addressFromService && body.evenIfSecond !== true) {
+      throw refuse('will-be-second-account');
+    }
+    Object.assign(world, { needsFirstAdmin: false, takesCode: false });
     world.displayName = body.displayName;
     return undefined;
   },

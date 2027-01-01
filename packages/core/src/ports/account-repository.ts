@@ -66,6 +66,8 @@ export type AccountAdded =
   | 'added'
   /** Nothing was added: somebody signs in with this address already. */
   | 'login-name-taken'
+  /** Nothing was added: an account without a password has this address, so it came from the service. */
+  | 'address-has-account'
   /** Nothing was added, because there is an admin. Only from `addFirstAdmin`. */
   | 'has-admin';
 
@@ -91,6 +93,10 @@ export interface AccountRepository {
 
   hasPassword(accountId: AccountId): Promise<boolean>;
 
+  /**
+   * Looks at the addresses of all accounts, in `loginNameOf`'s form, also of those that are disabled. Of two
+   * at the same moment one gets through, also when the other one comes from the service.
+   */
   addLocal(account: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded>;
   /** Whether there is an active admin, also one who has no way to sign in at the moment. */
   hasAdmin(): Promise<boolean>;
@@ -108,12 +114,13 @@ export interface AccountRepository {
   /**
    * The same as `addLocal`, only while `hasLocalAdmin` says no, and while `adminsFrom` gives nobody who was
    * not there `before`. Without that one, admins from a service do not matter. Of several at once, one gets
-   * through, also when the other one comes from the service.
+   * through, also when the other one comes from the service. With `evenIfSecond`, never `address-has-account`.
    */
   addFirstAdmin(
     account: NewLocalAccount,
     entry: NewAuditEntry,
     before?: AdminsBefore,
+    evenIfSecond?: boolean,
   ): Promise<AccountAdded>;
 
   /**

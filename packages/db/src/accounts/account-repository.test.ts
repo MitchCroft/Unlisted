@@ -5,6 +5,7 @@ import type {
   ProvenAccount,
   WaysToSignIn,
 } from '@unlisted/core';
+import { FakeServiceAuthProvider, SERVICE } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   PASSWORD_ONLY,
@@ -91,6 +92,66 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
       await expect(accounts.addLocal(local(ann), refusedEntry())).rejects.toThrow();
       expect(await accounts.find(ann)).toBeUndefined();
       expect(await accounts.findLogin('ann@example.org')).toBeUndefined();
+    });
+  });
+
+  describe('[local-accounts] the address of an account from the service', () => {
+    const before = { service: SERVICE, admins: [] };
+    /** Makes an account for somebody who comes through the service with this address. */
+    const comes = async (email: string): Promise<AccountId> => {
+      const { person } = new FakeServiceAuthProvider();
+      const ways = { password: true, service: SERVICE };
+      const made = await harness.withRules({}, ways).accountFor({ ...person, email });
+      if (!made.ok) throw new Error(made.reason);
+      return made.accountId;
+    };
+
+    it.each([
+      ['ann@example.org', 'ann@example.org'],
+      ['Ann@Example.ORG', 'ann@example.org'],
+      // A database by itself knows neither these capitals nor the two ways to write such a letter.
+      ['\u00c4nn@example.org', '\u00e4nn@example.org'],
+      ['a\u0308nn@example.org', '\u00e4nn@example.org'],
+    ])('gets no second account, however it is written: %s', async (stored, loginName) => {
+      const { accounts } = harness;
+      const id = await comes(stored);
+      const same = local(ben, { loginName });
+      const asked = [
+        await accounts.addLocal(same, entry('refused')),
+        await accounts.addFirstAdmin({ ...same, role: 'admin' }, entry('refused'), before),
+      ];
+      expect(asked).toEqual(['address-has-account', 'address-has-account']);
+      expect(await accounts.find(ben)).toBeUndefined();
+      expect(await accounts.findLogin(loginName)).toBeUndefined();
+      expect(await accounts.find(id)).toMatchObject({ role: 'user', status: 'active' });
+      expect(await written()).not.toContain(idOf('refused'));
+      expect(await accounts.addLocal(local(cas), entry())).toBe('added');
+    });
+
+    it('counts also while that account is disabled', async () => {
+      const { accounts } = harness;
+      await accounts.disable(await comes('ann@example.org'), PASSWORD_ONLY, entry());
+      expect(await accounts.addLocal(local(ann), entry())).toBe('address-has-account');
+    });
+
+    it('[first-start] gets a second one for the first admin who asks for it', async () => {
+      const { accounts } = harness;
+      const id = await comes('ann@example.org');
+      const first = local(ann, { role: 'admin' });
+      expect(await accounts.addFirstAdmin(first, entry('one'), before, true)).toBe('added');
+      expect(await accounts.findLogin('ann@example.org')).toMatchObject({ accountId: ann });
+      expect(await accounts.find(id)).toMatchObject({ role: 'user', status: 'active' });
+      expect(await written()).toContain(idOf('one'));
+      // That one is over, whatever somebody asks for.
+      const next = local(ben, { role: 'admin' });
+      expect(await accounts.addFirstAdmin(next, entry(), before, true)).toBe('has-admin');
+    });
+
+    it('[first-start] gets no second one that signs in with the same address', async () => {
+      const { accounts } = harness;
+      await accounts.addLocal(local(ann), entry());
+      const same = local(ben, { role: 'admin', loginName: 'ann@example.org' });
+      expect(await accounts.addFirstAdmin(same, entry(), before, true)).toBe('login-name-taken');
     });
   });
 

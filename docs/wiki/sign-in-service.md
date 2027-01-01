@@ -160,7 +160,7 @@ If the service is gone for longer, or a group is wrong and nobody is an admin:
 1. Take `PASSWORD_SIGN_IN` out of your file, if it is there. Leave the `OIDC_` settings as they are: without them, everybody who came through the service is signed out.
 2. Run `docker compose up -d`. If you have changed nothing, run `docker compose restart`.
 3. If you have a password, sign in with it.
-4. If no admin has a password, the log has a new code: `docker compose logs | grep setupCode`. Open Unlisted. If there is no admin at all, it asks for the code at once. Otherwise choose **I have the code from the log**. Make an admin with it. Take an email address that has no account yet.
+4. If no admin has a password, the log has a new code: `docker compose logs | grep setupCode`. Open Unlisted. If there is no admin at all, it asks for the code at once. Otherwise choose **I have the code from the log**. Make an admin with it. If your email address belongs to an account from the service, the page says that this will be a second account and asks once more. The second one begins empty, and the first one stays as it is.
 
 An admin with a password is worth having for such a day, if passwords are on.
 

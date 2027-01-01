@@ -524,6 +524,27 @@ describe('[first-run] making the first admin in the browser', () => {
     expect(admins()).toEqual([]);
   });
 
+  it('[first-start] asks before it makes a second account, and only whoever has the code', async () => {
+    const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
+    const { person } = setup.service;
+    await setup.serviceAccountsWith().accountFor({ ...person, email: 'Dia@Example.org' });
+    for (const evenIfSecond of [undefined, true]) {
+      const guessed = await send('made-up', { evenIfSecond });
+      expect([guessed.statusCode, guessed.json()]).toMatchObject([403, { reason: 'wrong-code' }]);
+    }
+    for (const evenIfSecond of [undefined, false]) {
+      const asks = await send(code, { evenIfSecond });
+      expect(asks.statusCode).toBe(409);
+      expect(asks.json()).toMatchObject({ reason: 'will-be-second-account', details: {} });
+      expect(asks.body).not.toMatch(/dia@/i);
+    }
+    expect(admins()).toEqual([]);
+    expect(await door()).toMatchObject({ takesCode: true });
+    expect((await send(code, { evenIfSecond: true })).statusCode).toBe(204);
+    const signedIn = await browser.signIn(typed.email, typed.password);
+    expect(signedIn.json()).toMatchObject({ role: 'admin', displayName: 'Dia Example' });
+  });
+
   it('asks to wait after 5 wrong codes', async () => {
     await container.firstAdmin.open(undefined);
     for (let index = 0; index < 5; index += 1) await send('made-up');

@@ -573,6 +573,8 @@ export class World {
   needsFirstAdmin = false;
   /** Undefined for the same as `needsFirstAdmin`. */
   takesCode: boolean | undefined;
+  /** An account from the sign-in service has it, so the first admin would be a second account. */
+  addressFromService: string | undefined;
   takesPasswords = true;
   /** The sign-in service, with what its button calls it. */
   service: { readonly name?: string } | undefined;

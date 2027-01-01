@@ -1,5 +1,5 @@
 import { route } from './route.js';
-import { object, text } from './shape.js';
+import { object, optional, text, yesOrNo } from './shape.js';
 import {
   DOOR_ADDRESS,
   FIRST_ADMIN_ADDRESS,
@@ -48,7 +48,10 @@ export const sessionRoutes = {
     method: 'POST',
     url: FIRST_ADMIN_ADDRESS,
     access: 'public',
-    body: object({ code: text(LONGEST_SETUP_CODE), displayName: text(200), email, password }),
+    body: object({
+      ...{ code: text(LONGEST_SETUP_CODE), displayName: text(200), email, password },
+      evenIfSecond: optional(yesOrNo),
+    }),
   }),
   /** Send the browser to where it says at once: the login is over after 15 minutes. */
   beginAtService: route<GoToService>()({

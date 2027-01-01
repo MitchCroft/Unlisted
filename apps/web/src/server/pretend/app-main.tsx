@@ -31,7 +31,8 @@ import {
  * `at` is the page to begin with, `new` begins without any people, and `slow` waits for each answer.
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
  * `with=Our home` has a sign-in service of that name, and `with` one without a name. `only` has no passwords, and
- * `code` takes the code although there is an admin. Its button signs somebody in at once. `at=/?service=denied`
+ * `code` takes the code although there is an admin. `second=ann@example.org` is the address of an account from the
+ * service, so an admin made with it is a second account. Its button signs somebody in at once. `at=/?service=denied`
  * comes back from it, with one of the words in `SERVICE_OUTCOMES`, and `away` has a service that is not there.
  * With `waits`, whoever is there is to be connected with an account, and with `waits=unconfirmed` the service does
  * not vouch for the address. `loses` takes the right of an admin from that account, `connected` has one that is
@@ -95,6 +96,7 @@ if (asked.has('others')) {
   };
 }
 if (asked.has('code')) pretend.world.takesCode = true;
+pretend.world.addressFromService = asked.get('second') ?? undefined;
 if (asked.has('away')) {
   const away = { reason: 'service-not-ready', details: {}, problemCode: 'APP-01' };
   const body = { statusCode: 503, error: 'Error', message: 'No', ...away };

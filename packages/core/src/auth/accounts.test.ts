@@ -141,7 +141,34 @@ describe('[local-accounts] accounts', () => {
     expect(app.data.accounts.size).toBe(1);
   });
 
+  it('cannot have the address of an account from the sign-in service, however it is written', async () => {
+    const { person } = app.service;
+    await app.serviceAccountsWith().accountFor({ ...person, email: 'Ann@Example.org' });
+    const email = ' ANN@example.org';
+    const message =
+      'Email address: An account from the sign-in service has this address already. Whoever it belongs to signs in there.';
+    expect(await app.accounts.add(root, typed({ email }), 'user')).toEqual({
+      ok: false,
+      reason: 'invalid',
+      problems: [{ field: 'email', message }],
+    });
+    expect(app.data.accounts.size).toBe(1);
+  });
+
   describe('the first admin', () => {
+    it('[first-start] is told that it will be a second account, and can be one', async () => {
+      const { person } = app.service;
+      await app.serviceAccountsWith().accountFor({ ...person, email: 'ann@example.org' });
+      expect(await app.accounts.addFirstAdmin(typed())).toEqual({
+        ok: false,
+        reason: 'will-be-second-account',
+      });
+      expect(app.data.accounts.size).toBe(1);
+      expect((await app.accounts.addFirstAdmin(typed(), undefined, true)).ok).toBe(true);
+      expect((await app.signIn('ann@example.org')).ok).toBe(true);
+      expect(app.data.accounts.size).toBe(2);
+    });
+
     it('can be added once, and nobody did it', async () => {
       expect(await app.accounts.needsFirstAdmin()).toBe(true);
       const added = await app.accounts.addFirstAdmin(typed());

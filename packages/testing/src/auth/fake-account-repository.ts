@@ -231,13 +231,14 @@ export class FakeAccountRepository implements AccountRepository {
     account: NewLocalAccount,
     entry: NewAuditEntry,
     before?: AdminsBefore,
+    evenIfSecond = false,
   ): Promise<AccountAdded> {
     return later(() => {
       const isThereOne =
         this.data.adminsWho({ password: true, service: undefined }).length > 0 ||
         (before !== undefined &&
           hasNewAdmin(before, this.data.adminsWho({ password: false, service: before.service })));
-      return isThereOne ? 'has-admin' : this.insert(account, entry);
+      return isThereOne ? 'has-admin' : this.insert(account, entry, evenIfSecond);
     });
   }
 
@@ -315,9 +316,13 @@ export class FakeAccountRepository implements AccountRepository {
     });
   }
 
-  private insert(added: NewLocalAccount, entry: NewAuditEntry): AccountAdded {
+  private insert(added: NewLocalAccount, entry: NewAuditEntry, evenIfSecond = false): AccountAdded {
     const { loginName, passwordHash, ...account } = added;
     if (this.data.logins.has(loginName)) return 'login-name-taken';
+    const all = [...this.data.accounts.values()];
+    if (!evenIfSecond && all.some(({ email }) => loginNameOf(email) === loginName)) {
+      return 'address-has-account';
+    }
     this.data.record(entry);
     this.data.accounts.set(account.id, { ...account, status: 'active' });
     this.data.logins.set(loginName, { accountId: account.id, passwordHash });

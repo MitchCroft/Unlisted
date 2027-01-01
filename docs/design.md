@@ -298,6 +298,7 @@ Rules that must hold:
 
 - Never link or match by an unverified email. That is an account takeover route.
 - An account that signs in through the service becomes or stops being an admin only through the group that is set in the environment, and never through another claim. Without that group, the service changes no right. Accounts with a password only keep the rights that they have in the app.
+- **No second account for an address the other way round either.** An account with a password is not added for an address that an account from the service has, and the admin reads why. Only the one-time code goes through, because it is the way back in when the service does not work: the page says first that it will be a second account, and asks once more. Only whoever has the right code sees that, and the question does not use it up (decided by the owner on 1 January 2027, [#516](https://github.com/MitchCroft/Unlisted/issues/516)).
 - The last admin who can really sign in keeps the right, also when the group says otherwise. The log says so.
 - The first person of the group for admins who signs in becomes the first admin. That ends the one-time code. Of two at the same moment, one becomes the first admin.
 - Subject is the stable key. A changed email at the identity provider updates the stored email but does not change who the account is. The new one counts only when the service vouches for it, and never when another account has it. Until then the old one stays.

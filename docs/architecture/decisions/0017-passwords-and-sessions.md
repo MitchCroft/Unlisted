@@ -15,7 +15,7 @@
 
 **At least 12 characters and at most 256, and no other rule.** Length is what makes a password hard to guess. Rules about capitals and digits lead people to the same few patterns. The app does not look a password up in a list of known ones: such a list would have to come with the app, or the app would have to ask somebody on the internet. A short list of its own is suggested in #450.
 
-**People sign in with their email address.** Capitals and spaces around it do not matter. Only `local_login` makes it unique: the address in `account` never says whose account it is, because a sign-in service can bring the same one.
+**People sign in with their email address.** Capitals and spaces around it do not matter. Only `local_login` makes it unique: the address in `account` never says whose account it is, because a sign-in service can bring the same one. So adding an account looks at the addresses of all accounts too, in its own step, and refuses one that an account from the service has (#516). The one-time code for the first admin may make a second account for it, once somebody has said yes to that.
 
 ## An answer that tells nothing
 
