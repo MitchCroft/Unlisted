@@ -64,7 +64,7 @@ Under "Your account", somebody who has a password changes it with the old one (#
 - **All other sessions end, also those from the sign-in service,** with the refresh tokens that the app had for them. That service and its own session are not touched, so its button goes on working. Whoever changes a password because of a stranger wants nobody left in the account.
 - **The session of this browser begins with the password from then on,** also if it came from the service before. That is what was just given, as when an account is disconnected ([decision 0035](0035-connecting-accounts.md)). So the service is not asked about it any more.
 - **If the answer gets lost on its way,** this browser is signed out as well. The new password works then.
-- **It is never a way to a first password.** An account without one is refused (`no-password`), and everybody is while passwords are switched off (`passwords-off`). The page does not offer it then: `GET /api/session` says so in `canChangePassword`.
+- **It is never a way to a first password.** An account without one is refused (`no-password`), and everybody is while passwords are switched off (`passwords-off`). The page does not offer it then: `GET /api/session` says so in `canChangePassword`. An account from the sign-in service gets its first one [in another way](0035-connecting-accounts.md#a-first-password).
 
 ## There is always an admin
 

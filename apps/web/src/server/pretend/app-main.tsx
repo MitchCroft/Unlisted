@@ -12,6 +12,7 @@ import '../../ui/ui.css';
 import { App } from '../../App.js';
 import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { giveLetters, giveRequests } from './many-requests.js';
+import { giveTrails } from './made-up-trails.js';
 import { ENDS } from './made-up-sends.js';
 import { PretendServer } from './pretend-server.js';
 import { keepRemindersBack } from './request-answers.js';
@@ -39,7 +40,7 @@ import {
  * With `waits`, whoever is there is to be connected with an account, and with `waits=unconfirmed` the service does
  * not vouch for the address. `loses` takes the right of an admin from that account, `connected` has one that is
  * connected, and with `connected=only` there is no other way to sign in to it. `others=3` has so many accounts of
- * another service.
+ * another service. With `anew` beside `connected=only`, they have just signed in there to choose a first password.
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
@@ -54,9 +55,12 @@ import {
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
  * only so many more may go today.
+ * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
+ * `trail=120` has so many entries of who did what for Zoe and of her own sign-ins, some of which cannot be read, and
+ * `kept=90` says that they go after so many days.
  * `look=failed` has a look for replies that did not work, so reminders wait, and with `look=on` a look that
  * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
  * what is stored of the choice about the texts cannot be read. With `old-texts`, her replies came in November,
@@ -86,6 +90,7 @@ if (connected !== null) {
     canDisconnect: connected !== 'only',
   });
 }
+if (asked.has('anew')) pretend.world.hasSignedInAnew = true;
 if (asked.has('others')) {
   pretend.world.signInSettings = {
     takesPasswords: pretend.world.takesPasswords,
@@ -208,6 +213,13 @@ if (going !== null && zoe !== undefined) {
   const held = later === 0 ? {} : { forAnotherDay: later };
   zoe.sending = { state: 'running', id: 'send-1', went, of, ...held };
 }
+if (asked.has('answered') && zoe !== undefined) {
+  zoe.letters = zoe.letters.map((letter) =>
+    letter.kind === 'reminder'
+      ? { ...letter, answeredUnclearly: { at: '2026-12-12T10:00:00.000Z' } }
+      : letter,
+  );
+}
 if (asked.has('undone') && zoe !== undefined) {
   const [aside, sent] = zoe.letters.slice(3, 5);
   zoe.letters = zoe.letters.map((letter) =>
@@ -227,6 +239,9 @@ if (behind !== null && zoe !== undefined) {
   zoe.folderBehind = true;
   if (behind === 'now') zoe.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
 }
+const trail = asked.get('trail');
+if (trail !== null && zoe !== undefined) giveTrails(pretend.world, zoe, Number(trail));
+pretend.world.auditKeptForDays = Number(asked.get('kept') ?? 0) || undefined;
 const look = asked.get('look');
 if (look !== null && zoe !== undefined) {
   const begun = { ...run('run-9', 'read_replies'), outcome: undefined };
@@ -295,7 +310,9 @@ const draw = (time: number): void => {
         tabs={NO_OTHER_TABS}
         leaveTo={() => {
           // There is no page of a service here, so this is already the way back.
-          Object.assign(pretend.world, { signedIn: true, signedInWith: 'service' });
+          Object.assign(pretend.world, {
+            ...{ signedIn: true, signedInWith: 'service', hasSignedInAnew: true },
+          });
           draw(time + 1);
         }}
       />

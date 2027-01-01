@@ -30,6 +30,12 @@ export const LOGINS = { perVisitor: 30, inMs: 15 * 60_000 } as const;
  */
 export const TRIES_WITHOUT_ACCOUNT = { tries: 5, inMs: 60 * 60_000 } as const;
 
+/**
+ * Somebody who is to choose a first password signs in at the service for it. That has to be after they pressed
+ * the button, and less than `withinMs` ago until the password is there. The service says it in whole seconds.
+ */
+export const SIGNED_IN_ANEW = { withinMs: 5 * 60_000, roundedMs: 5_000 } as const;
+
 export type Begun =
   | ({ readonly ok: true } & StartedLogin)
   | { readonly ok: false; readonly reason: 'wait'; readonly seconds: number }
@@ -59,8 +65,40 @@ export type WaitingPerson = { readonly who: ExternalIdentity } & (
       readonly since: number;
     }
   /** Somebody who is signed in wanted to connect this account of theirs. */
-  | { readonly of: 'account'; readonly accountId: AccountId }
+  | ({ readonly of: 'account' } & OfSession)
 );
+
+/** Somebody who is signed in, and the token of the session in which they ask. */
+export interface InSession {
+  readonly accountId: AccountId;
+  readonly session: Secret;
+}
+
+/** What only this session of the account can use. So it is over with the session, however that ends. */
+export interface OfSession {
+  readonly accountId: AccountId;
+  /** See `TokenGenerator.hashOf`. */
+  readonly sessionHash: string;
+}
+
+/** Somebody who is signed in, and has just signed in at the service again to choose a first password. */
+export interface SignedInAnew extends OfSession {
+  /** Who it was there, in the word of the service. */
+  readonly subject: string;
+  /** When this is over, in the time of `Timers`. */
+  readonly until: number;
+}
+
+/**
+ * What a login of somebody who is signed in already is for. `sign-in-anew` allows choosing a first password, see
+ * `SignedInAnew`, and nothing else.
+ */
+export type OwnPurpose = 'connect' | 'sign-in-anew';
+interface OwnLogin extends OfSession {
+  readonly isFor: OwnPurpose;
+  /** When it began, in the time of `Timers`. */
+  readonly since: number;
+}
 
 export type ServiceSignInResult =
   | {
@@ -77,19 +115,24 @@ export type ServiceSignInResult =
   | { readonly ok: false; readonly outcome: 'begin-again'; readonly begun: StartedLogin }
   | {
       readonly ok: false;
-      /** With `connect`, the login was for connecting an account. It worked, and nothing was done yet. */
-      readonly outcome: ServiceOutcome | 'connect';
-      /** For a cookie of this browser, and nothing else: the key of the person who waits, if one does. */
+      /** With an `OwnPurpose`, the login was for that. It worked, and nothing was done yet. */
+      readonly outcome: ServiceOutcome | OwnPurpose;
+      /**
+       * For a cookie of this browser, and nothing else: the key of the person who waits, if one does, or of
+       * `SignedInAnew`.
+       */
       readonly waiting?: Secret;
     };
 
 export interface ServiceSignInParts {
   readonly provider: ServiceAuthProvider;
-  readonly accounts: Pick<ServiceAccounts, 'accountFor' | 'isUsable'>;
+  readonly accounts: Pick<ServiceAccounts, 'accountFor' | 'isUsable' | 'accountOf'>;
   readonly sessions: Pick<Sessions, 'prepare'>;
-  readonly tokens: Pick<TokenGenerator, 'newToken'>;
+  readonly tokens: Pick<TokenGenerator, 'newToken' | 'hashOf'>;
   /** The same one as that of `ServiceConnections`. */
   readonly waiting: ForAWhile<WaitingPerson>;
+  /** The same one as that of `FirstPassword`. Apart from the others, so that neither works for the other. */
+  readonly signedInAnew: ForAWhile<SignedInAnew>;
   readonly refreshTokens: Pick<RefreshTokens, 'sealInto'>;
   readonly logger: Logger;
   readonly timers: Pick<Timers, 'now' | 'after'>;
@@ -167,6 +210,19 @@ const WITHOUT_REFRESH_TOKEN = [
   { problemCode: 'SIGNIN-14' satisfies ProblemCode },
 ] as const;
 
+type NotAnew = 'time-unknown' | 'not-anew' | 'another-person';
+/** Why somebody could not choose a first password. None of it names anybody. */
+const NOT_ANEW: Readonly<Record<NotAnew, string>> = {
+  'time-unknown':
+    'Somebody could not choose a first password, because the sign-in service does not say when they signed ' +
+    'in there',
+  'not-anew':
+    'Somebody could not choose a first password, because the sign-in service let them through without ' +
+    'signing in again',
+  'another-person':
+    'Somebody could not choose a first password, because somebody else signed in at the service for it',
+};
+
 /** The code under which the troubleshooting page has what to do. */
 export const problemCodeOfService = (problem: ServiceSignInProblem): ProblemCode =>
   PROBLEMS[problem][0];
@@ -182,20 +238,24 @@ export class ServiceSignIn {
     TRIES_WITHOUT_ACCOUNT.inMs,
   );
   private readonly told = new Map<string, OnceAnHour>();
-  /** The logins that are for connecting an account, by what the browser has of them. */
-  private readonly connecting: ForAWhile<AccountId>;
+  /** The logins of those who are signed in already, by what the browser has of them. */
+  private readonly own: ForAWhile<OwnLogin>;
   private readonly withoutRefresh: OnceAnHour;
 
   constructor(private readonly parts: ServiceSignInParts) {
-    this.connecting = new ForAWhile(parts.timers);
+    this.own = new ForAWhile(parts.timers);
     this.withoutRefresh = new OnceAnHour(parts.timers);
   }
 
   /**
-   * `from` is as in `TypedLogin`. With `connects`, it is for the account of somebody who is signed in. What
-   * it is for stays here, so that nobody can finish it as something else.
+   * `from` is as in `TypedLogin`. With `asks`, it is for the account of somebody who is signed in, and only
+   * in that session. What it is for stays here, so that nobody can finish it as something else.
    */
-  async begin(from: string | undefined, connects?: AccountId): Promise<Begun> {
+  async begin(
+    from: string | undefined,
+    asks?: InSession,
+    isFor: OwnPurpose = 'connect',
+  ): Promise<Begun> {
     const now = this.parts.timers.now();
     const visitor = visitorOf(from) ?? 'unknown';
     const waitMs = this.perVisitor.waitFor(visitor, now);
@@ -203,12 +263,14 @@ export class ServiceSignIn {
     // Also counts when it fails: each can make the app ask the service.
     this.perVisitor.take(visitor, now);
     try {
-      const { provider } = this.parts;
-      if (connects === undefined) return { ok: true, ...(await provider.startLogin()) };
+      const { provider, tokens } = this.parts;
+      if (asks === undefined) return { ok: true, ...(await provider.startLogin()) };
       // So that it is not whoever was at the service last in this browser. No session begins with it, so there
       // is nobody to ask about later.
       const begun = await provider.startLogin({ fresh: true, withoutRefresh: true });
-      this.connecting.keep(begun.login, connects);
+      const { accountId, session } = asks;
+      const sessionHash = tokens.hashOf(session);
+      this.own.keep(begun.login, { accountId, sessionHash, isFor, since: now });
       return { ok: true, ...begun };
     } catch (error) {
       this.log(error);
@@ -217,9 +279,9 @@ export class ServiceSignIn {
   }
 
   async finish({ login, returned, from, session }: Returned): Promise<ServiceSignInResult> {
-    const { provider, accounts, sessions, refreshTokens, timers } = this.parts;
-    const connects = this.connecting.find(login);
-    if (login !== undefined) this.connecting.forget(login);
+    const { provider, accounts, sessions, refreshTokens, timers, tokens } = this.parts;
+    const own = this.own.find(login);
+    if (login !== undefined) this.own.forget(login);
     let finished;
     try {
       finished = await provider.completeLogin({ login, returned });
@@ -227,20 +289,32 @@ export class ServiceSignIn {
       // What the service has said can be about something else, so it is in the log in any case.
       const problem = this.log(error);
       // For an account that they are in already, the next login would be the wrong one: it signs somebody in.
-      if (problem === 'refresh-not-given' && connects === undefined) {
+      if (problem === 'refresh-not-given' && own === undefined) {
         return await this.beginWithoutRefresh();
       }
       return { ok: false, outcome: outcomeOf(problem) };
     }
-    const { who, refreshToken } = finished;
+    const { who, refreshToken, signedInAgoMs } = finished;
     const { subject } = who;
-    if (connects !== undefined) {
+    // They have signed out since, or somebody else has signed in.
+    if (own !== undefined && (!session || tokens.hashOf(session) !== own.sessionHash)) {
+      return { ok: false, outcome: 'again' };
+    }
+    if (own?.isFor === 'sign-in-anew') {
+      const result = await this.signedInFor(own, who, signedInAgoMs);
+      if (result.outcome === 'sign-in-anew') {
+        this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
+      }
+      return result;
+    }
+    if (own !== undefined) {
+      const { accountId, sessionHash } = own;
       if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
       this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
       return {
         ok: false,
         outcome: 'connect',
-        waiting: this.letWait({ who, of: 'account', accountId: connects }),
+        waiting: this.letWait({ who, of: 'account', accountId, sessionHash }),
       };
     }
     const now = timers.now();
@@ -273,6 +347,55 @@ export class ServiceSignIn {
     this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
     this.noteRefreshToken(refreshToken);
     return { ok: true, token, isNewAdmin };
+  }
+
+  /**
+   * Whether this sign-in lets them choose a first password. An open browser brings somebody here who has signed
+   * in there hours ago, so only one counts that the service says is a new one, by the person of this account.
+   */
+  private async signedInFor(
+    { accountId, sessionHash, since }: OwnLogin,
+    who: ExternalIdentity,
+    agoMs: number | undefined,
+  ): Promise<Extract<ServiceSignInResult, { readonly waiting?: Secret }>> {
+    const { accounts, timers, tokens, signedInAnew } = this.parts;
+    const { withinMs, roundedMs } = SIGNED_IN_ANEW;
+    const now = timers.now();
+    if (agoMs === undefined) return this.notAnew('time-unknown');
+    if (agoMs >= withinMs || agoMs > now - since + roundedMs) return this.notAnew('not-anew');
+    if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
+    if ((await accounts.accountOf(who)) !== accountId) return this.notAnew('another-person');
+    // It is a sign-in like any other, so the groups count, and whoever may not use the app any more is out.
+    const result = await accounts.accountFor(who);
+    if (!result.ok) {
+      const isOut = REFUSED[result.reason] === 'no-access';
+      return { ok: false, outcome: isOut ? 'no-access' : 'not-possible' };
+    }
+    if (result.accountId !== accountId) return this.notAnew('another-person');
+    const waiting = tokens.newToken();
+    const until = now - agoMs + withinMs;
+    signedInAnew.keep(waiting, { accountId, sessionHash, subject: who.subject, until });
+    return { ok: false, outcome: 'sign-in-anew', waiting };
+  }
+
+  private notAnew(why: NotAnew): { readonly ok: false; readonly outcome: NotAnew } {
+    this.onceAnHour(why, () => {
+      this.parts.logger.warn(`${NOT_ANEW[why]}. This is logged once an hour at most`, {
+        problemCode: 'SIGNIN-17' satisfies ProblemCode,
+        why,
+      });
+    });
+    return { ok: false, outcome: why };
+  }
+
+  /**
+   * They sign out in this browser, so what waits in it is over, whatever it is for. `waiting` is from its
+   * cookie, see `ServiceSignInResult`.
+   */
+  forgetWaiting(waiting: Secret | undefined): void {
+    if (waiting === undefined) return;
+    this.parts.waiting.forget(waiting);
+    this.parts.signedInAnew.forget(waiting);
   }
 
   /** Somebody is connected with an account now. From then on no answer tells them who else has one. */
@@ -309,10 +432,7 @@ export class ServiceSignIn {
     const { problem, code, namedIssuer } = error;
     const [problemCode, message] = PROBLEMS[problem];
     // Each code of its own, so that one does not hide another one. They are from a fixed list.
-    const key = `${problem} ${code ?? ''}`;
-    const once = this.told.get(key) ?? new OnceAnHour(this.parts.timers);
-    this.told.set(key, once);
-    once.run(() => {
+    this.onceAnHour(`${problem} ${code ?? ''}`, () => {
       this.parts.logger.warn(`${message}. This is logged once an hour at most`, {
         problemCode,
         problem,
@@ -321,6 +441,12 @@ export class ServiceSignIn {
       });
     });
     return problem;
+  }
+
+  private onceAnHour(key: string, tell: () => void): void {
+    const once = this.told.get(key) ?? new OnceAnHour(this.parts.timers);
+    this.told.set(key, once);
+    once.run(tell);
   }
 }
 

@@ -129,6 +129,8 @@ export type PasteResult =
   | 'no-such-reply'
   /** The text is from the mailbox. Nobody writes over what the company really wrote. */
   | 'has-text'
+  /** Other words are there than those that it was to take the place of. Nobody loses theirs unseen. */
+  | 'changed'
   /** The person wants no text to be kept. */
   | 'switched-off';
 
@@ -224,12 +226,16 @@ export interface ReplyRepository {
    * Stores these words as the text of a reply that has none, or in place of words that were pasted before.
    * They count as pasted, and are kept from `storedAt` on. What counts is what the person wants at this moment:
    * fails with an `UnreadableReplyError` when that is damaged.
+   *
+   * `before` is the text that whoever wrote them had seen, and left out when there was none. The same words
+   * again are saved in any case, because the first answer can have got lost.
    */
   pasteText(
     personId: PersonId,
     id: ReplyId,
     content: ReplyContent,
     storedAt: Date,
+    before?: string,
   ): Promise<PasteResult>;
   /** The first time stays. False when the person has no such reply. */
   markRead(personId: PersonId, id: ReplyId, readAt: Date): Promise<boolean>;

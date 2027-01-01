@@ -17,7 +17,14 @@ import {
   type WhyNotSend,
 } from '@unlisted/core';
 import type { Answers } from './answers.js';
-import { checkAnswer, checkForm, noteAnswer, noteForm, pasteBeside } from './by-hand-answers.js';
+import {
+  checkAnswer,
+  checkForm,
+  noteAnswer,
+  noteForm,
+  pasteBeside,
+  withMark,
+} from './by-hand-answers.js';
 import { Refused, refuse } from './refused.js';
 import {
   NOW,
@@ -26,6 +33,7 @@ import {
   nameOf,
   run,
   sameLetter,
+  trailPage,
   type PersonWorld,
   type World,
 } from './world.js';
@@ -252,6 +260,7 @@ export const requestAnswers: Answers<
   | 'putComplaintAway'
   | 'letReminderGo'
   | 'runs'
+  | 'personTrail'
   | 'letters'
   | 'sendLetters'
   | 'sending'
@@ -358,6 +367,8 @@ export const requestAnswers: Answers<
 
   runs: ({ of }) => ({ runs: of.runs }),
 
+  personTrail: ({ world, of, asks: { query } }) => trailPage(world, of.trail, query?.after),
+
   letters: ({ of }) => ({
     listVersion: String(of.listVersion),
     detailsVersion: of.person.detailsVersion,
@@ -420,6 +431,7 @@ export const requestAnswers: Answers<
     ];
     const later = approved.length - went.length;
     const held = later === 0 ? {} : { forAnotherDay: later };
+    const noTurn = later === 0 ? {} : { hadNoTurn: later };
     if (of.folderBehind === true) {
       ended.set(of, { went: [], setAside: [], stopped: FOLDER_BEHIND });
     } else if (approved.some((letter) => isAmong(of.notChosen, letter))) {
@@ -433,12 +445,16 @@ export const requestAnswers: Answers<
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
-      ended.set(of, result.stopped === undefined ? { ...result, ...held } : result);
+      ended.set(of, result.stopped === undefined ? { ...result, ...noTurn } : result);
     } else {
       keepRemindersBack(of, setAside);
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
       takeOut(of, [...went, ...setAside]);
-      ended.set(of, { went, setAside, stopped: undefined, ...held });
+      ended.set(of, { went, setAside, stopped: undefined, ...noTurn });
+    }
+    if (of.sendEnds === undefined && of.folderBehind !== true) {
+      const today = todayOf(of);
+      of.today = { ...today, left: Math.max(0, today.left - went.length) };
     }
     of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length, ...held };
     return of.sending;
@@ -621,7 +637,8 @@ export const requestAnswers: Answers<
     return undefined;
   },
 
-  reply: ({ of, asks: { params } }) => found(of.replies.find(({ id }) => id === params.replyId)),
+  reply: ({ of, asks: { params } }) =>
+    withMark(found(of.replies.find(({ id }) => id === params.replyId))),
 
   markReplyRead: ({ of, asks: { params } }) => {
     const isDamaged = of.requests.some(({ damagedToRead }) =>
@@ -641,7 +658,8 @@ export const requestAnswers: Answers<
     return start(world, of, 'act');
   },
 
-  pasteReplyText: ({ of, asks: { params, body } }) => pasteBeside(of, params.replyId, body.text),
+  pasteReplyText: ({ of, asks: { params, body } }) =>
+    pasteBeside(of, params.replyId, body.text, body.insteadOf),
 
   addReply: ({ world, of, asks: { params, body } }) => {
     const given = { ref: params.ref, text: body.text, sentMyself: body.sentMyself };
@@ -691,15 +709,15 @@ const answersAbout = (
 /** The last send, without the letters that somebody has taken out since. */
 function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
   if (sending.state !== 'ended') return sending;
-  const { forAnotherDay = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
+  const { hadNoTurn = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
   const waits = (one: LetterName) => isAmong(letters, one);
-  const held = Math.min(forAnotherDay, stillWait.filter(waits).length);
+  const noTurn = Math.min(hadNoTurn, stillWait.filter(waits).length);
   return {
     ...rest,
     refused: refused.filter(waits),
     refusedWhenAsked: refusedWhenAsked.filter(waits),
     stillWait: stillWait.filter(waits),
-    ...(held === 0 ? {} : { forAnotherDay: held }),
+    ...(noTurn === 0 ? {} : { hadNoTurn: noTurn }),
   };
 }
 

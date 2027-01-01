@@ -284,15 +284,16 @@ export class SqliteReplyRepository implements ReplyRepository {
     id: ReplyId,
     content: ReplyContent,
     storedAt: Date,
+    before?: string,
   ): Promise<PasteResult> {
     return this.deleting((tx) => {
       const its = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
       const row = tx
-        .select({ origin: SUMMARY.origin, hasText: CONTENT })
+        .select({ origin: SUMMARY.origin, hasText: CONTENT, text: asStored(reply.text) })
         .from(reply)
         .where(itsReply(personId, id))
         .get();
-      const { columns, result } = whatToPaste(personId, its?.texts, row, content, storedAt);
+      const { columns, result } = whatToPaste(personId, its?.texts, row, content, storedAt, before);
       if (columns !== undefined) {
         tx.update(reply).set(columns).where(itsReply(personId, id)).run();
       }

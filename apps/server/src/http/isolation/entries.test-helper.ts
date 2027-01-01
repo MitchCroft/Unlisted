@@ -69,6 +69,7 @@ export const ENTRIES: Entries = {
   },
 
   'GET /api/admin/sign-in': { who: 'admin' },
+  'GET /api/admin/refused-sign-ins': { who: 'admin' },
 
   'GET /api/door': { who: 'anyone' },
   // There is no sign-in service here. The tests of its routes have one.
@@ -79,6 +80,11 @@ export const ENTRIES: Entries = {
     who: 'anyone',
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'GET /api/account/trail': {
+    who: 'each-their-own',
+    showsNothing:
+      'It says "you" and no name. The tests of the route have the entries of others, and go on from theirs',
   },
   'GET /api/account/service': { who: 'signed-in' },
   'POST /api/account/service/login': {
@@ -91,6 +97,15 @@ export const ENTRIES: Entries = {
     answer: { statusCode: 409, reason: 'no-service' },
   },
   'POST /api/account/service/disconnect': {
+    who: 'signed-in',
+    body: { password: 'made-up' },
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/first-password/login': {
+    who: 'signed-in',
+    answer: { statusCode: 409, reason: 'no-service' },
+  },
+  'POST /api/account/first-password': {
     who: 'signed-in',
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
@@ -128,6 +143,10 @@ export const ENTRIES: Entries = {
   'PUT /api/people/:personId/details': { who: 'manage', body: { basedOn: 1, details: DETAILS } },
   'PUT /api/people/:personId/choices': { who: 'manage', body: { displayName: 'Zoe' } },
   'GET /api/people/:personId/consents': { who: 'view' },
+  'GET /api/people/:personId/trail': {
+    who: 'owner',
+    query: ({ auditId }) => ({ after: auditId }),
+  },
   'POST /api/people/:personId/consent': {
     who: 'owner',
     body: { wordingId: CONSENT_WORDINGS.self.id, givenFor: 'self', basedOn: 1 },

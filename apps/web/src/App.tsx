@@ -7,8 +7,10 @@ import { SignInSettings } from './admin/sign-in-settings.js';
 import { texts as signInTexts } from './admin/sign-in-settings-texts.js';
 import { texts as checkTexts } from './admin/start-check-texts.js';
 import { texts as adminTexts } from './admin/texts.js';
+import { OwnTrail, PersonTrail } from './audit/trail.js';
+import { texts as auditTexts } from './audit/texts.js';
 import { AccountPage } from './auth/account-page.js';
-import { ACCOUNT } from './auth/address.js';
+import { ACCOUNT, OWN_SIGN_INS } from './auth/address.js';
 import type { LeaveTo } from './auth/leave-to.js';
 import type { OtherTabs } from './auth/tabs.js';
 import { texts as authTexts } from './auth/texts.js';
@@ -37,6 +39,7 @@ import type { Fetch } from './server/send.js';
 const screens: readonly Screen[] = [
   { address: '/', title: frameTexts.start, show: () => <Start /> },
   { address: ACCOUNT, title: authTexts.account, show: () => <AccountPage /> },
+  { address: OWN_SIGN_INS, title: auditTexts.ownTitle, show: () => <OwnTrail /> },
   { address: '/people/new', title: setUpTexts.titleOther, show: () => <NewSetUp /> },
   {
     address: '/people/:person',
@@ -52,6 +55,11 @@ const screens: readonly Screen[] = [
     address: '/people/:person/history',
     title: requestTexts.runsTitle,
     show: ({ person = '' }) => <Runs personId={person} />,
+  },
+  {
+    address: pageOf.whoDidWhat(':person'),
+    title: auditTexts.title,
+    show: ({ person = '' }) => <PersonTrail personId={person} />,
   },
   { address: START_CHECK, title: checkTexts.tab, show: () => <StartCheck /> },
   { address: SIGN_IN, title: signInTexts.title, show: () => <SignInSettings /> },

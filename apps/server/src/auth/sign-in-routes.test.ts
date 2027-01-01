@@ -253,8 +253,11 @@ describe('[session-cookie] the cookies', () => {
     // The browser has kept them, and they work.
     expect(await visitor.status()).toBe(200);
     const out = await visitor.ask('DELETE', SESSION_ADDRESS);
-    expect(out.headers['set-cookie']).toBe(
-      `${Object.keys(names)[0] ?? ''}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`,
+    const session = Object.keys(names)[0] ?? '';
+    expect(out.headers['set-cookie']).toEqual(
+      [session.replace('session', 'waiting'), session].map(
+        (name) => `${name}=; Max-Age=0; Path=/; HttpOnly; SameSite=Lax${secure}`,
+      ),
     );
     expect(await visitor.status()).toBe(401);
   });

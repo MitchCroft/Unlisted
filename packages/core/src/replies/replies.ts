@@ -87,7 +87,18 @@ type NotChosen =
 
 export type PasteTextResult =
   | ReplyResult
-  | { readonly ok: false; readonly reason: 'has-text' | 'texts-off' | 'only-the-owner' };
+  | {
+      readonly ok: false;
+      readonly reason: 'has-text' | 'text-changed' | 'texts-off' | 'only-the-owner';
+    };
+
+/** What the page gets to know, by what the repository did not do. */
+const NOT_PASTED = {
+  'no-such-reply': 'no-such-reply',
+  'has-text': 'has-text',
+  changed: 'text-changed',
+  'switched-off': 'texts-off',
+} as const;
 
 const NO_SUCH_REPLY = { ok: false, reason: 'no-such-reply' } as const;
 const NO_SUCH_PERSON: Refused = { ok: false, reason: 'no_such_person' };
@@ -159,13 +170,15 @@ export class Replies {
 
   /**
    * Words that somebody pastes beside a reply, for the history only. Nothing else gets them. They are kept as
-   * long as the texts from the mailbox.
+   * long as the texts from the mailbox. They take the place of others that were pasted only if those are
+   * `before`, the text that the actor had seen.
    */
   async pasteText(
     actor: Actor,
     personId: PersonId,
     id: ReplyId,
     text: string,
+    before?: string,
   ): Promise<PasteTextResult> {
     return this.ifAllowed(actor, personId, 'manage', (isOwner) =>
       this.unlessDamaged(
@@ -181,10 +194,11 @@ export class Replies {
             ...{ sender: '', subject: '', text: withoutPageBreaks(text) },
             ...{ isCut: false, hasAttachments: false },
           };
-          const result = await repository.pasteText(personId, id, toStorable(content), clock.now());
+          const [its, now] = [toStorable(content), clock.now()];
+          const result = await repository.pasteText(personId, id, its, now, before);
           return result === 'saved'
             ? this.read(personId, id, isOwner)
-            : { ok: false, reason: result === 'switched-off' ? 'texts-off' : result };
+            : { ok: false, reason: NOT_PASTED[result] };
         },
         CHOICE_DAMAGED,
       ),

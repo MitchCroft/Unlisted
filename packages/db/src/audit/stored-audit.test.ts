@@ -17,6 +17,7 @@ import {
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
+import { readAll } from './audit-pages-contract.js';
 import { ann, ben, entry, idOf, owner } from './audit-repository-contract.js';
 import { createAuditRepository } from './index.js';
 import { acceptedChanges, insertEntry, makeAnew, run, type TestDatabase } from './test-support.js';
@@ -104,6 +105,110 @@ describe.each(testDatabases())('[audit-trail] a damaged entry in %s', (name, ope
       expect(damaged).toEqual([{ id, place: `audit_event.${column}` }]);
     });
   });
+});
+
+describe.each(testDatabases())('[audit-trail] a damaged entry on a page from %s', (name, open) => {
+  const dialect: Dialect = name === 'SQLite' ? 'sqlite' : 'postgres';
+  const [earlier, later] =
+    dialect === 'sqlite'
+      ? ['1798506002345', '1798506002347']
+      : [`'2026-12-29T01:00:02.345Z'`, `'2026-12-29T01:00:02.347Z'`];
+  const good = {
+    id: `'damaged'`,
+    person_id: `'${ann}'`,
+    account_id: `'${owner}'`,
+    action: `'login'`,
+    details: `'{}'`,
+    occurred_at: dialect === 'sqlite' ? '1798506002346' : `'2026-12-29T01:00:02.346Z'`,
+  };
+  const insert = async (database: TestDatabase, values: object): Promise<void> => {
+    const row = { ...good, ...values };
+    await run(
+      database,
+      `insert into audit_event (${Object.keys(row).join(', ')})
+        values (${Object.values(row).join(', ')})`,
+    );
+  };
+
+  it.each(DAMAGE[dialect])(
+    'hides no other on the pages before and after it: %s is %s',
+    async (column, value) => {
+      await withDatabase(open, async (database) => {
+        const repository = createAuditRepository(database, APP.clock);
+        for (const person_id of [good.person_id, 'null']) {
+          const place = person_id === 'null' ? 'own' : 'ann';
+          await insert(database, { person_id, id: `'${place}-1'`, occurred_at: earlier });
+          await insert(database, { person_id, id: `'${place}-3'`, occurred_at: later });
+          // The id is different for each, because no two entries have the same one.
+          const id = column === 'id' ? `cast('${place}' as blob)` : `'${place}-2'`;
+          await insert(database, { person_id, [column]: value, id });
+        }
+        for (const [whose, place] of [
+          [{ person: ann }, 'ann'],
+          [{ account: owner }, 'own'],
+        ] as const) {
+          for (const limit of [1, 2, 3, 50]) {
+            const lines = (await readAll(repository, whose, limit)).flatMap((page) => page.lines);
+            const read = lines.flatMap((line) => (line.kind === 'entry' ? [line.entry.id] : []));
+            expect(read).toEqual([`${place}-3`, `${place}-1`]);
+            // Whose it is cannot be told when that is what is damaged.
+            const isNamed = !(column === 'account_id' && place === 'own');
+            expect(lines.flatMap((line) => (line.kind === 'damaged' ? [line.damage] : []))).toEqual(
+              isNamed
+                ? [
+                    {
+                      id: column === 'id' ? undefined : `${place}-2`,
+                      place: `audit_event.${column}`,
+                    },
+                  ]
+                : [],
+            );
+          }
+        }
+      });
+    },
+  );
+
+  it('hides no other when it is from another version of the app', async () => {
+    await withDatabase(open, async (database) => {
+      const repository = createAuditRepository(database, APP.clock);
+      await insert(database, { id: `'one'`, person_id: 'null' });
+      const details = `'{"account":"${owner}","later":"word"}'`;
+      await insert(database, {
+        id: `'two'`,
+        person_id: 'null',
+        account_id: 'null',
+        details,
+        action: `'later'`,
+      });
+      const page = await repository.page({ account: owner }, 50);
+      expect(page?.lines).toMatchObject([
+        { kind: 'entry', entry: { id: 'two', action: 'later' } },
+        { kind: 'entry', entry: { id: 'one', action: 'login' } },
+      ]);
+    });
+  });
+
+  it.each([
+    `'{"times":"12"}'`,
+    `'{"times":-12}'`,
+    `'{"times":1.5}'`,
+    `'{"times":null}'`,
+    `'{}'`,
+    `'[12]'`,
+    `'12'`,
+  ])(
+    'is counted apart when it does not say how often signing in was refused: %s',
+    async (details) => {
+      await withDatabase(open, async (database) => {
+        const repository = createAuditRepository(database, APP.clock);
+        const refused = { action: `'login-refused'`, person_id: 'null', account_id: 'null' };
+        await insert(database, { ...refused, id: `'one'`, details: `'{"times":4}'` });
+        await insert(database, { ...refused, id: `'two'`, details });
+        expect(await repository.countRefusedSignIns()).toEqual({ times: 4, damaged: 1 });
+      });
+    },
+  );
 });
 
 describe.each(testDatabases())('[audit-trail] a stored entry in %s', (_name, open) => {

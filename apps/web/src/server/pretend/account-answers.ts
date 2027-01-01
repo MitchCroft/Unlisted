@@ -2,7 +2,7 @@ import { Secret, checkAllowable, passwordProblems } from '@unlisted/core';
 import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
-import { pointsWith, type World } from './world.js';
+import { pointsWith, trailPage, type World } from './world.js';
 
 const who = (world: World): WhoIsSignedIn => ({
   id: world.accountId,
@@ -39,6 +39,12 @@ function connect(
   Object.assign(world, { connectedWith: { email: waits.email }, waits: undefined });
 }
 
+function firstPasswordOf(world: World): 'after-sign-in' | 'now' | undefined {
+  const { connectedWith, canDisconnect, takesPasswords, hasSignedInAnew } = world;
+  if (connectedWith === undefined || canDisconnect || !takesPasswords) return undefined;
+  return hasSignedInAnew ? 'now' : 'after-sign-in';
+}
+
 /** Where the button of the sign-in service leads. */
 export const AT_THE_SERVICE = 'https://auth.example.org/login?state=made-up';
 
@@ -60,6 +66,8 @@ export const accountAnswers: Answers<
   | 'beginToConnect'
   | 'connectOwn'
   | 'disconnectOwn'
+  | 'beginFirstPassword'
+  | 'chooseFirstPassword'
   | 'messages'
   | 'openMessage'
   | 'markMessage'
@@ -75,7 +83,16 @@ export const accountAnswers: Answers<
   | 'allowedMailServers'
   | 'allowMailServer'
   | 'takeBackMailServer'
+  | 'ownTrail'
+  | 'refusedSignIns'
 > = {
+  ownTrail: ({ world, asks: { query } }) => trailPage(world, world.ownTrail, query?.after),
+
+  refusedSignIns: ({ world }) => ({
+    ...world.refusedSignIns,
+    keptForDays: world.auditKeptForDays,
+  }),
+
   startCheck: ({ world, asks: { query } }) => {
     const found = world.checks.length > 1 ? world.checks.shift() : world.checks[0];
     return { address: query?.openedAt ?? '', hasMailboxes: false, points: pointsWith(found ?? {}) };
@@ -186,12 +203,16 @@ export const accountAnswers: Answers<
     return undefined;
   },
 
-  ownService: ({ world: { service, connectedWith, canDisconnect, takesPasswords, waits } }) => ({
-    service: service && {
-      ...{ name: service.name, connectedWith, waits },
-      canDisconnect: connectedWith !== undefined && canDisconnect && takesPasswords,
-    },
-  }),
+  ownService: ({ world }) => {
+    const { service, connectedWith, canDisconnect, takesPasswords, waits } = world;
+    return {
+      service: service && {
+        ...{ name: service.name, connectedWith, waits },
+        canDisconnect: connectedWith !== undefined && canDisconnect && takesPasswords,
+        firstPassword: firstPasswordOf(world),
+      },
+    };
+  },
 
   beginToConnect: ({ world }) => {
     if (world.service === undefined) throw refuse('no-service');
@@ -207,6 +228,22 @@ export const accountAnswers: Answers<
     if (!world.takesPasswords || !world.canDisconnect) throw refuse('no-other-way');
     if (body.password === WRONG) throw refuse('wrong-password', 403);
     Object.assign(world, { connectedWith: undefined, signedInWith: 'local' });
+    return undefined;
+  },
+
+  beginFirstPassword: ({ world }) => {
+    if (world.service === undefined) throw refuse('no-service');
+    if (firstPasswordOf(world) === undefined) throw refuse('has-password');
+    return { goTo: AT_THE_SERVICE };
+  },
+
+  chooseFirstPassword: ({ world, asks: { body } }) => {
+    const next = firstPasswordOf(world);
+    if (next === undefined) throw refuse('has-password');
+    if (next === 'after-sign-in') throw refuse('sign-in-again');
+    const problems = passwordProblems(new Secret(body.password));
+    if (problems.length > 0) throw new Refused(400, { problems });
+    Object.assign(world, { canDisconnect: true, hasSignedInAnew: false, signedInWith: 'local' });
     return undefined;
   },
 

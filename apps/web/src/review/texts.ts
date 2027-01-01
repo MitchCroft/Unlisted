@@ -197,6 +197,13 @@ export const texts = {
   goesAnyway: (name: string) =>
     `${name} was to be set aside, and that did not work. If you send now, the letter goes.`,
   moreNotAside: (count: number) => `The same is true for ${letters(count)} more.`,
+  haveAnswered: 'Who has answered',
+  hasAnswered: (name: string, day: string) => `${name} did answer, on ${day}.`,
+  moreAnswered: (count: number) => `So did ${String(count)} more.`,
+  stillFits: (count: number) =>
+    count === 1
+      ? 'Read the answer, and check whether the reminder is still right.'
+      : 'Read the answers, and check whether the reminders are still right.',
   waits: 'What waits',
   noWayBack: 'No way back',
   noWayBackText: 'Once sending starts, nobody can stop it, and no letter can be called back.',
@@ -288,11 +295,13 @@ export const texts = {
   each: 'What happened to each',
   whatHappened: 'What happened, and what now',
   allWent: (count: number) => (count === 1 ? 'The letter went' : `All ${letters(count)} went`),
+  /** Beside "3 of 12", the other 9 would sound as if they had not gone. */
+  wentAndOpen: (went: number, open: number) =>
+    `${letters(went)} went, and nobody knows about ${String(open)}`,
   someWent: (went: number, of: number) => `${String(went)} of ${letters(of)} went`,
   onlyWent: (count: number) => `${letters(count)} went`,
   noneWent: 'No letter went',
   notSaid: 'Nobody knows whether they went',
-  groupAnotherDay: 'Wait for another day',
   group: {
     open: 'Nobody knows',
     toTell: 'Being noted, as somebody said',
@@ -328,6 +337,9 @@ export const texts = {
     ].join(' '),
   asSaid: (count: number) =>
     `Of ${letters(count)}, somebody said that ${count === 1 ? 'it' : 'they'} went.`,
+  /** The limit of that day is not stored, so this does not say that it was the reason. */
+  hadNoTurn: (count: number) =>
+    `${letters(count)} ${count === 1 ? 'was not sent yet and still waits' : 'were not sent yet and still wait'}, for another press on Send. Only so many can go in one day.`,
   onlyCounted: (count: number) =>
     count === 1
       ? '1 counts as sent, because somebody said so, and the company may never have got it.'
@@ -434,10 +446,10 @@ export const texts = {
   restText: 'Nothing is sent again by itself.',
   restLater:
     'Nothing is sent again by itself. Try again when your mail works, in an hour for example.',
-  restNoTurn:
-    'They had no turn, and nothing happened to them. If the most for one day has gone, send them on another day.',
-  restAnotherDay:
-    'Nothing happened to them. Look at them again on another day, and press Send once more.',
+  restNoTurn: (count: number) => `Nothing happened to ${count === 1 ? 'it' : 'them'}.`,
+  /** For who can send them: by what is left of the day on which somebody reads this. */
+  restNotToday: 'No more can go today, so look again on another day.',
+  restNow: 'Look again, then press Send once more.',
   toWaiting: (count: number) =>
     `Check the ${count === 1 ? '1 letter that waits' : `${String(count)} letters that wait`}`,
   passwordAgain: 'Enter the password again',

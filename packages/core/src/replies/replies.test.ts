@@ -250,8 +250,12 @@ describe('[reply-text] words that somebody pastes beside a reply', () => {
 
   it('are kept with it as pasted, can be written again, and are deleted as the others', async () => {
     const it = await withoutText();
-    for (const text of ['What the letter said', 'What it really said']) {
-      expect(await it.replies.pasteText(manager, ann, r3, text)).toMatchObject({
+    const [first, second] = ['What the letter said', 'What it really said'];
+    for (const [text, before] of [
+      [first, undefined],
+      [second, first],
+    ] as const) {
+      expect(await it.replies.pasteText(manager, ann, r3, text, before)).toMatchObject({
         ok: true,
         reply: { origin: 'pasted', content: { text, sender: '', subject: '' } },
       });
@@ -263,6 +267,18 @@ describe('[reply-text] words that somebody pastes beside a reply', () => {
       reason: 'texts-off',
     });
     expect(await it.repository.find(ann, r3)).toMatchObject({ content: 'switched-off' });
+  });
+
+  it('never take the place of other words than those that were shown, without a word', async () => {
+    const it = await withoutText();
+    await it.replies.pasteText(manager, ann, r3, 'One');
+    for (const before of [undefined, 'Older']) {
+      expect(await it.replies.pasteText(olive, ann, r3, 'Two', before)).toEqual({
+        ok: false,
+        reason: 'text-changed',
+      });
+    }
+    expect(await it.repository.find(ann, r3)).toMatchObject({ content: { text: 'One' } });
   });
 
   it('never take the place of a text from the mailbox', async () => {

@@ -11,6 +11,7 @@ import {
   CONTRACT_PEOPLE,
   ann,
   ben,
+  content,
   daysLater,
   keepFor,
   mail,
@@ -132,6 +133,25 @@ describe.skipIf(serverUrl === undefined)(
         }, isolation);
       },
     );
+
+    it('takes one of two changes of a text that come at the same moment', async () => {
+      await withProcesses(async (one, two) => {
+        const id = asReplyId('r1');
+        const words = (text: string) => content({ sender: '', subject: '', text });
+        await one.replies.add(ann, [mail(reply('r1', 'alpha', { content: undefined }))]);
+        let before: string | undefined;
+        for (const round of rounds) {
+          const [byOne, byTwo] = [`one ${round}`, `two ${round}`];
+          const results = await Promise.all([
+            one.replies.pasteText(ann, id, words(byOne), daysLater(1), before),
+            two.replies.pasteText(ann, id, words(byTwo), daysLater(1), before),
+          ]);
+          expect([...results].sort()).toEqual(['changed', 'saved']);
+          before = results[0] === 'saved' ? byOne : byTwo;
+          expect(await one.replies.find(ann, id)).toMatchObject({ content: words(before) });
+        }
+      });
+    });
 
     it('keeps no text of a reply that is stored while the switch goes off', async () => {
       await withProcesses(async (one, two) => {

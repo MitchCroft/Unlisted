@@ -102,6 +102,7 @@ export function ToDoCard(props: {
             key={letter.fingerprint}
             personId={person.id}
             letter={letter}
+            isAnswerHere
             onSent={() => {
               onChanged(texts.byHandNoted(letter.company));
             }}

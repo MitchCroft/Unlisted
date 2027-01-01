@@ -25,6 +25,8 @@ export interface Things {
   readonly jobId: string;
   readonly connectionId: string;
   readonly sendId: string;
+  /** The entry of the audit trail that is not the oldest one about them. */
+  readonly auditId: string;
   /** What a page has shown before somebody approves: the list, one letter, the agreement and the mailbox. */
   readonly listVersion: string;
   readonly letter: string;
@@ -47,6 +49,7 @@ export const NOTHING: Things = {
   jobId: 'ffffffff-0000-4000-8000-000000000006',
   connectionId: 'ffffffff-0000-4000-8000-000000000007',
   sendId: 'ffffffff-0000-4000-8000-000000000009',
+  auditId: 'ffffffff-0000-4000-8000-000000000002',
   listVersion: 'f'.repeat(32),
   letter: 'f'.repeat(64),
   consent: 'f'.repeat(64),
@@ -89,6 +92,7 @@ function household(name: string, digit: string, owner?: AccountId): Household {
     jobId: id(6),
     connectionId: id(7),
     sendId: id(9),
+    auditId: id(2),
     listVersion: digit.repeat(32),
     letter: fingerprintOf(waitingLetterOf(text, `req-${digit.repeat(8)}`), hash),
     consent: consentFingerprint(consentOf(text, accountId), hash),

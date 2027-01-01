@@ -122,7 +122,7 @@ A helper still sees what the removal tool made of the mail, such as the state of
 
 **Where the text is.** In `pasted_reply` until its job has it, and then beside the reply, as long as texts from the mailbox. With `nothing` it is only in the first place, and only until the job. It is in no log, no error, no audit entry and no argument of a job. Both tables go with the person. Where a deleted text can still be is in [0013](0013-stored-replies.md).
 
-**Words beside a reply** (`pasteReplyText`) are only for the history. Upstream never gets them. They can be written again, and never take the place of a text from the mailbox.
+**Words beside a reply** (`pasteReplyText`) are only for the history. Upstream never gets them. They can be written again, and never take the place of a text from the mailbox. The page has "Change the text" for that, also below an answer that somebody added, and says that the request stays as it is (#529). A change names the words that it replaces by their hash (`textMark`). If others are there by now, it is refused with `text-changed`, and the page shows those before anybody can replace them.
 
 ## Forms
 

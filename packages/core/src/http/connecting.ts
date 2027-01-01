@@ -25,9 +25,25 @@ export interface OwnServiceAnswer {
         readonly connectedWith?: { readonly email: string } | undefined;
         /** Without it, the account could not sign in in another way. */
         readonly canDisconnect: boolean;
+        /**
+         * The account has no password, and its owner can choose one: now, for a few minutes, or after they have
+         * signed in at the service for it.
+         */
+        readonly firstPassword?: 'after-sign-in' | 'now' | undefined;
       } & WaitsAnswer)
     | undefined;
 }
+
+/** The reasons that are not there are those of `SignInRefusal` and `ConnectingRefusal`. */
+export type FirstPasswordRefusal =
+  /** There is one, which the old one is needed for to change it. Load again what the account has. */
+  | { readonly reason: 'has-password'; readonly details: NoDetails }
+  /** The account is not connected with the service, so nobody there can speak for it. */
+  | { readonly reason: 'not-connected'; readonly details: NoDetails }
+  /** For this, in this browser, and only a few minutes ago. */
+  | { readonly reason: 'sign-in-again'; readonly details: NoDetails }
+  /** Another account signs in with the address of this one. Whoever runs Unlisted can change that. */
+  | { readonly reason: 'address-taken'; readonly details: NoDetails };
 
 type NoDetails = Readonly<Record<string, never>>;
 
@@ -87,6 +103,22 @@ export const connectingRoutes = {
   disconnectOwn: route<undefined>()({
     method: 'POST',
     url: '/api/account/service/disconnect',
+    access: 'signed-in',
+    body: object({ password }),
+  }),
+  /** As `beginToConnect`, for choosing a first password. */
+  beginFirstPassword: route<GoToService>()({
+    method: 'POST',
+    url: '/api/account/first-password/login',
+    access: 'signed-in',
+  }),
+  /**
+   * Ends all sessions of the account, and the browser that asks gets a new one. 400 with a problem of
+   * `password` when it does not fit the rules.
+   */
+  chooseFirstPassword: route<undefined>()({
+    method: 'POST',
+    url: '/api/account/first-password',
     access: 'signed-in',
     body: object({ password }),
   }),

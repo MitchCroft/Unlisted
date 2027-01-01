@@ -236,12 +236,16 @@ export class FakeReplyRepository implements ReplyRepository {
     id: ReplyId,
     content: ReplyContent,
     storedAt: Date,
+    before?: string,
   ): Promise<PasteResult> {
+    const chosen = await this.replyTexts(personId);
+    // From here on nothing waits, as in one step of a database.
     const stored = this.stored.get(id);
     if (stored?.personId !== personId) return 'no-such-reply';
-    if ((await this.replyTexts(personId)) === 'nothing') return 'switched-off';
+    if (chosen === 'nothing') return 'switched-off';
     const { reply } = stored;
     if (isContent(reply) && reply.origin === 'mailbox') return 'has-text';
+    if (isContent(reply) && ![before, content.text].includes(reply.content.text)) return 'changed';
     const pasted = { ...reply, origin: 'pasted', content: structuredClone(content) } as const;
     this.stored.set(id, { ...stored, storedAt, notedAt: undefined, reply: pasted });
     return 'saved';

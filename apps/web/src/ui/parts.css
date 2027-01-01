@@ -437,6 +437,9 @@ select.ui-input {
   width: 24px;
   height: 24px;
 }
+.ui-note + .ui-sheet {
+  margin-top: var(--space-4);
+}
 .ui-note strong + div:not(:empty),
 .ui-note p + p {
   margin-top: var(--space-1);

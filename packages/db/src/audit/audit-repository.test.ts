@@ -7,6 +7,7 @@ import {
   describeAuditRepositoryContract,
   type AuditRepositoryHarness,
 } from './audit-repository-contract.js';
+import { describeAuditPagesContract } from './audit-pages-contract.js';
 import { createAuditRepository } from './index.js';
 
 async function harness(open: typeof openTestSqlite): Promise<AuditRepositoryHarness> {
@@ -43,6 +44,8 @@ function fakeHarness(): AuditRepositoryHarness {
 }
 
 describeAuditRepositoryContract('FakeAuditRepository', () => Promise.resolve(fakeHarness()));
+describeAuditPagesContract('FakeAuditRepository', () => Promise.resolve(fakeHarness()));
 for (const [name, open] of testDatabases()) {
   describeAuditRepositoryContract(name, () => harness(open));
+  describeAuditPagesContract(name, () => harness(open));
 }
