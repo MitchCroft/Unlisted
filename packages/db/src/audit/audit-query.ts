@@ -37,9 +37,11 @@ export function comesAfter(its: AuditTable, whose: WhoseTrail, id: AuditEntryId)
 export const isRefusedSignIn = ({ table }: AuditTable): SQL =>
   sql`${table.action} in ('login-refused', 'login-refused-to-account')`;
 
-export const refusedColumns = ({ timesInDetails }: AuditTable) => ({
-  times: sql<unknown>`coalesce(sum(${timesInDetails}), 0)`,
-  damaged: sql<unknown>`count(*) - count(${timesInDetails})`,
+export const refusedColumns = ({
+  timesInDetails,
+}: AuditTable): Record<keyof RefusedSignIns, SQL> => ({
+  times: sql`coalesce(sum(${timesInDetails}), 0)`,
+  damaged: sql`count(*) - count(${timesInDetails})`,
 });
 
 /** Postgres gives a large number as text. */

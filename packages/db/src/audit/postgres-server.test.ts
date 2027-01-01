@@ -86,11 +86,12 @@ describe.skipIf(serverUrl === undefined)(
           if (each % 100 === 0) clock.advanceMs(1);
           await reader.add(entry(`one-${String(each)}`));
         }
-        let isReading = true;
+        const reading = new AbortController();
         const first = await reader.page({ person: ann }, 50);
         const writing = (async () => {
           let count = 0;
-          for (; isReading; count += 1) await writer.add(entry(`new-${String(count)}`));
+          for (; !reading.signal.aborted; count += 1)
+            await writer.add(entry(`new-${String(count)}`));
           return count;
         })();
         const lines = [...(first?.lines ?? [])];
@@ -99,7 +100,7 @@ describe.skipIf(serverUrl === undefined)(
           lines.push(...(page?.lines ?? []));
           after = page?.next;
         }
-        isReading = false;
+        reading.abort();
         const written = await writing;
 
         expect(written).toBeGreaterThan(0);

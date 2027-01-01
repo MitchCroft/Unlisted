@@ -26,6 +26,7 @@ import {
   nameOf,
   run,
   sameLetter,
+  trailPage,
   type PersonWorld,
   type World,
 } from './world.js';
@@ -252,6 +253,7 @@ export const requestAnswers: Answers<
   | 'putComplaintAway'
   | 'letReminderGo'
   | 'runs'
+  | 'personTrail'
   | 'letters'
   | 'sendLetters'
   | 'sending'
@@ -357,6 +359,8 @@ export const requestAnswers: Answers<
   },
 
   runs: ({ of }) => ({ runs: of.runs }),
+
+  personTrail: ({ world, of, asks: { query } }) => trailPage(world, of.trail, query?.after),
 
   letters: ({ of }) => ({
     listVersion: String(of.listVersion),

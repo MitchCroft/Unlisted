@@ -23,6 +23,7 @@ import {
   world,
   type World,
 } from '../people/people-world.test-helper.js';
+import { AuditAnswers } from './audit-answers.js';
 
 const YAN = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a02');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -339,6 +340,19 @@ describe('[audit-trail] GET /api/account/trail', () => {
 });
 
 describe('[audit-trail] GET /api/admin/refused-sign-ins', () => {
+  it('[isolation-rule-2] is refused behind the route as well, without a look at the entries', async () => {
+    const it = await withPeople();
+    const notAsked = () => Promise.reject(new Error('Nothing may be asked'));
+    const answers = new AuditAnswers({
+      access: { authorise: notAsked },
+      accounts: { find: notAsked },
+      audit: { page: notAsked, countRefusedSignIns: notAsked },
+      requests: { list: notAsked },
+      ...{ clock: it.clock, logger: it.logger, keptForDays: undefined },
+    });
+    expect(await answers.refusedSignIns(owner)).toBeUndefined();
+  });
+
   it('has only how many there were', async () => {
     const it = await withPeople();
     await add(it, 'a', refusedTo(owner, 20));
