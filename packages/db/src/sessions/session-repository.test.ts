@@ -1,3 +1,4 @@
+import { SERVICE } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   accountHarnesses,
@@ -128,6 +129,55 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
       expect(await open()).toEqual(['a1', 'b']);
       expect(await sessions.removeOlder({ startedBefore: START, seenBefore: never })).toBe(1);
       expect(await open()).toEqual(['b']);
+    });
+  });
+
+  describe('[sessions] sessions that began in a way that is not on any more', () => {
+    const both = { password: true, service: SERVICE };
+    const other = 'https://other.example.org/';
+    /** `a1` and `b` began with a password, and `a2` at the service. */
+    const addBoth = async (): Promise<void> => {
+      await harness.connect(ann, 'ann');
+      for (const added of [
+        session('a1', ann),
+        { ...session('a2', ann), method: 'service' } as const,
+        session('b', ben),
+      ]) {
+        expect(await harness.sessions.add(added, entry())).toBe(true);
+      }
+    };
+    const never = { startedBefore: new Date(0), seenBefore: new Date(0) };
+
+    it.each([
+      [both, ['a1', 'a2', 'b']],
+      [{ password: false, service: SERVICE }, ['a2']],
+      [{ password: true, service: undefined }, ['a1', 'b']],
+      [{ password: true, service: other }, ['a1', 'b']],
+      [{ password: false, service: other }, []],
+    ])('are not found, and are removed: %j', async (ways, left) => {
+      await addBoth();
+      const found: string[] = [];
+      for (const each of ['a1', 'a2', 'b']) {
+        if ((await harness.sessions.find(each, ways)) !== undefined) found.push(each);
+      }
+      expect(found).toEqual(left);
+      expect(await open()).toEqual(['a1', 'a2', 'b']);
+      expect(await harness.sessions.removeOlder({ ...never, ways })).toBe(3 - left.length);
+      expect(await open()).toEqual(left);
+    });
+
+    it('take no place of another one', async () => {
+      await harness.connect(ann, 'ann');
+      const add = async (hash: string, method: 'local' | 'service'): Promise<void> => {
+        const over = { ...never, ways: { password: false, service: SERVICE } };
+        const added = { ...session(hash, ann), method };
+        expect(await harness.sessions.add(added, entry(), undefined, over)).toBe(true);
+        harness.clock.advanceMs(1000);
+      };
+      await add('a1', 'service');
+      for (let at = 0; at < 25; at += 1) await add(`local-${String(at)}`, 'local');
+      await add('a2', 'service');
+      expect(await open()).toEqual(['a1', 'a2']);
     });
   });
 

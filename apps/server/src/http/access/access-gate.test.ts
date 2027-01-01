@@ -940,7 +940,8 @@ describe('[isolation-rule-2] a declaration is fixed when its route is added', ()
     });
     config.unknownQuery = 'ignore';
     await app.ready();
-    expect(app.declaredRoutes.some((route) => route.ignoresUnknownQuery)).toBe(false);
+    const strict = app.declaredRoutes.filter(({ url }) => url === '/strict');
+    expect(strict.map((route) => route.ignoresUnknownQuery)).toEqual([false, false]);
     expect(await status(app, '/strict')).toBe(200);
     expect(await status(app, '/strict?other=x')).toBe(400);
   });

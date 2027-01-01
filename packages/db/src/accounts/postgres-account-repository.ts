@@ -16,12 +16,13 @@ import type {
 import { eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin } from '../schema/postgres.js';
-import { addedAccount, addedLogin, toAccount, toLogin } from './account-row.js';
+import { addedAccount, addedLogin, isActiveWithoutWay, toAccount, toLogin } from './account-row.js';
 import {
   adminsWhoCanSignIn,
   endSessions,
   hold,
   inTurn,
+  hasAdmin,
   isLastAdmin,
   record,
   type Transaction,
@@ -50,12 +51,24 @@ export class PostgresAccountRepository implements AccountRepository {
     return inTurn(this.db, (tx) => this.insert(tx, added, entry));
   }
 
+  hasAdmin(): Promise<boolean> {
+    return hasAdmin(this.db);
+  }
+
   hasLocalAdmin(): Promise<boolean> {
     return hasLocalAdmin(this.db);
   }
 
   adminsFrom(service: string): Promise<readonly AccountId[]> {
     return adminsWhoCanSignIn(this.db, { password: false, service });
+  }
+
+  async countWithoutWay(ways: WaysToSignIn): Promise<number> {
+    const rows = await this.db
+      .select({ id: account.id })
+      .from(account)
+      .where(isActiveWithoutWay(ways));
+    return rows.length;
   }
 
   addFirstAdmin(

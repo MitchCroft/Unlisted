@@ -44,6 +44,11 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     return Promise.resolve({ redirectUrl, login });
   }
 
+  /** The service is always there. */
+  check(): Promise<void> {
+    return Promise.resolve();
+  }
+
   /** What the browser does. */
   visit(redirectUrl: string): Readonly<Record<string, string>> {
     const login = Number(new URL(redirectUrl).searchParams.get('number'));

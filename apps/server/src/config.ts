@@ -12,6 +12,7 @@ import {
   type WaysToSignIn,
 } from '@unlisted/core';
 import { coverEverybody, parseRange, type AddressRange } from './config-addresses.js';
+import { readSignInSettings, type ServiceSettings } from './config-sign-in.js';
 
 /** The environment variables from docs/design.md, Deployment and packaging, Configuration. */
 export interface AppConfig {
@@ -38,6 +39,8 @@ export interface AppConfig {
   readonly setupToken: Secret | undefined;
   readonly sessionLimits: SessionLimits;
   readonly waysToSignIn: WaysToSignIn;
+  /** Undefined when nobody signs in through a service. */
+  readonly service: ServiceSettings | undefined;
   readonly daily: DailyLimit;
   /** The full path of the system's own Python, which runs the jobs and the check of their limits. */
   readonly jobPython: string;
@@ -102,8 +105,12 @@ export function loadConfig(env: Environment, readFile: FileReader = defaultReade
       idleMs: parseHours(env, 'SESSION_IDLE_HOURS') ?? DEFAULT_SESSION_LIMITS.idleMs,
       absoluteMs: parseHours(env, 'SESSION_MAX_HOURS') ?? DEFAULT_SESSION_LIMITS.absoluteMs,
     },
-    // The settings for a sign-in service, and the one that switches passwords off, come with it (#158).
-    waysToSignIn: { password: true, service: undefined },
+    ...readSignInSettings({
+      names: Object.keys(env).filter((name) => env[name] !== undefined),
+      optional: (name) => optional(env, name),
+      clientSecret: () => optionalSecret(sources, 'OIDC_CLIENT_SECRET'),
+      baseUrl,
+    }),
     daily: { letters: parseLettersADay(optional(env, 'LETTERS_A_DAY')), timeZone: timeZoneOf(env) },
     jobPython,
     upstreamFolder: fullPath(env, 'UPSTREAM_FOLDER', 'folder', '/opt/unlisted/upstream'),
@@ -340,6 +347,7 @@ const SECRETS = {
   SECRET_KEY: 'the key',
   DATABASE_URL: 'the address of the database',
   SETUP_TOKEN: 'the code for the first admin',
+  OIDC_CLIENT_SECRET: 'the secret for the sign-in service',
 } as const;
 type SecretName = keyof typeof SECRETS;
 

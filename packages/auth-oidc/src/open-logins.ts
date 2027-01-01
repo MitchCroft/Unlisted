@@ -1,7 +1,6 @@
+import { SERVICE_LOGIN_MS } from '@unlisted/core';
 import type { Secret, Timers, TokenGenerator } from '@unlisted/core';
 
-/** How long somebody has to sign in at the service. */
-export const LOGIN_LIMIT_MS = 15 * 60_000;
 /** With one more, the oldest one goes. They take a few megabytes. */
 export const MOST_OPEN_LOGINS = 10_000;
 
@@ -44,4 +43,4 @@ export class OpenLogins<Login> {
   }
 }
 
-const isOver = (began: number, now: number): boolean => now - began >= LOGIN_LIMIT_MS;
+const isOver = (began: number, now: number): boolean => now - began >= SERVICE_LOGIN_MS;

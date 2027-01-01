@@ -6,6 +6,7 @@ import type {
   ServiceAddress,
   ServiceSignInStep,
 } from '../../ports/service-account-repository.js';
+import type { SessionToAdd } from '../../ports/session-repository.js';
 import { loginNameOf } from '../login-name.js';
 import type { CheckedPerson } from './service-answer.js';
 import { domainOf, type Access, type ServiceRules } from './service-rules.js';
@@ -54,6 +55,9 @@ export interface Decided {
   readonly notDone: readonly NotDone[];
 }
 
+/** The session for somebody who gets in, and whether they become an admin in the same step. */
+export type SessionOf = (accountId: AccountId, becomesAdmin: boolean) => SessionToAdd;
+
 export interface Asked {
   readonly person: CheckedPerson;
   readonly access: Access | undefined;
@@ -61,6 +65,8 @@ export interface Asked {
   /** Whether somebody without an account can get one by signing in. */
   readonly makesAccounts: boolean;
   readonly newId: () => string;
+  /** Without it, no session begins. */
+  readonly sessionOf?: SessionOf | undefined;
 }
 
 /**
@@ -69,14 +75,14 @@ export interface Asked {
  */
 export function decideAccount(found: FoundForService, asked: Asked): ServiceSignInStep<Decided> {
   return found.known === undefined
-    ? decideNew(found.isAddressTaken, asked)
+    ? decideNew(found, asked)
     : decideKnown(found.known, found.isAddressTaken, asked);
 }
 
 function decideKnown(
   known: KnownServiceAccount,
   isAddressTaken: boolean,
-  { person, access, newId }: Asked,
+  { person, access, newId, sessionOf }: Asked,
 ): ServiceSignInStep<Decided> {
   const { account } = known;
   const refused = (why: 'account-not-active' | 'groups-missing'): { readonly answer: Decided } => ({
@@ -113,6 +119,7 @@ function decideKnown(
     email,
     address: typeof address === 'string' ? undefined : address,
     entries,
+    session: sessionOf?.(account.id, role === 'admin'),
   };
 }
 
@@ -133,10 +140,10 @@ function nextAddress(
 }
 
 function decideNew(
-  isAddressTaken: boolean,
-  { person, access, rules, makesAccounts, newId }: Asked,
+  found: FoundForService,
+  { person, access, rules, makesAccounts, newId, sessionOf }: Asked,
 ): ServiceSignInStep<Decided> {
-  const why = whyNoneIsMade(isAddressTaken, { person, access, rules, makesAccounts });
+  const why = whyNoneIsMade(found, { person, access, rules, makesAccounts });
   if (why !== undefined) return { answer: { result: { why }, notDone: [] } };
   const id = asAccountId(newId());
   const role = access?.isAdmin === true ? 'admin' : 'user';
@@ -145,18 +152,21 @@ function decideNew(
     answer: { result: id, notDone: [] },
     add: { id, identityId: newId(), displayName, role, address },
     entries: [{ ...nobodyHere(newId), action: 'account-added', details: { account: id, role } }],
+    session: sessionOf?.(id, role === 'admin'),
   };
 }
 
 function whyNoneIsMade(
-  isAddressTaken: boolean,
-  { person, access, rules, makesAccounts }: Omit<Asked, 'newId'>,
+  { isAddressTaken, hasAdmin }: FoundForService,
+  { person, access, rules, makesAccounts }: Omit<Asked, 'newId' | 'sessionOf'>,
 ): Exclude<ServiceRefusal, 'account-not-active'> | undefined {
   if (access === undefined) return 'groups-missing';
   if (!access.mayEnter) return 'no-access';
   // Before anything about new accounts: somebody who has one already is not to get another, empty one.
   if (isAddressTaken) return 'address-has-account';
-  if (!makesAccounts) return 'no-account';
+  // Somebody of the group for admins can be the first one, whatever is set about accounts (#164).
+  const isFirstAdmin = access.isAdmin === true && !hasAdmin;
+  if (!makesAccounts && !isFirstAdmin) return 'no-account';
   if (rules.allowedDomains === undefined) return undefined;
   if (!person.address.isVerified) return 'address-not-confirmed';
   return rules.allowedDomains.includes(domainOf(person.loginName))

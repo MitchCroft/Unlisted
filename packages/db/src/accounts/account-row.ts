@@ -90,8 +90,16 @@ export const isTaken = (
   by: string | undefined,
 ): boolean => accounts.some(({ id, email }) => id !== by && loginNameOf(email) === loginName);
 
+export const isActiveAdmin = sql`account.role = 'admin' and account.status = 'active'`;
+
 /** Which accounts are admins who can sign in, in one of these ways. */
-export function isAdminWhoCanSignIn({ password, service }: WaysToSignIn): SQL {
+export const isAdminWhoCanSignIn = (ways: WaysToSignIn): SQL =>
+  sql`${isActiveAdmin} and ${canSignIn(ways)}`;
+
+export const isActiveWithoutWay = (ways: WaysToSignIn): SQL =>
+  sql`account.status = 'active' and not ${canSignIn(ways)}`;
+
+function canSignIn({ password, service }: WaysToSignIn): SQL {
   const ways = [
     // So that there is a condition also when nobody can sign in at all.
     sql`1 = 0`,
@@ -105,5 +113,5 @@ export function isAdminWhoCanSignIn({ password, service }: WaysToSignIn): SQL {
             where identity.account_id = account.id and identity.issuer = ${service})`,
         ]),
   ];
-  return sql`account.role = 'admin' and account.status = 'active' and (${sql.join(ways, sql` or `)})`;
+  return sql`(${sql.join(ways, sql` or `)})`;
 }

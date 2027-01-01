@@ -484,6 +484,7 @@ describe('[first-run] making the first admin in the browser', () => {
     const code = (await container.firstAdmin.open(undefined))?.reveal() ?? '';
     expect(await door()).toEqual({
       needsFirstAdmin: true,
+      takesCode: true,
       takesPasswords: true,
       needsHttps: false,
     });
@@ -492,6 +493,7 @@ describe('[first-run] making the first admin in the browser', () => {
     expect(response.headers).not.toHaveProperty('set-cookie');
     expect(await door()).toEqual({
       needsFirstAdmin: false,
+      takesCode: false,
       takesPasswords: true,
       needsHttps: false,
     });
@@ -555,8 +557,13 @@ describe('[first-run] making the first admin in the browser', () => {
   });
 
   it('is closed, and so is signing in, when passwords are switched off', async () => {
-    const waysToSignIn = { password: false, service: 'https://id.example.org' };
-    const run = fakeApp({}, { config: { waysToSignIn } });
+    const run = fakeApp({
+      PASSWORD_SIGN_IN: 'false',
+      OIDC_ISSUER: 'https://id.example.org',
+      OIDC_CLIENT_ID: 'unlisted',
+      OIDC_CLIENT_SECRET: 'made-up',
+      OIDC_ADMIN_GROUP: 'admins',
+    });
     onTestFinished(() => run.app.close());
     await run.setup.addAccount(ANN);
     expect(await run.container.firstAdmin.open(new Secret('chosen-by-operator'))).toBeUndefined();
@@ -564,7 +571,9 @@ describe('[first-run] making the first admin in the browser', () => {
     const asked = await visitor.ask('GET', DOOR_ADDRESS);
     expect(asked.json()).toEqual({
       needsFirstAdmin: false,
+      takesCode: false,
       takesPasswords: false,
+      service: {},
       needsHttps: false,
     });
     const made = await visitor.ask('POST', FIRST_ADMIN_ADDRESS, {
