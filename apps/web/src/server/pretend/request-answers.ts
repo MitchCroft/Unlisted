@@ -231,6 +231,8 @@ export const requestAnswers: Answers<
       hold: undefined,
       damaged: 0,
       damagedReplies: 0,
+      canFindReplies:
+        of.mailbox.state !== 'none' && of.requests.some(({ sentAt }) => sentAt !== undefined),
       ...of.work,
     };
   },

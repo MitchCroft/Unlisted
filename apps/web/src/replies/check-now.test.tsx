@@ -281,6 +281,41 @@ describe('[check-now] [dashboard] looking for replies', () => {
     expect(main()).toHaveTextContent('Last look for replies: today, 9:30 am.');
   });
 
+  it.each([
+    [
+      'before any letter went',
+      (it: PersonWorld) => {
+        it.requests = it.requests.map((one) => ({ ...one, sentAt: undefined }));
+      },
+    ],
+    [
+      'without a mailbox',
+      (it: PersonWorld) => {
+        it.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
+      },
+    ],
+  ])('[overview] says nothing of a look, and offers none, %s', async (_when, change) => {
+    await open(
+      zoe((it) => {
+        it.runs = [];
+        change(it);
+      }).pretend,
+    );
+    expect(screen.getByRole('link', { name: /Check the letter/ })).toBeVisible();
+    expect(main()).not.toHaveTextContent(/look(ed)? for replies/);
+    expect(checkNow()).toBeNull();
+  });
+
+  it('[overview] still says what comes of a look that somebody asked for elsewhere', async () => {
+    const { pretend } = zoe((it) => {
+      it.requests = it.requests.map((one) => ({ ...one, sentAt: undefined }));
+      it.work = { running: { ...run('run-8', 'prepare'), state: 'running', outcome: undefined } };
+      it.runs = [{ ...run('run-9', 'read_replies'), state: 'queued', outcome: undefined }];
+    });
+    await open(pretend);
+    expect(main()).toHaveTextContent('Unlisted looks for replies as soon as it is done with that.');
+  });
+
   it('says so where there was no look lately', async () => {
     await open(zoe((it) => (it.runs = [])).pretend);
     expect(main()).toHaveTextContent('Unlisted has not looked for replies lately.');

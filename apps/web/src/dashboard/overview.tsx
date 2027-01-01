@@ -84,7 +84,13 @@ export function Overview(props: {
                 <>
                   <WhenUpdated person={person} readAt={answer.readAt} now={now} />
                   {isEmpty || loaded.state !== 'there' ? null : (
-                    <CheckNow person={person} overview={answer} again={loaded.again} now={now} />
+                    <CheckNow
+                      person={person}
+                      overview={answer}
+                      again={loaded.again}
+                      now={now}
+                      canFindReplies={answer.canFindReplies}
+                    />
                   )}
                   <WhyStuck person={person} overview={answer} now={now} />
                   <SetUpNotFinished person={person} stuck={answer.stuck} />

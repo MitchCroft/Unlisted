@@ -568,7 +568,8 @@ describe('[dashboard] [add-answer] [form] the company beside the list, while nob
   });
 
   it('stays with the words that were typed when something more urgent comes', async () => {
-    const { of } = await only(2);
+    // A letter went to the second one, so "Check now" is there.
+    const { of } = await only(2, 10);
     await typed('By post: made-up words');
     const urgent = new PretendServer().world.of(ZOE).requests[0];
     if (urgent === undefined) throw new Error('There is no such request');

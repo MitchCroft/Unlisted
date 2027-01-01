@@ -344,7 +344,24 @@ describe('[dashboard] the overview of a person', () => {
       next: [],
       damaged: 0,
       damagedReplies: 0,
+      canFindReplies: false,
     });
+  });
+
+  it('[overview] says whether a look can find a reply: something went, and a mailbox is connected', async () => {
+    const draft = request('a', { state: 'draft', sentAt: undefined } as object);
+    const canFind = async (it: World, changed: readonly KnownRequest[]) => {
+      await store(it, { changed });
+      return (await overview(it)).canFindReplies;
+    };
+    expect(await canFind(await ready(), [draft])).toBe(false);
+    expect(await canFind(await ready(), [draft, request('b')])).toBe(true);
+    // It went, and waits to go again.
+    expect(await canFind(await ready(), [request('a', { state: 'draft' })])).toBe(true);
+
+    const noMailbox = await world();
+    await noMailbox.addPerson(ZOE);
+    expect(await canFind(noMailbox, [request('b')])).toBe(false);
   });
 
   it('shows what is at work, or what comes next', async () => {
