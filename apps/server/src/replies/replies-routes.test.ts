@@ -279,25 +279,28 @@ describe('[replies] "Check now"', () => {
   it.each([
     ['mailbox-stops-reading', 'RECORD-01'],
     ['server-not-usable', 'MAILBOX-10'],
-  ] as const)('gives back the one that is on, and starts another one after %s', async (failure, code) => {
-    const it = await ready();
-    const { id } = (await look(it)).json<RunAnswer>();
-    await it.jobRepository.claimNext({ mark: 'mark', startedAt: new Date(AT), except: [] });
-    expect((await look(it)).json()).toMatchObject({ id, state: 'running' });
-    await it.jobRepository.finish(
-      { id: asJobId(id), mark: 'mark' },
-      {
-        ...{ state: 'failed', failure, exitCode: undefined },
-        finishedAt: new Date(AT),
-      },
-    );
-    expect((await body<RepliesAnswer>(it)).look).toMatchObject({
-      ...{ id, state: 'failed', problemCode: code },
-      outcome: whyJobFailed(failure),
-    });
-    expect((await look(it)).json<RunAnswer>().id).not.toBe(id);
-    expect(it.jobRepository.queued).toHaveLength(2);
-  });
+  ] as const)(
+    'gives back the one that is on, and starts another one after %s',
+    async (failure, code) => {
+      const it = await ready();
+      const { id } = (await look(it)).json<RunAnswer>();
+      await it.jobRepository.claimNext({ mark: 'mark', startedAt: new Date(AT), except: [] });
+      expect((await look(it)).json()).toMatchObject({ id, state: 'running' });
+      await it.jobRepository.finish(
+        { id: asJobId(id), mark: 'mark' },
+        {
+          ...{ state: 'failed', failure, exitCode: undefined },
+          finishedAt: new Date(AT),
+        },
+      );
+      expect((await body<RepliesAnswer>(it)).look).toMatchObject({
+        ...{ id, state: 'failed', problemCode: code },
+        outcome: whyJobFailed(failure),
+      });
+      expect((await look(it)).json<RunAnswer>().id).not.toBe(id);
+      expect(it.jobRepository.queued).toHaveLength(2);
+    },
+  );
 
   it('[abuse-limits] says how long to wait after too many', async () => {
     const it = await ready();

@@ -50,6 +50,7 @@ export function runAnswer(
 function codeOf(failure: Job['failure']): RunAnswer['problemCode'] {
   switch (failure) {
     case 'wrong-password':
+    case 'server-not-usable':
       return mailProblemCode(failure);
     case 'mailbox-stops-reading':
       return mailProblemCode('record-put-back');

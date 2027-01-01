@@ -34,9 +34,9 @@ describe('[job-cycle] why a job failed', () => {
         'Unlisted did not look for replies, because no mailbox is connected that has passed its test. ' +
         'Connect the mailbox, or test it again.',
       'server-not-usable':
-        'Unlisted cannot use the mail server of this mailbox, so it did not look for replies. The name of ' +
-        'the server is not known, or an admin has to allow it. Look at the settings of the mailbox, or ask ' +
-        'your admin.',
+        'Unlisted cannot use the mail server of this mailbox, so there may be replies that it does not know ' +
+        'of. The name of the server is not known, or an admin has to allow it. Look at the settings of the ' +
+        'mailbox, or ask your admin.',
       'mailbox-not-read':
         'Unlisted could not read the mailbox to the end, so there may be replies that it does not know ' +
         'of. Look again later. If this stays so, let Unlisted read fewer folders of the mailbox.',
