@@ -31,6 +31,7 @@ const ENTITIES = [
   'allowed_mail_server',
   'audit_event',
   'auth_provider',
+  'complaint_put_away',
   'consent',
   'consent_taken_back',
   'event',

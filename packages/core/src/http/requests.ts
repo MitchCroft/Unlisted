@@ -7,7 +7,7 @@ import type { Bucket, StatusView } from '../status/status-mapping.js';
 import type { NamedLetter, SentLetterAnswer, WaitingLetterAnswer } from './letters.js';
 import type { ReplyLine } from './replies.js';
 import { route, type IsoTime } from './route.js';
-import { object, oneOf, optional, text } from './shape.js';
+import { object, oneOf, optional, text, yesOrNo } from './shape.js';
 
 /** What a request asks somebody to do, so that a press leads right there. */
 export type WhatToDo =
@@ -31,6 +31,11 @@ export interface RequestLine {
   readonly status: StatusView;
   /** Undefined when nobody has to do anything. */
   readonly toDo: WhatToDo | undefined;
+  /**
+   * Somebody can complain, and has put that away. So it is not in `toDo`, until there is something new to
+   * complain about. The status stays what it is.
+   */
+  readonly complaintPutAway?: true;
   readonly via: RequestSummary['via'];
   readonly sentAt: IsoTime | undefined;
   /** When the newest reply came. */
@@ -211,6 +216,16 @@ export const requestRoutes = {
     method: 'GET',
     url: '/api/people/:personId/requests/:ref',
     access: { person: 'view' },
+  }),
+  /**
+   * For a request with `complain` to do: put it away, or bring it back. Refused with `changed-since` when there
+   * is nothing to complain about any more.
+   */
+  putComplaintAway: route<undefined>()({
+    method: 'PUT',
+    url: '/api/people/:personId/requests/:ref/complaint',
+    access: { person: 'manage' },
+    body: object({ isPutAway: yesOrNo }),
   }),
   /** The newest 100, the newest first. */
   runs: route<{ readonly runs: readonly RunAnswer[] }>()({

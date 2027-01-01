@@ -58,6 +58,7 @@ export class FakeRequestRepository implements RequestRepository {
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
   private news: readonly UntoldNews[] = [];
+  private readonly putAways = new Map<PersonId, ReadonlyMap<RequestRef, string>>();
   private numbers = 0;
   private lists = 0;
 
@@ -69,6 +70,7 @@ export class FakeRequestRepository implements RequestRepository {
   deletePerson(personId: PersonId): this {
     this.deleted.add(personId);
     this.stored.delete(personId);
+    this.putAways.delete(personId);
     this.news = this.news.filter((each) => each.personId !== personId);
     return this;
   }
@@ -279,6 +281,23 @@ export class FakeRequestRepository implements RequestRepository {
 
   removeNews(ids: readonly number[]): Promise<void> {
     this.news = this.news.filter(({ id }) => !ids.includes(id));
+    return Promise.resolve();
+  }
+
+  listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>> {
+    return answer(this.putAways.get(personId) ?? new Map<RequestRef, string>());
+  }
+
+  putAway(personId: PersonId, ref: RequestRef, about: string): Promise<boolean> {
+    if (!this.isThere(personId)) return Promise.resolve(false);
+    this.putAways.set(personId, new Map(this.putAways.get(personId)).set(ref, about));
+    return Promise.resolve(true);
+  }
+
+  bringBack(personId: PersonId, ref: RequestRef): Promise<void> {
+    const left = new Map(this.putAways.get(personId));
+    left.delete(ref);
+    this.putAways.set(personId, left);
     return Promise.resolve();
   }
 

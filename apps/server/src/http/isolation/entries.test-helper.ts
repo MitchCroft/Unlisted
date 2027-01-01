@@ -4,6 +4,7 @@ import type { Entries } from './check-route.test-helper.js';
 import {
   afterTheSetUp,
   formOf,
+  withAComplaint,
   withAFailedLook,
   withAForm,
   withAnOpenQuestion,
@@ -118,6 +119,11 @@ export const ENTRIES: Entries = {
   'GET /api/people/:personId/requests': { who: 'view' },
   'GET /api/people/:personId/requests/:ref': { who: 'view' },
   'GET /api/people/:personId/runs': { who: 'view' },
+  'PUT /api/people/:personId/requests/:ref/complaint': {
+    who: 'manage',
+    before: withAComplaint,
+    body: { isPutAway: true },
+  },
 
   'PUT /api/people/:personId/reply-texts': { who: 'owner', body: { replyTexts: 'pasted' } },
   'GET /api/people/:personId/replies': { who: 'view' },
