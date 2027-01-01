@@ -138,6 +138,20 @@ describe('[form] what somebody says about a form', () => {
     expect(pane()).toHaveTextContent('It is noted already that this form asks for ID.');
   });
 
+  it.each([
+    ['broken', 'It does not work', 'They were told already that this form does not work.'],
+    [
+      'asks-for-more',
+      'It asks for more than I want to give',
+      'They were told already that this form asks for too much.',
+    ],
+  ] as const)('does not offer what they were told already: %s', async (told, name, says) => {
+    await open(withForm({ toldThem: [told] }));
+    expect(inPane().queryByRole('button', { name })).toBeNull();
+    expect(pane()).toHaveTextContent(says);
+    expect(inPane().getAllByRole('button', { name: /^It (does not|asks for)/ })).toHaveLength(2);
+  });
+
   it('can be tried again', async () => {
     const { changes } = await open();
     await press('It does not work');
@@ -176,6 +190,26 @@ describe('[form] what somebody says about a form', () => {
     );
     expect(pane()).not.toHaveTextContent('It is not noted');
   });
+
+  it.each(['I submitted it', 'It does not work'])(
+    '[failure-contract] asks by itself what became of it when the answer got lost: %s',
+    async (name) => {
+      const pretend = withForm();
+      const of = pretend.world.of(ZOE);
+      of.takesLong = true;
+      for (const route of ['sayFormSubmitted', 'reportForm'] as const) {
+        pretend.behave({ kind: 'loses-answer' }, route);
+      }
+      await open(pretend);
+      await press(name);
+      expect(inPane().getByRole('alert')).toHaveTextContent('does not know whether');
+      of.finishWork?.();
+      vi.advanceTimersByTime(5000);
+      await settled();
+      expect(inPane().queryByRole('button', { name })).toBeNull();
+      expect(inPane().queryByRole('alert')).toBeNull();
+    },
+  );
 
   it('says that it did not work, and keeps the form', async () => {
     const pretend = withForm();

@@ -52,6 +52,10 @@ async function adding(
       .map(({ url, body }) => ({ ref: url.split('/').at(-2), body }));
   return { ...app, of, sent };
 }
+const wait = async () => {
+  vi.advanceTimersByTime(5000);
+  await settled();
+};
 const add = () => press('Add this answer');
 const leave = async () => {
   const [link] = screen.getAllByRole('link', { name: /Overview/ });
@@ -194,6 +198,49 @@ describe('[add-answer] [reply-classes] a letter that still waits', () => {
     expect(sent()[1]?.body).toEqual({ text: TEXT, sentMyself: 'newer' });
   });
 
+  it('is the letter that they answered, and not an answer that waits beside it', async () => {
+    const { sent } = await adding(0, (of) => {
+      const answer = waitingLetter(0, {
+        ...{ kind: 'answer', followUp: 'answer-1', fingerprint: 'an-answer', text: 'Not this' },
+      });
+      of.requests = of.requests.map((one) =>
+        one.ref === refOf(0) ? { ...one, waiting: [answer, ...one.waiting] } : one,
+      );
+    });
+    await add();
+    expect(screen.getByRole('dialog')).toHaveTextContent('Please delete what you hold about me.');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Not this');
+    await answer('Yes, I sent this letter');
+    expect(sent()[1]?.body).toEqual({ text: TEXT, sentMyself: 'letter-0' });
+  });
+
+  it('is the one in the question after a yes, also when another one waits by then', async () => {
+    const { sent, of } = await adding(0);
+    await add();
+    const newer = waitingLetter(0, { fingerprint: 'newer', text: 'Another text by now' });
+    of.requests = of.requests.map((one) =>
+      one.ref === refOf(0) ? { ...one, waiting: [newer] } : one,
+    );
+    fireEvent.click(inPane().getByRole('button', { name: 'Check now' }));
+    await settled();
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('Another text by now');
+    await answer('Yes, I sent this letter');
+    expect(sent()[1]?.body).toEqual({ text: TEXT, sentMyself: 'letter-0' });
+    expect(of.replies.some(({ ref }) => ref === refOf(0))).toBe(false);
+    expect(field()).toHaveValue(TEXT);
+  });
+
+  it('can be set aside while the question is open, and then nothing is noted', async () => {
+    const { of } = await adding(0);
+    await add();
+    of.requests = of.requests.filter(({ ref }) => ref !== refOf(0));
+    await answer('Yes, I sent this letter');
+    expect(inPane().getByRole('alert')).toHaveTextContent('The answer is not noted');
+    expect(inPane().getByRole('alert')).toHaveTextContent('Its letter was set aside');
+    expect(pane()).not.toHaveTextContent('Something went wrong');
+    expect(field()).toHaveValue(TEXT);
+  });
+
   it('is no question where it cannot be shown', async () => {
     const { sent } = await adding(10, (of) => {
       of.cannotShowWaiting = true;
@@ -225,6 +272,26 @@ describe('[add-answer] [reply-classes] a letter that still waits', () => {
       await settled();
     });
     expect(screen.getByRole('dialog')).toHaveAccessibleName(/exactly this letter/);
+  });
+});
+
+describe('[add-answer] "The answer is noted"', () => {
+  it('goes when the next thing is done', async () => {
+    await adding(2, undefined, 'They want a made-up thing.');
+    await add();
+    await answer('Yes, I sent it');
+    expect(pane()).toHaveTextContent('The answer is noted');
+    await press(/Mark as read/);
+    expect(pane()).not.toHaveTextContent('The answer is noted');
+  });
+
+  it('has no empty lines for who wrote it and about what', async () => {
+    await adding(2, undefined, 'They want a made-up thing.');
+    await add();
+    await answer('Yes, I sent it');
+    const words = inPane().getByRole('region', { name: /What they wrote on/ });
+    expect(words).toHaveTextContent('They want a made-up thing.');
+    expect(words).not.toHaveTextContent(/From|Subject/);
   });
 });
 
@@ -274,6 +341,27 @@ describe('[add-answer] what is not noted', () => {
     await add();
     expect(pane()).toHaveTextContent('Unlisted has this answer already');
     expect(of.replies.filter(({ ref }) => ref === refOf(10))).toHaveLength(1);
+  });
+
+  it('[failure-contract] asks by itself what became of an answer that got lost', async () => {
+    const { pretend, of } = await adding(10, (of, pretend) => {
+      of.takesLong = true;
+      pretend.behave({ kind: 'loses-answer' }, 'addReply');
+    });
+    await add();
+    expect(inPane().getByRole('alert')).toHaveTextContent('Look at the timeline');
+    expect(pane()).not.toHaveTextContent('They say deleted');
+    of.finishWork?.();
+    await wait();
+    expect(pane()).toHaveTextContent('They say deleted');
+    expect(inPane().getByRole('alert')).toHaveTextContent('A new answer is in the timeline now');
+    expect(field()).toHaveValue(TEXT);
+    // The list beside it knows it too.
+    const list = screen.getByRole('link', { name: /Quiet Example Lists/ });
+    expect(list).toHaveTextContent('They say deleted');
+    const requests = vi.spyOn(pretend, 'fetch');
+    await wait();
+    expect(requests).not.toHaveBeenCalled();
   });
 
   it('keeps the words when the work did not get to its end, and says what to do', async () => {

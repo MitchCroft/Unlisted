@@ -74,6 +74,30 @@ describe('[reply-text] the text of a reply whose text is not here', () => {
     expect(reply).toHaveTextContent('Somebody added this text by hand.');
   });
 
+  it('is in sight without opening anything', async () => {
+    await open(7);
+    expect(inPane().getByRole('button', { name: ADD })).toBeVisible();
+  });
+
+  it('is in sight too when something else came after it', async () => {
+    const pretend = withReply(7, {});
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((one) =>
+      one.ref === refOf(7)
+        ? { ...one, timeline: [...one.timeline, { kind: 'form', at: NOW, text: undefined }] }
+        : one,
+    );
+    const { changes } = await open(7, pretend);
+    expect(inPane().getByRole('button', { name: ADD })).toBeVisible();
+    expect(inPane().getByText(/^1 earlier, since/)).toBeVisible();
+    await press(ADD);
+    fireEvent.change(field(), { target: { value: 'Made-up words' } });
+    await press('Save the text');
+    expect(changes()[0]?.url).toBe(`/api/people/${ZOE}/replies/reply-2/text`);
+    expect(offered()).toBe(false);
+    expect(inPane().getByText(/^2 earlier, since/)).toBeVisible();
+  });
+
   it('can be pasted where somebody has to read it first', async () => {
     await open(5, withReply(5, { text: 'not-fetched' }));
     await press(ADD);

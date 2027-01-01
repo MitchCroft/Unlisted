@@ -125,6 +125,40 @@ describe
         expect(await now()).toEqual([true, ['final-notice']]);
       });
 
+      it.for([
+        ['broken', 'Answer form broken sent.', 'broken'],
+        ['details', 'Answer form details sent.', 'asks-for-more'],
+      ] as const)(
+        '[action-cards] a problem with a form is told once, and the history says that it was: %s',
+        async ([reason, line, toldThem], test) => {
+          const person = await personWith(test, { ...ALPHA, website: 'https://alpha.example.net' });
+          const [letter] = await person.recordLetters();
+          if (letter === undefined) throw new Error('Expected a letter');
+          const { ref } = letter;
+          const report = { ref, reason };
+          const told = async () => {
+            const state = await readUpstreamRecord(person.home);
+            const log = state?.requests.find((each) => each.ref === ref)?.log ?? [];
+            return log.map(readHistoryLine).filter((each) => each.toldThem !== undefined);
+          };
+          const text = 'Please use our online form to submit your request.';
+          await answer(person, letter, text);
+          await person.call('fdb_form_problem', report);
+          expect(await told()).toEqual([]);
+          await person.call('fdb_send');
+          expect(await told()).toMatchObject([{ text: line, toldThem }]);
+
+          // They ask for the form again, so it waits, and the tool does not take the same problem.
+          await answer(person, letter, text);
+          expect(await person.states([letter])).toEqual(['form']);
+          const before = person.savedState;
+          expect(await person.refusal('fdb_form_problem', report)).toContain('already reported');
+          expect(person.savedState).toBe(before);
+          const other = reason === 'broken' ? 'details' : 'broken';
+          await person.call('fdb_form_problem', { ref, reason: other });
+        },
+      );
+
       it.for(['-1', '0', '501'])(
         'a limit of %s is refused, and nothing is done',
         async (limit, test) => {

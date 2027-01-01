@@ -246,6 +246,33 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(await inTool(delta.ref)).toEqual(once);
     });
 
+    it('[action-cards] tells a company only once that its form does not work', async (test) => {
+      const its = await world(test);
+      const { ended, form, inTool, post, press, request, waiting } = its;
+      const { ref, fingerprint: letter } = await waiting('Delta');
+      await ended(await press(ref, USE_FORM, letter));
+      const first = (await request(ref)).form;
+      expect(first?.toldThem).toEqual([]);
+      const broken = { fingerprint: first?.fingerprint, problem: 'broken' };
+      expect(await ended(await form(ref, 'form-problem', broken))).toMatchObject({ state: 'done' });
+      // The person sends what the tool wrote about it from their own mail, and the company asks again.
+      const { fingerprint, followUp } = await waiting('Delta');
+      expect(followUp).toBe('answer-form_broken');
+      await ended(await post('sent', { ref, followUp, fingerprint }));
+      await ended(await press(ref, `${USE_FORM} Thank you.`));
+
+      const second = (await request(ref)).form;
+      expect(second?.toldThem).toEqual(['broken']);
+      const about = { fingerprint: second?.fingerprint };
+      const again = await form(ref, 'form-problem', { ...about, problem: 'broken' });
+      expect(again.json()).toMatchObject({ reason: 'letters-changed' });
+      const other = await ended(
+        await form(ref, 'form-problem', { ...about, problem: 'asks-for-more' }),
+      );
+      expect(other).toMatchObject({ state: 'done' });
+      expect(await inTool(ref)).toMatchObject({ waits: ['answer-form_details'] });
+    });
+
     it('[action-cards] notes that the person submitted the form, once', async (test) => {
       const its = await world(test);
       const { ended, form, inTool, press, request, waiting } = its;
