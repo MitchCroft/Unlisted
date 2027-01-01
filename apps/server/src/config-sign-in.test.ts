@@ -51,6 +51,7 @@ describe('[auth-config] the settings of the sign-in service', () => {
       },
       allowsPrivateAddress: false,
       rules: { automaticAccounts: false },
+      askAgainAfterMs: 15 * 60_000,
     });
     expect(service?.connection.clientSecret.reveal()).toBe(SECRET);
     // Letter by letter, because it is stored with each person.
@@ -102,6 +103,21 @@ describe('[auth-config] the settings of the sign-in service', () => {
       expect(load({ ...connected, [name]: 'a' }).service?.connection.claims).toEqual({
         groups: 'groups',
       });
+    },
+  );
+
+  it.each(['1', '5', '30'])('say when the service is asked again: %s minutes', (minutes) => {
+    const { service } = load({ ...connected, OIDC_ASK_AGAIN_MINUTES: minutes });
+    expect(service?.askAgainAfterMs).toBe(Number(minutes) * 60_000);
+  });
+
+  it.each(['0', '31', '60', '-5', '1.5', '1e1', '0x5', 'marker', '"15"', '٣'])(
+    'need a number of minutes that keeps the limits: %s',
+    (minutes) => {
+      const { problemCode, message } = refusal({ ...connected, OIDC_ASK_AGAIN_MINUTES: minutes });
+      expect(problemCode).toBe('START-33');
+      expect(message).toMatch(/^OIDC_ASK_AGAIN_MINUTES .* from 1 to 30/);
+      expect(message).not.toContain('marker');
     },
   );
 

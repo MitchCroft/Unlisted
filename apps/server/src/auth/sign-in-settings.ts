@@ -1,4 +1,4 @@
-import { checkSettings, fieldsFor } from '@unlisted/auth-oidc';
+import { REFRESH_SCOPE, checkSettings, fieldsFor } from '@unlisted/auth-oidc';
 import type { SignInSettingsAnswer } from '@unlisted/core';
 import type { AppConfig } from '../config.js';
 
@@ -18,7 +18,8 @@ export function describeSignIn({
       address: issuer,
       clientId,
       returnAddress: redirectUri.href,
-      scopes: scope.split(' '),
+      // That one is asked for by itself, unless the service says that it does not know it.
+      scopes: [...new Set([...scope.split(' '), REFRESH_SCOPE])],
       fields: fieldsFor(claims),
       adminGroup: rules.adminGroup,
       userGroup: rules.userGroup,

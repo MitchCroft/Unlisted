@@ -73,5 +73,7 @@ function owner(context: SecretContext): readonly string[] {
       return [context.accountId, context.channelId];
     case 'auth-provider':
       return [context.providerId];
+    case 'service-session':
+      return [context.accountId, context.tokenHash];
   }
 }
