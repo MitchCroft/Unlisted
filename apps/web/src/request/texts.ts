@@ -38,6 +38,7 @@ export const texts = {
   byHandText:
     'Unlisted does not write to this address by itself. Look at the company first, and see whether the address is theirs.',
   byHandNoted: (company: string) => `Letter to ${company} sent by you`,
+  formTitle: 'Fill in their form',
   formOpenTitle: 'Open their form',
   formDomain: (domain: string) =>
     `They take requests through a form. Its page is on ${domain}. Look first whether that belongs to the company. Unlisted sends nothing there.`,

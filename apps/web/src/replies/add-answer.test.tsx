@@ -136,7 +136,7 @@ describe('[add-answer] an answer that Unlisted did not find', () => {
   });
 });
 
-describe('[add-answer] a letter that still waits', () => {
+describe('[add-answer] [reply-classes] a letter that still waits', () => {
   it('is shown whole, and a yes is about exactly that letter', async () => {
     const { sent, of } = await adding(0);
     const letter = waitingLetter(0);

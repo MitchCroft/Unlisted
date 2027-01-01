@@ -17,6 +17,7 @@ import {
   Card,
   Icon,
   Note,
+  Section,
   SmallText,
   Steps,
   ToCopy,
@@ -88,36 +89,38 @@ export function FormCard(props: {
   }
   const { fingerprint, canDemandId } = form;
   return (
-    <Steps
-      key={fingerprint}
-      steps={[
-        { title: texts.formOpenTitle, children: <FormPage page={form.page} /> },
-        { title: texts.formCopyTitle, children: <ToEnter form={form} /> },
-        {
-          title: texts.formSayTitle,
-          children: (
-            <>
-              <p>{texts.formSayText}</p>
-              <Buttons>
-                {button('submitted', fingerprint, texts.submitted, 'main')}
-                {canDemandId
-                  ? button(
-                      'demands-id',
-                      fingerprint,
-                      isOwn ? texts.asksId : texts.asksIdOther,
-                      'plain',
-                    )
-                  : null}
-                {button('asks-for-more', fingerprint, texts.asksMore, 'plain')}
-                {button('broken', fingerprint, texts.broken, 'plain')}
-              </Buttons>
-              {problem}
-              <SmallText>{canDemandId ? texts.noIdNeeded : texts.idNoted}</SmallText>
-            </>
-          ),
-        },
-      ]}
-    />
+    <Section title={texts.formTitle}>
+      <Steps
+        key={fingerprint}
+        steps={[
+          { title: texts.formOpenTitle, children: <FormPage page={form.page} /> },
+          { title: texts.formCopyTitle, children: <ToEnter form={form} /> },
+          {
+            title: texts.formSayTitle,
+            children: (
+              <>
+                <p>{texts.formSayText}</p>
+                <Buttons>
+                  {button('submitted', fingerprint, texts.submitted, 'main')}
+                  {canDemandId
+                    ? button(
+                        'demands-id',
+                        fingerprint,
+                        isOwn ? texts.asksId : texts.asksIdOther,
+                        'plain',
+                      )
+                    : null}
+                  {button('asks-for-more', fingerprint, texts.asksMore, 'plain')}
+                  {button('broken', fingerprint, texts.broken, 'plain')}
+                </Buttons>
+                {problem}
+                <SmallText>{canDemandId ? texts.noIdNeeded : texts.idNoted}</SmallText>
+              </>
+            ),
+          },
+        ]}
+      />
+    </Section>
   );
 }
 

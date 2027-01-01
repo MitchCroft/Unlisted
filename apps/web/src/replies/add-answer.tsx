@@ -4,7 +4,7 @@ import { Refused } from '../letters/refused.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { pageOf } from '../navigation/people.js';
 import { useAnswer, useSaving, useServer, type Again } from '../server/use-server.js';
-import { LetterSheetOf, LinkList, Note, PlainText, Question, Section } from '../ui/index.js';
+import { LetterSheetOf, LinkList, Note, PlainText, Question, Section, Words } from '../ui/index.js';
 import { CheckNow } from './check-now.js';
 import { PasteForm } from './paste-form.js';
 import { texts } from './texts.js';
@@ -146,7 +146,9 @@ export function AddAnswer(props: {
 
   return (
     <Section title={texts.addTitle}>
-      <p>{texts.addText}</p>
+      <Words>
+        <p>{texts.addText}</p>
+      </Words>
       <LookFirst person={person} now={now} again={again} />
       <PasteForm
         label={texts.answerLabel}
@@ -258,7 +260,9 @@ function LookFirst(props: {
   if (overview.state !== 'there' || overview.answer.stuck === 'no-mailbox') return null;
   return (
     <>
-      <p>{texts.lookFirst}</p>
+      <Words>
+        <p>{texts.lookFirst}</p>
+      </Words>
       <CheckNow person={person} overview={overview.answer} again={askBoth} now={now} />
     </>
   );

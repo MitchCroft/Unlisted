@@ -121,7 +121,7 @@ function Whole(props: {
         : undefined) ?? replies.at(-1))
     : undefined;
   const words = useWords(person.id, above);
-  const isMissing = mayAdd && replies.some((reply) => !hasText(reply));
+  const isMissing = replies.some((reply) => !hasText(reply));
   const whole = useAnswer(
     ROUTES.person,
     isMissing ? { params: { personId: person.id } } : undefined,

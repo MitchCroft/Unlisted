@@ -74,6 +74,7 @@ export function noteAnswer(world: World, of: PersonWorld, { ref, text }: Given):
     toDo: waitsToBeRead ? 'read-reply' : undefined,
     sentAt: sentAt ?? NOW,
     answeredAt: NOW,
+    next: undefined,
     waiting: [],
     form: undefined,
     timeline: [...timeline, { kind: 'reply', at: NOW, reply: line }],
