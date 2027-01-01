@@ -3,10 +3,19 @@ import { ROUTES, type PersonAnswer, type WaitingLetterAnswer } from '@unlisted/c
 import { MarkSwitch, WholeLetter } from '../letters/letter-sheet.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { useIsOwn } from '../navigation/account.js';
+import { pageOf } from '../navigation/people.js';
 import { ReplyWords } from '../request/reply.js';
 import { useAnswer } from '../server/use-server.js';
 import { longDay } from '../time/dates.js';
-import { Button, LetterTools, Note, PageTitle, TheirWords, TitleWithSteps } from '../ui/index.js';
+import {
+  AppLink,
+  Button,
+  LetterTools,
+  Note,
+  PageTitle,
+  TheirWords,
+  TitleWithSteps,
+} from '../ui/index.js';
 import { kindTexts } from './plan.js';
 import { texts } from './texts.js';
 
@@ -28,7 +37,7 @@ export function LetterPane(props: {
   readonly children?: ReactNode;
 }): ReactElement {
   const { letter, person, at, count, onStep, marks, onMarks, isAside, isReworded, onAside } = props;
-  const { company, kind, wentAlready } = letter;
+  const { answeredUnclearly, company, kind, wentAlready } = letter;
   const isOwn = useIsOwn(person.id);
   return (
     <>
@@ -48,6 +57,18 @@ export function LetterPane(props: {
         </Note>
       ) : null}
       {props.children}
+      {answeredUnclearly === undefined ? null : (
+        <Note
+          kind="warning"
+          actions={
+            <AppLink href={pageOf.open(person.id, letter.ref)} className="ui-button">
+              {texts.readAnswer}
+            </AppLink>
+          }
+        >
+          {texts.didAnswer(longDay(answeredUnclearly.at))}
+        </Note>
+      )}
       {wentAlready === undefined ? null : (
         <Note kind="warning">
           {wentAlready.at === undefined

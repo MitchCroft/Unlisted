@@ -1,5 +1,6 @@
 import {
   asJobId,
+  asReplyId,
   asRequestRef,
   type Job,
   type AnswerOf,
@@ -139,6 +140,77 @@ describe('[review-approve] the letters that wait', () => {
     const it = await world();
     await it.addPerson(ZOE, NO_DETAILS);
     expect(await page(it)).toMatchObject({ letters: [], hasLetters: false, listVersion: '' });
+  });
+});
+
+describe('[review-approve] a reminder to a company that did answer', () => {
+  const answers = (it: World, digit: string, kind: string, day: number) =>
+    it.replies.add(ZOE, [
+      {
+        mailId: `<${digit}-${kind}-${String(day)}@example.org>`,
+        reply: {
+          id: asReplyId(`reply-${digit}-${kind}-${String(day)}`),
+          ...{ ref: ref(digit), receivedAt: at(day), storedAt: at(28), kind },
+          content: {
+            ...{ sender: WORDS, subject: WORDS, text: WORDS, isCut: false, hasAttachments: false },
+          },
+        },
+      },
+    ]);
+  const said = async (it: World, who = owner) =>
+    (await page(it, who)).letters.map((letter) => [
+      letter.ref.slice(-1),
+      letter.answeredUnclearly?.at,
+    ]);
+  const TWO = [REMINDER, waits('5', { kind: 'reminder', followUp: 'reminder' }), waits('1')];
+
+  it('has the day of the newest answer whose meaning is not clear, for everybody who sees it', async () => {
+    const it = await ready({}, TWO);
+    await answers(it, '3', 'unclear', 12);
+    await answers(it, '3', 'unclear', 10);
+    // That one is clear, and it is newer.
+    await answers(it, '3', 'received', 14);
+    for (const who of [owner, manager, viewer]) {
+      expect(await said(it, who)).toEqual([
+        ['3', at(12).toISOString()],
+        ['5', undefined],
+        ['1', undefined],
+      ]);
+    }
+  });
+
+  it('says so too once somebody has read it', async () => {
+    const it = await ready({}, TWO);
+    await answers(it, '3', 'unclear', 12);
+    await it.replies.markRead(ZOE, asReplyId('reply-3-unclear-12'), at(13));
+    expect((await said(it))[0]).toEqual(['3', at(12).toISOString()]);
+  });
+
+  it.each(['click_link', 'a-word-of-a-later-version'])(
+    'counts %s, which waits for somebody to read it as well',
+    async (kind) => {
+      const it = await ready({}, TWO);
+      await answers(it, '5', kind, 12);
+      expect((await said(it))[1]).toEqual(['5', at(12).toISOString()]);
+    },
+  );
+
+  it('has nothing after an answer that is clear, and beside any other letter', async () => {
+    const it = await ready({}, TWO);
+    await answers(it, '3', 'received', 12);
+    await answers(it, '1', 'unclear', 12);
+    expect((await said(it)).map(([, day]) => day)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('changes nothing in what can be approved', async () => {
+    const it = await ready({}, TWO);
+    const before = await page(it);
+    await answers(it, '3', 'unclear', 12);
+    const now = await page(it);
+    expect(approval(now)).toEqual(approval(before));
+    expect(now.whyNotSend).toBeUndefined();
+    expect((await send(it, approval(before))).statusCode).toBe(200);
+    expect((await last(it)).letters.map(({ part }) => part)).toEqual(['send', 'send', 'send']);
   });
 });
 
@@ -663,32 +735,35 @@ describe('[review-approve] what became of a send', () => {
       // What came of them is stored a moment before the job is over.
       it.clock.advanceMs(1000);
       const { id, letters } = await last(it);
-      const [first] = letters;
-      if (first === undefined) throw new Error('There is no letter');
       const end = { at: it.clock.now(), mayHaveGone: 'none', isOneMore: false } as const;
-      const outcomes = [{ ref: first.ref, state: 'went' }] as const;
-      expect(await it.sendings.end(ZOE, id, { ...end, tries: 90, outcomes }, [])).toBe(true);
-      expect(await sending(it)).toMatchObject({ state: 'running', of: LIMIT, forAnotherDay: 5 });
+      const outcomes = letters
+        .slice(0, LIMIT)
+        .map(({ ref: its }) => ({ ref: its, state: 'went' as const }));
+      // Some were tried twice, so this number says nothing about the day any more.
+      expect(await it.sendings.end(ZOE, id, { ...end, tries: 53, outcomes }, [])).toBe(true);
+      const over = await sending(it);
+      expect(over).toMatchObject({ state: 'running', of: LIMIT });
+      expect(over).not.toHaveProperty('forAnotherDay');
       await finish(it, job);
     });
 
-    it('names afterwards how many wait for another day, and counts what went before on that day', async () => {
+    it('names afterwards how many had no turn, and counts what went before on that day', async () => {
       const it = await ready({}, many(0, LIMIT + 5));
       await approve(it);
       await ends(it, await starts(it, it.clock.now(), LIMIT), LIMIT, it.clock.now());
       const first = await ended(it);
       expect([first.went.length, first.stillWait.length]).toEqual([LIMIT, 5]);
-      expect(first).toMatchObject({ of: LIMIT + 5, forAnotherDay: 5 });
+      expect(first).toMatchObject({ of: LIMIT + 5, hadNoTurn: 5 });
 
       // On the next day there is room again. It is still true of the send before.
       it.clock.advanceMs(3 * 24 * 60 * 60 * 1000);
-      expect(await ended(it)).toMatchObject({ forAnotherDay: 5 });
+      expect(await ended(it)).toMatchObject({ hadNoTurn: 5 });
       await store(it, many(100, 48));
       await approve(it);
       expect(await sending(it)).toMatchObject({ of: 48 });
       expect(await sending(it)).not.toHaveProperty('forAnotherDay');
       await ends(it, await starts(it, it.clock.now(), 48), 48, it.clock.now());
-      expect(await ended(it)).not.toHaveProperty('forAnotherDay');
+      expect(await ended(it)).not.toHaveProperty('hadNoTurn');
       it.clock.advanceMs(1000);
       await store(it, many(200, 6));
       await approve(it);
@@ -700,9 +775,9 @@ describe('[review-approve] what became of a send', () => {
       await approve(it);
       await ends(it, await starts(it, it.clock.now(), LIMIT), LIMIT, it.clock.now());
       await store(it, many(LIMIT, 2));
-      expect(await ended(it)).toMatchObject({ forAnotherDay: 2 });
+      expect(await ended(it)).toMatchObject({ hadNoTurn: 2 });
       await store(it, []);
-      expect(await ended(it)).not.toHaveProperty('forAnotherDay');
+      expect(await ended(it)).not.toHaveProperty('hadNoTurn');
 
       const other = await ready({}, many(0, LIMIT + 5));
       await approve(other);
@@ -710,7 +785,49 @@ describe('[review-approve] what became of a send', () => {
       await ends(other, job, 3, other.clock.now(), { stopped: 'server-unreachable' });
       const answer = await ended(other);
       expect(answer.stillWait).toHaveLength(LIMIT + 2);
-      expect(answer).not.toHaveProperty('forAnotherDay');
+      expect(answer).not.toHaveProperty('hadNoTurn');
+    });
+
+    it.each([LIMIT + 2, 2 * LIMIT, 3])(
+      'says the same of a send when the limit is %i since',
+      async (limit) => {
+        const it = await ready({}, many(0, LIMIT + 5));
+        await approve(it);
+        const job = await starts(it, it.clock.now(), LIMIT);
+        const during = await sending(it);
+        it.changeLettersADay(limit);
+        expect(await sending(it)).toEqual(during);
+        it.changeLettersADay(LIMIT);
+        await ends(it, job, LIMIT, it.clock.now());
+        const before = await ended(it);
+        expect(before).toMatchObject({ of: LIMIT + 5, hadNoTurn: 5 });
+        it.changeLettersADay(limit);
+        expect(await ended(it)).toEqual(before);
+      },
+    );
+
+    it('goes by the limit of now only until the send begins', async () => {
+      const it = await ready({}, many(0, LIMIT + 5));
+      await approve(it);
+      it.changeLettersADay(LIMIT + 2);
+      expect(await sending(it)).toMatchObject({ of: LIMIT + 2, forAnotherDay: 3 });
+      const its = await starts(it, it.clock.now(), LIMIT + 2);
+      await ends(it, its, 1, it.clock.now(), { stopped: 'server-unreachable' });
+      expect(await ended(it)).not.toHaveProperty('hadNoTurn');
+    });
+
+    it('does not say that an answer or a reminder had no turn, because the limit holds none back', async () => {
+      const it = await ready({}, [REMINDER, ...many(0, 3)]);
+      await approve(it);
+      const job = await begin(it);
+      const { id } = await last(it);
+      const end = { at: it.clock.now(), mayHaveGone: 'none', tries: 1, isOneMore: false } as const;
+      const outcomes = [{ ref: many(0, 1)[0]?.ref ?? ref('0'), state: 'went' }] as const;
+      expect(await it.sendings.end(ZOE, id, { ...end, outcomes }, [])).toBe(true);
+      await finish(it, job);
+      const answer = await ended(it);
+      expect(answer.stillWait).toHaveLength(3);
+      expect(answer).toMatchObject({ hadNoTurn: 2 });
     });
   });
 

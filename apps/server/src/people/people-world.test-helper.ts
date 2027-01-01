@@ -90,6 +90,8 @@ export interface World {
   readonly events: FakeEventRepository;
   readonly requestAnswers: RequestAnswers;
   readonly lettersSoFar: LettersSoFar;
+  /** The operator starts the app again with another `LETTERS_A_DAY`. */
+  readonly changeLettersADay: (letters: number) => void;
   readonly clock: FakeClock;
   readonly timers: FakeTimers;
   readonly logger: RecordingLogger;
@@ -159,14 +161,18 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     DATA_ROOT: '/made-up-folder',
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
   });
-  const container = compose(config, {
-    ...fakeAdapters(setup),
-    ...parts,
-    openJobs: parts.jobRepository,
-    knownPeople: people,
-    accessRepository: people,
-    actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
-  });
+  const daily = { ...config.daily };
+  const container = compose(
+    { ...config, daily },
+    {
+      ...fakeAdapters(setup),
+      ...parts,
+      openJobs: parts.jobRepository,
+      knownPeople: people,
+      accessRepository: people,
+      actorSource: signedInByHeader([owner, manager, viewer, stranger, admin]),
+    },
+  );
   const app = buildApp(container, jobParts);
   await app.ready();
 
@@ -200,5 +206,8 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   return {
     ...{ ...parts, clock, timers, logger, ask, addPerson, written },
     ...{ lettersSoFar, requestAnswers },
+    changeLettersADay: (letters) => {
+      daily.letters = letters;
+    },
   };
 }

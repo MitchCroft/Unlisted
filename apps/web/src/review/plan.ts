@@ -112,8 +112,6 @@ export interface Ending {
   /** Every letter that was to go. */
   readonly all: number;
   readonly waits: number;
-  /** Those of them that only wait for another day, because of the limit of the day of the send. */
-  readonly later: number;
   /** Did not go, and do not wait any more. The server does not name them. */
   readonly elsewhere: number;
   /** Above the list. */
@@ -145,10 +143,9 @@ export function endingOf(ended: SendingEnded): Ending {
   const known = ended.went.length + waits + doubts + notDelivered.length;
   const all = Math.max(ended.of ?? known, known);
   const elsewhere = all - known;
-  const later = Math.min(ended.forAnotherDay ?? 0, stillWait.length);
-  /** Those that could go on the day of the send. */
-  const ofThatDay = all - later;
-  const didNotGo = waits - later + notDelivered.length + elsewhere;
+  const noTurn = Math.min(ended.hadNoTurn ?? 0, stillWait.length);
+  const withTurn = all - noTurn;
+  const didNotGo = waits - noTurn + notDelivered.length + elsewhere;
   const reason = stopped && stopTextOf(stopped.why);
   // Without the number from the server, some can be missing.
   const serverTookAll = ended.of !== undefined && went === all && asSaid === 0;
@@ -162,7 +159,7 @@ export function endingOf(ended: SendingEnded): Ending {
     ...(toTell.length === 0 ? [] : [texts.beingNoted(toTell.length)]),
     ...(elsewhere === 0 ? [] : [texts.elsewhere(elsewhere)]),
   ];
-  const anotherDay = later === 0 ? [] : [texts.forAnotherDay(later)];
+  const others = noTurn === 0 ? [] : [texts.hadNoTurn(noTurn)];
   const lead = (...first: readonly string[]) => [...first, ...more].join(' ');
   const says = (): Pick<Ending, 'headline' | 'lead' | 'reasonTitle'> => {
     const reasonTitle = reason?.title ?? '';
@@ -188,10 +185,10 @@ export function endingOf(ended: SendingEnded): Ending {
       return { headline: texts.halfway, lead: lead(sums), reasonTitle };
     }
     if (didNotGo > 0) {
-      const others = isSure && later === 0 ? texts.othersWent(went) : texts.theseWent(went, isSure);
-      return { headline: texts.didNotGo(didNotGo), lead: lead(others, ...anotherDay), reasonTitle };
+      const gone = isSure && noTurn === 0 ? texts.othersWent(went) : texts.theseWent(went, isSure);
+      return { headline: texts.didNotGo(didNotGo), lead: lead(gone, ...others), reasonTitle };
     }
-    return { headline: title, lead: lead(...anotherDay), reasonTitle };
+    return { headline: title, lead: lead(...others), reasonTitle };
   };
   const title =
     went === 0
@@ -202,13 +199,15 @@ export function endingOf(ended: SendingEnded): Ending {
           : texts.noneWent
       : serverTookAll
         ? texts.allWent(went)
-        : went === ofThatDay
-          ? texts.onlyWent(went)
-          : texts.someWent(went, ofThatDay);
+        : open.length > 0
+          ? texts.wentAndOpen(went, open.length)
+          : went === withTurn || !isSure
+            ? texts.onlyWent(went)
+            : texts.someWent(went, withTurn);
   return {
-    ...{ all, waits, later, elsewhere, title },
+    ...{ all, waits, elsewhere, title },
     ...says(),
-    everythingWent: went > 0 && went === ofThatDay && stopped === undefined,
+    everythingWent: went > 0 && went === withTurn && stopped === undefined,
     reason,
   };
 }

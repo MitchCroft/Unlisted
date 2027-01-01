@@ -26,6 +26,11 @@ export function SendQuestion(props: {
   const { aside, companies, firstTime, goes, kinds, stay } = plan;
   const { displayName, details } = person;
   const again = stay.filter(({ wentAlready }) => wentAlready !== undefined);
+  const answered = stay.flatMap(({ answeredUnclearly, company }) =>
+    answeredUnclearly === undefined
+      ? []
+      : [texts.hasAnswered(company, longDay(answeredUnclearly.at))],
+  );
   const byHand = stay.filter(({ didNotWork }) => didNotWork === 'mark-sent');
   const notAside = stay.filter(({ didNotWork }) => didNotWork === 'set-aside');
   const followUps = stay.filter(({ followUp }) => followUp !== undefined).length;
@@ -112,6 +117,24 @@ export function SendQuestion(props: {
                         ? ` ${texts.moreNotAside(notAside.length - NAMED)}`
                         : null}
                     </b>
+                  ),
+                },
+              ]),
+          ...(answered.length === 0
+            ? []
+            : [
+                {
+                  name: texts.haveAnswered,
+                  value: (
+                    <>
+                      <b>
+                        {answered.slice(0, NAMED).join(' ')}
+                        {answered.length > NAMED
+                          ? ` ${texts.moreAnswered(answered.length - NAMED)}`
+                          : null}
+                      </b>{' '}
+                      {texts.stillFits(answered.length)}
+                    </>
                   ),
                 },
               ]),
