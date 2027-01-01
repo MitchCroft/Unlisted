@@ -54,6 +54,8 @@ export function leftAFolder(problem: string): boolean {
 export interface LeftOver {
   readonly removed: number;
   readonly stillThere: number;
+  /** Whether an error ended the look for them, so that nobody knows how many are still there. */
+  readonly failed: boolean;
 }
 
 /** Reads what the launcher said about files that an earlier job left. A job could say so too. */
@@ -62,6 +64,7 @@ export function leftOver(problem: string): LeftOver {
   return {
     removed: count(/^sandbox: files that an earlier job left were removed: (\d{1,9})$/m),
     stillThere: count(/^sandbox: files that an earlier job left are still there: (\d{1,9})$/m),
+    failed: /^sandbox: an error ended the look for files that an earlier job left$/m.test(problem),
   };
 }
 

@@ -374,6 +374,7 @@ os.scandir = refuse`;
         level: 'warn',
         message:
           "An error ended the look for files that an earlier job may have left in a person's folder, so some can still be there. Jobs go on, because they do not use them",
+        fields: {},
       },
     ]);
     expect(logger.contains('zoe')).toBe(false);

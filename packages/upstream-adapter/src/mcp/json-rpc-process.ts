@@ -58,7 +58,7 @@ export class JsonRpcProcess {
   /** Whether the launcher left a folder in the job's folder as it is. Complete once the process has ended. */
   leftAFolder = false;
   /** What the launcher did about files of an earlier job. Complete once the process has ended. */
-  leftOver = { removed: 0, stillThere: 0 };
+  leftOver = { removed: 0, stillThere: 0, failed: false };
 
   constructor(
     command: SandboxCommand,
@@ -101,9 +101,10 @@ export class JsonRpcProcess {
       // The launcher writes this in one piece, before upstream can write anything.
       this.leftAFolder ||= leftAFolder(chunk);
       if (this.firstErrors === undefined) return;
-      const { removed, stillThere } = leftOver(chunk);
+      const { removed, stillThere, failed } = leftOver(chunk);
       this.leftOver.removed ||= removed;
       this.leftOver.stillThere ||= stillThere;
+      this.leftOver.failed ||= failed;
       this.firstErrors = (this.firstErrors + chunk).slice(0, MOST_ERRORS_KEPT);
     });
     this.child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
