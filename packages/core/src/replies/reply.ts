@@ -95,8 +95,12 @@ export const whatReplyNeeds = (kind: string): 'nothing' | 'link' | 'reading' =>
   kind === WANTS_LINK ? 'link' : UNDERSTOOD.has(kind) ? 'nothing' : 'reading';
 
 /**
- * Whether the reply waits for somebody to read it, because the app cannot tell what it asks for: it is
- * `unclear`, wants a link opened, or is of a kind that a later upstream version brought.
+ * Whether the app cannot tell what the reply asks for: it is `unclear`, wants a link opened, or is of a kind
+ * that a later upstream version brought. It stays so when somebody has read it.
  */
+export const isNotClear = ({ kind }: Pick<ReplySummary, 'kind'>): boolean =>
+  whatReplyNeeds(kind) !== 'nothing';
+
+/** Whether the reply waits for somebody to read it, because it is not clear. */
 export const waitsToBeRead = ({ kind, readAt }: Pick<ReplySummary, 'kind' | 'readAt'>): boolean =>
-  readAt === undefined && whatReplyNeeds(kind) !== 'nothing';
+  readAt === undefined && isNotClear({ kind });

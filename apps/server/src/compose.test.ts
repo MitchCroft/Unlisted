@@ -1,8 +1,28 @@
-import { asAccountId, type Actor } from '@unlisted/core';
-import { FakeClock, FakeNameLookup, FakeTimers, RecordingLogger } from '@unlisted/testing';
-import { describe, expect, it } from 'vitest';
-import { compose, openRepositories, type Adapters } from './compose.js';
+import {
+  asAccountId,
+  asJobId,
+  asPersonId,
+  asRequestRef,
+  asSendId,
+  type Actor,
+  type LetterInDoubt,
+  type UpstreamRecord,
+  type UpstreamRequest,
+} from '@unlisted/core';
+import {
+  FakeClock,
+  FakeMailCheck,
+  FakeNameLookup,
+  FakePersonFolders,
+  FakeReplyTextReader,
+  FakeTimers,
+  FakeUpstreamGateway,
+  RecordingLogger,
+} from '@unlisted/testing';
+import { describe, expect, it, vi } from 'vitest';
+import { compose, composeWorker, openRepositories, type Adapters } from './compose.js';
 import { loadConfig } from './config.js';
+import { fakeRepositories } from './fake-repositories.test-helper.js';
 import { fakeAdapters } from './test-support.js';
 
 const SETTINGS = {
@@ -67,5 +87,56 @@ describe('[outbound-urls] the mail servers that the app may use', () => {
       'ALLOW_HTTP_SIGN_IN',
       'MAIL_CERTIFICATES',
     ]);
+  });
+});
+
+describe('[review-approve] which letters have gone so far', () => {
+  it('are those that the removal tool has noted as gone, and not one that came back', async () => {
+    const zoe = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
+    const letterOf = (digit: string): LetterInDoubt => ({
+      ...{ sendId: asSendId('send-1'), jobId: asJobId('job-1'), fingerprint: digit },
+      ...{ ref: asRequestRef(`req-0000000${digit}`), brokerName: `Company ${digit}` },
+      ...{ kind: 'first-letter', state: 'open', isWithFirst: false },
+      letter: {
+        ...{ to: `privacy@company-${digit}.example.org`, subject: 'Request' },
+        text: `Letter ${digit}`,
+      },
+    });
+    const letters = ['1', '2', '3'].map(letterOf);
+    const requestOf = ({ letter, ref }: LetterInDoubt, more: Partial<UpstreamRequest>) =>
+      ({
+        ...{ ref, state: 'sent', answer: 'not_sent', reminder: 'not_written', log: [] },
+        sentLetter: { subject: letter?.subject, text: letter?.text },
+        ...more,
+      }) as unknown as UpstreamRequest;
+    const [went, cameBack, waits] = letters;
+    if (!went || !cameBack || !waits) throw new Error('No letters');
+    const record = {
+      requests: [
+        requestOf(went, {}),
+        requestOf(cameBack, { state: 'bounced', bouncedTo: cameBack.letter?.to ?? '' }),
+        requestOf(waits, { state: 'draft' }),
+      ],
+      waiting: [waits],
+    } as unknown as UpstreamRecord;
+
+    const repositories = fakeRepositories();
+    const container = compose(config, { ...adapters, ...repositories });
+    const gateway = new FakeUpstreamGateway();
+    vi.spyOn(gateway, 'readRecord').mockResolvedValue(record);
+    const { wentSoFar } = composeWorker({
+      ...{ repositories, daily: config.daily, createGateway: () => gateway },
+      ...{ access: container.access, lettersSoFar: container.lettersSoFar },
+      ...{ mailServers: container.mailServers, secretBox: container.secretBox },
+      ...{ unclearMail: container.unclearMail, ids: adapters.ids },
+      ...{ clock: new FakeClock(), timers: new FakeTimers(), logger: new RecordingLogger() },
+      folders: new FakePersonFolders(repositories.knownPeople),
+      createReplyReader: () => new FakeReplyTextReader(),
+      createMailboxTester: () => ({
+        mailCheck: new FakeMailCheck(),
+        reader: new FakeReplyTextReader(),
+      }),
+    });
+    expect((await wentSoFar(zoe, letters)).map(({ ref }) => ref)).toEqual([went.ref]);
   });
 });

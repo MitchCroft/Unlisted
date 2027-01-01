@@ -420,6 +420,7 @@ export const requestAnswers: Answers<
     ];
     const later = approved.length - went.length;
     const held = later === 0 ? {} : { forAnotherDay: later };
+    const noTurn = later === 0 ? {} : { hadNoTurn: later };
     if (of.folderBehind === true) {
       ended.set(of, { went: [], setAside: [], stopped: FOLDER_BEHIND });
     } else if (approved.some((letter) => isAmong(of.notChosen, letter))) {
@@ -433,12 +434,16 @@ export const requestAnswers: Answers<
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
-      ended.set(of, result.stopped === undefined ? { ...result, ...held } : result);
+      ended.set(of, result.stopped === undefined ? { ...result, ...noTurn } : result);
     } else {
       keepRemindersBack(of, setAside);
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
       takeOut(of, [...went, ...setAside]);
-      ended.set(of, { went, setAside, stopped: undefined, ...held });
+      ended.set(of, { went, setAside, stopped: undefined, ...noTurn });
+    }
+    if (of.sendEnds === undefined && of.folderBehind !== true) {
+      const today = todayOf(of);
+      of.today = { ...today, left: Math.max(0, today.left - went.length) };
     }
     of.sending = { state: 'running', id: world.newId('send'), went: [], of: went.length, ...held };
     return of.sending;
@@ -691,15 +696,15 @@ const answersAbout = (
 /** The last send, without the letters that somebody has taken out since. */
 function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
   if (sending.state !== 'ended') return sending;
-  const { forAnotherDay = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
+  const { hadNoTurn = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
   const waits = (one: LetterName) => isAmong(letters, one);
-  const held = Math.min(forAnotherDay, stillWait.filter(waits).length);
+  const noTurn = Math.min(hadNoTurn, stillWait.filter(waits).length);
   return {
     ...rest,
     refused: refused.filter(waits),
     refusedWhenAsked: refusedWhenAsked.filter(waits),
     stillWait: stillWait.filter(waits),
-    ...(held === 0 ? {} : { forAnotherDay: held }),
+    ...(noTurn === 0 ? {} : { hadNoTurn: noTurn }),
   };
 }
 
