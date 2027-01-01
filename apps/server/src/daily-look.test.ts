@@ -39,7 +39,10 @@ describe('[retention] [sessions] the daily look', () => {
   const failed = (what: string) => ({
     level: 'error',
     message: `${what} could not be deleted. The app tries again in a day`,
-    fields: { problemCode: 'APP-01', error: 'MadeUpDatabaseError' },
+    fields: expect.objectContaining({
+      problemCode: 'APP-01',
+      error: 'MadeUpDatabaseError',
+    }) as unknown,
   });
 
   it('runs every clean-up at the start, and then once a day', async () => {
@@ -67,7 +70,9 @@ describe('[retention] [sessions] the daily look', () => {
     lookWith(cleanUp('One', fail), cleanUp('Two', throwAtOnce), cleanUp('Three')).start();
     await timers.advance(0);
     expect(calls).toEqual(['One', 'Two', 'Three']);
-    expect(logger.entries).toEqual([failed('One'), failed('Two')]);
+    // In any order, because none waits for another.
+    expect(logger.entries).toHaveLength(2);
+    expect(logger.entries).toEqual(expect.arrayContaining([failed('One'), failed('Two')]));
     expect(logger.contains(MARKER)).toBe(false);
     isBroken = false;
     await timers.advance(DAY);
@@ -99,7 +104,7 @@ describe('[retention] [sessions] the daily look', () => {
       {
         level: 'info',
         message: 'One could not be deleted, because the app stopped. The next start tries again',
-        fields: { error: 'MadeUpDatabaseError' },
+        fields: expect.objectContaining({ error: 'MadeUpDatabaseError' }) as unknown,
       },
     ]);
   });

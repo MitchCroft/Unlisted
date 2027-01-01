@@ -9,9 +9,9 @@ import {
 import type { DatabaseOptions } from '@unlisted/db';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from './app.js';
-import { SessionCleanup } from './auth/session-cleanup.js';
 import {
   compose,
+  composeDailyLook,
   composeStartCheck,
   composeWorker,
   type Adapters,
@@ -169,7 +169,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (config.service && (await database.sessionRepository.cameWithoutRefreshToken())) {
       alwaysLogger.warn(...WITHOUT_REFRESH);
     }
-    const { worker, ...fromJobs } = composeWorker({
+    const { worker, keeper, ...fromJobs } = composeWorker({
       ...adapters,
       folders,
       createGateway,
@@ -203,10 +203,10 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (setupCode !== undefined) showSetupCode(setupCode);
     else if (isCodeChosen) logger.info(USE_CHOSEN_CODE);
     if (saysFirst) alwaysLogger.info(FIRST_FROM_SERVICE);
-    const cleanup = new SessionCleanup(container);
-    cleanup.start();
+    const dailyLook = composeDailyLook(container, database.auditRepository, keeper);
+    dailyLook.start();
     const { failedSignIns, serviceSessions } = container;
-    const writers = [failedSignIns, cleanup, ...(serviceSessions ? [serviceSessions] : [])];
+    const writers = [failedSignIns, ...(serviceSessions ? [serviceSessions] : [])];
     const closeRest = (): Promise<void> => closeDatabase(database, stopLimits, writers);
     // Last, so that no job runs when the start fails.
     worker.start();
@@ -214,6 +214,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       container,
       address,
       stop: async () => {
+        // Nobody waits for what it has begun.
+        dailyLook.stop();
         // At the same moment, because the jobs need most of the time that there is.
         const [requests, jobs] = await Promise.allSettled([
           closeApp(app, stopLimits, logger),

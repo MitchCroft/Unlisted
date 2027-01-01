@@ -45,7 +45,7 @@ So nothing that somebody typed fits anywhere, also not a first name or a passwor
 
 **Entries stay by default.** They hold only what was done in the app. Letters and replies are kept elsewhere, with rules of their own (decisions 0011 and 0013). An entry takes about 340 bytes in SQLite, with its places in the indexes: 20,000 entries took 7 MB. So nobody needs a limit for lack of room, as long as nobody can make the app write entries without end (see "Consequences").
 
-**A limit is for whoever runs the app** (#423), with an environment variable. An admin cannot set one inside the app, because that could remove the traces of what they did.
+**A limit is for whoever runs the app** (#423), with the environment variable `AUDIT_KEPT_FOR_DAYS`. Left out or empty, it is no limit, and nothing even asks for old entries. Any other value than a whole number of days from 7 to 36,500 stops the start ([START-38](../../wiki/troubleshooting.md#start-38-audit_kept_for_days-is-not-a-number-of-days-that-unlisted-can-use)), because a guess could remove what does not come back. An admin cannot set one inside the app, because that could remove the traces of what they did.
 
 **When an entry goes, if there is a limit.** `removeOlderThan(days)` takes 7 to 36,500 whole days, the same as for the texts of replies, and refuses anything else. It removes entries of everybody, because the trail as a whole has an age and not a person.
 
@@ -77,7 +77,7 @@ A clock that jumps ahead finds the same two entries as before.
 
 **Consequences.**
 
-- Accounts and sign-ins write entries (#73, #74). The other features add theirs. Nothing removes entries yet: #423 does.
+- Accounts and sign-ins write entries (#73, #74). The other features add theirs. With a limit, the app removes old ones at each start and once a day (`DailyLook` in the server, #423).
 - The number in an entry cannot grow. What is counted, such as repeated failed sign-ins (#73), gets its entry when the stretch of time is over. One entry for each try would let somebody who tries passwords fill the database.
 - Entries that somebody should not see any more, for example after a wrong use of a detail, can only be deleted.
 - An entry has about the same size whatever is in it, because the list limits its details.
