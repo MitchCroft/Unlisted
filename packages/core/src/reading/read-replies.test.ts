@@ -197,6 +197,24 @@ describe('[replies] [reply-text] the texts of a look', () => {
     expect(await shown(world)).toContain('received: New');
   });
 
+  it.each(['pasted', 'nothing'] as const)(
+    'that were still to come are not asked for after the person has chosen %s',
+    async (choice) => {
+      const world = await threeReplies();
+      const { look } = world.reader;
+      const stopped = { problem: 'server-unreachable', reason: 'x' } as const;
+      world.reader.look = { foldersNotFound: [], stopped };
+      await world.look();
+      expect((await shown(world)).every((each) => each.endsWith(': not-yet'))).toBe(true);
+      world.reader.look = look;
+      await world.replies.chooseReplyTexts(zoe, choice, 0);
+      await world.look();
+      expect(world.reader.asked).toHaveLength(1);
+      const why = choice === 'nothing' ? 'switched-off' : 'not-fetched';
+      expect((await shown(world)).every((each) => each.endsWith(`: ${why}`))).toBe(true);
+    },
+  );
+
   it('are not stored when the person chooses that while they are fetched', async () => {
     const world = await threeReplies();
     const reader = {
