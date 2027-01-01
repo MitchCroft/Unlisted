@@ -1,5 +1,5 @@
 import { mustRemindersWait } from '@unlisted/core';
-import type { LastLook, MailboxLookRepository, PersonId } from '@unlisted/core';
+import type { JobId, LastLook, MailboxLookRepository, PersonId } from '@unlisted/core';
 
 /**
  * In-memory looks for tests. It passes the same contract suite as the real databases
@@ -29,9 +29,9 @@ export class FakeMailboxLookRepository implements MailboxLookRepository {
     return Promise.resolve(true);
   }
 
-  lookedMyself(personId: PersonId, at: Date): Promise<boolean> {
+  lookedMyself(personId: PersonId, jobId: JobId, at: Date): Promise<boolean> {
     const look = this.looks.get(personId);
-    if (look === undefined || !mustRemindersWait(look)) return Promise.resolve(false);
+    if (look?.jobId !== jobId || !mustRemindersWait(look)) return Promise.resolve(false);
     this.looks.set(personId, { ...look, lookedMyselfAt: at });
     return Promise.resolve(true);
   }

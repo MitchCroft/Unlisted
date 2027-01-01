@@ -35,6 +35,9 @@ function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   return foundNotChosen(of) ? 'not-chosen' : undefined;
 }
 
+/** What the look is called that reminders wait for. */
+const FAILED_LOOK = 'look-that-failed';
+
 const isOpen = (state: RunAnswer['state']): boolean => state === 'queued' || state === 'running';
 
 const foundNotChosen = ({ notChosen = [], sending }: PersonWorld): boolean =>
@@ -236,6 +239,7 @@ export const requestAnswers: Answers<
     today: of.today ?? { limit: 50, left: 50, isOneMoreUsed: false },
     whyNotSend: whyNotSend(of),
     remindersWait: of.remindersWait === true,
+    failedLook: of.remindersWait === true ? FAILED_LOOK : undefined,
     damaged: of.damagedLetters ?? 0,
   }),
 
@@ -448,7 +452,8 @@ export const requestAnswers: Answers<
 
   lookForReplies: ({ world, of }) => start(world, of, 'read_replies'),
 
-  lookedMyself: ({ of }) => {
+  lookedMyself: ({ of, asks: { body } }) => {
+    if (body.look !== FAILED_LOOK) throw refuse('another-look');
     of.remindersWait = false;
     return undefined;
   },

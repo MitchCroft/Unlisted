@@ -5,6 +5,7 @@ import type {
   NewReply,
   NoContentBecause,
   PersonId,
+  ReadInLook,
   Reply,
   ReplyContent,
   ReplyDamage,
@@ -41,6 +42,7 @@ export class FakeReplyRepository implements ReplyRepository {
   /** In the order in which they were stored. */
   private readonly stored = new Map<ReplyId, Stored>();
   private readonly lookedAt = new Map<PersonId, ReadonlyMap<string, Asked>>();
+  private readonly doubted = new Map<PersonId, ReadonlySet<RequestRef>>();
   private readonly texts = new Map<PersonId, ReplyTexts | 'damaged'>();
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
@@ -53,6 +55,7 @@ export class FakeReplyRepository implements ReplyRepository {
   deletePerson(personId: PersonId): this {
     this.deleted.add(personId);
     this.lookedAt.delete(personId);
+    this.doubted.delete(personId);
     for (const [id] of this.of(personId)) this.stored.delete(id);
     return this;
   }
@@ -93,6 +96,7 @@ export class FakeReplyRepository implements ReplyRepository {
   async add(
     personId: PersonId,
     mails: readonly SeenMail[],
+    read?: ReadInLook,
   ): Promise<readonly ReplyId[] | undefined> {
     await Promise.resolve();
     if (!this.isThere(personId)) return undefined;
@@ -129,8 +133,17 @@ export class FakeReplyRepository implements ReplyRepository {
         isDamaged: false,
       });
     }
+    for (const mailId of read?.toFetch ?? []) {
+      if (!lookedAt.has(mailId)) lookedAt.set(mailId, { tries: 0, isDone: false });
+    }
     this.lookedAt.set(personId, lookedAt);
     for (const [id, stored] of added) this.stored.set(id, stored);
+    const doubted = new Set([...(this.doubted.get(personId) ?? []), ...(read?.doubted ?? [])]);
+    this.doubted.set(personId, doubted);
+    const why = this.texts.get(personId) === 'nothing' ? OFF : 'not-fetched';
+    for (const its of this.waiting(personId)) {
+      if (doubted.has(its.reply.ref)) this.stored.set(its.reply.id, without(its, why));
+    }
     return [...added.keys()];
   }
 
@@ -164,6 +177,7 @@ export class FakeReplyRepository implements ReplyRepository {
     if (fetched.all.every((mailId) => lookedAt.get(mailId)?.isDone === true)) {
       const why = texts === 'nothing' ? OFF : 'not-fetched';
       for (const its of this.waiting(personId)) this.stored.set(its.reply.id, without(its, why));
+      this.doubted.delete(personId);
     }
     return true;
   }

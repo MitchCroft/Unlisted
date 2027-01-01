@@ -6,6 +6,7 @@ import type {
   NewReply,
   NoContentBecause,
   PersonId,
+  ReadInLook,
   Reply,
   ReplyContent,
   ReplyList,
@@ -158,6 +159,36 @@ export const marksOf = (mails: readonly SeenMail[]): readonly string[] => [
   ...new Set(mails.flatMap(({ mailId }) => (mailId === undefined ? [] : [markOf(mailId)]))),
 ];
 
+const DOUBT = 'doubted:';
+/** Finds all marks that `doubtOf` gives. */
+export const ANY_DOUBT = `${DOUBT}%`;
+/**
+ * Stands in `seen_mail` for a mail about this request that the removal tool doubted, and that is not known by
+ * its id. It can be no mark of a mail, because those have no colon.
+ */
+export const doubtOf = (ref: string): string => `${DOUBT}${markOf(ref)}`;
+
+/** A mail, or a doubt, that is not done and that nobody has asked for yet. */
+export const notDone = { tries: 0, isDone: false };
+
+/** What `ReadInLook` leaves in `seen_mail`. */
+export const marksToKeep = (read: ReadInLook | undefined): readonly string[] => [
+  ...new Set([...(read?.toFetch ?? []).map(markOf), ...(read?.doubted ?? []).map(doubtOf)]),
+];
+
+/** Those of the replies that wait for a text and cannot get one. `marks` has all doubts that are there. */
+export const withDoubt = <Row extends { readonly ref: string }>(
+  waiting: readonly Row[],
+  marks: readonly { readonly mail: unknown }[],
+): readonly Row[] => {
+  const doubts = new Set(marks.map(({ mail }) => mail));
+  return waiting.filter(({ ref }) => doubts.has(doubtOf(ref)));
+};
+
+/** Why a reply that goes on without its text has none. */
+export const withoutText = (chosen: unknown): NoContentBecause =>
+  chosenIn(chosen) === 'nothing' ? 'switched-off' : 'not-fetched';
+
 /** Every column that has to do with the content, so that nothing stays of what was there before. */
 export const contentColumns = (
   content: ReplyContent | NoContentBecause,
@@ -261,8 +292,7 @@ export function whatToSave(
   const choice = toReplyTexts(personId, chosen);
   const marks = (mailIds: readonly string[]): string[] => [...new Set(mailIds.map(markOf))];
   if (choice !== 'read-by-the-app') {
-    const otherwise = choice === 'nothing' ? 'switched-off' : 'not-fetched';
-    return { texts: [], done: marks(all), tried: [], otherwise };
+    return { texts: [], done: marks(all), tried: [], otherwise: withoutText(choice) };
   }
   const isDone = new Set(done);
   return {

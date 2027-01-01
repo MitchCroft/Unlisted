@@ -40,6 +40,21 @@ export interface LineOfReply {
   readonly text: string;
 }
 
+/** What the app knows of a look that has just read the mailbox, and that no later look can know. */
+export interface ReadInLook {
+  /**
+   * Mails whose text may be asked for from now on (`notLookedAt`). Of any other mail, nobody knows whether the
+   * removal tool doubted it, so remember that as looked at.
+   */
+  readonly toFetch: readonly string[];
+  /**
+   * Requests about which it named a mail that it did not act on, for example because the sender is not who
+   * they claim to be. It does not say which mail that is. So until no mail is left to ask for, no reply to such
+   * a request gets a text, whichever look brings the reply.
+   */
+  readonly doubted: readonly RequestRef[];
+}
+
 /** A reply of which the app knows that it came, and not yet what it says. */
 export interface ReplyWithoutText extends Pick<ReplySummary, 'id' | 'ref'> {
   readonly place: number;
@@ -130,11 +145,17 @@ export interface ReplyRepository {
    * Two of these mails with the same id are one mail if they say the same, as when it is in two folders.
    * Otherwise the sender gave two mails the same id, and both replies are stored.
    *
+   * `read` is saved in the same step. Without it, nothing is known about the mails of which the replies tell.
+   *
    * Answers with the ids of the replies that were stored now, or undefined when there is no such person.
    * Fails with an `UnreadableReplyError` when there is content to store, and nobody can tell whether the
    * person wants it to be kept. That a company answered is stored in any case.
    */
-  add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined>;
+  add(
+    personId: PersonId,
+    mails: readonly SeenMail[],
+    read?: ReadInLook,
+  ): Promise<readonly ReplyId[] | undefined>;
   /** Those that wait for their text (`later`), by request and then by their line. */
   listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]>;
   /**

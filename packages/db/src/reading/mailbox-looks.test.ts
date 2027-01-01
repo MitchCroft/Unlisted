@@ -95,21 +95,32 @@ describe.each(harnesses)('[contract-tests] MailboxLookRepository: %s', (_name, c
   it('[replies] keeps that the owner looked themselves until the next look', async () => {
     await repository.save(ann, FAILED);
     await repository.save(ben, FAILED);
-    expect(await repository.lookedMyself(ann, LATER)).toBe(true);
+    expect(await repository.lookedMyself(ann, FAILED.jobId, LATER)).toBe(true);
     expect(await repository.find(ann)).toStrictEqual({ ...FAILED, lookedMyselfAt: LATER });
     expect(await repository.find(ben)).toStrictEqual({ ...FAILED, ...notMyself });
     // It is not said twice.
-    expect(await repository.lookedMyself(ann, START)).toBe(false);
+    expect(await repository.lookedMyself(ann, FAILED.jobId, START)).toBe(false);
     expect((await repository.find(ann))?.lookedMyselfAt).toEqual(LATER);
     await repository.save(ann, FAILED);
     expect((await repository.find(ann))?.lookedMyselfAt).toBeUndefined();
   });
 
+  it('[replies] notes that only for the look that the owner saw', async () => {
+    const newer = asJobId('job-2');
+    await repository.save(ann, FAILED);
+    expect(await repository.lookedMyself(ann, newer, LATER)).toBe(false);
+    await repository.save(ann, { ...FAILED, jobId: newer });
+    expect(await repository.lookedMyself(ann, FAILED.jobId, LATER)).toBe(false);
+    expect((await repository.find(ann))?.lookedMyselfAt).toBeUndefined();
+    expect(await repository.lookedMyself(ann, newer, LATER)).toBe(true);
+    expect((await repository.find(ann))?.lookedMyselfAt).toEqual(LATER);
+  });
+
   it('[replies] notes nothing when no look failed', async () => {
-    expect(await repository.lookedMyself(ann, LATER)).toBe(false);
+    expect(await repository.lookedMyself(ann, FAILED.jobId, LATER)).toBe(false);
     expect(await repository.find(ann)).toBeUndefined();
     await repository.save(ann, look());
-    expect(await repository.lookedMyself(ann, LATER)).toBe(false);
+    expect(await repository.lookedMyself(ann, FAILED.jobId, LATER)).toBe(false);
     expect((await repository.find(ann))?.lookedMyselfAt).toBeUndefined();
   });
 
@@ -120,7 +131,7 @@ describe.each(harnesses)('[contract-tests] MailboxLookRepository: %s', (_name, c
     await repository.save(ben, FAILED);
     await harness.removePerson(ann);
     expect(await repository.find(ann)).toBeUndefined();
-    expect(await repository.lookedMyself(ann, LATER)).toBe(false);
+    expect(await repository.lookedMyself(ann, FAILED.jobId, LATER)).toBe(false);
     expect(await repository.save(ann, look())).toBe(false);
     expect(await repository.find(ben)).toBeDefined();
   });
@@ -131,9 +142,13 @@ const DAMAGE: Readonly<Record<string, readonly string[]>> = {
   SQLite: [
     ...['got_to_end = 2', `got_to_end = ${MARKER}`, `why_not = ${MARKER}`, "why_not = x'00'"],
     `job_id = x'00', started_at = ${MARKER}, new_replies = ${MARKER}, unclear_mail = -5`,
-    `looked_myself_at = ${MARKER}`,
+    // The last one is a number, and no time that there is.
+    ...[`looked_myself_at = ${MARKER}`, 'looked_myself_at = 9000000000000000'],
   ],
-  Postgres: [`why_not = ${MARKER}`, "started_at = 'infinity', new_replies = -1"],
+  Postgres: [
+    ...[`why_not = ${MARKER}`, "started_at = 'infinity', new_replies = -1"],
+    "looked_myself_at = 'infinity'",
+  ],
 };
 
 describe.each(databases)('[replies] a look that is damaged in %s', (name, open) => {
@@ -150,7 +165,7 @@ describe.each(databases)('[replies] a look that is damaged in %s', (name, open) 
       const found = await repository.find(ann);
       expect(mustRemindersWait(found)).toBe(true);
       expect(JSON.stringify(found)).not.toContain('marker');
-      expect(await repository.lookedMyself(ann, LATER)).toBe(true);
+      expect(await repository.lookedMyself(ann, found?.jobId ?? FAILED.jobId, LATER)).toBe(true);
       expect(mustRemindersWait(await repository.find(ann))).toBe(false);
       await repository.save(ann, look());
       expect(await repository.find(ann)).toStrictEqual({ ...look(), ...notMyself });

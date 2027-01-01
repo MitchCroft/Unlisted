@@ -107,7 +107,11 @@ export const ENTRIES: Entries = {
   'POST /api/people/:personId/replies/:replyId/read': { who: 'manage' },
   // Only the job is put into the queue: no job runs here.
   'POST /api/people/:personId/replies/look': { who: 'manage', before: afterTheSetUp },
-  'POST /api/people/:personId/replies/looked-myself': { who: 'owner', before: withAFailedLook },
+  'POST /api/people/:personId/replies/looked-myself': {
+    who: 'owner',
+    before: withAFailedLook,
+    body: ({ jobId }) => ({ look: jobId }),
+  },
 
   'GET /api/people/:personId/letters': { who: 'view' },
   'GET /api/people/:personId/letters/sending': { who: 'view' },

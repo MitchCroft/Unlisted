@@ -251,8 +251,9 @@ export async function withAnOpenQuestion({ db, schema }: SqliteAppDatabase): Pro
   await db.update(schema.sendingLetter).set({ state: 'open' });
 }
 
-/** The last look into each mailbox failed, so reminders wait. */
+/** The last look into each mailbox is over and failed, so reminders wait. */
 export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.job).set({ state: 'failed', finishedAt: NOW });
   await db.update(schema.mailboxLook).set({ gotToEnd: false });
 }
 

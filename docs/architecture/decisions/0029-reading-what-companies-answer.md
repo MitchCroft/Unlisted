@@ -25,57 +25,63 @@
 
 **Decision.** `mailbox_look` has one row for each person, about their last look: when it began, whether it got to its end, and why not. While it did not, **no reminder and no final notice goes.** That ends with a look that works, or when the owner says "I looked myself, there is no answer".
 
-| Where                     | What happens while they wait                                                                                                |
-| ------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `prepare`                 | First letters are written, and no new reminder. Upstream has a step of its own for reminders, and the adapter leaves it out |
-| The page with the letters | `remindersWait` says so, beside each letter's own kind                                                                      |
-| An approval               | Refused with `look-failed` if a reminder or a final notice is to go. With those set aside, the others can go                |
-| The job that sends        | Asks again before each letter ([0028](0028-the-job-that-sends.md)), so a look that fails after the approval counts too      |
+| Where                     | What happens while they wait                                                                                                             |
+| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| `prepare`                 | First letters are written, and no new reminder. Upstream has a step of its own for reminders, and the adapter leaves it out              |
+| The page with the letters | `remindersWait` says so, beside each letter's own kind                                                                                   |
+| An approval               | Refused with `look-failed` if a reminder or a final notice is to go. With those set aside, the others can go                             |
+| The job that sends        | Asks again before each call of the removal tool ([0028](0028-the-job-that-sends.md)), so a look that fails after the approval counts too |
 
 - **Why the other letters wait too,** until the reminder is set aside: upstream sends everything that waits, and cannot hold one letter back. It can only leave it out. A reminder that was set aside is written again by a later `prepare`, so nothing is lost by that.
 - **The row is saved before the mailbox is opened, as a look that did not get to its end.** So a look that was cut off, also by a power cut, counts as one that failed. Nothing has to run afterwards for that.
-- **"I looked myself" is for one failed look.** The next look that fails makes them wait again. Only the owner can say it: a helper does not see that mailbox, and only the owner lets letters go.
+- **"I looked myself" is for one failed look,** and names it (`failedLook` of the page with the letters). If another look has begun since, or this one is still on, it does not count, and the answer is `another-look`: a company may have answered after the owner looked. The next look that fails makes them wait again. Only the owner can say it: a helper does not see that mailbox, and only the owner lets letters go.
 - **Nothing waits for somebody without a mailbox in the app.** They send by hand and look themselves. Nothing waits either as long as nobody has looked yet.
-- **What is damaged there counts as a look that failed,** so that no reminder goes by mistake. The next look repairs it.
+- **What is damaged there counts as a look that failed,** so that no reminder goes by mistake. The next look repairs it, and so does "I looked myself" when its time is damaged.
+- **While a look is on, nothing says that it failed.** The page has no `failedLook` then, and the refusal says that the last look has not got to its end.
 - **It holds nothing of any mail:** no sender, no subject, only counts, times and a word from the fixed list of [0023](0023-why-a-job-failed.md).
 
 ## "Check now"
 
 **Decision.** `read_replies` (`ReadReplies` in `packages/core/src/reading`) looks into the mailbox once. It sends nothing, changes nothing there, and nothing tries it again by itself. So a password that is refused is used once.
 
-| Step                                                                          | If the app ends right after it                                                                                     |
-| ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
-| 1. Opens the mailbox that passed its test, and notes that a look has begun    | Reminders wait. The next look does everything                                                                      |
-| 2. Upstream reads the mailbox and writes down what each mail means            | The record has it. The next start, or an admin after "use what is there", tells people what is new                 |
-| 3. Stores one reply for each line of the record that tells of one             | The replies are there with "the text comes with the next look"                                                     |
-| 4. The text program gets the mails whose text is missing, in a second sign-in | As after step 3                                                                                                    |
-| 5. Stores the texts that surely belong to one reply                           | All is there. Only the note that the look got to its end is missing, so reminders wait                             |
-| 6. Notes that the look got to its end, and how many mails nobody could place  | `AfterJobs` tells what is new, at the next start at the latest ([0026](0026-the-list-and-what-people-are-told.md)) |
+| Step                                                                                                                   | If the app ends right after it                                                                                                                                        |
+| ---------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1. Opens the mailbox that passed its test, and notes that a look has begun                                             | Reminders wait. The next look does everything                                                                                                                         |
+| 2. Upstream reads the mailbox and writes down what each mail means                                                     | The record has it. The next start, or an admin after "use what is there", tells people what is new. The next look stores these replies with "read it in your mailbox" |
+| 3. Stores one reply for each line of the record that tells of one, and which requests had a mail that upstream doubted | The replies are there with "the text comes with the next look"                                                                                                        |
+| 4. The text program gets the mails whose text is missing, in a second sign-in                                          | As after step 3                                                                                                                                                       |
+| 5. Stores the texts that surely belong to one reply                                                                    | All is there. Only the note that the look got to its end is missing, so reminders wait                                                                                |
+| 6. Notes that the look got to its end, and how many mails nobody could place                                           | `AfterJobs` tells what is new, at the next start at the latest ([0026](0026-the-list-and-what-people-are-told.md))                                                    |
 
-**What came is known from the record, and not from the answer of upstream.** The history of a request only grows, and upstream writes one line for each reply that it acted on. A stored reply has the place of its line and a hash of it, and no two replies have the same one. So "what is still to do" is the lines without a stored reply, also after a crash, and a second look stores nothing twice. What people are told comes from the same lines: `reply_received` when nothing is asked of them, and `action_needed` for a link to open and for a reply that somebody has to read.
+**What came is known from the record, and not from the answer of upstream.** The history of a request only grows, and upstream writes one line for each reply that it acted on. A stored reply has the place of its line and a hash of it, and no two replies have the same one. So "what is still to do" is the lines without a stored reply, also after a crash, and a second look stores nothing twice. Only its text can be missing then (see below). What people are told comes from the same lines: `reply_received` when nothing is asked of them, and `action_needed` for a link to open and for a reply that somebody has to read.
 
 **A text goes to a request only if it surely belongs there.** The line says that a company answered, and the mailbox has mails. They are matched in `match-texts.ts`:
 
 - The mail names the request in its subject, or answers a letter of it ([0022](0022-text-of-replies.md)).
 - Its sender has the address of the company, or one below a domain that upstream takes answers of this company from (`UpstreamRequest.answersFrom`).
 - There are exactly as many such mails as replies of this request that wait for a text. They go to them in the order in which upstream reads mail. With more or fewer, none of these replies gets a text.
-- No two mails with the same id. Upstream reads only one of them, and nobody can tell which.
+- No two mails with the same id. Nobody can tell which of them the answer is about.
+- Upstream doubted no mail about this request, and the app knows that.
 
 Everything else says "read it in your mailbox". A wrong text beside a request is worse than none, because somebody acts on it.
+
+**A doubt counts for every later look as well.** Upstream names a mail that it does not take for an answer only in the look that reads it, and the texts can come later: after a lost connection, or because there are more than 300. So step 3 stores the doubt together with the replies, as a row in `seen_mail` ([0013](0013-stored-replies.md)), and the replies of that request which wait for a text get none any more. When upstream stopped early, or the app ended between step 2 and step 3, nobody knows whether there was a doubt. Then none of the mails that upstream read in that look is ever shown.
+
+**This gives fewer texts than the plan.** The plan compared only senders and numbers. Here, any other mail of the same company in the same look, such as a newsletter, takes the text away from the replies of that company for good, and so does a stranger who names the request. The person reads these answers in their mailbox.
 
 **Mail that belongs to no request.** The app stores how many there were. Their subjects can be about anything, so they stay in memory (`UnclearMail`) for a day at most, or until the next look, and only the owner of the person gets them. They are in no table, log or error. After a restart there is only the number.
 
 **What a look may cost**
 
-| Limit                                                      | Why                                                                                                       |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| 3 looks at once, then one each 20 minutes, for each person | Each look signs in, and some providers lock an account after many. They count apart from other jobs       |
-| One that waits or is on is given back, not doubled         | Two presses, or two people, make one look                                                                 |
-| 20 minutes for upstream                                    | 2,000 mails that name a request took 208 seconds, measured on loopback. A real mail server is much slower |
-| 300 mails for texts in a look, 100 in each sign-in         | The rest comes with the next look. Nothing new starts after 24 of the 30 minutes of a job                 |
-| 3 tries for a mail that the server does not give           | Then it is "read it in your mailbox", so that it does not take the place of others for ever               |
+| Limit                                                      | Why                                                                                                                                                                                                                      |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 3 looks at once, then one each 20 minutes, for each person | Each look signs in, and some providers lock an account after many. They count apart from other jobs                                                                                                                      |
+| One that waits or is on is given back, not doubled         | Two presses, or two people, make one look                                                                                                                                                                                |
+| 20 minutes for upstream                                    | 2,000 mails that name a request took 208 seconds, measured on loopback. A real mail server is much slower                                                                                                                |
+| 300 mails for texts in a look, 100 in each sign-in         | The rest comes with the next look. Nothing new starts after 24 of the 30 minutes of a job                                                                                                                                |
+| 3 tries for a mail that the server does not give           | Then it is "read it in your mailbox", so that it does not take the place of others for ever. A connection that ends counts only for the mail at which it ended, and a program that failed for all that it did not get to |
 
-**Who gets what.** Only this job gets the part of upstream that reads mail and the program for the texts, and it gets nothing that sends. With `pasted` and `nothing`, the text program is not started and nobody signs in for it. Before the set-up of a person is finished, nobody looks into their mailbox at all.
+**Who gets what.** Only this job gets the part of upstream that reads mail and the program for the texts, and it gets nothing that sends. With `pasted` and `nothing`, the text program is not started and nobody signs in for it. Once the mailbox is removed from the app, a reply that still waited for its text says "read it in your mailbox". Before the set-up of a person is finished, nobody looks into their mailbox at all.
 
 **Not chosen**
 

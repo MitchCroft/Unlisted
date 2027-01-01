@@ -1,5 +1,6 @@
 import {
   ROUTES,
+  asJobId,
   asReplyId,
   type ChooseTextsResult,
   type LookedMyselfResult,
@@ -51,8 +52,8 @@ export function installRepliesRoutes(
     return result.ok ? { replyTexts: result.replyTexts } : no(reply, result);
   });
 
-  addRoute(app, ROUTES.lookedMyself, async ({ actor, personId, reply }) => {
-    const result = await looks.lookedMyself(actor, personId);
+  addRoute(app, ROUTES.lookedMyself, async ({ actor, personId, body, reply }) => {
+    const result = await looks.lookedMyself(actor, personId, asJobId(body.look));
     return result.ok ? reply.code(204).send() : no(reply, result);
   });
 }
@@ -80,6 +81,15 @@ function no(reply: FastifyReply, result: No): FastifyReply {
         statusCode: 403,
         message: 'Only the owner of this person may do this',
         reason: 'only-the-owner',
+        details: {},
+      });
+    case 'another-look':
+      return refuse(reply, {
+        statusCode: 409,
+        message:
+          'Unlisted has looked for replies again since, or is doing so now, so this does not count. ' +
+          'Load the letters again',
+        reason: 'another-look',
         details: {},
       });
     case 'set-up-not-finished':

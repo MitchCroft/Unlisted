@@ -7,6 +7,7 @@ import type {
   FetchedTexts,
   LineOfReply,
   NewReply,
+  ReadInLook,
   ReplyRepository,
   ReplyWithoutText,
 } from '../ports/reply-repository.js';
@@ -114,10 +115,13 @@ export class ReplyKeeper {
    *
    * Bring all mails with the same id at once: they can be different ones, and after this look the app
    * takes every mail with that id for one that it knows.
+   *
+   * `read` is as in `ReplyRepository.add`.
    */
   async save(
     personId: PersonId,
     mails: readonly ReadMail[],
+    read?: ReadInLook,
   ): Promise<readonly ReplyId[] | undefined> {
     const { repository, clock, ids } = this.parts;
     const now = clock.now();
@@ -128,6 +132,7 @@ export class ReplyKeeper {
         mailId: mailId === '' ? undefined : mailId,
         reply: reply === undefined ? undefined : toNew(reply, asReplyId(ids.newId()), now),
       })),
+      read,
     );
     await this.removeOld();
     return added;

@@ -14,10 +14,14 @@ import {
   type ReplyRepository,
 } from '../ports/reply-repository.js';
 import type { ProblemCode } from '../problems/problems.js';
-import type { ReplyId, ReplySummary, ReplyTexts, ShownReply, ShownSummary } from './reply.js';
+import type { Reply, ReplyId, ReplySummary, ReplyTexts, ShownReply, ShownSummary } from './reply.js';
 
 export interface RepliesParts {
   readonly repository: ReplyRepository;
+  /** Whether there is one to look into. */
+  readonly mailboxes: {
+    listMailConnections(personId: PersonId): Promise<readonly unknown[]>;
+  };
   readonly access: AccessService;
   readonly audit: Pick<AuditRepository, 'add'>;
   readonly ids: IdGenerator;
@@ -90,7 +94,8 @@ export class Replies {
     return this.ifAllowed(actor, personId, 'view', async (isOwner) => {
       const list = await this.parts.repository.list(personId, ref);
       this.reportDamaged(personId, ref, list.damaged);
-      const replies = list.replies.map((reply) => shownTo(isOwner, reply));
+      const known = await this.withoutPromise(personId, list.replies);
+      const replies = known.map((reply) => shownTo(isOwner, reply));
       return { ok: true, isOwner, ...list, replies };
     });
   }
@@ -187,8 +192,22 @@ export class Replies {
   private read(personId: PersonId, id: ReplyId, isOwner: boolean): Promise<ReplyResult> {
     return this.unlessDamaged(personId, `the reply ${id} to ${personId}`, async () => {
       const reply = await this.parts.repository.find(personId, id);
-      return reply === undefined ? NO_SUCH_REPLY : { ok: true, reply: shownTo(isOwner, reply) };
+      if (reply === undefined) return NO_SUCH_REPLY;
+      const [known = reply] = await this.withoutPromise(personId, [reply]);
+      return { ok: true, reply: shownTo(isOwner, known) };
     });
+  }
+
+  /** `not-yet` says that the next look gets the text. Without a mailbox there is none. */
+  private async withoutPromise<Its extends Pick<Reply, 'content'> | Pick<ReplySummary, 'content'>>(
+    personId: PersonId,
+    replies: readonly Its[],
+  ): Promise<readonly Its[]> {
+    if (!replies.some(({ content }) => content === 'not-yet')) return replies;
+    if ((await this.parts.mailboxes.listMailConnections(personId)).length > 0) return replies;
+    return replies.map((reply) =>
+      reply.content === 'not-yet' ? { ...reply, content: 'not-fetched' } : reply,
+    );
   }
 
   /**

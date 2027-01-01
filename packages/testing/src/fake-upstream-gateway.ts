@@ -127,6 +127,11 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     this.person(personId).mailbox.push({ ...reply, ...(mailId === undefined ? {} : { mailId }) });
   }
 
+  /** Puts a mail there that `readReplies` reads and names, and that changes nothing. */
+  receiveDoubted(personId: PersonId, mail: UnconfirmedMail, mailId: string): void {
+    this.person(personId).doubted.push({ mail, mailId });
+  }
+
   async setProfile(personId: PersonId, profile: PersonProfile, stop: StopSignal): Promise<void> {
     const person = await this.begin('setProfile', personId, stop);
     checkProfile(profile);
@@ -445,7 +450,12 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       replies.push(answer(person, reply));
       person.mailRead.push(mailId ?? `<${this.nextId()}@example.org>`);
     }
-    return { ...nothing, unconfirmed: this.unconfirmed.splice(0), replies, takenAsSent };
+    const unconfirmed = this.unconfirmed.splice(0);
+    for (const { mail, mailId } of person.doubted.splice(0)) {
+      unconfirmed.push(mail);
+      person.mailRead.push(mailId);
+    }
+    return { ...nothing, unconfirmed, replies, takenAsSent };
   }
 
   async readRecord(personId: PersonId): Promise<UpstreamRecord> {
@@ -504,7 +514,10 @@ export class FakeUpstreamGateway implements UpstreamGateway {
   private person(personId: PersonId): FakePerson {
     let person = this.people.get(personId);
     if (person === undefined) {
-      person = { requests: [], followUps: [], leftOut: new Set(), mailbox: [], mailRead: [] };
+      person = {
+        ...{ requests: [], followUps: [], leftOut: new Set() },
+        ...{ mailbox: [], doubted: [], mailRead: [] },
+      };
       this.people.set(personId, person);
     }
     return person;
@@ -517,6 +530,7 @@ interface FakePerson {
   readonly followUps: (LetterId & Pick<WaitingLetter, 'kind' | 'subject' | 'text'>)[];
   readonly leftOut: Set<string>;
   readonly mailbox: (BrokerReply & { readonly mailId?: string })[];
+  readonly doubted: { readonly mail: UnconfirmedMail; readonly mailId: string }[];
   readonly mailRead: string[];
 }
 

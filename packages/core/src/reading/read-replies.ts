@@ -18,7 +18,6 @@ import {
 import {
   UpstreamError,
   type MailProblem,
-  type ReadRepliesResult,
   type ReplyLogLine,
   type UpstreamGateway,
   type UpstreamRecord,
@@ -46,7 +45,6 @@ export interface ReadRepliesParts {
 }
 
 type Look = Omit<LastLook, 'lookedMyselfAt'>;
-type ReadSoFar = Pick<ReadRepliesResult, 'unconfirmed'>;
 
 /** What came of the texts. */
 interface Texts {
@@ -111,20 +109,35 @@ export class ReadReplies implements JobHandler {
   ): Promise<JobResult> {
     const { gateway, keeper, logger, looks, unclearMail } = this.parts;
     const { jobId, startedAt } = look;
+    const before = await gateway.readRecord(personId);
+    // What the tool read in a look that was cut off, or outside the app. Nobody knows any more whether it
+    // doubted one of these mails, so none of them is ever shown.
+    const left = await keeper.save(personId, [
+      ...this.repliesIn(before, undefined),
+      ...before.mailRead.map((mailId) => ({ mailId, reply: undefined })),
+    ]);
+    if (left === undefined) return FAILED;
     const read = await gateway.readReplies(personId, mailbox.login, hold);
     const { stopped, takenAsSent, unconfirmed } = read;
     const record = await gateway.readRecord(personId);
-    // At once and without a text, so that whatever comes next, the app knows who has answered.
-    const lines = linesIn(record);
+    const isOld = new Set(before.mailRead);
+    // At once and without a text, so that whatever comes next, the app knows who has answered, and about whom
+    // the tool had a doubt. A look that stopped cannot tell that, so its mails stay unknown.
     const added = await keeper.save(
       personId,
-      lines.map((line) => toMail(line, this.parts.clock.now())),
+      this.repliesIn(record, stopped === undefined ? 'later' : undefined),
+      stopped === undefined
+        ? {
+            toFetch: record.mailRead.filter((mailId) => !isOld.has(mailId)),
+            doubted: unconfirmed.flatMap(({ ref }) => (ref === undefined ? [] : [ref])),
+          }
+        : undefined,
     );
     if (added === undefined) return FAILED;
-    const isStored = new Set(added);
+    const newReplies = left.length + added.length;
     const texts =
       stopped === undefined
-        ? await this.getTexts(personId, mailbox, record, read, startedAt, hold)
+        ? await this.getTexts(personId, mailbox, record, startedAt, hold)
         : { hadMore: false, subjects: [] };
     const subjects = [
       ...unconfirmed.flatMap(({ subject }) => (subject === undefined ? [] : [subject])),
@@ -135,12 +148,12 @@ export class ReadReplies implements JobHandler {
     await looks.save(personId, {
       ...look,
       ...{ gotToEnd: stopped === undefined, whyNot, hadMore: texts.hadMore },
-      newReplies: isStored.size,
+      newReplies,
       unclearMail: unconfirmed.length + texts.subjects.length,
     });
     logger.info('Looked for replies', {
       jobId,
-      newReplies: isStored.size,
+      newReplies,
       unclearMail: unconfirmed.length + texts.subjects.length,
       // Letters that waited and that upstream now counts as sent. Nobody sent them.
       takenAsSent: takenAsSent.length,
@@ -151,12 +164,16 @@ export class ReadReplies implements JobHandler {
       : { ...FAILED, failure: whyNot ?? 'mailbox-not-read', stopped };
   }
 
+  private repliesIn(record: UpstreamRecord, text: 'later' | undefined): readonly ReadMail[] {
+    const now = this.parts.clock.now();
+    return linesIn(record).map((line) => toMail(line, now, text));
+  }
+
   /** Whatever goes wrong in here, the look itself has worked, and the next one tries again. */
   private async getTexts(
     personId: PersonId,
     mailbox: MailboxToLookInto,
     record: UpstreamRecord,
-    { unconfirmed }: ReadSoFar,
     begun: Date,
     hold: JobHold,
   ): Promise<Texts> {
@@ -179,14 +196,11 @@ export class ReadReplies implements JobHandler {
       const asked = left.slice(0, MOST_TEXTS);
       const { found, stopped } = await this.fetch(personId, mailbox, asked, record, begun, hold);
       if (found.length === 0) return { hadMore: true, subjects: [] };
-      const again = new Set(
-        found.filter((mail) => isForNextTime(mail)).map(({ mailId }) => mailId),
-      );
+      const again = new Set(found.filter(isForNextTime).map(({ mailId }) => mailId));
       const matched = matchTexts({
         waiting,
         found: found.filter(({ mailId }) => !again.has(mailId)),
         requests: record.requests,
-        unconfirmed: new Set(unconfirmed.flatMap(({ ref }) => (ref === undefined ? [] : [ref]))),
         cameBack: cameBackIn(record),
         isAll: again.size === 0 && new Set(found.map(({ mailId }) => mailId)).size === left.length,
       });
@@ -197,7 +211,7 @@ export class ReadReplies implements JobHandler {
           letterSentAt: sentAt.get(ref),
         })),
         done: matched.done,
-        tried: [...matched.tried, ...(hadItsTurn(stopped) ? again : refusedIn(found))],
+        tried: [...new Set([...matched.tried, ...hadTheirTurn(found, stopped)])],
         all,
       });
       return {
@@ -283,12 +297,16 @@ const cameBackIn = ({ requests }: UpstreamRecord): ReadonlyMap<RequestRef, numbe
   );
 
 /** That a letter came back is no text of the company, and it can be a copy of the letter. */
-const toMail = ({ day, kind, line, ref, sentAt, text }: LineOfRequest, now: Date): ReadMail => ({
+const toMail = (
+  { day, kind, line, ref, sentAt, text }: LineOfRequest,
+  now: Date,
+  content: 'later' | undefined,
+): ReadMail => ({
   mailId: undefined,
   reply: {
     ...{ ref, kind, letterSentAt: sentAt },
     receivedAt: notLaterThan(day, now),
-    content: kind === CAME_BACK ? undefined : 'later',
+    content: kind === CAME_BACK ? undefined : content,
     line: { place: line, text },
   },
 });
@@ -299,20 +317,28 @@ function notLaterThan(day: string | undefined, now: Date): Date {
   return end < now.getTime() ? new Date(end) : now;
 }
 
-const isForNextTime = (mail: FoundMail): boolean =>
+const isForNextTime = (
+  mail: FoundMail,
+): mail is Extract<FoundMail, { readonly outcome: 'not-read' }> =>
   mail.outcome === 'not-read' && (mail.because === 'refused' || mail.because === 'not-reached');
 
-const refusedIn = (found: readonly FoundMail[]): readonly string[] =>
-  found.flatMap((mail) =>
-    mail.outcome === 'not-read' && mail.because === 'refused' ? [mail.mailId] : [],
-  );
-
 /**
- * Whether a mail that was not reached counts as tried. After a lost connection it does not. When the program
- * failed, it does, because one of the mails can be the reason, and would be so each time.
+ * The mails without an answer that count as tried, so that none of them holds back the others for ever. After a
+ * lost connection, that is the mail at which it ended, because it can be the reason each time. Those after it
+ * had no turn. When the program failed, one of them all can be the reason, and nobody knows which.
  */
-const hadItsTurn = (stopped: MailboxLook['stopped']): boolean =>
-  stopped === undefined || stopped.problem === 'mailbox-not-read';
+function hadTheirTurn(
+  found: readonly FoundMail[],
+  stopped: MailboxLook['stopped'],
+): readonly string[] {
+  const isForAll = stopped === undefined || stopped.problem === 'mailbox-not-read';
+  const at = new Set(stopped?.at);
+  return found.flatMap((mail) => {
+    const { mailId } = mail;
+    if (!isForNextTime(mail)) return [];
+    return isForAll || mail.because === 'refused' || at.has(mailId) ? [mailId] : [];
+  });
+}
 
 function whyStopped(problem: MailProblem): JobFailure {
   switch (problem) {

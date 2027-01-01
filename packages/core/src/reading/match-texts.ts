@@ -7,12 +7,13 @@ import type { ReplyId } from '../replies/reply.js';
 export type MailWithText = Extract<FoundMail, { readonly outcome: 'read' }>;
 
 export interface ToMatch {
-  /** The replies that have no text yet. Each is a line in the history of its request. */
+  /**
+   * The replies that have no text yet. Each is a line in the history of its request. None of a request about
+   * which the removal tool doubted a mail (`ReadInLook`) is here.
+   */
   readonly waiting: readonly ReplyWithoutText[];
   readonly found: readonly FoundMail[];
   readonly requests: readonly Pick<UpstreamRequest, 'ref' | 'answersFrom'>[];
-  /** Requests about which mail came that upstream did not act on. */
-  readonly unconfirmed: ReadonlySet<RequestRef>;
   /** How many letters of each request came back. */
   readonly cameBack: ReadonlyMap<RequestRef, number>;
   /** Whether `found` has all mails that are left. Otherwise another one may still belong to a request. */
@@ -59,7 +60,6 @@ export function matchTexts(given: ToMatch): Matched {
     const inOrder = sortByPlace(ofCompany);
     const isSure =
       inOrder?.length === replies.length &&
-      !given.unconfirmed.has(ref) &&
       notRead <= (given.cameBack.get(ref) ?? 0) &&
       ofCompany.every(({ withThisId }) => withThisId === 1);
     if (!isSure) {

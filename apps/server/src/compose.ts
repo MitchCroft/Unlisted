@@ -295,6 +295,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const replies = new Replies({
     ...{ repository: adapters.replies, access, ids, clock, logger },
     audit: adapters.auditRepository,
+    mailboxes: adapters.credentialRepository,
   });
   const { openJobs, sendings } = adapters;
   const hash = new NodeTextHash();
@@ -336,7 +337,9 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       people,
       ...{ unclearMail, mailboxes: credentials, jobStarts },
     }),
-    looks: new MailboxLooks({ repository: adapters.looks, access, clock }),
+    looks: new MailboxLooks({
+      ...{ repository: adapters.looks, jobs: jobRepository, access, clock },
+    }),
     unclearMail,
     personAnswers: new PersonAnswers({
       access,

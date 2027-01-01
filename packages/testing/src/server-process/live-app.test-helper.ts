@@ -177,10 +177,11 @@ async function make(
 
   const { port } = relay.address() as AddressInfo;
   const { reading, sending } = zoe.mailbox.settings;
-  allowed.allow(
+  const mailServers = [
     { host: 'localhost', port, use: 'sending' },
     { host: 'localhost', port: reading.port, use: 'reading' },
-  );
+  ] as const;
+  allowed.allow(...mailServers);
   const mailSettings = { username: DETAILS.email, sending: { ...sending, port }, reading };
   const mailbox = `/api/people/${id}/mailbox`;
   expect(
@@ -200,7 +201,7 @@ async function make(
     const pressed = await press();
     expect([200, 202], pressed.body).toContain(pressed.statusCode);
     const notes = join(folder, 'notes');
-    const given: SendingProcess = { settings, notes, end: { how: 'SIGKILL', at } };
+    const given: SendingProcess = { settings, mailServers, notes, end: { how: 'SIGKILL', at } };
     const child = start(given);
     await once(child, 'exit');
     expect([child.signalCode, readFileSync(notes, 'utf8')]).toEqual([
@@ -232,6 +233,8 @@ async function make(
       cutAt = letters;
     },
     killedAt,
+    /** What the tool has written down. */
+    readRecord: gateway.readRecord,
     /** What the mail server got, in the order in which it came. */
     got: () =>
       zoe.smtp.messages.map(({ envelopeTo, raw }) => ({

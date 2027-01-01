@@ -3,6 +3,7 @@ import type {
   ChosenReplyTexts,
   FetchedTexts,
   PersonId,
+  ReadInLook,
   Reply,
   ReplyId,
   ReplyList,
@@ -19,6 +20,7 @@ import {
   eq,
   inArray,
   isNotNull,
+  like,
   lt,
   or,
   sql,
@@ -29,11 +31,14 @@ import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { inPortions } from '../requests/request-row.js';
 import * as schema from '../schema/sqlite.js';
 import {
+  ANY_DOUBT,
   HIGHEST_NUMBER,
   chosenIn,
   contentColumns,
   firstTry,
   marksOf,
+  marksToKeep,
+  notDone,
   replyRows,
   toAge,
   toAskFor,
@@ -41,6 +46,8 @@ import {
   toReply,
   toReplyTexts,
   whatToSave,
+  withDoubt,
+  withoutText,
   type SummaryValues,
 } from './reply-row.js';
 
@@ -106,7 +113,11 @@ export class SqliteReplyRepository implements ReplyRepository {
     });
   }
 
-  add(personId: PersonId, mails: readonly SeenMail[]): Promise<readonly ReplyId[] | undefined> {
+  add(
+    personId: PersonId,
+    mails: readonly SeenMail[],
+    read?: ReadInLook,
+  ): Promise<readonly ReplyId[] | undefined> {
     return this.alone((tx) => {
       const its = tx.select(CHOICE).from(person).where(eq(person.id, personId)).get();
       if (its === undefined) return undefined;
@@ -118,6 +129,12 @@ export class SqliteReplyRepository implements ReplyRepository {
           .returning({ mail: seenMail.mail })
           .all(),
       );
+      for (const marks of inPortions(marksToKeep(read))) {
+        tx.insert(seenMail)
+          .values(marks.map((mail) => ({ personId, mail, ...notDone })))
+          .onConflictDoNothing()
+          .run();
+      }
       const last = tx
         .select({ number: sql<number | null>`max(${reply.number})` })
         .from(reply)
@@ -131,7 +148,7 @@ export class SqliteReplyRepository implements ReplyRepository {
         last?.number ?? 0,
         its.texts,
       );
-      return inPortions(rows).flatMap((portion) =>
+      const added = inPortions(rows).flatMap((portion) =>
         tx
           .insert(reply)
           .values(portion)
@@ -140,6 +157,20 @@ export class SqliteReplyRepository implements ReplyRepository {
           .all()
           .map(({ id }) => asReplyId(id)),
       );
+      const waiting = tx
+        .select({ id: reply.id, ref: reply.requestRef })
+        .from(reply)
+        .where(waitForText(personId))
+        .all();
+      const doubts = tx.select(MARK).from(seenMail).where(anyDoubt(personId)).all();
+      for (const portion of inPortions(withDoubt(waiting, doubts))) {
+        const ids = portion.map(({ id }) => id);
+        tx.update(reply)
+          .set(contentColumns(withoutText(its.texts)))
+          .where(and(inArray(reply.id, ids), waitForText(personId)))
+          .run();
+      }
+      return added;
     });
   }
 
@@ -189,6 +220,7 @@ export class SqliteReplyRepository implements ReplyRepository {
       );
       if (left.length === 0) {
         tx.update(reply).set(contentColumns(otherwise)).where(waitForText(personId)).run();
+        tx.delete(seenMail).where(anyDoubt(personId)).run();
       }
       return true;
     });
@@ -341,6 +373,9 @@ const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
 
 const waitForText = (personId: PersonId): SQL | undefined =>
   and(eq(reply.personId, personId), eq(reply.noContentBecause, 'not-yet'));
+
+const anyDoubt = (personId: PersonId): SQL | undefined =>
+  and(eq(seenMail.personId, personId), like(seenMail.mail, ANY_DOUBT));
 
 const toTime = (value: unknown): unknown => (typeof value === 'number' ? new Date(value) : value);
 const toFlag = (value: unknown): unknown => (value === 0 || value === 1 ? value === 1 : value);

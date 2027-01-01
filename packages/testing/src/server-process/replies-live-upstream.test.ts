@@ -262,17 +262,23 @@ describe.skipIf(upstreamFolder === undefined)(
 
     it('[failure-contract] loses nothing when the app is killed after the tool has read a mail', async (test) => {
       const its = await world(test);
-      const { killedAt, look, messages, press, refOf, texts, zoe } = its;
+      const { killedAt, look, messages, press, readRecord, refOf, signIns, texts, zoe } = its;
       const [bravo, charlie] = [await refOf('Bravo'), await refOf('Charlie')];
-      zoe.receive(mail('bravo', bravo, DONE));
-      const before = await killedAt('before replies.add', press);
+      const messageId = '<answer-of-bravo@bravo.example.org>';
+      zoe.receive({ ...mail('bravo', bravo, DONE), messageId });
+      expect((await readRecord()).mailRead).not.toContain(messageId);
+      const before = await killedAt('after gateway.readReplies', press);
+      // The tool really had read it, so it gives it to nobody a second time.
+      expect(signIns()).toBe(1);
+      expect((await readRecord()).mailRead).toContain(messageId);
       // The look was cut off, so a reminder would wait.
       expect(before.remindersWait).toBe(true);
       zoe.receive(mail('charlie', charlie, RECEIPT));
       expect(await look()).toMatchObject({ state: 'done' });
       expect((await texts()).sort()).toEqual([
         EARLIER,
-        `Bravo Synthetic done: ${DONE}`,
+        // Nobody knows any more whether the tool had a doubt about this mail.
+        'Bravo Synthetic done: not-fetched',
         `Charlie Synthetic received: ${RECEIPT}`,
       ]);
       const told = (await messages()).join();

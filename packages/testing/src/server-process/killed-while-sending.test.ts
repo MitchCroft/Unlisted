@@ -38,10 +38,11 @@ const place = {
 
 describe('[failure-contract] [replies] a look for replies whose process is killed', () => {
   it('at any step loses no reply and tells of none twice', async () => {
-    const { known, steps } = await lookingAtEachStep({ ...place, every: 1 });
+    const { known, steps, withoutText } = await lookingAtEachStep({ ...place, every: 1 });
     expect(steps).toBeGreaterThan(30);
     // Really before, in the middle and after it.
     expect([...known].sort()).toEqual([0, 3]);
+    expect([...withoutText].sort()).toEqual([0, 1, 2, 3]);
   }, 300_000);
 });
 

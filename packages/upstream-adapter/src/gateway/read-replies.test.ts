@@ -51,9 +51,11 @@ describe('[mail-contract] what reading the mailbox gives', () => {
           { ref: SENT, kind: 'done' },
           { ref: WAITING, kind: 'wants_id', answer: { to: '', subject: 'S', body: 'A letter' } },
           { ref: SENT, kind: 'refused', answer: { to: 'a@example.org', subject: 'S', body: 'B' } },
-          { ref: SENT, kind: 'unconfirmed', subject: 'Your request' },
+          { ref: SENT, kind: 'unconfirmed', subject: '\u200bYour\u202e\u00ad request\u2066\u3164' },
           { ref: SENT, kind: 'stranger' },
           { ref: WAITING, kind: 'unreadable', subject: 'Hello' },
+          // Nothing of this one can be seen.
+          { ref: SENT, kind: 'stranger', subject: '\u200b\u2060' },
           { ref: SENT, kind: 'delayed' },
         ],
         set_aside_earlier: [
@@ -77,6 +79,7 @@ describe('[mail-contract] what reading the mailbox gives', () => {
         { ref: SENT, subject: 'Your request' },
         { ref: SENT },
         { ref: WAITING, subject: 'Hello' },
+        { ref: SENT },
         { ref: SENT },
         { subject: 'An "old" one' },
         {},

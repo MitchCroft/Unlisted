@@ -339,6 +339,52 @@ export function describeReplyRepositoryContract(
         expect(await contentOf('r2')).toBe(why);
       });
 
+      it('gets none when the removal tool doubted a mail about its request, until no mail is left', async () => {
+        const all = ['a', 'b'];
+        const doubted = [ref('alpha')];
+        await repository.add(ann, [later('r1', 2), later('r2', 2, 'bravo')], {
+          ...{ toFetch: ['a'], doubted: [] },
+        });
+        expect(await contentOf('r1')).toBe('not-yet');
+        // The one that waited since an earlier look as well.
+        await repository.add(ann, [later('r3', 3)], { toFetch: ['b'], doubted });
+        expect([await contentOf('r1'), await contentOf('r3')]).toEqual([
+          'not-fetched',
+          'not-fetched',
+        ]);
+        expect(await contentOf('r2')).toBe('not-yet');
+        // And those that later looks bring, also when nobody doubted anything in them.
+        await repository.addTexts(ann, fetched({ texts: [text('r3')], done: ['b'], all }));
+        await repository.add(ann, [later('r4', 4)], { toFetch: [], doubted: [] });
+        expect([await contentOf('r3'), await contentOf('r4')]).toEqual([
+          'not-fetched',
+          'not-fetched',
+        ]);
+        expect(await repository.listWithoutText(ann)).toEqual([
+          { id: 'r2', ref: 'bravo', place: 2 },
+        ]);
+        // It is about this person only.
+        await repository.add(ben, [later('r5', 2)], { toFetch: ['a'], doubted: [] });
+        expect((await repository.find(ben, id('r5')))?.content).toBe('not-yet');
+
+        await repository.addTexts(ann, fetched({ done: ['a'], all }));
+        await repository.add(ann, [later('r6', 5)], { toFetch: ['c'], doubted: [] });
+        expect(await contentOf('r6')).toBe('not-yet');
+      });
+
+      it('is asked for by the mails of its look, and never by one of which nobody knows more', async () => {
+        const all = ['a', 'b', 'c'];
+        await repository.add(ann, [], { toFetch: ['a'], doubted: [] });
+        // What is only remembered is done, unless somebody has said that it is to be fetched.
+        await repository.add(ann, [
+          ...['a', 'b'].map((mailId) => ({ mailId, reply: undefined })),
+          later('r1', 2),
+        ]);
+        expect(await repository.notLookedAt(ann, all)).toEqual(['a', 'c']);
+        await repository.add(ann, [], { toFetch: ['b'], doubted: [] });
+        expect(await repository.notLookedAt(ann, all)).toEqual(['a', 'c']);
+      });
+
       it('[isolation-rule-1] gets no text of another person', async () => {
         await repository.add(ann, [later('r1', 2)]);
         await repository.addTexts(ben, fetched({ texts: [text('r1')], done: ['a'], all: ['a'] }));

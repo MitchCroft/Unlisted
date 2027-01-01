@@ -55,6 +55,11 @@ export interface MailboxLook {
     readonly reason: string;
     /** The number of a system error, or the name of an error. */
     readonly code?: number | string;
+    /**
+     * The mails that it was looking for when the connection ended, so that one of them may have ended it.
+     * Mostly one. Left out when it was at no mail, or when that is not known.
+     */
+    readonly at?: readonly string[];
   };
 }
 

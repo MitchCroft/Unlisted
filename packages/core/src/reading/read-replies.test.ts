@@ -1,5 +1,6 @@
 import { KillSteps, NEVER_STOPS, readingWorld, sendingWorld } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
+import type { RequestRef } from '../ids.js';
 import { storeMailTest } from '../mailbox/mail-test-result.js';
 import type { FoundMail } from '../ports/reply-text-reader.js';
 import type { MailProblem } from '../ports/upstream.js';
@@ -21,9 +22,15 @@ const content = (more: Partial<ReplyContent>): ReplyContent => ({
   ...{ isCut: false, hasAttachments: false },
   ...more,
 });
+/** Of such a mail, nobody knows which request it is about. */
 const notThere = (because: string): Partial<FoundMail> =>
-  ({ outcome: 'not-read', because }) as Partial<FoundMail>;
+  ({ outcome: 'not-read', because, ref: undefined }) as object as Partial<FoundMail>;
 const DONE = { outcome: 'done' };
+const LOST = { problem: 'server-unreachable', reason: 'x' } as const;
+const twoOf = ({ refs: [alpha, bravo] }: World) => {
+  if (alpha === undefined || bravo === undefined) throw new Error('Two letters went');
+  return [alpha, bravo] as const;
+};
 
 /** A receipt and an answer of one company, and a question of another one. */
 async function threeReplies(): Promise<World> {
@@ -67,8 +74,12 @@ describe('[replies] a look for replies', () => {
     await (await threeReplies()).look({ steps: all });
     expect(all.taken.length).toBeGreaterThan(30);
     const before = all.taken.indexOf('before gateway.readReplies');
+    const read = all.taken.indexOf('after gateway.readReplies');
+    const noted = all.taken.indexOf('after keeper.save', read);
     const after = all.taken.indexOf('after keeper.addTexts');
-    expect([before > 0, after > before]).toEqual([true, true]);
+    expect([before > 0, read > before, noted > read, after > noted]).toEqual(
+      Array.from({ length: 4 }, () => true),
+    );
 
     for (let killAt = 0; killAt < all.taken.length; killAt += 1) {
       const where = `${String(killAt)}: ${all.taken[killAt] ?? ''}`;
@@ -81,7 +92,13 @@ describe('[replies] a look for replies', () => {
 
       await world.restart();
       expect(await world.look(), where).toEqual(DONE);
-      expect(await shown(world), where).toEqual(ALL_THREE);
+      // Between these two, only the process that ended knew whether the tool doubted a mail.
+      const isForgotten = killAt >= read && killAt < noted;
+      expect(await shown(world), where).toEqual(
+        isForgotten
+          ? ['done: not-fetched', 'received: not-fetched', 'unclear: not-fetched']
+          : ALL_THREE,
+      );
       expect([...world.told].sort(), where).toEqual(toldOfThree(world));
       expect((await world.looks.find(zoe))?.gotToEnd, where).toBe(true);
     }
@@ -319,19 +336,10 @@ describe('[replies] [reply-text] the texts of a look', () => {
 
   it('[abuse-limits] are fetched in turns when there are very many, and none is left out', async () => {
     const world = await lettersWent();
-    const [alpha, bravo] = world.refs;
-    if (alpha === undefined || bravo === undefined) throw new Error('Two letters went');
+    const [alpha] = twoOf(world);
     // Mail of companies that names no request comes first.
-    const other: FoundMail = {
-      ...{ mailId: '', withThisId: 1, outcome: 'not-read', because: 'names-no-request' },
-    };
-    const many = Array.from({ length: 450 }, (_, index) => `<other-${String(index)}@example.org>`);
-    for (const mailId of many) world.reader.mails.set(mailId, [{ ...other, mailId }]);
-    const readRecord = async (): ReturnType<typeof world.gateway.readRecord> => {
-      const record = await world.gateway.readRecord(zoe);
-      return { ...record, mailRead: [...many, ...record.mailRead] };
-    };
-    const gateway = { readRecord, readReplies: world.gateway.readReplies.bind(world.gateway) };
+    const many = otherMail(world, 450);
+    const gateway = withMore(world, many);
     world.receive(alpha, 'done', { content: content({ text: 'It is gone.' }) });
 
     await world.look({ parts: { gateway } });
@@ -363,6 +371,199 @@ describe('[replies] [reply-text] the texts of a look', () => {
     expect([asked, world.reader.asked.length]).toEqual([3, 0]);
     await world.look();
     expect(await shown(world)).toEqual(ALL_THREE);
+  });
+});
+
+/** Mail of companies that names no request. */
+function otherMail({ reader }: World, count: number): readonly string[] {
+  const ids = Array.from({ length: count }, (_, index) => `<other-${String(index)}@example.org>`);
+  for (const mailId of ids) {
+    reader.mails.set(mailId, [
+      { ...{ mailId, withThisId: 1, outcome: 'not-read', because: 'names-no-request' } },
+    ]);
+  }
+  return ids;
+}
+
+/** The tool reads these in its first look as well, and has them in front of all others. */
+function withMore({ gateway }: World, many: readonly string[]) {
+  let isRead = false;
+  return {
+    readRecord: async (): ReturnType<typeof gateway.readRecord> => {
+      const record = await gateway.readRecord(zoe);
+      return { ...record, mailRead: [...(isRead ? many : []), ...record.mailRead] };
+    },
+    readReplies: (...given: Parameters<typeof gateway.readReplies>) => {
+      isRead = true;
+      return gateway.readReplies(...given);
+    },
+  };
+}
+
+describe('[replies] [reply-text] the text of a mail that the removal tool doubted', () => {
+  const FORGED = content({ text: 'marker: pay here' });
+  /** A mail that says it is from the company. The tool reads it, and does nothing with it. */
+  const doubt = (world: World, ref: RequestRef): void => {
+    const broker = world.gateway.brokers.find((_, index) => world.refs[index] === ref);
+    const mailId = '<000-doubted@broker.example.org>';
+    world.reader.mails.set(mailId, [
+      {
+        ...{ mailId, withThisId: 1, outcome: 'read', ref, receivedAt: NOW, place: [0, 99] },
+        ...{ senderAddress: broker?.email ?? '', content: FORGED },
+      },
+    ]);
+    world.gateway.receiveDoubted(zoe, { ref, subject: 'Re: request' }, mailId);
+  };
+  const expectNone = async (world: World, expected: readonly string[]): Promise<void> => {
+    expect(await shown(world)).toEqual(expected);
+    expect(JSON.stringify(await world.stored())).not.toContain('marker');
+  };
+
+  it.each<[string, (world: World) => void]>([
+    ['in the same look', () => undefined],
+    [
+      'with the next look, after the connection was lost',
+      (world) => {
+        world.reader.look = { foldersNotFound: [], stopped: LOST };
+      },
+    ],
+  ])('is not shown in place of the real one that is gone: %s', async (_what, goWrong) => {
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    const { look } = world.reader;
+    world.receive(alpha, 'done', notThere('not-found'));
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    doubt(world, alpha);
+    goWrong(world);
+    await world.look();
+    world.reader.look = look;
+    await world.look();
+    // The other company is not affected.
+    await expectNone(world, ['done: not-fetched', 'received: We got it.']);
+  });
+
+  it('is not shown at a reply that comes only with a later look', async () => {
+    const world = await lettersWent();
+    const [alpha] = twoOf(world);
+    const { look } = world.reader;
+    doubt(world, alpha);
+    // Another company waits, so that the texts are asked for.
+    world.receive(twoOf(world)[1], 'received', { content: content({ text: 'We got it.' }) });
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    await world.look();
+    world.receive(alpha, 'done', notThere('names-no-request'));
+    await world.look();
+    world.reader.look = look;
+    await world.look();
+    await expectNone(world, ['done: not-fetched', 'received: We got it.']);
+  });
+
+  it('is not shown when it is over the limit of one look', async () => {
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    const gateway = withMore(world, otherMail(world, 320));
+    world.receive(alpha, 'done', notThere('not-found'));
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    doubt(world, alpha);
+    await world.look({ parts: { gateway } });
+    await expectNone(world, ['done: not-fetched', 'received: not-yet']);
+    await world.look({ parts: { gateway } });
+    await expectNone(world, ['done: not-fetched', 'received: We got it.']);
+  });
+
+  it.each([
+    ['the app ended before it noted that', 'after gateway.readReplies'],
+    ['the app ended right after it noted that', 'after keeper.save'],
+  ])('is not shown after %s', async (_what, step) => {
+    const all = new KillSteps();
+    await (await threeReplies()).look({ steps: all });
+    const killAt = all.taken.indexOf(step, all.taken.indexOf('after gateway.readReplies'));
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    doubt(world, alpha);
+    expect(await world.look({ steps: new KillSteps(killAt) })).toBeUndefined();
+    // Another reply comes meanwhile, and its mail is not doubted.
+    world.receive(alpha, 'received', notThere('names-no-request'));
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    await world.look();
+    await expectNone(world, ['received: We got it.', 'received: not-fetched']);
+  });
+
+  it('is not shown after a look that stopped when the tool had saved what it read', async () => {
+    const world = await lettersWent();
+    const [alpha] = twoOf(world);
+    world.receive(alpha, 'done', notThere('not-found'));
+    doubt(world, alpha);
+    const gateway = {
+      readRecord: world.gateway.readRecord.bind(world.gateway),
+      readReplies: async (...given: Parameters<typeof world.gateway.readReplies>) => ({
+        ...(await world.gateway.readReplies(...given)),
+        ...{ unconfirmed: [{}], stopped: 'interrupted' as const },
+      }),
+    };
+    expect(await world.look({ parts: { gateway } })).toMatchObject({ outcome: 'failed' });
+    await expectNone(world, ['done: not-fetched']);
+    await world.look();
+    await expectNone(world, ['done: not-fetched']);
+  });
+});
+
+describe('[replies] [reply-text] what counts as a try', () => {
+  const one = async (): Promise<World> => {
+    const world = await lettersWent();
+    world.receive(twoOf(world)[0], 'received', { content: content({ text: 'We got it.' }) });
+    return world;
+  };
+
+  it('is a lost connection for the mail at which it ended, so it does not hold back the others', async () => {
+    const world = await lettersWent();
+    const [alpha, bravo] = twoOf(world);
+    const ends = world.receive(alpha, 'done', { content: content({ text: 'It is gone.' }) });
+    world.reader.endsAt.add(ends);
+    world.receive(bravo, 'received', { content: content({ text: 'We got it.' }) });
+    await world.look();
+    expect(await shown(world)).toEqual(['done: not-yet', 'received: not-yet']);
+    // Now it is the last one that is asked for.
+    await world.look();
+    expect(await shown(world)).toEqual(['done: not-yet', 'received: We got it.']);
+    await world.look();
+    expect(await shown(world)).toEqual(['done: not-fetched', 'received: We got it.']);
+    await world.look();
+    expect(world.reader.asked).toHaveLength(3);
+  });
+
+  it('is no lost connection of which nobody knows at which mail it was', async () => {
+    const world = await one();
+    const { look } = world.reader;
+    world.reader.look = { foldersNotFound: [], stopped: LOST };
+    for (let count = 0; count < 5; count += 1) await world.look();
+    expect(await shown(world)).toEqual(['received: not-yet']);
+    world.reader.look = look;
+    await world.look();
+    expect(await shown(world)).toEqual(['received: We got it.']);
+  });
+
+  it('is a program that failed, because one of the mails can be the reason', async () => {
+    const world = await one();
+    const stopped = { problem: 'mailbox-not-read', reason: 'x' } as const;
+    world.reader.look = { foldersNotFound: [], stopped };
+    for (const expected of ['not-yet', 'not-yet', 'not-fetched', 'not-fetched']) {
+      await world.look();
+      expect(await shown(world)).toEqual([`received: ${expected}`]);
+    }
+    expect(world.reader.asked).toHaveLength(3);
+  });
+
+  it('[mail-connection] is never a second one with a password that was refused', async () => {
+    const world = await one();
+    const gateway = withMore(world, otherMail(world, 150));
+    world.reader.look = {
+      foldersNotFound: [],
+      stopped: { problem: 'wrong-password', reason: 'x' },
+    };
+    await world.look({ parts: { gateway } });
+    // There are 151 mails to ask for, and one sign-in is for 100.
+    expect(world.reader.asked).toHaveLength(1);
   });
 });
 

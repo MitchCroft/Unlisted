@@ -78,14 +78,16 @@ export const replyRoutes = {
     access: { person: 'manage' },
   }),
   /**
-   * "I looked myself, there is no answer": reminders do not wait any more for a look that failed
-   * (`LettersToCheck.remindersWait`). The next look that fails ends that.
+   * "I looked myself, there is no answer": reminders do not wait any more for this look, which failed
+   * (`LettersToCheck.failedLook`). The next look that fails ends that. Refused with `another-look` when it is
+   * not the last look any more, or still on.
    */
   lookedMyself: route<undefined>()({
     method: 'POST',
     url: '/api/people/:personId/replies/looked-myself',
     access: { person: 'manage' },
     ownerOnly: true,
+    body: object({ look: id }),
   }),
   reply: route<ReplyAnswer>()({ method: 'GET', url, access: { person: 'view' } }),
   markReplyRead: route<undefined>()({

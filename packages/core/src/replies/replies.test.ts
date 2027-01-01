@@ -2,8 +2,10 @@ import {
   FakeAccessRepository,
   FakeAuditRepository,
   FakeClock,
+  FakeCredentialRepository,
   FakeReplyRepository,
   RecordingLogger,
+  sendingWorld,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { AccessService, type Actor } from '../access/authorise.js';
@@ -59,13 +61,37 @@ async function world() {
   await add(ann, 'r1');
   await add(ben, 'r2');
   const audit = new FakeAuditRepository(clock);
+  const mailboxes = new FakeCredentialRepository();
   const replies = new Replies({
-    ...{ repository, access: new AccessService(access), audit, clock, logger },
+    ...{ repository, mailboxes, access: new AccessService(access), audit, clock, logger },
     ids: new SequentialUuids(),
   });
-  return { replies, repository, audit, clock, logger, add };
+  return { replies, repository, mailboxes, audit, clock, logger, add };
 }
 type World = Awaited<ReturnType<typeof world>>;
+
+describe('[replies] a reply whose text was not fetched yet', () => {
+  it('says that the next look gets it only while there is a mailbox to look into', async () => {
+    const { mailboxes, replies, repository } = await world();
+    const later = { ...reply('r3'), content: 'later', line: { place: 1, text: 'x' } } as const;
+    await repository.add(ann, [{ mailId: undefined, reply: later }]);
+    const r3 = asReplyId('r3');
+    const says = async () => {
+      const [list, one] = [await replies.list(viewer, ann), await replies.find(viewer, ann, r3)];
+      if (!list.ok || !one.ok) throw new Error('Not allowed');
+      return [list.replies.map(({ content: its }) => its), one.reply.content];
+    };
+    // Nobody will look for it. The mail may still be in the mailbox, for the person to read.
+    expect(await says()).toEqual([['kept', 'not-fetched'], 'not-fetched']);
+    await mailboxes.addMailConnection({
+      ...{ id: sendingWorld.MAILBOX_ID, personId: ann, kind: 'smtp', preset: undefined },
+      ...{ settings: sendingWorld.MAIL_SETTINGS, lastTest: undefined, sealedSecret: 'sealed' },
+    });
+    expect(await says()).toEqual([['kept', 'not-yet'], 'not-yet']);
+    await mailboxes.removeMailConnection(ann, sendingWorld.MAILBOX_ID);
+    expect(await says()).toEqual([['kept', 'not-fetched'], 'not-fetched']);
+  });
+});
 
 describe('[isolation-rule-2] replies', () => {
   const reads: readonly [string, (it: World, who: Actor, person: PersonId) => Promise<unknown>][] =

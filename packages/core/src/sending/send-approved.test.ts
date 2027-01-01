@@ -369,10 +369,26 @@ describe('[replies] reminders after a look that failed', () => {
     expect((await it.last()).ended).toMatchObject({ stopped: 'look-failed' });
     expect(it.delivered()).toHaveLength(before);
 
-    await it.looks.lookedMyself(zoe, it.clock.now());
+    await it.looks.lookedMyself(zoe, look.jobId, it.clock.now());
     await it.approved();
     expect(await it.run()).toMatchObject({ outcome: 'done' });
     expect(it.delivered()).toHaveLength(before + 2);
+  });
+
+  it('do not go when the look fails while the job is at work', async () => {
+    const it = await withReminder();
+    const before = it.delivered().length;
+    const [first, ...others] = (await it.waiting()).map(shown);
+    if (first === undefined) throw new Error('No reminder');
+    await it.approved({ setAside: [first], letters: others });
+    const setAside: UpstreamGateway['setAside'] = async (...given) => {
+      await it.gateway.setAside(...given);
+      await it.looks.save(zoe, look);
+    };
+    const gateway = { ...bound(it.gateway), setAside };
+    expect(await it.run({ parts: { gateway } })).toMatchObject(NOTHING_SENT);
+    expect((await it.last()).ended).toMatchObject({ stopped: 'look-failed' });
+    expect(it.delivered()).toHaveLength(before);
   });
 
   it('do not keep first letters from going', async () => {

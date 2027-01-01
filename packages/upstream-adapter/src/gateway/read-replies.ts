@@ -7,7 +7,8 @@ import type {
   UnconfirmedMail,
   UpstreamRecord,
 } from '@unlisted/core';
-import { isRecord, isString, isStrings, own, type JsonRecord } from '../state/json.js';
+import { oneLine } from '../reply-text/seen-text.js';
+import { isRecord, isStrings, own, type JsonRecord } from '../state/json.js';
 import { unexpected } from './decisions-refusal.js';
 import { toReply } from './decisions-replies.js';
 import { requireRecord } from './decisions-upstream.js';
@@ -221,8 +222,7 @@ function toAnswer(value: unknown): Answer {
     const reply = toReply(mail);
     if (reply === undefined) throw unexpected(TOOL);
     if (NOT_ACTED_ON.includes(reply.kind)) {
-      const subject = own(mail, 'subject');
-      const named = { ref: reply.ref, ...(isString(subject) ? { subject } : {}) };
+      const named = { ref: reply.ref, ...subjectOf(own(mail, 'subject')) };
       unconfirmed.push(named);
       if (reply.kind === 'unreadable') unreadable.push(named);
     } else {
@@ -231,10 +231,15 @@ function toAnswer(value: unknown): Answer {
   }
   // Upstream keeps these from a run of its own command that did not get to the end, as one text each.
   for (const text of earlier) {
-    const subject = / Subject: "(.*)"\.$/s.exec(text)?.[1];
-    unconfirmed.push(subject === undefined ? {} : { subject });
+    unconfirmed.push(subjectOf(/ Subject: "(.*)"\.$/s.exec(text)?.[1]));
   }
   return { replies, unconfirmed, unreadable, foldersNotFound };
+}
+
+/** A stranger wrote it. Without the letters that nobody sees, like the texts of replies. */
+function subjectOf(said: unknown): Pick<UnconfirmedMail, 'subject'> {
+  const subject = typeof said === 'string' ? oneLine(said).trim() : '';
+  return subject === '' ? {} : { subject };
 }
 
 const isListOfRecords = (value: unknown): value is JsonRecord[] =>

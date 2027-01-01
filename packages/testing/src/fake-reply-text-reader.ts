@@ -18,10 +18,25 @@ export class FakeReplyTextReader implements ReplyTextReader {
   readonly mails = new Map<string, readonly FoundMail[]>();
   /** With `stopped` in it, nothing is found any more. */
   look: MailboxLook = { foldersNotFound: [] };
+  /** At each of these, the connection is lost. What was asked for after it is not reached. */
+  readonly endsAt = new Set<string>();
 
   read(_mailbox: MailboxLogin, question: ReplyQuestion, stop: StopSignal): Promise<FoundTexts> {
     if (stop.aborted) return Promise.reject(toldToStop());
     this.asked.push(question);
+    const end = question.mailIds.findIndex((mailId) => this.endsAt.has(mailId));
+    const at = question.mailIds[end];
+    if (at !== undefined) {
+      const stopped = { problem: 'server-unreachable', reason: 'x', at: [at] } as const;
+      const notReached = { withThisId: 0, outcome: 'not-read', because: 'not-reached' } as const;
+      return Promise.resolve({
+        ...{ foldersNotFound: [], stopped },
+        mails: question.mailIds.flatMap(
+          (mailId, place) =>
+            (place < end ? this.mails.get(mailId) : undefined) ?? [{ mailId, ...notReached }],
+        ),
+      });
+    }
     const because = this.look.stopped === undefined ? 'not-found' : 'not-reached';
     return Promise.resolve({
       ...this.look,

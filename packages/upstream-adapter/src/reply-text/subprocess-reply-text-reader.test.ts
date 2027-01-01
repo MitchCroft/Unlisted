@@ -544,6 +544,7 @@ describe.skipIf(!machine?.landlock)(
       expect(stopped).toEqual({
         problem: 'mailbox-not-read',
         reason: 'the replies are longer than what is read at once',
+        at: ids.slice(6),
       });
       const read = mails.filter(({ outcome }) => outcome === 'read');
       expect(read).toHaveLength(120);
@@ -818,7 +819,7 @@ describe.skipIf(!machine?.landlock)(
       const server = await scriptedImapServer({ script: until(() => '') }, onTestFinished);
       bench.trust(server.certificatePem);
       const { mails, stopped } = await bench.read(server, IDS, { limits });
-      expect(stopped).toEqual(TOO_SLOW);
+      expect(stopped).toEqual({ ...TOO_SLOW, at: ['<2@example.net>'] });
       expect(mails).toMatchObject([{ content: { text: THANKS } }, { because: 'not-reached' }]);
       expect(bench.running()).toEqual([]);
     });
@@ -830,9 +831,29 @@ describe.skipIf(!machine?.landlock)(
       });
       const server = await scriptedImapServer({ script }, onTestFinished);
       bench.trust(server.certificatePem);
-      const { mails, stopped } = await bench.read(server, IDS);
-      expect(stopped).toMatchObject({ problem: 'server-unreachable' });
-      expect(mails).toMatchObject([{ content: { text: THANKS } }, { because: 'not-reached' }]);
+      const all = [...IDS, '<3@example.net>'];
+      const { mails, stopped } = await bench.read(server, all);
+      // This mail can be the reason, and would be so the next time as well.
+      expect(stopped).toMatchObject({ problem: 'server-unreachable', at: ['<2@example.net>'] });
+      expect(mails).toMatchObject([
+        { content: { text: THANKS } },
+        { because: 'not-reached' },
+        { because: 'not-reached' },
+      ]);
+      expect(JSON.stringify(bench.logger.entries)).not.toContain('<2@');
+    });
+
+    it('says of which mails it was when the mail server hangs up at one without an id', async () => {
+      const script: Script = (tag, command, rest, socket) => {
+        if (!rest.includes('SINCE')) return honest(first)(tag, command, rest, socket);
+        socket.destroy();
+        return '';
+      };
+      const server = await scriptedImapServer({ script }, onTestFinished);
+      bench.trust(server.certificatePem);
+      const hashes = ['0a', '0b'].map((each) => `sha256:${each.repeat(32)}`);
+      const { stopped } = await bench.read(server, ['<1@example.net>', ...hashes]);
+      expect(stopped).toMatchObject({ problem: 'server-unreachable', at: hashes });
     });
 
     it.each([
