@@ -4,7 +4,7 @@
 
 **The problem.** The service only says who somebody is ([decision 0030](0030-signing-in-with-a-service.md)). The app has to say which account that is, whether they may come in, and whether they are an admin. A mistake gives one person the data of another, or leaves nobody who can manage the app.
 
-**Decision.** `ServiceAccounts` in `packages/core/src/auth/external` answers with an account or with a reason. It starts no session and knows no page. In this order:
+**Decision.** `ServiceAccounts` in `packages/core/src/auth/external` answers with an account or with a reason. It knows no page, and starts no session by itself: whoever asks can hand in one that begins in the same step ([decision 0032](0032-the-way-through-the-service.md)). In this order:
 
 1. **Can the app use what the service says?** An address that is none and a subject that a database cannot store are refused.
 2. **Who is it?** The issuer and the subject say so, letter by letter, and nothing else does.

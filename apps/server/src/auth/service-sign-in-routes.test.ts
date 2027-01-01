@@ -50,6 +50,7 @@ describe('[oidc-login] signing in through the service', () => {
     const back = await comeBack(browser, visit(service, pressed));
     expect(sentTo(back)).toEqual([303, '/']);
     expect(back.body).toBe('');
+    for (const { headers } of [pressed, back]) expect(headers['cache-control']).toBe('no-store');
     expect([...browser.cookies.keys()]).toEqual([SESSION_COOKIE]);
     expect(await whoIs(browser)).toMatchObject({
       displayName: 'Ada Example',

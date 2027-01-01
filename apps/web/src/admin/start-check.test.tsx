@@ -60,6 +60,19 @@ describe('[start-check] the check after the first start', () => {
     expect(rows()[0]).toContain('It opens every saved mailbox password.');
   });
 
+  it('says what a look at the sign-in service can tell, and what not', async () => {
+    const answer: StartCheckAnswer = {
+      ...{ address: 'https://unlisted.example.org', hasMailboxes: false },
+      points: [{ what: 'service', state: 'right' }],
+    };
+    const pretend = new PretendServer();
+    pretend.behave({ kind: 'answers', status: 200, body: answer }, 'startCheck');
+    await openApp(PAGE, pretend);
+    expect(rows()).toEqual([
+      expect.stringMatching(/^The sign-in serviceIt answers, and is the one/),
+    ]);
+  });
+
   it('shows the code of what is wrong, and really looks again', async () => {
     const { asked } = await openApp(PAGE, checking({ data: ['wrong', 'DISK-02'] }, {}));
     expect(title()).toHaveTextContent('One thing is not right yet');
@@ -102,6 +115,7 @@ describe('[start-check] the check after the first start', () => {
   });
 
   it.each([
+    ['service', 'The sign-in service could not be looked at (APP-01)'],
     ['data', 'The place for the data could not be looked at (APP-01)'],
     ['key', 'The key for passwords could not be looked at (APP-01)'],
     ['limits', 'The limits for the work in the background could not be looked at (APP-01)'],

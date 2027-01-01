@@ -222,6 +222,29 @@ describe('[auth-config] settings with which nobody could get in', () => {
   });
 });
 
+describe('[auth-config] a service that is asked without encryption', { timeout: 30_000 }, () => {
+  const warnings = () => logger.entries.filter(({ level }) => level === 'warn');
+
+  it('is named in the log at each start, and nobody asks it before somebody signs in', async () => {
+    for (let times = 0; times < 2; times += 1) {
+      await start({});
+      expect(warnings()).toEqual([
+        {
+          level: 'warn',
+          message: expect.stringContaining('OIDC_ALLOW_HTTP') as unknown,
+          fields: { problemCode: 'START-35' },
+        },
+      ]);
+    }
+    expect(service.asked).toEqual([]);
+  });
+
+  it('is not what an https address is, whatever the setting says', async () => {
+    await start({ OIDC_ISSUER: 'https://id.example.org/' });
+    expect(warnings()).toEqual([]);
+  });
+});
+
 describe('[first-start] from the first sign-in to the set-up', { timeout: 30_000 }, () => {
   it('is the same way as with a password: the check, and then the details', async () => {
     await start({ ...ADMINS, ...NO_PASSWORDS });

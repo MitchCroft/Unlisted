@@ -33,6 +33,8 @@ export const accountAnswers: Answers<
   | 'signIn'
   | 'signOut'
   | 'makeFirstAdmin'
+  | 'beginAtService'
+  | 'signInSettings'
   | 'messages'
   | 'openMessage'
   | 'markMessage'
@@ -64,6 +66,8 @@ export const accountAnswers: Answers<
 
   door: ({ world }) => ({
     needsFirstAdmin: world.needsFirstAdmin,
+    // All admins of this one have a password.
+    takesCode: world.needsFirstAdmin,
     takesPasswords: world.takesPasswords,
     needsHttps: world.needsHttps,
   }),
@@ -89,6 +93,12 @@ export const accountAnswers: Answers<
     world.displayName = body.displayName;
     return undefined;
   },
+
+  // There is no sign-in service here until the pages for it are (#176).
+  beginAtService: () => {
+    throw refuse('no-service');
+  },
+  signInSettings: ({ world }) => ({ takesPasswords: world.takesPasswords }),
 
   messages: ({ world, asks: { query } }) => {
     const [newest] = world.messages;

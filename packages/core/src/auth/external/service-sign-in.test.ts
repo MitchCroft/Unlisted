@@ -12,6 +12,7 @@ import {
   LOGINS,
   ServiceSignIn,
   TRIES_WITHOUT_ACCOUNT,
+  problemCodeOfService,
   type Begun,
   type ServiceSignInResult,
 } from './service-sign-in.js';
@@ -163,6 +164,18 @@ describe('signing in through the service', () => {
       },
     );
 
+    it.each([
+      ['no-answer', 'SIGNIN-07'],
+      ['not-encrypted', 'SIGNIN-08'],
+      ['another-issuer', 'SIGNIN-09'],
+      ['client-refused', 'SIGNIN-10'],
+      ['proof-time', 'SIGNIN-11'],
+      ['denied', 'SIGNIN-12'],
+      ['another-login', 'SIGNIN-13'],
+    ] as const)('has one code for all that is solved in the same way: %s', (problem, code) => {
+      expect(problemCodeOfService(problem)).toBe(code);
+    });
+
     it('is logged with its code, and with what the service calls itself', async () => {
       const named = 'https://other.example.org/';
       const fails = vi.spyOn(provider, 'startLogin');
@@ -233,6 +246,16 @@ describe('signing in through the service', () => {
       expect(await comeIn()).toEqual({ ok: false, outcome: 'wait' });
       // Nobody else waits for that.
       person({ subject: 'person-8' });
+      expect(await comeIn()).toMatchObject({ ok: true });
+    });
+
+    it('does not count what went wrong in the app itself', async () => {
+      const fails = vi.spyOn(app.serviceAccountRepository, 'signIn');
+      fails.mockRejectedValue(new Error('made-up'));
+      for (let index = 0; index < TRIES_WITHOUT_ACCOUNT.tries + 2; index += 1) {
+        await expect(comeIn(`192.0.2.${String(index)}`)).rejects.toThrow('made-up');
+      }
+      fails.mockRestore();
       expect(await comeIn()).toMatchObject({ ok: true });
     });
 

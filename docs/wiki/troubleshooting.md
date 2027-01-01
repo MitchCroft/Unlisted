@@ -1077,15 +1077,17 @@ If several poolers share one address, look at each of them. When there are four 
 
 ### START-23: With weaker protection, a job could read a file that holds a secret
 
-**What it means.** `JOB_ISOLATION` is `weaker`. A job can then read every file that the app can read, and that includes the file with the key, the one with the address of the database and its password, or the one with the code for the first admin. `reason` names the setting. A variable is not a full protection either, only a better one: JOB-03 says what a job can still do.
+**What it means.** `JOB_ISOLATION` is `weaker`. A job can then read every file that the app can read, and that includes the file with the key, the one with the address of the database and its password, the one with the code for the first admin, or the one with the secret for the sign-in service. `reason` names the setting. A variable is not a full protection either, only a better one: JOB-03 says what a job can still do.
 
-The app looks only at these three settings. Any other file with a secret that the app can read is open to a job as well, and the app does not notice it. An example is a password file for Postgres, such as `.pgpass`.
+The app looks only at these four settings. Any other file with a secret that the app can read is open to a job as well, and the app does not notice it. An example is a password file for Postgres, such as `.pgpass`.
 
 This does not depend on the system. The app also stops where it could limit jobs, and there you can simply take `JOB_ISOLATION` out.
 
-**How to check.** Look for `SECRET_KEY_FILE`, `DATABASE_URL_FILE` and `SETUP_TOKEN_FILE` in the output of `docker compose config`. With SQLite the second one does not count.
+**How to check.** Look for `SECRET_KEY_FILE`, `DATABASE_URL_FILE`, `SETUP_TOKEN_FILE` and `OIDC_CLIENT_SECRET_FILE` in the output of `docker compose config`. With SQLite the second one does not count.
 
 **How to fix it.** If `reason` names `SETUP_TOKEN`, take out `SETUP_TOKEN_FILE`. Once there is an admin, nothing needs it. Until then, the app makes a code by itself and shows it in its log.
+
+If `reason` names `OIDC_CLIENT_SECRET`, give the app the secret as the variable `OIDC_CLIENT_SECRET`, and take out `OIDC_CLIENT_SECRET_FILE`.
 
 For the other two: if the system can limit jobs, take `JOB_ISOLATION` out and leave the files as they are. JOB-01 says how to find out. Otherwise, the app has to get the key from the variable itself. Do these steps in this order, and take out only what they name. **Do not delete the file with the key, and do not make a new key.** Without the old one, nobody can open the saved passwords again.
 
@@ -1291,6 +1293,41 @@ If it already is `[ALL]`, look whether something starts the container as root, s
 
 **How to fix it.** Write a number such as `30`, or take the setting out. Then it is 50. To send nothing at all, you need no setting: nothing goes that nobody has approved.
 
+### START-33: A setting of the sign-in service is missing or cannot be used
+
+**What it means.** Something is wrong with one of the settings that begin with `OIDC_`. `reason` names it and says what it takes. The app does not start with a wrong one, because it could let in people who are not meant to come in. So it also refuses a name that it does not know: `OIDC_USERS_GROUP` in place of `OIDC_USER_GROUP` would let everybody in.
+
+**How to check.** `docker compose config` shows which settings reach the app. It shows the secret too, so do not give that text to anybody. Common reasons:
+
+- `OIDC_ISSUER`, `OIDC_CLIENT_ID` or `OIDC_CLIENT_SECRET` is not there. A service needs all three. Any other `OIDC_` setting without them is refused as well.
+- `OIDC_ISSUER` is the address of a page, or of the description that ends with `/.well-known/openid-configuration`. It has to be the address by which the service calls itself. Services often call it the issuer.
+- `OIDC_ISSUER` begins with `http://`.
+- There are quotes around a value, or `yes` in place of `true`.
+
+**How to fix it.** Correct the setting that `reason` names, and start the app again. To sign in without a service, take all settings out that begin with `OIDC_`. Use `OIDC_ALLOW_HTTP` only in a network where you trust everybody and every device, and read START-35 first.
+
+### START-34: With these settings, nobody could sign in or become an admin
+
+**What it means.** `PASSWORD_SIGN_IN` is `false`, so everybody has to come through the sign-in service. That needs more settings, and one of them is missing or says the opposite. `reason` says which. Or `PASSWORD_SIGN_IN` is neither `true` nor `false`.
+
+**How to check.** With `PASSWORD_SIGN_IN=false`, all of these have to be right:
+
+- There is a sign-in service: `OIDC_ISSUER`, `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET`.
+- `OIDC_ADMIN_GROUP` names a group of the service. Whoever is in it is an admin. Without it, nobody could become one.
+- `OIDC_AUTO_ACCOUNTS` is not `false`. There are no invitations without passwords, so nobody new could get in.
+
+**How to fix it.** Correct what is missing, or take `PASSWORD_SIGN_IN` out. Then people sign in with a password as well. To choose who gets in through the service, set `OIDC_USER_GROUP`.
+
+### START-35: The sign-in service is asked without encryption
+
+**What it means.** `OIDC_ISSUER` begins with `http://`, and you have set `OIDC_ALLOW_HTTP` to `true`. Everything works. But whoever can read what goes through the network between Unlisted and the service learns the secret of Unlisted there. And whoever can change it can sign in to Unlisted as anybody, also as an admin. This warning comes with each start, whatever `LOG_LEVEL` says.
+
+**How to check.** There is nothing to check. The app does what the setting says. Between two containers on one computer, nobody else can listen. But browsers use the same address, and they come over your network.
+
+**How to fix it.** Give the service an `https://` address, write that one into `OIDC_ISSUER`, and take `OIDC_ALLOW_HTTP` out. Then make a new client secret in the service.
+
+**If people have signed in through the service before, read this first.** The address is stored with each of them. With another one, everybody is somebody new to Unlisted, and whoever has an account with the same email address is refused (SIGNIN-03). So change it before people begin.
+
 ## The record of a person's requests
 
 ### RECORD-01: Mail in the mailbox made the record of the requests unusable
@@ -1447,17 +1484,17 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 **What it means.** A group is set for admins or for users, but the answer of the service has no list of groups. So Unlisted cannot tell whether the person may come in, and refused them. They read "You do not have access". Nobody has lost anything by it: open sessions go on, and admins stay admins.
 
-**How to check.** If it happens to everybody, the service does not send the groups, or sends them under another name than the one that is set in Unlisted. If it happens to one person, look how many groups they are in: some services leave the list out when it is too long.
+**How to check.** If it happens to everybody, the service does not send the groups, or sends them under another name than the one in `OIDC_GROUPS_CLAIM`, which is `groups` unless you have set it. If it happens to one person, look how many groups they are in: some services leave the list out when it is too long.
 
-**How to fix it.** Let the service add the groups to its answer, as a list of names. Often that is a scope or a mapping that has to be switched on for Unlisted, and the scope has to be among those that Unlisted asks for. For one person in very many groups, let the service send only the groups that matter to Unlisted.
+**How to fix it.** Let the service add the groups to its answer, as a list of names. Often that is a scope or a mapping that has to be switched on for Unlisted, and the scope has to be among those in `OIDC_SCOPES`, which are `openid profile email` unless you have set it. For one person in very many groups, let the service send only the groups that matter to Unlisted.
 
 ### SIGNIN-02: Somebody is in none of the groups that may use Unlisted
 
 **What it means.** The service named the groups of the person, and neither the one for admins nor the one for users was among them. They read "You do not have access". If they had an account, their open sessions have ended, and its data is still there. This is right for somebody who is not meant to use Unlisted.
 
-**How to check.** Look in the service whether the person should be in one of the two groups. If they are in it, compare its name with the one in the settings of Unlisted, letter by letter: capitals and spaces count. Some services send an id and not the name.
+**How to check.** Look in the service whether the person should be in one of the two groups. If they are in it, compare its name with the one in `OIDC_USER_GROUP` or `OIDC_ADMIN_GROUP`, letter by letter: capitals and spaces count. Some services send an id and not the name.
 
-**How to fix it.** Add the person to the group in the service, or correct its name in the settings of Unlisted. Then they sign in again.
+**How to fix it.** Add the person to the group in the service, or correct its name in the setting and start Unlisted again. Then they sign in again.
 
 ### SIGNIN-03: An email address from the sign-in service belongs to an account that is there already
 
@@ -1474,7 +1511,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 **What it means.** The service says that the person is no admin, but nobody else is one who can sign in. Without an admin nobody could manage Unlisted, so they keep the right for now.
 
-**How to check.** Look in the service who is in the group for admins, and whether its name is the same as in the settings of Unlisted, letter by letter.
+**How to check.** Look in the service who is in the group for admins, and whether its name is the same as in `OIDC_ADMIN_GROUP`, letter by letter.
 
 **How to fix it.** Add somebody else to the group, and let them sign in once. They become an admin then. The first person loses the right the next time they sign in. If the first person should stay the admin, add them to the group again.
 
@@ -1486,7 +1523,7 @@ These are about people who sign in through a service such as Authentik. Nobody g
 - `subject-unusable`: what the service gives as the id of somebody is empty, longer than 255 characters, or has characters that cannot be stored. They were refused.
 - `new-address-not-confirmed`: the address of somebody has changed in the service, and the service does not say that it is verified. They came in, and their account keeps the old address.
 
-**How to check.** Look at the person in the service. If it happens to everybody, look which field Unlisted is told to take the address from.
+**How to check.** Look at the person in the service. If it happens to everybody, look which field Unlisted is told to take the address from. That is the one in `OIDC_EMAIL_CLAIM`, or `email`.
 
 **How to fix it.** Enter a plain address in the service, such as `name@example.org`, without a name or a second address. For the id, choose another field of the service as the subject, such as its own id for each person. Do that only before people have signed in: with another id, everybody is somebody new to Unlisted. For an address that is not confirmed, confirm it in the service, and let the service send `email_verified`.
 
@@ -1494,13 +1531,110 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 **What it means.** The person may use Unlisted, but has no account, and the settings do not allow one to be made for them. `why` says what is in the way.
 
-- `no-account`: accounts are not made automatically.
-- `domain-not-allowed`: the domain of their address is not on the list of allowed domains.
+- `no-account`: accounts are not made automatically, because `OIDC_AUTO_ACCOUNTS` is not `true`.
+- `domain-not-allowed`: the domain of their address is not on the list in `OIDC_ALLOWED_DOMAINS`.
 - `address-not-confirmed`: there is such a list, and the service does not say that their address is verified.
 
 **How to check.** Ask whether the person should use Unlisted. Look at the list of domains: `example.org` does not stand for `mail.example.org`.
 
-**How to fix it.** Let accounts be made automatically, add the domain to the list, or confirm the address in the service and let the service send `email_verified`. Then the person signs in again.
+**How to fix it.** Set `OIDC_AUTO_ACCOUNTS` to `true`, add the domain to the list, or confirm the address in the service and let the service send `email_verified`. Then the person signs in again. With `OIDC_AUTO_ACCOUNTS`, everybody whom the service signs in gets an account, unless you also set `OIDC_USER_GROUP` or `OIDC_ALLOWED_DOMAINS`.
+
+### SIGNIN-07: The sign-in service cannot be reached, or does not answer
+
+**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
+
+- `ENOTFOUND`: nothing is known by that name.
+- `ECONNREFUSED` or `EHOSTUNREACH`: nothing answers there.
+- A code with `CERT` or `SIGNATURE` in it: the certificate of the service cannot be verified.
+
+**How to check.** Ask from inside the container, because names can lead elsewhere there than on your computer:
+
+```sh
+docker compose exec unlisted node -e "fetch(process.env.OIDC_ISSUER.replace(/\/$/, '') + '/.well-known/openid-configuration').then((r) => console.log(r.status), (e) => console.log(e.cause?.code))"
+```
+
+`200` is right.
+
+**How to fix it.** Start the service, or correct the name or the address. If the service has a certificate that you have made yourself, give the container the file of the one who signed it, and name that file in `NODE_EXTRA_CA_CERTS`. Unlisted has no setting that switches the check of certificates off.
+
+### SIGNIN-08: Unlisted may not connect to an address of the sign-in service
+
+**What it means.** Unlisted connects to addresses on the internet only, unless you allow more. Nobody can sign in through the service until that is solved. `problem` says which of two cases it is:
+
+- `address-not-allowed`: the service, or a part of it such as the one with its keys, is at an address in a private network, or on the same computer.
+- `not-encrypted`: `OIDC_ISSUER` begins with `https://`, and the service names a part of itself with `http://`.
+
+**How to check.** Open the address in `OIDC_ISSUER` in a browser, with `/.well-known/openid-configuration` after it. Look at the addresses there: the names in them should all be the one in `OIDC_ISSUER`, and all should begin with `https://`.
+
+**How to fix it.** If the service is in your own network, set `OIDC_ALLOW_PRIVATE_ADDRESS` to `true`. That counts only for the name in `OIDC_ISSUER`. If the service uses other names for its parts, or `http://`, correct its own address in its settings. Behind a reverse proxy, a service often needs to be told that people reach it with `https`.
+
+### SIGNIN-09: The sign-in service calls itself by another address
+
+**What it means.** The service at the address in `OIDC_ISSUER` says that its own address is another one, which is in `namedIssuer`. Every letter counts, also a slash at the end. Nobody can sign in through it until the two are the same. Otherwise one service could pretend to be another one.
+
+**How to check.** Compare `namedIssuer` with `OIDC_ISSUER`. The page that an admin sees after the first start has both as well.
+
+**How to fix it.** If it is the right service, copy `namedIssuer` into `OIDC_ISSUER`, letter by letter, and start Unlisted again. If you do not know the address in `namedIssuer`, do not copy it: then `OIDC_ISSUER` leads to the wrong service. With Microsoft, use the address for your own organisation, and not the one for all customers.
+
+**If people have signed in through the service before, look what has changed in the service, and change it back there.** Its address is stored with each of them. With another one, everybody is somebody new to Unlisted.
+
+### SIGNIN-10: The sign-in service does not accept Unlisted
+
+**What it means.** Somebody signed in at the service, but then the service did not give Unlisted an answer about them, so they were not let in. `problem` says why:
+
+- `client-refused`: the service does not know the client id, or the secret is not right.
+- `nothing-in-common`: the service wants Unlisted to show the secret in a way that Unlisted does not know.
+
+**How to check.** Compare `OIDC_CLIENT_ID` and the secret with those in the service. A secret can be over after a while, or somebody has made a new one. Look whether a space or a line break has come along.
+
+**How to fix it.** Make a new secret in the service, and put it into `OIDC_CLIENT_SECRET` or its file. If that does not help, set `OIDC_SECRET_IN` to `form`, or to `header` if it is `form` already: some services take the secret only in one of the two places and do not say so. For `nothing-in-common`, allow `client_secret_basic` or `client_secret_post` for Unlisted in the service.
+
+### SIGNIN-11: An answer of the sign-in service cannot be used
+
+**What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. `problem` says what it was:
+
+- `no-email`: there is no email address in the answer.
+- `claim-unusable`: a part of the answer is not of the right kind, such as groups that are no list.
+- `proof-not-signed` or `proof-algorithm`: the service signs its answers in a way that Unlisted does not accept.
+- `proof-time`: the clocks of the two computers are more than 30 seconds apart.
+- `code-refused`: the service did not know the code that it had given out a moment before.
+- `redirected`, `answer-unusable` or `answer-too-large`: something else than a sign-in service answers at that address, such as a page to sign in of a reverse proxy.
+- `another-service`, `another-person`, `proof-audience`, `proof-issuer` or `proof-login`: the answer is about another app, another person or another sign-in. If that comes more than once, somebody may be trying to get in.
+
+**How to check.** Let somebody sign in once more, and look whether the entry comes again. It comes at most once an hour. For the time, compare the output of `date` on both computers.
+
+**How to fix it.**
+
+- `no-email`: give the person an address in the service, and have `email` among the scopes. If the address is in another field, name that one in `OIDC_EMAIL_CLAIM`.
+- `claim-unusable`: look at the fields that are set for the email address, the name and the groups.
+- `proof-not-signed` or `proof-algorithm`: choose a signing key for Unlisted in the service, of the kind RS256 or ES256. Without one, some services sign with the client secret, which Unlisted does not accept.
+- `proof-time`: let both computers set their clocks over the network.
+- For the others, look into the log of the service at the same time.
+
+### SIGNIN-12: The sign-in service refused somebody, or what Unlisted asked for
+
+**What it means.** The service sent somebody back without letting them in. `problem` says which of two cases it is:
+
+- `denied`: the person has said no, or a rule in the service keeps them out. That is right for somebody who is not meant to use Unlisted.
+- `service-refused`: the service found something wrong with what Unlisted asked for. `code` can say more, such as `invalid_scope`.
+
+**How to check.** Look into the log of the service at the time of the entry. Unlisted does not write down the words of the service, because they can name the person.
+
+**How to fix it.** For `denied`, allow the person to use Unlisted in the service. For `service-refused`, compare `OIDC_SCOPES` with what the service allows, and look whether the return address is registered there: that is the address in `BASE_URL`, with `/api/oidc/callback` after it.
+
+### SIGNIN-13: A sign-in through the service could not be finished
+
+**What it means.** Somebody came back from the service, and Unlisted did not know of a sign-in that had begun in this browser. They read that they should begin again. Nobody was let in. Most often this is harmless:
+
+- It took longer than 15 minutes, or Unlisted was started again in between.
+- Somebody pressed the button twice, or went back to an old page.
+- The browser keeps no cookies, or Unlisted was opened at another address than the one in `BASE_URL`.
+
+It is also what happens when somebody sends another person a link with which they would have worked in the wrong account.
+
+**How to check.** Sign in once yourself, at the address in `BASE_URL`. If that works, there is nothing to do.
+
+**How to fix it.** Let everybody open Unlisted at the address in `BASE_URL`, and register exactly that address in the service, with `/api/oidc/callback` after it. Somebody whom it happens to again and again can look whether their browser keeps cookies for Unlisted.
 
 ## The pages in the browser
 
