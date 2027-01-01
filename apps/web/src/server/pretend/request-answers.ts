@@ -308,6 +308,7 @@ export const requestAnswers: Answers<
       damagedReplies: 0,
       canFindReplies:
         of.mailbox.state !== 'none' && of.requests.some(({ sentAt }) => sentAt !== undefined),
+      isHistoryLarge: false,
       ...of.work,
     };
   },

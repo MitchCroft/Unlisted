@@ -89,6 +89,24 @@ describe('[retention] [sessions] the daily look', () => {
     expect(calls).toEqual(['One', 'Two', 'One', 'Two']);
   });
 
+  it('[record-size-warning] looks at things on the same days, and says when that does not work', async () => {
+    const look = (): Promise<unknown> => {
+      calls.push('look');
+      return calls.length === 1
+        ? Promise.resolve()
+        : Promise.reject(new MadeUpDatabaseError(MARKER));
+    };
+    new DailyLook({ cleanUps: [], looks: [{ what: 'One', look }], timers, logger }).start();
+    await timers.advance(0);
+    expect([calls.length, logger.entries.length]).toEqual([1, 0]);
+    await timers.advance(DAY);
+    expect(calls).toHaveLength(2);
+    expect(logger.entries).toMatchObject([
+      { level: 'error', message: 'One could not be looked at. The app tries again in a day' },
+    ]);
+    expect(logger.contains(MARKER)).toBe(false);
+  });
+
   it('ends with the app, and does not hold it up', async () => {
     let fail: (error: Error) => void = () => undefined;
     const look = lookWith(cleanUp('One', () => new Promise((_, reject) => (fail = reject))));

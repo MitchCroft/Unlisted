@@ -33,6 +33,7 @@ import {
   FakeNameLookup,
   FakePersonFolders,
   FakeReplyTextReader,
+  FakeRecordSizes,
   FakeTimers,
   FakeUpstreamGateway,
   RecordingLogger,
@@ -158,6 +159,8 @@ async function world(settings: Environment = {}) {
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
     checkUpstream: () => Promise.resolve(),
     createFolders: () => folders,
+    // The real one asks the disk, and these timers do not wait for that.
+    recordSizes: new FakeRecordSizes(),
     createGateway: ({ runs }) => {
       /** Tells of each call, as the real one does, so that the check of the records knows what is left. */
       const telling = async <T>(personId: PersonId, call: () => Promise<T>): Promise<T> => {
