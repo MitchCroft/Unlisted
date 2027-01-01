@@ -49,6 +49,7 @@ The count of the last hour is written when the app stops. After a crash it is mi
 - One account has at most 20 open sessions. With one more, the one that was not used for the longest time ends, in the same step as the sign-in (#476, decided by the owner). A browser that signs in again gives up its old session in that step too, so no other one ends for it.
 - Whether the account is active and whether it is an admin is read with each request, so a change counts at once in all sessions.
 - A session counts only while the way in which it began is on ([decision 0032](0032-the-way-through-the-service.md#the-session)).
+- One from the sign-in service also follows that service: the app asks it again every 15 minutes while the session is used ([decision 0033](0033-sessions-follow-the-service.md)).
 - The last use is written down every 10 minutes at most, not with each request.
 - A session that began more than 5 minutes in the future does not count, because the clock was wrong then or is now. It is not removed.
 
