@@ -16,16 +16,17 @@ When something does not work, people see a code. [The troubleshooting page](trou
 
 Every service asks for about the same:
 
-| What                                 | What to enter                                                                      |
-| ------------------------------------ | ---------------------------------------------------------------------------------- |
-| Kind of app                          | A web app with a secret, often called "confidential"                               |
-| Return address, or "redirect URI"    | `https://unlisted.example.org/api/oidc/callback`, letter by letter                 |
-| What it may ask for, or "scopes"     | `openid`, `profile` and `email`                                                    |
-| Way to sign in, or "flow"            | Authorization code                                                                 |
-| Key that the answers are signed with | One of the kind RS256 or ES256. Signing with the client secret does not work       |
-| Groups                               | One for admins and one for everybody who may use Unlisted. The names are up to you |
+| What                                                     | What to enter                                                                      |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| Kind of app                                              | A web app with a secret, often called "confidential"                               |
+| Return address, or "redirect URI"                        | `https://unlisted.example.org/api/oidc/callback`, letter by letter                 |
+| Address after signing out, or "post logout redirect URI" | `https://unlisted.example.org/signed-out`, letter by letter                        |
+| What it may ask for, or "scopes"                         | `openid`, `profile` and `email`                                                    |
+| Way to sign in, or "flow"                                | Authorization code                                                                 |
+| Key that the answers are signed with                     | One of the kind RS256 or ES256. Signing with the client secret does not work       |
+| Groups                                                   | One for admins and one for everybody who may use Unlisted. The names are up to you |
 
-The return address is the one in `UNLISTED_URL`, with `/api/oidc/callback` after it. The service then gives you a **client ID** and a **client secret**, and it has an address of its own, often called the **issuer**.
+Both addresses are the one in `UNLISTED_URL`, with `/api/oidc/callback` or `/signed-out` after it. An admin also finds them in Unlisted under **Signing in**. The service then gives you a **client ID** and a **client secret**, and it has an address of its own, often called the **issuer**.
 
 ### An example: Authentik
 
@@ -36,10 +37,11 @@ The return address is the one in `UNLISTED_URL`, with `/api/oidc/callback` after
 3. Under **Applications > Applications**, press **New Application**. Name it `Unlisted`, with `unlisted` as the slug.
 4. As the type of provider, take **OAuth2/OpenID Connect**, which is called **OAuth2/OIDC** in some places. Choose one of the authorization flows that are there.
 5. As the client type, take **Confidential**. Copy the client ID and the client secret.
-6. Add the redirect URI `https://unlisted.example.org/api/oidc/callback`, of the kind **Strict** and **Authorization**. If you leave it empty, Authentik takes the first address that comes along.
+6. Add the redirect URI `https://unlisted.example.org/api/oidc/callback`, of the kind **Strict** and **Authorization**. If you leave it empty, Authentik takes the first address that comes along. Add a second one, `https://unlisted.example.org/signed-out`, of the kind **Strict** and **Post Logout**.
 7. **See that a signing key is chosen,** such as the one that Authentik has made for itself. Without one, it signs with the client secret, and Unlisted refuses the answers (`SIGNIN-11`). Leave the **encryption key** empty, under **Advanced protocol settings**. Unlisted cannot read answers that are encrypted.
 8. Leave the scopes there as they are, with `openid`, `profile` and `email` among them. The names of the groups come with `profile`. Leave the **issuer mode** as it is too: each provider has an issuer of its own.
-9. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
+9. **Choose what signing out of Unlisted ends at Authentik.** By default that is only the session for Unlisted: the next person at the same computer can press the button and come in without a password. To end the whole session at Authentik, open the provider and choose `default-invalidation-flow` as the **Invalidation Flow**, under **Advanced flow settings**. Any flow with the stage "User Logout" does it. People then have to sign in again for their other apps too.
+10. If you like, bind the two groups to the application. Authentik then keeps everybody else out by itself. With two groups, the **policy engine mode** of the application has to be **ANY**, or people would have to be in both. The groups in the settings of Unlisted count all the same.
 
 The address for `OIDC_ISSUER` is then `https://auth.example.org/application/o/unlisted/`. **The slash at the end is a part of it.**
 
@@ -110,7 +112,18 @@ After that you see a page that checks the settings. It also says whether the ser
 
 **Taking somebody out of a group does not sign them out.** Unlisted asks the service only when somebody signs in. Until then they stay in, and an admin stays an admin, for 30 days at most. To make that shorter, set `SESSION_MAX_HOURS`, for example to `24`.
 
-**Signing out of Unlisted does not sign out of the service.** On a computer that several people use, the next one could press the button and come in as the person before. Sign out of the service there too.
+## Signing out
+
+Whoever came in through the service and signs out of Unlisted is then sent to the service, to sign out there too. Unlisted itself is over first, whatever the service does. After that, the service sends the browser back to Unlisted, and the page says what is known:
+
+- **The service says that it signed them out too.** How much that is depends on its settings: with Authentik, it is only the session for Unlisted, unless you have changed the flow in step 9 above.
+- **They may still be signed in there.** The service was away, has no address for signing out, or did not send them back. On a computer that several people use, they have to sign out of the service themselves.
+
+**Does the service show an error after signing out?** Then it most likely does not know the address after signing out. Register it there, as in step 1. People are signed out of Unlisted then, but not of the service.
+
+**Do people stay on a page of the service?** That happens once to everybody who signed in before Unlisted was last started, and always if no address after signing out is registered at Authentik. They are signed out. The page just does not lead back.
+
+Whoever signs in with a password notices nothing of all this.
 
 ## Only the service, without passwords
 

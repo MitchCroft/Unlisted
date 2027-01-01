@@ -47,7 +47,7 @@
 - **The button asks the server first,** so a service that cannot be reached is said on the same page, and nobody lands on an error of the browser. It can be pressed again after 10 seconds: if somebody stops the browser on the way, or the service sends no page, nothing tells the page so.
 - **`GET /api/session` says how somebody signed in** (`signedInWith`), because the page about the own account has to know whether there is a password.
 - **The code from the log stays within reach** on the page to sign in while the server has one, so an admin can get back in when the service is away.
-- **After signing out, the page says that the service still knows the person,** if there is a service.
+- **After signing out, the page says what is known about the service,** if there is one. Whoever came through it is sent there to sign out too ([decision 0034](0034-signing-out-at-the-service.md)).
 
 ## What strangers learn
 
@@ -68,7 +68,7 @@
 
 **Limits that we know of**
 
-- **Signing out ends the session here, and not the one at the service.** Whoever presses the button next in the same browser can come in without a question. On a computer that several people use, they have to sign out of the service as well.
+- **Signing out at the service can end less than people think.** How it is set up decides whether the next press of the button asks for a password ([decision 0034](0034-signing-out-at-the-service.md)).
 - **Whoever is taken out of a group keeps their open session** until it ends or they sign in again ([decision 0031](0031-who-gets-in-through-the-service.md#the-groups)).
 - **The check of the settings cannot tell whether the client id and the secret are right,** because the service looks at them only when somebody signs in.
 
