@@ -161,6 +161,7 @@ function readMail(
       outcome: 'read',
       ref,
       receivedAt: readTime(own(said, 'arrived')),
+      ...readPlace(own(said, 'at')),
       senderAddress: oneLine(senderAddress),
       content,
     },
@@ -170,6 +171,15 @@ function readMail(
 function at<T>(list: readonly T[], place: unknown): T | undefined {
   return typeof place === 'number' ? list[place] : undefined;
 }
+
+/** Left out when the program says none that can be. */
+function readPlace(at: unknown): { readonly place?: readonly [folder: number, number: number] } {
+  if (!Array.isArray(at) || at.length !== 2) return {};
+  const [folder, number] = at as readonly unknown[];
+  return isWhole(folder) && isWhole(number) ? { place: [folder, number] } : {};
+}
+const isWhole = (value: unknown): value is number =>
+  Number.isSafeInteger(value) && Number(value) >= 0;
 
 function readTime(seconds: unknown): Date | undefined {
   if (typeof seconds !== 'number') return undefined;

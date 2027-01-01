@@ -72,6 +72,8 @@ describe.skipIf(!machine?.landlock)(
           {
             mailId: ids[0],
             ...read,
+            // As upstream reads them: the folders in their order, and in each the mails by their number.
+            place: [1, 101],
             content: { ...content, subject: 'Your request', text: 'We have deleted it.' },
           },
           {
@@ -83,6 +85,7 @@ describe.skipIf(!machine?.landlock)(
           {
             mailId: ids[2],
             ...read,
+            place: [0, 101],
             content: { ...content, subject: `Re: [${REF}]`, text: THANKS },
           },
           { mailId: ids[3], withThisId: 0, outcome: 'not-read', because: 'not-found' },

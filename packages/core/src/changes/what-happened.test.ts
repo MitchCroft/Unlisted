@@ -4,14 +4,23 @@ import type { Happened } from '../events/raise-events.js';
 import type { StoredRequests } from '../ports/request-repository.js';
 import type { UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
 import { fromRecord, type ReadRequests } from '../requests/from-record.js';
-import { SENT_AT, draft, record, ref, sent, waits, went } from '../requests/test-support.js';
+import {
+  SENT_AT,
+  draft,
+  record,
+  ref,
+  replied,
+  sent,
+  waits,
+  went,
+} from '../requests/test-support.js';
 import { whatHappened } from './what-happened.js';
 
 const [A, B] = ['0000000a', '0000000b'];
 const NOTHING_DAMAGED = { record: [], requests: [], waiting: [], sent: [] };
 
 /** What is stored, and what was read of it. */
-type Known = StoredRequests & Pick<ReadRequests, 'went'>;
+type Known = StoredRequests & Pick<ReadRequests, 'went' | 'replied'>;
 
 function stored(
   requests: readonly UpstreamRequest[],
@@ -294,5 +303,73 @@ describe('[events] what happened when something stored was damaged', () => {
     ]);
     const unnamed = { waiting: [{ ref: undefined, place: 'letter.kind' }] };
     expect(told(stored(requests, [], unnamed), after)).toEqual([]);
+  });
+});
+
+describe('[events] [replies] what is told of the replies of companies', () => {
+  const inWork = sent(A);
+  const known = stored([inWork, sent(B)]);
+
+  it.each<[string, UpstreamRequest, readonly WaitingLetter[], string[]]>([
+    [
+      'one that needs nothing',
+      replied(inWork, ['received']),
+      [],
+      [`reply_received.requests: req-${A}`],
+    ],
+    [
+      'a receipt and an answer at once',
+      replied(inWork, ['received', 'done'], { state: 'done' }),
+      [],
+      [`reply_received.requests: req-${A}`],
+    ],
+    [
+      'one that nobody understands',
+      replied(inWork, ['unclear']),
+      [],
+      [`action_needed.unclear: req-${A}`],
+    ],
+    [
+      'one of a kind that the app does not know',
+      replied(inWork, ['wants_a_call']),
+      [],
+      [`action_needed.unclear: req-${A}`],
+    ],
+    [
+      'one with a link, after a receipt',
+      replied(inWork, ['received', 'click_link']),
+      [],
+      [`action_needed.links: req-${A}`],
+    ],
+    [
+      'one for which an answer was written',
+      replied(inWork, ['wants_id'], { state: 'answered', answer: 'queued' }),
+      [answer('answer-wants_id')],
+      [`action_needed.identity: req-${A}`],
+    ],
+    [
+      'a letter that came back',
+      replied(inWork, ['bounced'], { state: 'bounced' }),
+      [],
+      [`action_needed.notDelivered: req-${A}`],
+    ],
+  ])('%s is told once', (_what, now, letters, expected) => {
+    const after = stored([now, sent(B)], letters);
+    expect(told(known, after)).toEqual(expected);
+    // It is stored now, so a look that finds nothing new tells nothing.
+    expect(told(after, after)).toEqual([]);
+  });
+
+  it('is news also when nothing else of the request changed since the reply before', () => {
+    const before = stored([replied(inWork, ['received'])]);
+    const after = stored([replied(replied(inWork, ['received']), ['received'])]);
+    expect(told(before, after)).toEqual([`reply_received.requests: req-${A}`]);
+  });
+
+  it('is nothing for somebody of whom nothing was known, nor for a request that was damaged', () => {
+    const after = stored([replied(inWork, ['unclear'])]);
+    expect(told(undefined, after)).toEqual([]);
+    const damaged = [{ ref: ref(A), place: 'request.log', saved: true }];
+    expect(told(stored([sent(B)], [], { requests: damaged }), after)).toEqual([]);
   });
 });

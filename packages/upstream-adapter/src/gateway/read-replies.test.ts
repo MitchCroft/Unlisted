@@ -85,7 +85,7 @@ describe('[mail-contract] what reading the mailbox gives', () => {
       foldersNotFound: ['Archive'],
     });
     expect(reads(upstream)).toEqual([{}]);
-    expect(upstream.timeouts.get('fdb_check_inbox')).toBe(600_000);
+    expect(upstream.timeouts.get('fdb_check_inbox')).toBe(1_200_000);
     // A folder can have a name that the person chose.
     expect(problems(upstream)).toEqual([
       {

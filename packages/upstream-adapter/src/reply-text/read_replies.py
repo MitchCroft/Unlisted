@@ -642,8 +642,11 @@ class Search:
         # Mails that can be there although they were not found, because there was too much to look through.
         self.unsure = set()
         self.length = 0
+        # The folder that is open, counted in the order in which they are read.
+        self.folder = -1
 
     def look_into_folder(self):
+        self.folder += 1
         for place, name in enumerate(self.mails):
             if place not in self.by_hash.values():
                 self.look_for(place, name)
@@ -710,7 +713,8 @@ class Search:
             with self.alarm.at_most(self.each):
                 if not is_right(parsed(raw), raw):
                     return None
-                return {**take_apart(raw, self.requests), 'arrived': arrival(said)}
+                at = [self.folder, int(number)]
+                return {**take_apart(raw, self.requests), 'arrived': arrival(said), 'at': at}
         except (Exception, TooHard):
             return {'is': 'unreadable'}
 

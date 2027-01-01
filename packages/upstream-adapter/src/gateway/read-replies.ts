@@ -21,9 +21,11 @@ const TOOL = 'fdb_check_inbox';
 
 /**
  * Upstream waits up to two minutes for a silent mail server, and downloads each mail that can be an
- * answer. It holds the person's folder meanwhile.
+ * answer: 2,000 answers of 20 KB took three and a half minutes on a fast connection. What it read is
+ * saved only at its end, so a look that is stopped here starts from the beginning the next time. It holds
+ * the person's folder meanwhile.
  */
-const TIME_LIMIT_MS = 10 * 60_000;
+const TIME_LIMIT_MS = 20 * 60_000;
 
 /** What `fdb_check_inbox` answers, apart from what the record tells better. */
 interface Answer extends Pick<ReadRepliesResult, 'replies' | 'unconfirmed' | 'foldersNotFound'> {

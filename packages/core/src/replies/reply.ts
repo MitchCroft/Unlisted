@@ -69,9 +69,16 @@ const UNDERSTOOD: ReadonlySet<string> = new Set([
   'wants_id',
 ]);
 
+/** The company wants a link opened. Upstream opens none, and nor does the app. */
+const WANTS_LINK = 'click_link';
+
+/** What a reply of this kind needs from the person, by what upstream took it to mean. */
+export const whatReplyNeeds = (kind: string): 'nothing' | 'link' | 'reading' =>
+  kind === WANTS_LINK ? 'link' : UNDERSTOOD.has(kind) ? 'nothing' : 'reading';
+
 /**
  * Whether the reply waits for somebody to read it, because the app cannot tell what it asks for: it is
  * `unclear`, wants a link opened, or is of a kind that a later upstream version brought.
  */
 export const waitsToBeRead = ({ kind, readAt }: Pick<ReplySummary, 'kind' | 'readAt'>): boolean =>
-  readAt === undefined && !UNDERSTOOD.has(kind);
+  readAt === undefined && whatReplyNeeds(kind) !== 'nothing';

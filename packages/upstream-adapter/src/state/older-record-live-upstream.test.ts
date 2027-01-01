@@ -1,7 +1,12 @@
 import { writeFileSync } from 'node:fs';
 import { networkInterfaces } from 'node:os';
 import { join } from 'node:path';
-import { asPersonId, RequestReadModel, type UpstreamRecord } from '@unlisted/core';
+import {
+  asPersonId,
+  RequestReadModel,
+  type UpstreamRecord,
+  type UpstreamRequest,
+} from '@unlisted/core';
 import {
   FakeClock,
   FakeRequestRepository,
@@ -22,6 +27,9 @@ const upstreamDirectory = liveUpstreamDirectory('the test of records of older re
 });
 
 const person = asPersonId('11111111-1111-4111-8111-111111111111');
+
+/** Where a company writes from is what the list says now, so a newer list changes it. */
+const withoutList = (request: UpstreamRequest): object => ({ ...request, answersFrom: undefined });
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[state-contract] a record that an older release wrote (skipped unless UNLISTED_UPSTREAM_DIR is set)',
@@ -72,7 +80,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       await zoe.call('fdb_status');
       await checkRecord();
       const loaded = await readRecord();
-      expect(loaded.requests).toEqual(before.requests);
+      expect(loaded.requests.map(withoutList)).toEqual(before.requests.map(withoutList));
       expect(loaded.waiting).toEqual(before.waiting);
 
       const { waiting } = loaded;
