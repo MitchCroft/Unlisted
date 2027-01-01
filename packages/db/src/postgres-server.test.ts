@@ -1113,7 +1113,32 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
       await expect.poll(() => logger.entries.length).toBeGreaterThan(0);
       expect(await db.$count(schema.account)).toBe(0);
       expect(logger.entries).toEqual([
-        { level: 'warn', message: 'Lost a Postgres connection', fields: {} },
+        { level: 'warn', message: 'Lost a Postgres connection', fields: { error: 'Error' } },
+      ]);
+    });
+  });
+
+  it('logs the code when somebody ends the connections between queries', async () => {
+    await withBreakableNetwork(async ({ logger, database: { db, schema } }) => {
+      await db.$count(schema.account);
+      const admin = new pg.Client({ connectionString: serverUrl });
+      await admin.connect();
+      try {
+        await admin.query(
+          'select pg_terminate_backend(pid) from pg_stat_activity where datname = $1',
+          [`unlisted_test_${String(process.pid)}`],
+        );
+      } finally {
+        await admin.end();
+      }
+      await expect.poll(() => logger.entries.length).toBeGreaterThan(0);
+      expect(await db.$count(schema.account)).toBe(0);
+      expect(logger.entries).toEqual([
+        {
+          level: 'warn',
+          message: 'Lost a Postgres connection',
+          fields: { error: 'DatabaseError', code: '57P01' },
+        },
       ]);
     });
   });
