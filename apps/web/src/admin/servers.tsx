@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ROUTES,
+  USUAL_MAIL_PORTS,
   checkAllowable,
   type AllowedServerAnswer,
   type AllowedServersAnswer,
@@ -173,6 +174,7 @@ function MailServers(props: {
             asking.its === undefined ? texts.questionUnreadable : texts.question(asking.its.host)
           }
           yes={texts.takeBack}
+          no={texts.keep}
           busy={saving}
           onYes={() => {
             takeBack(asking);
@@ -192,6 +194,10 @@ function MailServers(props: {
             <>
               <p>{texts.portAndUse(asking.its)}</p>
               <p>{texts.then(asking.mailboxes)}</p>
+              {asking.mailboxes > 0 &&
+              USUAL_MAIL_PORTS[asking.its.use].includes(asking.its.port) ? (
+                <p>{texts.onTheInternet}</p>
+              ) : null}
               {asking.mailboxes === 0 ? null : <p>{texts.workNow}</p>}
             </>
           )}

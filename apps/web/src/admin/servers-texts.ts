@@ -26,6 +26,7 @@ export const texts = {
   unreadable: 'A server that cannot be read',
   unreadableText: 'It allows nothing. Take it back, and allow the server again.',
   takeBack: 'Take back',
+  keep: 'Keep it',
   /** Only read out, because every row has the same button. */
   takeBackWhich: ({ host, port, use }: Omit<AllowedServerAnswer, 'number' | 'mailboxes'>): string =>
     `${host}, ${texts.portAndUse({ port, use })}`,
@@ -59,11 +60,14 @@ export const texts = {
     count === 0
       ? `${mailboxes(0)}, so nothing stops.`
       : `${mailboxes(count)}. Unlisted then sends nothing from there and reads no replies there, until you allow the server again or another one is entered for the mailbox.`,
+  /** For a usual port. The page cannot know where a name leads. */
+  onTheInternet:
+    'But if this server is on the internet, its mailboxes go on as before, because it needs no permission at this port.',
   workNow: 'Work that is on at this moment may still reach it.',
   nothingStops: 'It allows nothing, so nothing stops.',
   changed: 'This number has just changed',
   changedText: 'So nothing was taken back yet.',
-  isTakenBack: (host: string) => `${host} is not allowed any more.`,
+  isTakenBack: (host: string) => `${host} is not on the list any more.`,
   unreadableIsGone: 'What could not be read is gone.',
   wasGone: 'Somebody had taken it back already.',
 } as const;

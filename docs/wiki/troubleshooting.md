@@ -639,7 +639,7 @@ openssl s_client -starttls smtp -verify_hostname smtp.example.org -connect smtp.
 
 **What it means.** Unlisted looks at where the name of a mail server leads before it connects. It did not connect to this one, so nothing went and no letter is lost. The person only reads that Unlisted cannot use the server, so that nobody can find out in this way which machines there are in your network. `reason` in the log says more, and `use` whether it is the server for sending or for reading:
 
-- `nobody knows its name`, `its name cannot be looked up` or `looking up its name takes too long`: there is a typing mistake, or the computer with Unlisted has no working name server.
+- `nobody knows its name`, `its name cannot be looked up` or `looking up its name takes too long`: there is a typing mistake, or the computer with Unlisted has no working name server at that moment.
 - `an address of it is not on the internet`: it is in a private network or on the same computer. One such address is enough, also beside others.
 - `the port is not a usual one for mail`: without an admin's permission, only 465 and 587 can be used for sending, and 993 for reading.
 
@@ -660,7 +660,7 @@ It prints every address of the name, and nothing when nobody knows it. Addresses
 
 Ports 80 and 443 cannot be allowed, because they are for websites. Everybody with an account can use an allowed server for a mailbox.
 
-If it worked before, look at **Servers** first. Somebody may have taken the server back: the next job of each mailbox that uses it then ends with this message, and works again once the server is allowed again. An entry there that "cannot be read" allows nothing. Take it back, and allow the server again.
+If it worked before, try again later first, when `reason` is about looking up the name: that fails for a moment when the internet or the name server is down, and nothing has to be changed. The person reads that too. Otherwise look at **Servers**. Somebody may have taken the server back: the next job of each mailbox that uses it then ends with this message, and works again once the server is allowed again. An entry there that "cannot be read" allows nothing. Take it back, and allow the server again.
 
 ## Starting the server
 

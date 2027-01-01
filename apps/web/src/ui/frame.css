@@ -450,8 +450,17 @@
     padding: 6px 10px 6px 16px;
     background: var(--colour-rail);
   }
+  /* Without room for all of it, the word goes to a second line, which is out of sight. The name of the person
+     gets shorter lines first. */
+  .ui-top > .ui-brand {
+    flex-wrap: wrap;
+    min-width: 22px;
+    height: 26px;
+    overflow: hidden;
+  }
   .ui-top-person {
     display: inline-flex;
+    flex-shrink: 1000;
     align-items: center;
     gap: 4px;
     min-height: 40px;
@@ -582,7 +591,7 @@
   .ui-steps .ui-pane-inside {
     padding-inline: 16px;
   }
-  .ui-list > :not(.ui-group, .ui-rows, .ui-list-part, .ui-chart) {
+  .ui-list > :not(.ui-group, .ui-rows, .ui-list-part, .ui-chart, dialog) {
     margin-inline: 16px;
   }
   .ui-list > .ui-title {
