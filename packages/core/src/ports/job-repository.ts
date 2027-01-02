@@ -94,8 +94,9 @@ export interface JobRepository {
    * Marks the next waiting job as running and returns it. Each job is returned only once, whoever
    * asks. A person's jobs come in the order they were added, one at a time, and people take turns:
    * first whoever has had no job yet, then whoever's last one started longest ago. No clock plays a
-   * part. Undefined when nothing can start now. Fails with an `UnreadableJobError` when the job is
-   * marked as running and its record cannot be read.
+   * part. Undefined when nothing can start now, which is so for every job while practice mode is on
+   * (`PracticeSwitch`): the claim itself asks for that, so nobody can switch it on in between. Fails
+   * with an `UnreadableJobError` when the job is marked as running and its record cannot be read.
    */
   claimNext(claim: JobClaim): Promise<Job | undefined>;
   /**

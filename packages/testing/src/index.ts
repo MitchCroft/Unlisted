@@ -12,6 +12,7 @@ export * from './fake-open-jobs.js';
 export * from './fake-pasted-answer-repository.js';
 export * from './fake-person-folders.js';
 export * from './fake-person-repository.js';
+export * from './fake-practice-switch.js';
 export * from './fake-record-sizes.js';
 export * from './fake-reply-repository.js';
 export * from './fake-reply-text-reader.js';

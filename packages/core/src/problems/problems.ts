@@ -101,6 +101,11 @@ export const PROBLEM_CODES = {
   'START-37': 'Some accounts belong to another sign-in service than the one that is set',
   'START-38': 'AUDIT_KEPT_FOR_DAYS is not a number of days that Unlisted can use',
 
+  // Practice mode, in which everything works on a copy and no letter leaves the app.
+  'PRACTICE-01': 'Practice mode is on, and this version of Unlisted cannot practise',
+  'PRACTICE-02': 'Unlisted cannot tell whether practice mode is on',
+  'PRACTICE-03': 'DATABASE_URL names the copy that practice mode works on',
+
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
   'RECORD-02': 'The work for a person is on hold, because their folder is not as Unlisted left it',

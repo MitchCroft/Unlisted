@@ -296,6 +296,10 @@ export const SENTENCES: {
     `${whoDid(by, 'An admin')} allowed mail server ${String(server)} on a private network.`,
   'mail-server-taken-back': ({ server, mailboxes }, by) =>
     `${whoDid(by, 'An admin')} took back that mail server ${String(server)} is allowed. ${count(mailboxes, 'mailbox', 'mailboxes')} used it.`,
+  'practice-mode-on': (_, by) =>
+    `${whoDid(by, 'An admin')} switched practice mode on. Everybody was signed out.`,
+  'practice-mode-off': (_, by) =>
+    `${whoDid(by, 'An admin')} switched practice mode off. Everybody was signed out.`,
   'letter-skipped': ({ request }, by) => `${whoDid(by)} set a letter${toCompany(request)} aside.`,
   'answer-meaning-said': ({ request: { company }, before, now }, by) => {
     const answer = company === undefined ? 'an answer' : `an answer of ${company}`;

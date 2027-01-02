@@ -27,12 +27,16 @@ interface Entry {
   isTold: boolean;
 }
 
+const isOpen = ({ state }: Job): boolean => state === 'queued' || state === 'running';
+
 /**
  * A job queue in memory, for tests. It passes the same contract suite as the real databases
  * (`packages/db/src/jobs`), but does not check that the person or account exists. Several runners can
  * share one, as processes share a database.
  */
 export class FakeJobRepository implements JobRepository, OpenJobs {
+  /** Whether no job may start, because practice mode is on. `FakePracticeSwitch` sets it. */
+  isPractising: () => boolean = () => false;
   private entries = new Map<JobId, Entry>();
   private lastSequence = 0;
 
@@ -89,11 +93,13 @@ export class FakeJobRepository implements JobRepository, OpenJobs {
   hasOpenJobs(personId: PersonId, kind?: JobKind): Promise<boolean> {
     return Promise.resolve(
       this.entriesOf(personId).some(
-        ({ job }) =>
-          (job.state === 'queued' || job.state === 'running') &&
-          (kind === undefined || job.kind === kind),
+        ({ job }) => isOpen(job) && (kind === undefined || job.kind === kind),
       ),
     );
+  }
+
+  hasAnyOpenJob(): boolean {
+    return [...this.entries.values()].some(({ job }) => isOpen(job));
   }
 
   listNewest(personId: PersonId, atMost: number): Promise<readonly Job[]> {
@@ -181,6 +187,7 @@ export class FakeJobRepository implements JobRepository, OpenJobs {
   }
 
   private nextInTurn(except: readonly PersonId[]): Entry | undefined {
+    if (this.isPractising()) return undefined;
     const [next] = [...this.entries.values()]
       .filter(({ job }) => job.state === 'queued' && !except.includes(job.personId))
       .filter((entry) => this.isFirstOfPerson(entry))

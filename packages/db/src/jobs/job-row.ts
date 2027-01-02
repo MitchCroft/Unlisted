@@ -1,5 +1,13 @@
 import { asAccountId, asJobFailure, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
-import type { AccountId, Job, JobClaim, JobEnd, JobFailure, NewJob } from '@unlisted/core';
+import type {
+  AccountId,
+  Job,
+  JobClaim,
+  JobEnd,
+  JobFailure,
+  JobState,
+  NewJob,
+} from '@unlisted/core';
 import { and, desc, eq, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
@@ -32,10 +40,14 @@ const nextSequence = sql<number>`(
 /**
  * The id of the job whose turn it is, as `JobRepository.claimNext` describes. Two conditions, not one
  * with `or`: SQLite would then read everything the person ever did, once for each waiting job.
+ *
+ * None has a turn while there is a row in `practice_mode`, whatever is in it: then somebody practises on
+ * a copy of this database, or this is the copy. It is part of the claim, so nobody uses an old answer.
  */
 export const nextInTurn = (except: readonly string[], lock?: SQL): SQL => sql`(
   select waiting.id from job as waiting
   where waiting.state = 'queued'
+  and not exists (select 1 from practice_mode where practice_mode.id = 1)
   ${except.length === 0 ? undefined : sql`and waiting.person_id not in ${except}`}
   and not exists (
     select 1 from job as current
@@ -56,6 +68,9 @@ export const nextInTurn = (except: readonly string[], lock?: SQL): SQL => sql`(
   limit 1
   ${lock}
 )`;
+
+/** A job that waits or runs. */
+export const OPEN_JOB_STATES: JobState[] = ['queued', 'running'];
 
 /** Every new row comes from here, so nothing is saved that `checkJobArguments` refuses. */
 export function queued(job: NewJob): NewJob & { state: 'queued'; sequence: SQL<number> } {

@@ -34,6 +34,7 @@ export * from './on-hold/index.js';
 export * from './people/index.js';
 export * from './places/company-counts.js';
 export * from './places/places.js';
+export * from './practice/index.js';
 export * from './reading/index.js';
 export * from './record-check/index.js';
 export * from './record-size/index.js';

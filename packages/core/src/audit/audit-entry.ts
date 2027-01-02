@@ -168,6 +168,12 @@ export const AUDIT_ACTIONS = {
    */
   'mail-server-allowed': { server: 'count' },
   'mail-server-taken-back': { server: 'count', mailboxes: 'count' },
+  /**
+   * An admin switched practice mode on or off (#371), for the whole app. What people did in between is not in
+   * the trail, except who signed in.
+   */
+  'practice-mode-on': {},
+  'practice-mode-off': {},
   'letter-skipped': { request: 'request-ref' },
   /** The owner undid that a reminder to this company was set aside (#289). */
   'reminder-wanted-again': { request: 'request-ref' },

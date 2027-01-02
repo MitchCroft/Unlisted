@@ -9,6 +9,8 @@ export * from './mail-servers/index.js';
 export * from './notifications/index.js';
 export * from './open-jobs/index.js';
 export * from './people/index.js';
+// Not the switch itself, so that nothing outside this package can switch practice mode on yet (#371).
+export { createPracticeLook } from './practice/index.js';
 export * from './reading/index.js';
 export * from './replies/index.js';
 export * from './requests/index.js';
