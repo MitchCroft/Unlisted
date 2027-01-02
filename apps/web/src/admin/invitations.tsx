@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import {
   ROUTES,
-  type InvitationAnswer,
+  type NewLinkAnswer,
   type InvitationsAnswer,
   type ListedInvitationAnswer,
 } from '@unlisted/core';
@@ -60,7 +60,7 @@ export function InvitationsPage(): ReactElement {
 }
 
 /** One that was just made. Its link is only here, and gone with the page. */
-interface Made extends InvitationAnswer {
+interface Made extends NewLinkAnswer {
   readonly email: string;
   readonly endsEarlier: boolean;
 }

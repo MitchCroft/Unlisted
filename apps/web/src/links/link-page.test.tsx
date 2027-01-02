@@ -2,7 +2,12 @@ import { fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
-import { NADIA, type PretendInvitation, type World } from '../server/pretend/world.js';
+import {
+  NADIA,
+  type PretendInvitation,
+  type PretendPasswordLink,
+  type World,
+} from '../server/pretend/world.js';
 
 /** All data is synthetic. */
 const TOKEN = 'marker-token-of-a-link';
@@ -169,6 +174,9 @@ describe('[invitation] the page for somebody who was invited', () => {
     expect(address).toHaveAttribute('autocomplete', 'username');
     expect(screen.getByLabelText('Password')).toHaveAttribute('autocomplete', 'new-password');
     expect(page()).toHaveTextContent('At least 12 characters');
+    expect(page()).toHaveTextContent(
+      'Nobody else knows the password, also not whoever invited you',
+    );
     // Nobody learns from a link who looks after the app.
     expect(page()).not.toHaveTextContent('Zoe');
   });
@@ -247,7 +255,7 @@ describe('[invitation] the page for somebody who was invited', () => {
     pretend.behave({ kind: 'works' }, 'acceptInvitation');
     await press('Make my account');
     expect(title()).toHaveTextContent('This link does not work');
-    expect(page()).toHaveTextContent('If you have made your account with it already, sign in');
+    expect(page()).toHaveTextContent('If you have used it already, sign in');
   });
 });
 
@@ -362,5 +370,133 @@ describe('[invitation] somebody who is signed in already', () => {
     expect(page()).toHaveTextContent('Zoe is still signed in here. Sign out first');
     await press('Go back to Unlisted');
     expect(title()).toHaveTextContent('6 things to do');
+  });
+});
+
+const NEW_ONE = 'marker another password';
+const forNadia: PretendPasswordLink = {
+  ...{ id: 'link-9', account: NADIA, endsAt: '2027-01-01T09:30:00.000Z', token: TOKEN },
+};
+/** The page of a link for a new password of Nadia. */
+const openForNadia = (...changes: readonly ((world: World) => void)[]) =>
+  open(
+    LINK,
+    (world) => {
+      world.passwordLinks = [forNadia];
+    },
+    ...changes,
+  );
+const SAVE = 'Save the new password';
+
+describe('[reset-link] the page for somebody who chooses a new password', () => {
+  it('says whose account it is and what follows, before anything is typed', async () => {
+    const { changes } = await openForNadia();
+    expect(title()).toHaveTextContent('Choose a new password');
+    expect(title()).toHaveFocus();
+    expect(document.title).toBe('Choose a new password - Unlisted');
+    const field = screen.getByLabelText('New password');
+    for (const words of [
+      'for the account of Nadia Example, nadia@example.org',
+      'The old password stops working',
+      'signed out of this account',
+      'Everything in the account stays as it is',
+      'If this is not your account, close this page',
+      'also not whoever gave you the link',
+    ]) {
+      const said = within(page()).getByText((_, element) => {
+        const its = element?.textContent ?? '';
+        const inside = [...(element?.children ?? [])].some((each) =>
+          each.textContent.includes(words),
+        );
+        return its.includes(words) && !inside;
+      });
+      expect(said.compareDocumentPosition(field)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
+    expect(field).toHaveAttribute('autocomplete', 'new-password');
+    // So that the browser saves it with the right name.
+    expect(screen.getByLabelText('Email address')).toHaveValue('nadia@example.org');
+    expect(screen.getByLabelText('Email address')).toHaveAttribute('readonly');
+    expect(screen.queryByLabelText('Your name')).toBeNull();
+    expect(page()).not.toHaveTextContent('Zoe');
+    expect(changes().map(({ url }) => url)).toEqual(['/api/links/look']);
+  });
+
+  it('saves it, signs nobody in, and leads to the page where everybody signs in', async () => {
+    const { changes, pretend, tabs } = await openForNadia();
+    type('New password', NEW_ONE);
+    await press(SAVE);
+    expect(changes().map(({ url, body }) => [url, body])).toEqual([
+      ['/api/links/look', { token: TOKEN }],
+      ['/api/links/password', { token: TOKEN, password: NEW_ONE }],
+    ]);
+    expect(title()).toHaveTextContent('Your new password is saved');
+    expect(title()).toHaveFocus();
+    expect(page()).toHaveTextContent('Sign in with nadia@example.org and the new password');
+    expect(pretend.world).toMatchObject({ signedIn: false, passwordLinks: [] });
+    expect(tabs.told).toEqual([]);
+    expect(inSight()).not.toContain(TOKEN);
+    expect(inSight()).not.toContain(NEW_ONE);
+    await press('Go to sign in');
+    expect(title()).toHaveTextContent('Sign in');
+    expect(window.location.pathname).toBe('/');
+    type('Email address', 'nadia@example.org');
+    type('Password', NEW_ONE);
+    await press('Sign in');
+    expect(pretend.world).toMatchObject({ signedIn: true, displayName: 'Nadia Example' });
+  });
+
+  it('says what is wrong beside the field, and asks nobody', async () => {
+    const { changes } = await openForNadia();
+    const field = screen.getByLabelText('New password');
+    for (const [typed, says] of [
+      ['', /Choose a password/],
+      ['too short', /12 characters/],
+    ] as const) {
+      type('New password', typed);
+      await press(SAVE);
+      expect(field).toHaveAccessibleDescription(says);
+      expect(field).toHaveFocus();
+    }
+    expect(changes()).toHaveLength(1);
+  });
+
+  it('says that the link does not work, also to somebody who did not hear that it has', async () => {
+    const { pretend } = await openForNadia();
+    pretend.behave({ kind: 'loses-answer' }, 'usePasswordLink');
+    type('New password', NEW_ONE);
+    await press(SAVE);
+    expect(screen.getByRole('alert')).toBeVisible();
+    pretend.behave({ kind: 'works' }, 'usePasswordLink');
+    await press(SAVE);
+    expect(title()).toHaveTextContent('This link does not work, or not any more');
+    expect(page()).toHaveTextContent('If you have used it already, sign in');
+    expect(page()).not.toHaveTextContent('Nadia');
+  });
+
+  it('tells somebody else who is signed in that nothing of theirs changes, and it does not', async () => {
+    const { pretend, tabs } = await openForNadia(signedIn);
+    expect(page()).toHaveTextContent('You are signed in as Zoe, zoe@example.org');
+    expect(page()).toHaveTextContent('nothing in the account that you are signed in with');
+    type('New password', NEW_ONE);
+    await press(SAVE);
+    expect(page()).toHaveTextContent('Zoe is still signed in here. Sign out first');
+    await press('Go back to Unlisted');
+    expect(title()).toHaveTextContent('6 things to do');
+    expect(pretend.world).toMatchObject({ signedIn: true, displayName: 'Zoe' });
+    expect(tabs.told).toEqual([]);
+  });
+
+  it('signs out somebody who is signed in with that account, here and in every tab', async () => {
+    const { tabs } = await open(LINK, signedIn, (world) => {
+      world.passwordLinks = [{ ...forNadia, account: world.accountId }];
+    });
+    expect(page()).toHaveTextContent('You are signed in with this account');
+    type('New password', NEW_ONE);
+    await press(SAVE);
+    expect(title()).toHaveTextContent('Your new password is saved');
+    expect(page()).not.toHaveTextContent('still signed in');
+    expect(tabs.told).toEqual(['signed-out']);
+    await press('Go to sign in');
+    expect(title()).toHaveTextContent('Sign in');
   });
 });

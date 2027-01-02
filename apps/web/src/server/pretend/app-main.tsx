@@ -22,6 +22,7 @@ import { PretendServer } from './pretend-server.js';
 import { keepRemindersBack } from './request-answers.js';
 import {
   BEN,
+  NADIA,
   NOW,
   ZOE,
   day,
@@ -55,7 +56,7 @@ import {
  * With `accounts`, one more of them is an admin, and there are some of each kind. `group` lets a group of the
  * service say who is an admin.
  * `invited` has some invitations. One is for `at=/link%23made-up`, which with `out` is the page of somebody who
- * was invited.
+ * was invited. `at=/link%23new-password` is the page of somebody who chooses a new password.
  * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
  * the page with the settings (`/admin/start-check`), and `check=limits` something that could be better, as `check=large` does.
@@ -410,6 +411,9 @@ function giveInvitations(world: World): void {
     { id: 'link-c', email: 'max@example.org', endsAt: inDays(-2), isOpen: false, token: 'c' },
   ];
   world.damagedLinks = [{ id: 'link-d' }];
+  world.passwordLinks = [
+    { id: 'link-e', account: NADIA, endsAt: inDays(0.9), token: 'new-password' },
+  ];
 }
 
 function giveAccounts(world: World): void {

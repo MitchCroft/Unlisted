@@ -114,7 +114,10 @@ describe('[invitation] an admin invites somebody', () => {
     await open();
     await invite('kim@example.org');
     await press(/^Copy/);
-    expect(page()).toHaveTextContent('This browser did not copy it. It is selected now');
+    // On a phone there are no keys to copy it with.
+    expect(page()).toHaveTextContent(
+      'This browser did not copy it. It is selected now, so copy it yourself.',
+    );
     expect(window.getSelection()?.toString()).toBe(
       'https://unlisted.example.org/link#made-up-token-new-1',
     );
@@ -161,6 +164,11 @@ describe('[invitation] the list of invitations', () => {
       expect.stringMatching(/lee@example\.org.*Ran out on 29 December/),
       expect.stringMatching(/max@example\.org.*Does not work any more/),
     ]);
+  });
+
+  it('says how to get a new link', async () => {
+    await open(three);
+    expect(page()).toHaveTextContent('For a new link, enter the address once more.');
   });
 
   it('says it in words on the last two days', async () => {
@@ -268,6 +276,8 @@ describe('[invitation] who can invite', () => {
     expect(screen.queryByLabelText('Email address')).toBeNull();
     expect(rows().join(' ')).not.toContain('left');
     expect(rows()).toHaveLength(3);
+    // There is no field for that now.
+    expect(page()).not.toHaveTextContent('enter the address once more');
     unmount();
     const pretend = new PretendServer();
     off(pretend.world);

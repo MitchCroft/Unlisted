@@ -61,6 +61,8 @@ type NotSaid = Known<
   // Invitations, and the page of a link
   | 'link-over'
   | 'address-has-account'
+  | 'account-not-active'
+  | 'own-account'
   // The page "Servers" of the admins
   | 'confirm-take-back'
 >;
