@@ -25,6 +25,7 @@ import {
   pasteBeside,
   withMark,
 } from './by-hand-answers.js';
+import { canSay, checkMeaning, withSaid, writeDecline } from './meaning-answers.js';
 import { Refused, refuse } from './refused.js';
 import {
   NOW,
@@ -160,15 +161,24 @@ const DAY_IN_MS = 24 * 60 * 60 * 1000;
 const WAIT_DAYS = 30;
 type ShownRequest = PersonWorld['requests'][number];
 
-/** What the page of a request without a reminder says, made as on the real server. */
+/** What the page of a request says after a choice about its reminder or its answer, as on the real server. */
 function withoutReminder(one: ShownRequest, isOwner: boolean): ShownRequest {
-  const { reminderKeptBack: why, sentAt } = one;
+  const { reminderKeptBack: why, said, sentAt } = one;
+  const [letter] = one.waiting;
+  if (letter !== undefined) {
+    const label = letter.kind === 'answer' ? 'Answer drafted' : 'Reminder drafted';
+    return { ...one, status: mapped('needs_you', label), toDo: 'check-letter', next: undefined };
+  }
   const dueAt =
     sentAt === undefined ? undefined : new Date(Date.parse(sentAt) + WAIT_DAYS * DAY_IN_MS);
   const now = new Date(NOW);
   const status = mapStatus({
     ...{ upstreamState: 'sent', hasFormSheet: false, ownPhoneCompany: false, byHandOnly: false },
     ...{ answer: 'not_sent', reminderAfterDays: WAIT_DAYS, regulator: 'the Example Commissioner' },
+    said: said && {
+      meaning: said.meaning,
+      who: said.by.is === 'you' ? 'You' : (said.by.name ?? 'Somebody'),
+    },
     ...(why === undefined
       ? { reminder: 'not_written', dueAt, now }
       : { reminder: 'kept_back', keptBackBecause: why, isOwner, dueAt, now }),
@@ -184,7 +194,7 @@ function withoutReminder(one: ShownRequest, isOwner: boolean): ShownRequest {
     ...one,
     status,
     toDo: canComplain && !isPutAway ? 'complain' : undefined,
-    next: canComplain ? undefined : next,
+    next: bucketOf({ ...one, status }) === 'waiting_on_broker' ? next : undefined,
   };
 }
 
@@ -285,6 +295,8 @@ export const requestAnswers: Answers<
   overview: ({ of }) => {
     const count = (bucket: Bucket | 'unknown') =>
       of.requests.filter((request) => bucketOf(request) === bucket).length;
+    const saidIn = (bucket: Bucket) =>
+      of.requests.filter((one) => one.said !== undefined && bucketOf(one) === bucket).length;
     const lines = of.requests.map(lineOf);
     const counted = of.requests.filter(
       (request) => request.countedAsSent === true && bucketOf(request) === 'waiting_on_broker',
@@ -298,7 +310,10 @@ export const requestAnswers: Answers<
         needs_escalation: count('needs_escalation'),
         closed: count('closed'),
       },
-      saidHere: { they_say_resolved: 0, needs_escalation: 0 },
+      saidHere: {
+        they_say_resolved: saidIn('they_say_resolved'),
+        needs_escalation: saidIn('needs_escalation'),
+      },
       ...(counted === 0 ? {} : { waitingForCounted: counted }),
       unknown: count('unknown'),
       toDo: lines.filter(({ toDo }) => toDo !== undefined).sort((a, b) => urgency(a) - urgency(b)),
@@ -346,7 +361,7 @@ export const requestAnswers: Answers<
 
   request: ({ of, asks: { params } }) => {
     const shown = found(of.requests.find(({ ref }) => ref === params.ref));
-    return shown.reminderKeptBack === undefined
+    return shown.reminderKeptBack === undefined && shown.said === undefined
       ? shown
       : withoutReminder(shown, of.person.mayDo === 'everything');
   },
@@ -703,8 +718,11 @@ export const requestAnswers: Answers<
     return undefined;
   },
 
-  reply: ({ of, asks: { params } }) =>
-    withMark(found(of.replies.find(({ id }) => id === params.replyId))),
+  reply: ({ of, asks: { params } }) => {
+    const reply = withMark(found(of.replies.find(({ id }) => id === params.replyId)));
+    const canSayMeaning = canSay(of, reply);
+    return canSayMeaning === undefined ? reply : { ...reply, canSayMeaning };
+  },
 
   markReplyRead: ({ of, asks: { params } }) => {
     const isDamaged = of.requests.some(({ damagedToRead }) =>
@@ -719,11 +737,34 @@ export const requestAnswers: Answers<
     return undefined;
   },
 
-  sayWhatReplyMeans: ({ of, asks: { params, body } }) => {
-    found(of.replies.find(({ id }) => id === params.replyId));
-    const said = { meaning: body.meaning, by: { is: 'you' }, at: NOW } as const;
-    of.replies = of.replies.map((one) => (one.id === params.replyId ? { ...one, said } : one));
-    return { said };
+  sayWhatReplyMeans: ({ world, of, asks: { params, body } }) => {
+    const { replyId } = params;
+    const reply = found(of.replies.find(({ id }) => id === replyId));
+    const { said, request, out, writes, noAnswerBecause } = checkMeaning(of, reply, body);
+    const standsNow = (change: (one: ShownRequest) => ShownRequest) => {
+      of.requests = of.requests.map((one) =>
+        one.ref === request.ref ? withoutReminder(change(one), true) : one,
+      );
+    };
+    of.replies = of.replies.map((one) =>
+      one.id === replyId ? { ...one, said, isRead: true, waitsToBeRead: false } : one,
+    );
+    standsNow((one) => withSaid(one, replyId, said));
+    const because = noAnswerBecause === undefined ? {} : { noAnswerBecause };
+    if (!writes && out.length === 0) return { said, ...because };
+    const run = work(world, of, 'act', {
+      done: () => {
+        if (writes) writeDecline(of, request);
+        else takeOut(of, out);
+        standsNow((one) =>
+          writes ? one : { ...one, waiting: one.waiting.filter((each) => !isAmong(out, each)) },
+        );
+      },
+      failed: () => {
+        if (!writes) notDone(of, out, 'set-aside');
+      },
+    });
+    return { said, run };
   },
 
   pasteReplyText: ({ of, asks: { params, body } }) =>

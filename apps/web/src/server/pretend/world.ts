@@ -439,6 +439,7 @@ export const lineOf = ({
   setAsideByMove,
   countedAsSent,
   reminderCountedAsSent,
+  said,
 }: RequestAnswer): RequestLine => ({
   ref,
   company: name,
@@ -453,6 +454,7 @@ export const lineOf = ({
   ...(setAsideByMove && { setAsideByMove }),
   ...(countedAsSent && { countedAsSent }),
   ...(reminderCountedAsSent && { reminderCountedAsSent }),
+  ...(said && { said }),
 });
 
 /** As the real server, for which one text is enough. */
