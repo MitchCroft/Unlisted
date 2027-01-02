@@ -45,8 +45,11 @@ export type ChangeAccountResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: Exclude<AccountChanged, 'changed' | 'unchanged'> };
 
-/** One of all accounts, as an admin sees it. It says nothing about the people of the account. */
-export interface ListedAccount extends Account {
+/**
+ * One of all accounts, as an admin sees it. It says nothing about the people of the account, and not how the app
+ * knows the address.
+ */
+export interface ListedAccount extends Omit<Account, 'addressKnownBy'> {
   /**
    * All that it has, also a password while signing in with one is off. `service` is the one that is set up now,
    * and `another-service` one that is not, which lets nobody in.
@@ -157,7 +160,8 @@ export class Accounts {
     const all = await repository.all();
     const admins = all.filter((each) => each.account.role === 'admin' && canSignInNow(each, ways));
     const accounts = all.map((each): ListedAccount => {
-      const { account, hasPassword, services } = each;
+      const { hasPassword, services } = each;
+      const { addressKnownBy: _, ...account } = each.account;
       return {
         ...account,
         signsInWith: [
@@ -187,7 +191,7 @@ export class Accounts {
     return answer(await repository.setRole(accountId, role, ways, entry, deciding));
   }
 
-  /** Nobody can sign in with it any more, and its sessions end. */
+  /** Nobody can sign in with it any more, its sessions end, and the jobs that it asked for and that wait do not run. */
   async disable(by: Actor, accountId: AccountId): Promise<ChangeAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;
     const { repository, ways } = this.parts;
@@ -243,8 +247,10 @@ export class Accounts {
     const { displayName, email, loginName } = checked;
     const id = asAccountId(this.parts.ids.newId());
     const passwordHash = await this.parts.hasher.hash(typed.password);
+    // Whoever has shown that the app is theirs, or an admin, who passes the password on.
+    const addressKnownBy = by === undefined ? 'operator' : 'admin';
     const added = await add(
-      { id, displayName, email, role, loginName, passwordHash },
+      { id, displayName, email, addressKnownBy, role, loginName, passwordHash },
       { ...this.entryOf(by), action: 'account-added', details: { account: id, role } },
     );
     if (added === 'login-name-taken') return invalid([accountProblem('email', 'addressTaken')]);

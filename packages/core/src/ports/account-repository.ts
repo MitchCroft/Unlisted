@@ -6,11 +6,20 @@ import type { SessionToAdd } from './session-repository.js';
 /** Somebody can sign in only while their account is `active`. Any other word that is stored keeps them out. */
 export type AccountStatus = 'active' | 'disabled';
 
+/**
+ * Who vouches that the mailbox with the address of an account belongs to its owner. `link`: they have opened a
+ * link that went there. `admin`: an admin gave it to them by hand. `service`: the sign-in service says so.
+ * `operator`: whoever runs the app. `nobody` is also for a word that the app does not know.
+ */
+export type AddressKnownBy = 'link' | 'admin' | 'service' | 'operator' | 'nobody';
+
 export interface Account {
   readonly id: AccountId;
   readonly displayName: string;
   /** To write to, as it was typed. Not unique: it never says by itself whose account it is. */
   readonly email: string;
+  /** With `nobody`, no link for the account goes to its address. It never goes back to that. */
+  readonly addressKnownBy: AddressKnownBy;
   readonly role: AccountRole;
   readonly status: AccountStatus;
 }
@@ -145,6 +154,7 @@ export interface AccountRepository {
    * Refuses to take the right from the last admin who can sign in, also when two are asked for at the same
    * moment, by two processes too. The new role counts at once in all sessions. `deciding` is the issuer of the
    * service whose group says who is an admin. Nobody changes that here for an account that is connected with it.
+   * As in the next ones, the links that `LinkRepository` names end in the same step.
    */
   setRole(
     accountId: AccountId,

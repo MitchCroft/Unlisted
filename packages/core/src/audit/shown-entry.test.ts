@@ -5,7 +5,10 @@ import { namedIn, showEntry } from './shown-entry.js';
 
 const ACCOUNT = '0c6d3b1e-5f0a-4b7e-9d53-2f6a8f0e1c11';
 const REF = 'req-549c0580';
-const SAMPLES = { count: 3, 'yes-or-no': true, 'app-id': ACCOUNT, 'request-ref': REF };
+const SAMPLES = {
+  ...{ count: 3, 'yes-or-no': true, 'app-id': ACCOUNT, 'link-id': ACCOUNT },
+  'request-ref': REF,
+};
 
 /** Every action of the list, with details that fit. */
 const all = Object.entries(AUDIT_ACTIONS).map(([action, forms]) => ({
@@ -44,6 +47,15 @@ describe('[audit-trail] an entry as a page shows it', () => {
       action: 'sharing-granted',
       details: { account: { is: 'somebody', name: 'Ben Example' } },
     });
+  });
+
+  it('has nothing to show of the id of a link, and never looks it up as an account', () => {
+    const withdrawn = {
+      action: 'link-withdrawn',
+      details: { link: ACCOUNT, purpose: 'invitation' },
+    };
+    expect(showEntry(withdrawn, names)?.details).toEqual({ link: {}, purpose: 'invitation' });
+    expect(namedIn(withdrawn)).toEqual({ accounts: [], requests: [] });
   });
 
   it.each([

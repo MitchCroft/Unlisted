@@ -33,6 +33,7 @@ import {
 } from './account-row.js';
 import {
   adminsWhoCanSignIn,
+  endLinks,
   endSessions,
   endWaitingJobs,
   findProven,
@@ -145,6 +146,7 @@ export class PostgresAccountRepository implements AccountRepository {
       if (before.role === role) return 'unchanged';
       if (role !== 'admin' && (await isLastAdmin(tx, accountId, ways))) return 'last-admin';
       await this.change(tx, accountId, { role }, entry);
+      await endLinks(tx, accountId, { role });
       return 'changed';
     });
   }
@@ -164,6 +166,7 @@ export class PostgresAccountRepository implements AccountRepository {
       await this.change(tx, accountId, { status: 'disabled' }, entry);
       await endSessions(tx, accountId);
       jobs = await endWaitingJobs(tx, accountId, this.clock.now());
+      await endLinks(tx, accountId, { isDisabled: true });
       return 'changed';
     });
     sayNotStarted(this.logger, jobs);
@@ -197,6 +200,7 @@ export class PostgresAccountRepository implements AccountRepository {
         .returning({ accountId: localLogin.accountId });
       if (changed.length === 0) return false;
       await endSessions(tx, accountId);
+      await endLinks(tx, accountId, { hasNewPassword: true });
       await record(tx, entry, this.clock.now());
       return true;
     });
@@ -211,6 +215,7 @@ export class PostgresAccountRepository implements AccountRepository {
       const now = this.clock.now();
       await tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId));
       await endSessions(tx, accountId);
+      await endLinks(tx, accountId, { hasNewPassword: true });
       await record(tx, entry, now);
       await addSession(tx, session, now);
       return true;

@@ -10,12 +10,13 @@ import { and, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { toRow } from '../audit/audit-row.js';
 import { notAllowed, waitingFor } from '../jobs/job-row.js';
+import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
 import * as schema from '../schema/sqlite.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
-const { account, auditEvent, identity, job, localLogin, session } = schema;
+const { account, accountLink, auditEvent, identity, job, localLogin, session } = schema;
 
 export type Database = BetterSQLite3Database<typeof schema>;
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -87,6 +88,12 @@ export function endSessions(tx: Transaction, accountId: AccountId): void {
 /** Ends what this account asked for and what still waits. Gives how many jobs that were. */
 export const endWaitingJobs = (tx: Transaction, accountId: AccountId, now: Date): number =>
   tx.update(job).set(notAllowed(now)).where(waitingFor(accountId, job)).run().changes;
+
+/** Ends the links that do not count after this change. Call it in the step of every change of an account. */
+export function endLinks(tx: Transaction, accountId: AccountId, change: ChangeOfAccount): void {
+  const ended = endedBy(accountId, change);
+  if (ended !== undefined) tx.delete(accountLink).where(ended).run();
+}
 
 export function record(tx: Transaction, entry: NewAuditEntry, now: Date): void {
   tx.insert(auditEvent).values(toRow(entry, now)).run();

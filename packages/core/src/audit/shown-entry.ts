@@ -22,11 +22,16 @@ export interface ShownRequest {
   readonly company?: string | undefined;
 }
 
+/** A link that works once, for a page. There is nothing to show of it: what it is for is a detail of its own. */
+export type ShownLink = Readonly<Record<string, never>>;
+
 type ShownAs<Form> = Form extends 'app-id'
   ? ShownAccount
   : Form extends 'request-ref'
     ? ShownRequest
-    : ValueOf<Form>;
+    : Form extends 'link-id'
+      ? ShownLink
+      : ValueOf<Form>;
 
 /** The details of one action, with names in place of ids. */
 export type ShownDetails<Action extends AuditAction> = {
@@ -57,6 +62,7 @@ export function showEntry(entry: Stored, names: EntryNames): ShownEntry | undefi
   const shown = formsOf(action).map(([name, form]) => {
     const value = details[name];
     if (form === 'app-id') return [name, names.account(asAccountId(String(value)))];
+    if (form === 'link-id') return [name, {}];
     if (form === 'request-ref') return [name, names.request(asRequestRef(String(value)))];
     return [name, value];
   });

@@ -26,7 +26,10 @@ const add = async (name: string, role: AccountRole = 'user'): Promise<Actor> => 
 const addFromService = (name: string, role: AccountRole, issuer = SERVICE): Actor => {
   const id = asAccountId(app.ids.newId());
   const email = `${name}@example.org`;
-  app.data.accounts.set(id, { id, displayName: name, email, role, status: 'active' });
+  app.data.accounts.set(id, {
+    ...{ id, displayName: name, email, addressKnownBy: 'service' },
+    ...{ role, status: 'active' },
+  });
   app.data.connect(id, { issuer, subject: name });
   return { accountId: id, role };
 };

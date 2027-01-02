@@ -34,6 +34,7 @@ export function fakeAdapters(
   setup = new SignInSetup(),
 ): Adapters & { readonly logger: RecordingLogger } {
   const { clock, timers, logger, ids, accountRepository, sessionRepository, hasher } = setup;
+  const { linkRepository } = setup;
   const { serviceAccountRepository } = setup;
   const people = new FakePersonRepository();
   const [jobRepository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
@@ -70,6 +71,7 @@ export function fakeAdapters(
     accountRepository,
     serviceAccountRepository,
     sessionRepository,
+    linkRepository,
     auditRepository: setup.audit,
     passwordHasher: hasher,
     tokens: setup.tokens,

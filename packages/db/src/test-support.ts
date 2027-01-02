@@ -4,8 +4,10 @@ import { join } from 'node:path';
 import { PGlite } from '@electric-sql/pglite';
 import type { AccountId, PersonId, ProblemCode } from '@unlisted/core';
 import { FakeClock, FakeTimers, RecordingLogger } from '@unlisted/testing';
+import { sql, type SQL } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/pglite';
 import { afterAll, beforeAll, expect } from 'vitest';
+import type { Dialect } from './migrations.js';
 import { openDatabase, type SqliteAppDatabase } from './open-database.js';
 import type { PostgresConnection } from './postgres.js';
 import * as postgresSchema from './schema/postgres.js';
@@ -247,6 +249,22 @@ export function seedAccounts(ids: readonly AccountId[]): {
     updatedAt: START,
   }));
 }
+
+/** The same for a database of an older version, with only the columns that it has had from the first one on. */
+export const seedOldAccounts = (ids: readonly AccountId[], dialect: Dialect): SQL =>
+  sql.join(
+    [
+      sql`insert into account (id, display_name, email, role, status, created_at, updated_at) values`,
+      sql.join(
+        seedAccounts(ids).map(({ id, displayName, email, role, status }) => {
+          const at = dialect === 'sqlite' ? START.getTime() : START.toISOString();
+          return sql`(${id}, ${displayName}, ${email}, ${role}, ${status}, ${at}, ${at})`;
+        }),
+        sql`, `,
+      ),
+    ],
+    sql` `,
+  );
 
 export function seedPerson(
   id: PersonId,

@@ -149,7 +149,9 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     const other = { ...markedAccount, id: `${MARKER}-2` };
     db.insert(schema.account).values(other).run();
     const account = (id: string | null, name: string | null, role: string): SQL =>
-      sql`insert into account values (${id}, ${name}, ${MARKER}, ${role}, 'active', 0, 0)`;
+      sql`insert into account
+        (id, display_name, email, role, status, created_at, updated_at)
+        values (${id}, ${name}, ${MARKER}, ${role}, 'active', 0, 0)`;
 
     const cases: [() => unknown, { code: string; [name: string]: string | undefined }][] = [
       [
@@ -355,7 +357,7 @@ describe('[logging] stored values stay out of SQLite errors', () => {
     db.transaction((transaction) => transaction.insert(schema.account).values(markedAccount).run());
     expect(
       await db.select().from(schema.account).where(eq(schema.account.displayName, MARKER)),
-    ).toEqual([markedAccount]);
+    ).toEqual([{ ...markedAccount, addressKnownBy: 'nobody' }]);
   });
 });
 

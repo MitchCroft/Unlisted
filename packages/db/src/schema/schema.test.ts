@@ -28,6 +28,7 @@ import * as sqliteSchema from './sqlite.js';
 
 const ENTITIES = [
   'account',
+  'account_link',
   'allowed_mail_server',
   'audit_event',
   'auth_provider',

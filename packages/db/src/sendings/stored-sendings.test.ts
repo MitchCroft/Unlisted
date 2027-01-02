@@ -21,7 +21,7 @@ import {
   keepFirstMigrations,
   openTestSqlite,
   readJournal,
-  seedAccounts,
+  seedOldAccounts,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
@@ -330,10 +330,8 @@ describe.each([
         const openIt = await databaseIn(folder);
         const first = await openIt(older);
         // With the columns that there were then.
-        const { db, schema } = first;
-        await db
-          .insert(schema.account)
-          .values(seedAccounts([...new Set(SENDING_PEOPLE.map(([, id]) => id))]));
+        const owners = [...new Set(SENDING_PEOPLE.map(([, id]) => id))];
+        await run(first, dialect, seedOldAccounts(owners, dialect));
         for (const [id, owner] of SENDING_PEOPLE) {
           await run(
             first,

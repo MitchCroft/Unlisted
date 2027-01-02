@@ -32,6 +32,7 @@ import {
   LargeRecords,
   OpenQuestions,
   OutsideMessages,
+  Links,
   OwnPassword,
   PasswordSignIn,
   PastedAnswers,
@@ -94,6 +95,9 @@ import {
   type SendingRepository,
   type ServiceAccountRepository,
   type ServiceAuthProvider,
+  type LinkChange,
+  type LinkRefusal,
+  type LinkRepository,
   type SessionRepository,
   type Timers,
   type TokenGenerator,
@@ -121,6 +125,7 @@ import {
   createRequestRepository,
   createSendingRepository,
   createServiceAccountRepository,
+  createLinkRepository,
   createSessionRepository,
   createWaitingFormRepository,
   databasePort,
@@ -200,6 +205,7 @@ export interface Container {
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   readonly ownPassword: OwnPassword;
+  readonly links: Links;
   /** The next six are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
@@ -372,6 +378,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   };
   const passwordSignIn = ways.password ? new PasswordSignIn(forPasswords) : undefined;
   const ownPassword = new OwnPassword({ ...forPasswords, ids, ways });
+  const links = new Links({
+    ...{ repository: adapters.linkRepository, baseUrl: config.baseUrl, ways },
+    ...{ tokens, ids, clock, timers, logger },
+  });
   const waiting = new ForAWhile<WaitingPerson>(timers);
   const signedInAnew = new ForAWhile<SignedInAnew>(timers);
   const signOutProofs = fromService && new SignOutProofs({ sessions, tokens, timers, logger });
@@ -493,6 +503,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     firstAdmin: new FirstAdmin({ accounts, tokens, timers, logger, ways }),
     passwordSignIn,
     ownPassword,
+    links,
     signInService: fromService?.signInService,
     serviceSignIn,
     serviceSignOut,
@@ -587,6 +598,7 @@ export interface Repositories {
   readonly accountRepository: AccountRepository;
   readonly serviceAccountRepository: ServiceAccountRepository;
   readonly sessionRepository: SessionRepository;
+  readonly linkRepository: LinkRepository<LinkChange, LinkRefusal>;
   readonly auditRepository: AuditRepository;
   readonly people: PersonRepository;
   readonly knownPeople: KnownPeople;
@@ -615,6 +627,7 @@ export type UsedByRequests =
   | 'accountRepository'
   | 'serviceAccountRepository'
   | 'sessionRepository'
+  | 'linkRepository'
   | 'auditRepository'
   | 'people'
   | 'knownPeople'
@@ -645,6 +658,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     accountRepository: createAccountRepository(database, clock, options.logger),
     serviceAccountRepository: createServiceAccountRepository(database, clock),
     sessionRepository: createSessionRepository(database, clock),
+    linkRepository: createLinkRepository(database, clock),
     auditRepository: createAuditRepository(database, clock),
     people: createPersonRepository(database),
     knownPeople: createKnownPeople(database, clock),
@@ -966,13 +980,13 @@ function composeMailboxTests(
 
 /** What the app does by itself once a day. `keeper` is the one of the jobs. */
 export function composeDailyLook(
-  { config, largeRecords, logger, sessions, timers }: Container,
+  { config, largeRecords, links, logger, sessions, timers }: Container,
   audit: AuditRepository,
   keeper: JobParts['keeper'],
 ): DailyLook {
   const { auditKeptForDays } = config;
   return new DailyLook({
-    cleanUps: cleanUpsFor({ sessions, replies: keeper, audit, auditKeptForDays, logger }),
+    cleanUps: cleanUpsFor({ sessions, links, replies: keeper, audit, auditKeptForDays, logger }),
     looks: [{ what: 'The sizes of the records of the people', look: () => largeRecords.look() }],
     timers,
     logger,

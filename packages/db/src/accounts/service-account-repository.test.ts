@@ -90,7 +90,10 @@ describe.each(accountHarnesses())(
         entries: [entry('one', { action: 'account-added', details })],
       });
       expect(found).toEqual(nobodyYet);
-      const added = { ...account, email: 'Ann@example.org', status: 'active' };
+      const added = {
+        ...{ ...account, email: 'Ann@example.org', status: 'active' },
+        addressKnownBy: 'nobody',
+      };
       expect(await harness.accounts.find(ann)).toEqual(added);
       expect(await harness.entries()).toEqual([
         { id: idOf('one'), accountId: undefined, action: 'account-added', details },

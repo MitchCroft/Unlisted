@@ -117,7 +117,10 @@ describe('[admin-role] an admin who switches an account off', () => {
       ] as const) {
         const loginName = `${role}@example.org`;
         await accountRepository.addLocal(
-          { id, role, loginName, displayName: role, email: loginName, passwordHash: 'made-up' },
+          {
+            ...{ id, role, displayName: role, email: loginName, addressKnownBy: 'admin' },
+            ...{ loginName, passwordHash: 'made-up' },
+          },
           { ...{ id: asAuditEntryId(id), personId: undefined, accountId: undefined }, ...ADDED },
         );
       }

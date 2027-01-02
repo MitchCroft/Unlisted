@@ -10,7 +10,16 @@ import { and, eq, sql } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
 import { notAllowed, waitingFor } from '../jobs/job-row.js';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, auditEvent, identity, job, localLogin, session } from '../schema/postgres.js';
+import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
+import {
+  account,
+  accountLink,
+  auditEvent,
+  identity,
+  job,
+  localLogin,
+  session,
+} from '../schema/postgres.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
@@ -113,6 +122,16 @@ export async function endWaitingJobs(
 ): Promise<number> {
   const its = waitingFor(accountId, job);
   return (await tx.update(job).set(notAllowed(now)).where(its).returning({ id: job.id })).length;
+}
+
+/** Ends the links that do not count after this change. Call it in the step of every change of an account. */
+export async function endLinks(
+  tx: Transaction,
+  accountId: AccountId,
+  change: ChangeOfAccount,
+): Promise<void> {
+  const ended = endedBy(accountId, change);
+  if (ended !== undefined) await tx.delete(accountLink).where(ended);
 }
 
 export async function record(tx: Transaction, entry: NewAuditEntry, now: Date): Promise<void> {

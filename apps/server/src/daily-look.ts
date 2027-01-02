@@ -2,6 +2,7 @@ import {
   describeError,
   problemCodeOf,
   type AuditRepository,
+  type Links,
   type Logger,
   type ReplyKeeper,
   type Sessions,
@@ -86,6 +87,7 @@ export class DailyLook {
 
 export interface WhatIsOver {
   readonly sessions: Pick<Sessions, 'removeEnded'>;
+  readonly links: Pick<Links, 'removeOver'>;
   readonly replies: Pick<ReplyKeeper, 'removeOld'>;
   readonly audit: Pick<AuditRepository, 'removeOlderThan'>;
   /** `AppConfig.auditKeptForDays` */
@@ -95,11 +97,13 @@ export interface WhatIsOver {
 
 /** Everything that goes by itself when its time is over. */
 export function cleanUpsFor(parts: WhatIsOver): readonly CleanUp[] {
-  const { sessions, replies, audit, auditKeptForDays, logger } = parts;
+  const { sessions, links, replies, audit, auditKeptForDays, logger } = parts;
   return [
     // Nobody can use them any more, with or without this. It keeps the table from growing, and one that
     // began in a way that is switched off now from coming back later.
     { what: 'Sessions that are over', remove: () => sessions.removeEnded() },
+    // Nobody can use them any more either. They stay for a week so that an admin sees that they ran out.
+    { what: 'Links that are over', remove: () => links.removeOver() },
     // It writes its own failures into the log.
     { what: 'The texts of old replies', remove: () => replies.removeOld() },
     // Without a limit, nothing may even ask (decision 0015).

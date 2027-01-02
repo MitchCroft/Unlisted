@@ -10,6 +10,7 @@ import {
   Sessions,
   SignInLimits,
   DEFAULT_SESSION_LIMITS,
+  asAccountId,
   asPersonId,
 } from '@unlisted/core';
 import {
@@ -532,7 +533,11 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
       await withUpgrades(async (migrations, open) => {
         await keepFirstMigrations(migrations, version);
         const read = async (database: TestDatabase): Promise<unknown> => [
-          await run(database, 'select * from account order by id'),
+          await run(
+            database,
+            `select id, display_name, email, role, status, created_at, updated_at
+              from account order by id`,
+          ),
           await run(database, 'select id, owner_account_id, display_name from person'),
           await run(
             database,
@@ -564,7 +569,10 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
         await withDatabase(open, async (database) => {
           expect(await read(database)).toEqual(before);
           const accounts = createAccountRepository(database, APP.clock);
-          expect(await accounts.find(ann)).toMatchObject({ role: 'admin', status: 'active' });
+          expect(await accounts.find(ann)).toMatchObject({
+            // The service gave another address than the one that the account has.
+            ...{ role: 'admin', status: 'active', addressKnownBy: 'nobody' },
+          });
           // Nobody has a password yet, so the app still asks for its first admin.
           expect(await accounts.hasLocalAdmin()).toBe(false);
           const first = local(ben, { role: 'admin' });
@@ -577,4 +585,127 @@ describe.each(['sqlite', 'postgres'] as const)('[migrations] accounts on %s', (d
       });
     },
   );
+
+  /** Accounts as there can be some, and who vouches for the address of each: never more than is known. */
+  const KINDS: readonly (readonly [
+    string,
+    'operator' | 'service' | 'nobody',
+    {
+      readonly hasPassword?: true;
+      /** What the service has said about the address, for one that is connected. */
+      readonly service?: 'vouches' | 'does not vouch' | 'vouches for another';
+      readonly isDisconnected?: true;
+      readonly entries?: readonly string[];
+    },
+  ])[] = [
+    ['with a password', 'operator', { hasPassword: true }],
+    [
+      'with a password, connected later',
+      'operator',
+      { hasPassword: true, service: 'does not vouch', entries: ['account-added'] },
+    ],
+    [
+      'with a password, disconnected again',
+      'operator',
+      { hasPassword: true, isDisconnected: true, entries: ['account-added'] },
+    ],
+    ['from the service', 'service', { service: 'vouches', entries: ['account-added'] }],
+    ['from the service, not confirmed', 'nobody', { service: 'does not vouch' }],
+    ['from the service, with another address', 'nobody', { service: 'vouches for another' }],
+    ['disconnected, without a password', 'nobody', { isDisconnected: true }],
+    ['with no way to sign in', 'nobody', {}],
+    [
+      'from the service, with a first password',
+      'service',
+      {
+        ...{ hasPassword: true, service: 'vouches' },
+        entries: ['account-added', 'first-password-chosen'],
+      },
+    ],
+    [
+      'from the service, not confirmed, with a first password',
+      'nobody',
+      {
+        ...{ hasPassword: true, service: 'does not vouch' },
+        entries: ['account-added', 'first-password-chosen', 'service-connected'],
+      },
+    ],
+    [
+      'from the service, with a first password, disconnected',
+      'nobody',
+      {
+        ...{ hasPassword: true, isDisconnected: true },
+        entries: ['account-added', 'first-password-chosen', 'service-disconnected'],
+      },
+    ],
+    [
+      'whose old entries are gone, with a newer one from when it was connected again',
+      'nobody',
+      { hasPassword: true, service: 'does not vouch', entries: ['service-connected'] },
+    ],
+    [
+      'whose old entries are gone, and the service vouches',
+      'service',
+      { hasPassword: true, service: 'vouches' },
+    ],
+  ];
+
+  it('[links] says for each account who vouches for its address, never more than is known', async () => {
+    await withUpgrades(async (migrations, open) => {
+      await keepFirstMigrations(migrations, 25);
+      const at = time[dialect];
+      const idOfKind = (index: number): string =>
+        `00000000-0000-4000-8000-${String(index).padStart(12, '0')}`;
+      await withDatabase(open, async (database) => {
+        const yes = dialect === 'sqlite' ? '1' : 'true';
+        const no = dialect === 'sqlite' ? '0' : 'false';
+        for (const [index, [, , kind]] of KINDS.entries()) {
+          const id = idOfKind(index);
+          const email = `${String(index)}@example.org`;
+          const statements = [
+            `insert into account (id, display_name, email, role, status, created_at, updated_at)
+              values ('${id}', 'Somebody', '${email}', 'user', 'active', ${at}, ${at})`,
+          ];
+          if (kind.hasPassword) {
+            statements.push(`insert into local_login (account_id, login_name, password_hash)
+              values ('${id}', '${email}', 'made-up')`);
+          }
+          if (kind.service !== undefined) {
+            const there = kind.service === 'vouches for another' ? `new.${email}` : email;
+            statements.push(`insert into identity
+              (id, account_id, issuer, subject, email_at_login, email_verified)
+              values ('i${id}', '${id}', 'https://one.example.org', '${id}', '${there}',
+                ${kind.service === 'does not vouch' ? no : yes})`);
+          }
+          if (kind.isDisconnected) {
+            statements.push(`insert into disconnected_identity (issuer, subject, account_id)
+              values ('https://one.example.org', '${id}', '${id}')`);
+          }
+          for (const action of kind.entries ?? []) {
+            statements.push(`insert into audit_event (id, action, details, occurred_at)
+              values ('${action}-${id}', '${action}', '{"account":"${id}"}', ${at})`);
+          }
+          for (const statement of statements) await run(database, statement);
+        }
+        // What a disk has damaged does not stop the start of the app.
+        if (dialect === 'sqlite') {
+          await run(
+            database,
+            `insert into audit_event (id, action, details, occurred_at)
+              values ('damaged', 'account-added', 'no JSON', ${at})`,
+          );
+        }
+      });
+      await cp(migrationsFolderFor(dialect), migrations, { recursive: true });
+      await withDatabase(open, async (database) => {
+        const accounts = createAccountRepository(database, APP.clock);
+        const known: unknown[] = [];
+        for (const [index, [what]] of KINDS.entries()) {
+          const account = await accounts.find(asAccountId(idOfKind(index)));
+          known.push([what, account?.addressKnownBy]);
+        }
+        expect(known).toEqual(KINDS.map(([what, by]) => [what, by]));
+      });
+    });
+  });
 });

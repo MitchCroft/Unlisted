@@ -72,6 +72,8 @@ export const account = sqliteTable(
     status: text('status').notNull(),
     createdAt: time('created_at').notNull(),
     updatedAt: time('updated_at').notNull(),
+    /** An `AddressKnownBy`. Any other word counts as `nobody`. */
+    addressKnownBy: text('address_known_by').notNull().default('nobody'),
   },
   (table) => [
     index('account_email_idx').on(table.email),
@@ -116,6 +118,35 @@ export const session = sqliteTable(
   (table) => [
     index('session_account_idx').on(table.accountId),
     check('session_method_check', sql`${table.method} in ('local', 'service')`),
+  ],
+);
+
+/**
+ * Links that work once. Only `LinkRepository` uses it, and the two repositories of accounts to end links. The
+ * words for the purpose are in `LINK_RULES` in core, and the app refuses any other one.
+ */
+export const accountLink = sqliteTable(
+  'account_link',
+  {
+    /** For lists and the audit trail. Nobody gets in with it. */
+    id: text('id').primaryKey(),
+    /** A hash. The token itself is only in the link, which was given out once. */
+    tokenHash: text('token_hash').notNull(),
+    purpose: text('purpose').notNull(),
+    /** Empty when it is for somebody who has no account yet. */
+    accountId: text('account_id').references(() => account.id, { onDelete: 'cascade' }),
+    /** Only for an address that no account has yet. */
+    email: text('email'),
+    sentByMail: flag('sent_by_mail').notNull(),
+    /** The admin who made it. Empty when it was made in another way. */
+    madeBy: text('made_by').references(() => account.id, { onDelete: 'cascade' }),
+    madeAt: time('made_at').notNull(),
+    endsAt: time('ends_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('account_link_token_idx').on(table.tokenHash),
+    index('account_link_account_idx').on(table.accountId),
+    index('account_link_ends_idx').on(table.endsAt),
   ],
 );
 
