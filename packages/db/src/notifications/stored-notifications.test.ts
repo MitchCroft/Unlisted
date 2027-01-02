@@ -257,6 +257,24 @@ describe.each(databases)('[secret-storage] the secret of a channel in %s', (_nam
       expect(everythingIn([error, await channels.list(alma)])).not.toContain(MARKER);
     });
   });
+
+  it('changes together with the address, and the choice of the person stays', async () => {
+    await withPeople(open, async ({ channels, database }) => {
+      const secrets = credentialRepositoryFor(database);
+      await channels.add({ ...channel('one'), isEnabled: false });
+      await channels.add(channel('two'));
+      await secrets.saveChannelSecret(alma, 'one', MARKER);
+      await channels.saveOutcome(alma, 'one', { at: START, problem: 'refused' });
+      const settings = { server: 'https://two.example.org' };
+      const changed = { settings, sealedSecret: 'sealed-2' };
+      expect(await secrets.replaceChannel(alma, 'one', changed)).toBe(true);
+      expect((await channels.list(alma)).channels).toEqual([
+        { ...channel('one'), isEnabled: false, settings, failure: undefined },
+        { ...channel('two'), failure: undefined },
+      ]);
+      expect(await secrets.findChannelSecret(alma, 'one')).toEqual({ sealedSecret: 'sealed-2' });
+    });
+  });
 });
 
 describe.each(databases)('[notify-inbox] events in %s', (_name, open) => {

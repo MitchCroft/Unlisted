@@ -16,7 +16,7 @@ People with a password, and an app without a service, get the same empty answer 
 
 Authentik sends the browser back only if the app shows the proof (`id_token`) from the login again, and it takes that only in an address. Without it, a question for the way back is refused, and nobody is signed out there ([what was found](../../research/sign-in-services.md#signing-out-at-authentik)). That address stays in the history of the browser, on a computer that several people may use.
 
-**So the proof goes along only if it holds no name, email address, username, group or anything else about a person.** Otherwise the app leaves out the proof and the way back. The person is signed out at the service and stays on its page. The guide says what to change at the service to come back.
+**So the proof goes along only if it holds no name, email address, username, group or anything else about a person.** Otherwise the app leaves out the proof and the way back. Authentik then signs the person out and keeps them on its page. By the standard, a service may ask the person first, because it has no proof of who asks. The guide says what to change at the service to come back.
 
 - **The app goes by a list of what may be in it** (`saysNothingPersonal`): the fields of the standard for the sign-in itself, each in the form that it has to have. Everything else counts as personal: a field that nobody knows, one inside another one, and a proof that cannot be read. So a new field of a service can only lead to too little, and never to a name in an address.
 - **The id of the account (`sub`) has to be a UUID or a hash.** Some services put the username or the address there. A number or a short text may be one that somebody knows a person by, and the app cannot tell, so it counts as personal.
@@ -59,7 +59,8 @@ Whoever presses "Sign out" in a page from before, when the session is over by ti
 **Limits that we know of**
 
 - **After a restart of Unlisted,** people who signed in before it stay on the page of the service.
-- **If the way back is not registered, Authentik shows an error and signs nobody out there.** The session here is over all the same. [The guide](../../wiki/sign-in-service.md#1-tell-the-service-about-unlisted) says which address to register.
+- **If the way back is not registered, and the application has another one registered, Authentik shows an error and signs nobody out there.** With none registered, it signs out and keeps the browser. The session here is over all the same. [The guide](../../wiki/sign-in-service.md#1-tell-the-service-about-unlisted) says which address to register.
+- **A service that asks first signs out only whoever says yes.** Somebody who closes its page before that is still signed in there.
 - **With Authentik as it is set by default, people stay at the service,** because "Include claims in id_token" is on. The guide says so.
 - **A proof without personal details still stays in the history of the browser,** and in the log of the service. It has the id of the account there, which says nothing by itself, and the times of the login. Nobody can sign in to Unlisted with it.
 - **What a service puts into a field of the standard is up to the service.** The app looks at the form of it, and not at what it means: a username of 32 letters from a to f would pass as a hash.

@@ -157,7 +157,7 @@ To keep somebody out at once, disable their account in Unlisted. And write the g
 Whoever came in through the service and presses "Sign out" is then sent to the service, to sign out there too. **Unlisted itself is over first, whatever the service does.** After that, one of these happens:
 
 - **The service sends the browser back,** and Unlisted says that the service signed them out too. How much that is depends on its settings: with Authentik, it is only the session for Unlisted, unless you have changed the flow in step 10 above.
-- **The browser stays on a page of the service.** They are signed out there, and the page does not lead back. Unlisted asks for the way back only if what the service signed at the sign-in, the "ID token", has no personal details in it.
+- **The browser stays on a page of the service.** Authentik signs them out there at once, and the page does not lead back. **Some other services ask first,** and sign people out only after they have said yes. Whoever closes the page before that is still signed in there. Unlisted asks for the way back only if what the service signed at the sign-in, the "ID token", has no personal details in it.
 - **The service is away, or has no address for signing out.** Then the browser stays at Unlisted, and the page says that they may still be signed in at the service.
 
 **To have people sent back from Authentik,** three things are needed:
@@ -171,6 +171,7 @@ This was read in the source code of Authentik 2026.11, and not tried. With other
 **Does the service show an error after signing out?** People are signed out of Unlisted then, but not of the service.
 
 - It may not know the address after signing out. Register it, as in step 1.
+- The signing key of Unlisted in the service was changed after they signed in. It works again after the next sign-in.
 - With Authentik, "access denied" means that this person may not use the application any more, such as after they were taken out of a group that is bound to it.
 
 **Do people stay at the service although all of this is right?** That happens once to everybody who signed in before Unlisted was last started.

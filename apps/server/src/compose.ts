@@ -12,6 +12,7 @@ import {
   Accounts,
   ActOnLetters,
   AfterJobs,
+  Channels,
   CredentialReader,
   CredentialStore,
   Events,
@@ -30,6 +31,7 @@ import {
   KeptBackReminders,
   LargeRecords,
   OpenQuestions,
+  OutsideMessages,
   OwnPassword,
   PasswordSignIn,
   PastedAnswers,
@@ -61,6 +63,7 @@ import {
   type AccessRepository,
   type AccountRepository,
   type AuditRepository,
+  type ChannelRepository,
   type Clock,
   type CredentialRepository,
   type DailyLimit,
@@ -75,6 +78,7 @@ import {
   type MailCheck,
   type MailServerListRepository,
   type NameLookup,
+  type NotifyChannel,
   type OpenJobs,
   type PasswordAuthProvider,
   type PasswordHasher,
@@ -103,6 +107,7 @@ import {
   createAccountRepository,
   createAllowedMailServers,
   createAuditRepository,
+  createChannelRepository,
   credentialRepositoryFor,
   createEventRepository,
   createFolderDetails,
@@ -123,6 +128,7 @@ import {
   type DatabaseOptions,
 } from '@unlisted/db';
 import { DiskPersonFolders, JobQueue, JobRunner } from '@unlisted/jobs';
+import { NtfyChannel } from '@unlisted/notify-ntfy';
 import {
   JURISDICTION_EXPORT,
   checkSandbox,
@@ -227,6 +233,10 @@ export interface Container {
   readonly replyAnswers: ReplyAnswers;
   /** "Add an answer": one that came by post, by phone or in the spam. */
   readonly answersByHand: AnswersByHand;
+  /** What an account enters for its channels outside the app. It never gives a secret back. */
+  readonly channels: Channels;
+  /** For `composeWorker`: every channel that there is. */
+  readonly notifyChannels: readonly NotifyChannel[];
   readonly looks: MailboxLooks;
   /** For `composeWorker`, which fills it. It is in memory only. */
   readonly unclearMail: UnclearMail;
@@ -266,6 +276,8 @@ export interface Adapters extends Pick<Repositories, UsedByRequests> {
   readonly secretBox?: SecretBox;
   /** Optional: defaults to asking the system. */
   readonly names?: NameLookup;
+  /** Optional: every channel outside the app that there is. Defaults to ntfy. */
+  readonly notifyChannels?: readonly NotifyChannel[];
   /** Optional: who a request comes from. Defaults to the session in its cookie. */
   readonly actorSource?: ActorSource;
   /** Optional: defaults to Argon2id. */
@@ -447,6 +459,13 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
   const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const unclearMail = new UnclearMail(clock);
+  const notifyChannels = adapters.notifyChannels ?? [
+    new NtfyChannel({
+      ...{ names, timers, tokens },
+      appServer: config.messages.ntfyServer,
+      allowed: config.messages.allowed,
+    }),
+  ];
   const letterDecisions = new LetterDecisions({
     ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
     readHistoryLine,
@@ -495,6 +514,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, requests, letterDecisions, hash },
       ...{ answers: adapters.pastedAnswers, replies: adapters.replies },
     }),
+    channels: new Channels({
+      ...{ repository: adapters.channels, plugins: notifyChannels, store: credentials, ids },
+    }),
+    notifyChannels,
     looks: new MailboxLooks({
       ...{ repository: adapters.looks, jobs: jobRepository, access, clock },
     }),
@@ -575,6 +598,8 @@ export interface Repositories {
   readonly looks: MailboxLookRepository;
   readonly sendings: SendingRepository;
   readonly events: EventRepository;
+  /** Channels outside the app. Their secrets are in `credentialRepository`. */
+  readonly channels: ChannelRepository;
   /** Texts on their way to the removal tool. Each goes when its job has ended. */
   readonly pastedAnswers: PastedAnswerRepository;
   readonly waitingForms: WaitingFormRepository;
@@ -599,6 +624,7 @@ export type UsedByRequests =
   | 'looks'
   | 'sendings'
   | 'events'
+  | 'channels'
   | 'pastedAnswers'
   | 'waitingForms';
 
@@ -628,6 +654,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     looks: createMailboxLookRepository(database),
     sendings: createSendingRepository(database, options.clock),
     events: createEventRepository(database),
+    channels: createChannelRepository(database),
     pastedAnswers: createPastedAnswerRepository(database),
     waitingForms: createWaitingFormRepository(database),
     close: () => database.close(),
@@ -744,6 +771,10 @@ export interface WorkerNeeds extends Omit<JobAdapters, 'createFolders' | 'checkU
   readonly mailServers: MailServerCheck;
   /** `Container.unclearMail`. */
   readonly unclearMail: UnclearMail;
+  /** `Container.notifyChannels`. */
+  readonly notifyChannels: readonly NotifyChannel[];
+  /** `AppConfig.baseUrl`, for the link in a message. */
+  readonly baseUrl: string;
   readonly daily: DailyLimit;
   readonly repositories: Repositories;
 }
@@ -758,6 +789,8 @@ export interface JobParts {
   readonly wentSoFar: WentSoFar;
   /** For the page of an admin. It uses the check that guards the jobs. */
   readonly onHold: PeopleOnHold;
+  /** Brings messages to the channels outside the app. Stop it after the jobs, and before the database closes. */
+  readonly outside: OutsideMessages;
 }
 
 /**
@@ -768,12 +801,20 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const { access, clock, folders, ids, lettersSoFar, logger, mailServers, repositories, timers } =
     needs;
   const { auditRepository: audit, credentialRepository, folderDetails, people } = repositories;
-  const { requests, sendings } = repositories;
+  const { accountRepository: accounts, requests, sendings } = repositories;
   const runs = new RunRecords();
+  // One for all jobs, because it remembers what it has logged.
+  const reader = new CredentialReader(credentialRepository, needs.secretBox, logger);
+  // One for both that tell people something, because it remembers which channel does not work.
+  const outside = new OutsideMessages({
+    ...{ access, accounts, clock, logger, timers, baseUrl: needs.baseUrl },
+    channels: repositories.channels,
+    plugins: needs.notifyChannels,
+    secrets: reader,
+  });
   const holds = new HoldMessages({
     repository: repositories.events,
-    // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
-    outside: { send: () => undefined },
+    outside,
     clock,
     ids,
     logger,
@@ -801,14 +842,11 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   const events = new Events({
     repository: repositories.events,
     access,
-    // There is no channel outside the app yet. #76 puts `OutsideMessages` here.
-    outside: { send: () => undefined },
+    outside,
     clock,
     ids,
     logger,
   });
-  // One for all jobs, because it remembers what it has logged.
-  const reader = new CredentialReader(credentialRepository, needs.secretBox, logger);
   const mailboxTests = composeMailboxTests(needs, reader);
   const upToDate = new UpToDate({
     readModel,
@@ -906,7 +944,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   };
   const wentSoFar: WentSoFar = async (personId, letters) =>
     settledBy(await gateway.readRecord(personId), letters).filter(({ state }) => state === 'went');
-  return { worker, keeper, holdOf, wentSoFar, onHold };
+  return { worker, keeper, holdOf, wentSoFar, onHold, outside };
 }
 
 function composeMailboxTests(

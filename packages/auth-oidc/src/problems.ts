@@ -1,4 +1,5 @@
 import { ServiceSignInError, type ServiceSignInProblem } from '@unlisted/core';
+import { codeOf } from '@unlisted/outbound';
 import {
   AuthorizationResponseError,
   ResponseBodyError,
@@ -172,10 +173,4 @@ function partsOf(error: unknown): {
     part = part.cause;
   }
   return { own: undefined, detail: typeof part === 'object' ? { ...part } : {} };
-}
-
-/** A code of Node or of the library. Those are fixed, so no text from outside gets through here. */
-export function codeOf(error: unknown): string | undefined {
-  const code = error instanceof Error && 'code' in error ? error.code : undefined;
-  return typeof code === 'string' && /^[A-Z][A-Z0-9_]{1,63}$/.test(code) ? code : undefined;
 }
