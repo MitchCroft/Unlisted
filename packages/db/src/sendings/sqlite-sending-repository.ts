@@ -15,7 +15,7 @@ import {
   letterName,
   isLastSaid,
   isTellingAbout,
-  isToGoFor,
+  isFor,
   isYesFor,
   remindersLeftOut,
   remindersLeftOutBy,
@@ -44,6 +44,7 @@ import type {
   PastedAnswer,
   PersonId,
   ReplyId,
+  RequestRef,
   Said,
   SaidOnPage,
   SameTextBefore,
@@ -79,6 +80,7 @@ import { inPortions } from '../requests/request-row.js';
 import {
   answerRowsOf,
   answered,
+  giveOtherVersion,
   giveOtherVersions,
   keep,
   keepRemindersBack,
@@ -235,8 +237,9 @@ export class SqliteSendingRepository implements SendingRepository {
         .from(sending)
         .where(and(eq(sending.personId, personId), isNull(sending.endedAt)))
         .get();
-      const send =
-        unfinished !== undefined && isJobOpen(tx, unfinished.jobId) ? unfinished : undefined;
+      const jobState = unfinished && stateOf(tx, unfinished.jobId);
+      const send = isOpen(jobState) ? unfinished : undefined;
+      const isAnyWaiting = isLetterWaiting(tx, personId, ref);
       const { endsSend, result } = decideMeaning(
         {
           isPersonThere: tx.select({ id }).from(person).where(eq(id, personId)).get() !== undefined,
@@ -247,8 +250,8 @@ export class SqliteSendingRepository implements SendingRepository {
           last: standingOf(rows.map((each) => toAnswer(personId, each))).last,
           listVersion: modelOf(tx, personId).lettersVersion,
           send: send && {
-            isBegun: send.beganAt !== null,
-            hasItsLetter: lettersOf(tx, send.id as SendId).some(isToGoFor(ref)),
+            isAtWork: jobState === 'running' || send.beganAt !== null,
+            hasItsLetter: isAnyWaiting || lettersOf(tx, send.id as SendId).some(isFor(ref)),
           },
           inDoubt: doubtsOf(tx, personId).map(({ state }) => state),
           isActing: isTellingAbout(
@@ -279,7 +282,8 @@ export class SqliteSendingRepository implements SendingRepository {
           .where(its)
           .run();
         tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
-        giveOtherVersions(tx, personId);
+        // The list of letters is another one only when one of them is to this company.
+        (isAnyWaiting ? giveOtherVersions : giveOtherVersion)(tx, personId);
       }
       if (act !== undefined) {
         const { about, job: added } = act;
@@ -566,10 +570,20 @@ function doubtsOf(tx: Transaction, personId: PersonId): LetterInDoubt[] {
   return toDoubts(rows, first);
 }
 
-function isJobOpen(tx: Transaction, jobId: string): boolean {
-  const row = tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get();
-  return row?.state === 'queued' || row?.state === 'running';
-}
+const stateOf = (tx: Transaction, jobId: string): string | undefined =>
+  tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get()?.state;
+const isOpen = (state: string | undefined): boolean => state === 'queued' || state === 'running';
+const isJobOpen = (tx: Transaction, jobId: string): boolean => isOpen(stateOf(tx, jobId));
+
+const isLetterWaiting = (tx: Transaction, personId: PersonId, ref: RequestRef): boolean =>
+  tx
+    .select({ number: letter.number })
+    .from(letter)
+    .where(
+      and(eq(letter.personId, personId), eq(letter.status, 'waiting'), eq(letter.requestRef, ref)),
+    )
+    .limit(1)
+    .get() !== undefined;
 
 /** Whether a job is open that may tell upstream something, and what those before it have left undone. */
 function actsOf(

@@ -16,6 +16,7 @@ import {
   type PersonLine,
   type RequestAnswer,
   type ReplyAnswer,
+  type UpstreamRequest,
   type WaitingLetter,
 } from '@unlisted/core';
 import { HELD } from '@unlisted/testing';
@@ -255,7 +256,12 @@ describe('[reply-classes] somebody says what an answer means', () => {
 function jobsOf(it: World, waiting: readonly WaitingLetter[] = []) {
   let written = 0;
   const no = () => Promise.reject(new Error('Nothing else is asked'));
-  const answersFrom = { address: 'privacy@company-1.example.org', ownDomains: [], domains: [] };
+  const its: UpstreamRequest = {
+    ...{ ref: COMPANY, brokerKey: 'company-1', brokerName: 'Company 1', ownPhoneCompany: false },
+    ...{ state: 'answered', via: 'email', sentAt: at(1), answer: 'not_sent', log: [] },
+    ...{ reminder: 'not_written', sendRefused: false },
+    answersFrom: { address: 'privacy@company-1.example.org', ownDomains: [], domains: [] },
+  };
   const handler = new ActOnLetters({
     ...{ sendings: it.sendings, requests: it.requests, audit: it.audit, logger: it.logger },
     access: new AccessService(it.people),
@@ -264,7 +270,7 @@ function jobsOf(it: World, waiting: readonly WaitingLetter[] = []) {
       readRecord: () =>
         Promise.resolve({
           ...{ fingerprint: 'record-1', mailRead: [], waiting },
-          requests: [{ ...answered(), answersFrom }],
+          requests: [its],
         }),
       setAside: (_personId, letter) => {
         const followUp = 'kind' in letter ? letter.followUp : undefined;
@@ -286,9 +292,11 @@ function jobsOf(it: World, waiting: readonly WaitingLetter[] = []) {
       const claim = { mark: 'mark', startedAt: at(7), except: [] };
       const job = await jobRepository.claimNext(claim);
       if (job === undefined) return false;
+      const before = waiting;
       const { failure = 'other', outcome, saveFirst } = await handler.run(job, HELD);
       await saveFirst?.();
-      await store(it, waiting, { changed: [answered()] });
+      // As the app does, which saves nothing when the record is the same.
+      if (waiting !== before) await store(it, waiting, { changed: [answered()] });
       const end = { exitCode: 0, finishedAt: at(7) };
       await jobRepository.finish(
         { id: job.id, mark: 'mark' },
@@ -331,6 +339,24 @@ describe('[reply-classes] what was said last is what the removal tool ends up wi
     expect((await one(it)).waiting.map(({ followUp }) => followUp)).toEqual(waiting);
   });
 
+  it('counts also when the job from before is over at the moment of the press', async () => {
+    const it = await unclear();
+    const jobs = jobsOf(it);
+    await say(it, 'details');
+    await say(it, 'not-sure');
+    const { jobRepository } = it;
+    const list = jobRepository.listNewest.bind(jobRepository);
+    jobRepository.listNewest = async (...given) => {
+      const newest = await list(...given);
+      await jobs.runNext();
+      return newest;
+    };
+    await say(it, 'details');
+    jobRepository.listNewest = list;
+    while (await jobs.runNext());
+    expect(jobs.inTool()).toEqual([DECLINE.followUp]);
+  });
+
   it('names the job that writes the answer again, so that the page can say what becomes of it', async () => {
     const it = await unclear();
     const jobs = jobsOf(it);
@@ -358,6 +384,7 @@ describe('[reply-classes] the answer that declines, while the owner leaves it ou
     ['after it was said again', ['set-aside'], 0],
     ['before that', ['set-aside', 'details'], 1],
     ['between two', ['details', 'set-aside', 'details', 'details'], 1],
+    ['twice, and wanted again each time', ['set-aside', 'details', 'set-aside', 'details'], 1],
   ] as const)('%s', async (_name, steps, letters) => {
     const it = await unclear();
     const jobs = jobsOf(it);
@@ -371,7 +398,7 @@ describe('[reply-classes] the answer that declines, while the owner leaves it ou
       }
       const shown = [{ ...DECLINE, fingerprint: fingerprintOf(DECLINE, new NodeTextHash()) }];
       const id = asJobId(`00000001-0000-4000-8000-0000000000b${String((number += 1))}`);
-      const job = { id, requestedBy: owner.accountId, createdAt: at(7) };
+      const job = { id, requestedBy: owner.accountId, createdAt: it.clock.now() };
       expect(await it.sendings.act(ZOE, whatToAct('set-aside', shown), job)).toBe('queued');
     }
     while (await jobs.runNext());
@@ -600,7 +627,7 @@ describe('[review-approve] letters that were approved before somebody said it', 
     expect(approved).toMatchObject({ result: 'approved' });
     await say(it, 'deleted');
     expect((await it.sendings.findLast(ZOE))?.ended).toMatchObject({
-      stopped: 'letters-differ',
+      stopped: 'answer-said',
       mayHaveGone: 'none',
     });
   });

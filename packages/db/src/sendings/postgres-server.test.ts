@@ -320,7 +320,33 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         expect(await some.isStillSaid(ann, two, 'deleted')).toBe(false);
         expect((await requests.listKeptBack(ann)).requests.size).toBe(0);
 
-        // The job begins to send at the moment of the press.
+        // The job for an approval starts at the moment of the press. It finds the approval ended, or nothing was
+        // said: it never leaves letters out while somebody ends it.
+        const early = asReplyId(idOf('00000006'));
+        await add(early, 'unclear');
+        const before = 1000 + round;
+        const list = (await storedOf(requests, ann)).lettersVersion;
+        await some.approve(approvalOf(before, list), jobOf(before), approvedEntry());
+        const sayEarly = await press('refused', early, each[1]);
+        const start = async () => {
+          const job = await jobs.claimNext({ mark: 'mark', startedAt: now, except: [] });
+          return job && (await some.findByJob(ann, job.id));
+        };
+        const [found, whatCame] = await Promise.all([start(), sayEarly()]);
+        // While somebody decides, no job of this person is taken up.
+        const started = found ?? (await start());
+        outcomes.add(`starts: ${String(found !== undefined)}, ${whatCame}`);
+        expect([whatCame, started?.ended?.stopped]).toEqual(
+          whatCame === 'said' ? ['said', 'answer-said'] : ['on-their-way', undefined],
+        );
+        if (whatCame !== 'said') await some.end(ann, send(before), endedWith([]), []);
+        await jobs.finish(
+          { id: jobOf(before).id, mark: 'mark' },
+          { state: 'done', exitCode: 0, finishedAt: now },
+        );
+        await add(asReplyId(idOf('00000006')), 'done');
+
+        // The job begins to send at the moment of the press. It runs, so whoever is first, nothing is ended.
         const three = asReplyId(idOf('00000006'));
         await add(three, 'unclear');
         const number = round + 1;
@@ -333,9 +359,8 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         const begin = await beginOf(some, number);
         const say = await press('deleted', three, each[1]);
         const [hasBegun, said] = await Promise.all([some.begin(ann, send(number), begin), say()]);
-        expect([hasBegun, said]).toEqual(hasBegun ? [true, 'on-their-way'] : [false, 'said']);
-        outcomes.add(`begins: ${String(hasBegun)}`);
-        if (hasBegun) await some.end(ann, send(number), endedWith([]), []);
+        expect([hasBegun, said]).toEqual([true, 'on-their-way']);
+        await some.end(ann, send(number), endedWith([]), []);
         await jobs.finish(
           { id: jobOf(number).id, mark: 'mark' },
           { state: 'done', exitCode: 0, finishedAt: now },
@@ -343,7 +368,7 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         // Ends what was said for the next round.
         await add(asReplyId(idOf('00000006')), 'done');
       }
-      expect([...outcomes].every((each) => /^(said|newer-answer|begins: )/.test(each))).toBe(true);
+      expect([...outcomes].every((each) => /^(said|newer-answer|starts: )/.test(each))).toBe(true);
     });
   });
 });

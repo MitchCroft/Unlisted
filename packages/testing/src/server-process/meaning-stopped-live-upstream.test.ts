@@ -77,7 +77,7 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(got()).toHaveLength(went);
       expect(await its.sending()).toMatchObject({
         state: 'ended',
-        stopped: { why: 'letters-differ' },
+        stopped: { why: 'answer-said' },
       });
       const rest = ['Alpha reminder', 'Charlie reminder', 'Delta reminder'];
       expect(await its.waits()).toEqual({ shown: rest, inTool: rest });
@@ -118,6 +118,72 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(await waits()).toEqual({ shown: both, inTool: both });
       await say('Charlie', 'details');
       expect(await waits()).toEqual({ shown: both, inTool: both });
+    });
+
+    it('[failure-contract] has the answer that declines written again when it was wanted again before it was taken out', async (test) => {
+      const its = await world(test);
+      const { answers, idle, killedAt, press, request, say, sendAll, waits } = its;
+      const both = [`Bravo ${DECLINE}`, `Charlie ${DECLINE}`];
+      const all = { shown: both, inTool: both };
+      for (const company of ['Bravo', 'Charlie']) {
+        await answers(company, UNCLEAR);
+        await say(company, 'details');
+      }
+      expect(await waits()).toEqual(all);
+
+      // Nothing has begun, for example because another job goes on.
+      await its.stopWorker();
+      for (const meaning of ['not-sure', 'details'] as const) {
+        const pressed = await press('Bravo', meaning);
+        expect(pressed.statusCode, pressed.body).toBe(200);
+      }
+      await its.startWorker();
+      const states = (await idle()).slice(0, 2).map(({ state }) => state);
+      expect(states).toEqual(['done', 'done']);
+      expect(await waits()).toEqual(all);
+
+      // Killed in the middle of a job, right before the letter is taken out and right after it. What waits fails
+      // then, as after every such stop, and the same press asks for it again.
+      for (const [company, at, left] of [
+        ['Bravo', 'before gateway.setAside', both],
+        ['Charlie', 'after gateway.setAside', both.slice(0, 1)],
+      ] as const) {
+        await killedAt(at, async () => {
+          expect((await press(company, 'not-sure')).statusCode).toBe(200);
+          return press(company, 'details');
+        });
+        expect(await waits()).toEqual({ shown: left, inTool: left });
+        expect(await request(company)).toMatchObject({ said: { meaning: 'details' } });
+        await say(company, 'details');
+        expect(await waits()).toEqual(all);
+      }
+      await its.sameDetails();
+      expect(await sendAll()).toEqual(['privacy@bravo.example.org', 'privacy@charlie.example.org']);
+    });
+
+    it('[review-approve] has the letters to others go as they were approved, whatever somebody says about this one', async (test) => {
+      const its = await world(test);
+      const { answers, got, idle, later, letters, post, press, say, waits } = its;
+      await answers('Bravo', UNCLEAR);
+      await say('Bravo', 'deleted');
+      await later();
+      const due = ['Alpha reminder', 'Charlie reminder', 'Delta reminder'];
+      expect(await waits()).toEqual({ shown: due, inTool: due });
+      const went = got().length;
+
+      await its.stopWorker();
+      expect((await post('send', approval(await letters()))).statusCode).toBe(200);
+      for (const meaning of ['refused', 'details'] as const) {
+        const pressed = await press('Bravo', meaning);
+        expect(pressed.statusCode, pressed.body).toBe(200);
+      }
+      await its.startWorker();
+      await idle();
+      expect(got().slice(went)).toHaveLength(3);
+      const sending = await its.sending();
+      expect(sending.state === 'ended' ? sending.stopped : sending.state).toBeUndefined();
+      // Written after they went, and it waits for a yes of its own.
+      expect(await waits()).toEqual({ shown: [`Bravo ${DECLINE}`], inTool: [`Bravo ${DECLINE}`] });
     });
 
     it('[failure-contract] only notes it where the tool can write no answer, and nothing is put on hold', async (test) => {

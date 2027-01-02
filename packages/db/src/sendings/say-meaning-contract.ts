@@ -2,7 +2,6 @@ import {
   KeptBackReminders,
   SendApproved,
   asAuditEntryId,
-  asJobId,
   asReplyId,
   asRequestRef,
   letterName,
@@ -96,8 +95,7 @@ async function sendApproved(
     access: { authorise: () => Promise.resolve({ allowed: true, via: 'owner' }) },
     folderDetails: { versionIn: () => Promise.resolve(VERSION) },
     mailboxes: {
-      open: (_personId, fingerprint) =>
-        Promise.resolve({ fingerprint, login: {} as SendLogin }),
+      open: (_personId, fingerprint) => Promise.resolve({ fingerprint, login: {} as SendLogin }),
     },
     remindersWait: { of: () => Promise.resolve(false) },
     keptBackReminders: new KeptBackReminders({ repository: requests, logger }),
@@ -378,7 +376,10 @@ export function describeSayMeaningContract(
         await approve(1);
         const version = await list();
         const job = { ...jobOf(2), createdAt: at(8) };
-        const act = { about: { action: 'decline-details', letters: [BRAVO], reply: R2 }, job } as const;
+        const act = {
+          about: { action: 'decline-details', letters: [BRAVO], reply: R2 },
+          job,
+        } as const;
         for (const meaning of ['deleted', 'refused', 'nothing', 'not-sure'] as const) {
           expect(await say(meaning, about)).toBe('said');
         }
@@ -414,6 +415,9 @@ export function describeSayMeaningContract(
         const approval = approvalOf(1, await list(), { letters });
         await harness.sendings.approve(approval, jobOf(1), approvedEntry());
         expect(await say('not-sure')).toBe('said');
+        expect((await harness.sendings.find(ann, send(1)))?.ended).toMatchObject({
+          stopped: 'answer-said',
+        });
         expect(await sendApproved(harness)).toEqual({ delivered: [], outcome: 'failed' });
       });
 

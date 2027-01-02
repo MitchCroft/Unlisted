@@ -96,6 +96,9 @@ const NEXT_VERSION = sql<number>`case
 const LETTERS_VERSION = sql<string>`case
   when typeof(${readModel.lettersVersion}) = 'text' then ${readModel.lettersVersion} else '' end`;
 const ANOTHER_LIST = sql<string>`lower(hex(randomblob(16)))`;
+/** As it is. One that is damaged becomes another one. */
+const SAME_LIST = sql`case when ${LETTERS_VERSION} = '' then ${ANOTHER_LIST}
+  else ${readModel.lettersVersion} end`;
 
 export class SqliteRequestRepository implements RequestRepository {
   constructor(private readonly db: Database) {}
@@ -198,11 +201,7 @@ export class SqliteRequestRepository implements RequestRepository {
           set: {
             version: NEXT_VERSION,
             ...model,
-            lettersVersion:
-              waiting === undefined && !isOtherCopy
-                ? sql`case when ${LETTERS_VERSION} = '' then ${ANOTHER_LIST}
-                    else ${readModel.lettersVersion} end`
-                : ANOTHER_LIST,
+            lettersVersion: waiting === undefined && !isOtherCopy ? SAME_LIST : ANOTHER_LIST,
           },
         })
         .run();
@@ -641,6 +640,17 @@ export function giveOtherVersions(tx: Transaction, personId: PersonId): void {
     .onConflictDoUpdate({
       target: readModel.personId,
       set: { version: NEXT_VERSION, lettersVersion },
+    })
+    .run();
+}
+
+/** For a change that is not about the letters that wait, so that what was approved of them still counts. */
+export function giveOtherVersion(tx: Transaction, personId: PersonId): void {
+  tx.insert(readModel)
+    .values({ personId, version: 1, lettersVersion: ANOTHER_LIST })
+    .onConflictDoUpdate({
+      target: readModel.personId,
+      set: { version: NEXT_VERSION, lettersVersion: SAME_LIST },
     })
     .run();
 }

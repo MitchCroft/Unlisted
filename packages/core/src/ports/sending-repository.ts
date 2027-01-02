@@ -147,8 +147,9 @@ export interface SendingRepository {
   /**
    * Saves what somebody says that an answer of a company means, with the entry of the audit trail and the job for
    * it, if there is one. It counts for the newest answer of this request, and only as `seen`. All of that is looked
-   * at in this step (`decideMeaning`), in turn with every approval and every begin of a send: nothing that
-   * was approved before can go to this company after it. The answer counts as read from now on.
+   * at in this step (`decideMeaning`), in turn with every approval, every start of the job for one and every begin
+   * of a send: nothing that was approved before can go to this company after it. The list of letters gets another
+   * version only when a letter to this company waits. The answer counts as read from now on.
    *
    * `entry` is saved only when something has changed.
    */

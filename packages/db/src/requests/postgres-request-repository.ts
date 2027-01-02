@@ -80,6 +80,9 @@ const NEXT_VERSION = sql<number>`case
   then ${readModel.version} + 1 else 1 end`;
 
 const ANOTHER_LIST = sql<string>`gen_random_uuid()::text`;
+/** As it is, or the first one. */
+const SAME_LIST = sql`case when ${readModel.lettersVersion} = '' then ${ANOTHER_LIST}
+  else ${readModel.lettersVersion} end`;
 
 /** Every statement of a read sees what was there when it began, whatever others save meanwhile. */
 export const AT_ONCE = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -188,11 +191,7 @@ export class PostgresRequestRepository implements RequestRepository {
           set: {
             version: NEXT_VERSION,
             ...model,
-            lettersVersion:
-              waiting === undefined && !isOtherCopy
-                ? sql`case when ${readModel.lettersVersion} = '' then ${ANOTHER_LIST}
-                    else ${readModel.lettersVersion} end`
-                : ANOTHER_LIST,
+            lettersVersion: waiting === undefined && !isOtherCopy ? SAME_LIST : ANOTHER_LIST,
           },
         });
       if (news !== undefined) await tx.insert(untoldNews).values(newsRow(personId, news));
@@ -442,6 +441,17 @@ export async function giveOtherVersions(tx: Transaction, personId: PersonId): Pr
     .onConflictDoUpdate({
       target: readModel.personId,
       set: { version: NEXT_VERSION, lettersVersion },
+    });
+}
+
+/** For a change that is not about the letters that wait, so that what was approved of them still counts. */
+export async function giveOtherVersion(tx: Transaction, personId: PersonId): Promise<void> {
+  await tx
+    .insert(readModel)
+    .values({ personId, version: 1, lettersVersion: ANOTHER_LIST })
+    .onConflictDoUpdate({
+      target: readModel.personId,
+      set: { version: NEXT_VERSION, lettersVersion: SAME_LIST },
     });
 }
 

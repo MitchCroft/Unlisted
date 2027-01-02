@@ -1148,6 +1148,7 @@ describe('[review-approve] what became of a send', () => {
     ['no-consent', undefined],
     ['consent-changed', undefined],
     ['not-chosen', undefined],
+    ['answer-said', undefined],
     ['daily-limit', undefined],
     ['time-limit', undefined],
     ['mailbox-changed', undefined],

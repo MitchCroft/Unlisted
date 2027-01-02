@@ -14,7 +14,7 @@ import {
   letterName,
   isLastSaid,
   isTellingAbout,
-  isToGoFor,
+  isFor,
   isYesFor,
   remindersLeftOut,
   remindersLeftOutBy,
@@ -43,6 +43,7 @@ import type {
   PastedAnswer,
   PersonId,
   ReplyId,
+  RequestRef,
   Said,
   SaidOnPage,
   SameTextBefore,
@@ -79,6 +80,7 @@ import {
   AT_ONCE,
   COMMITTED,
   answerRowsOf,
+  giveOtherVersion,
   giveOtherVersions,
   keep,
   keepRemindersBack,
@@ -227,10 +229,10 @@ export class PostgresSendingRepository implements SendingRepository {
         .select({ id: sending.id, jobId: sending.jobId, beganAt: sending.beganAt })
         .from(sending)
         .where(and(eq(sending.personId, personId), isNull(sending.endedAt)));
-      const send =
-        unfinished !== undefined && (await isJobOpen(tx, unfinished.jobId))
-          ? unfinished
-          : undefined;
+      // Its job cannot begin from here on until the end, and then it finds what was decided here.
+      const jobState = unfinished && (await stateOf(tx, unfinished.jobId, 'and keep it'));
+      const send = isOpen(jobState) ? unfinished : undefined;
+      const isAnyWaiting = await isLetterWaiting(tx, personId, ref);
       const acts = await tx
         .select({ about: job.arguments })
         .from(job)
@@ -246,8 +248,8 @@ export class PostgresSendingRepository implements SendingRepository {
           last: standingOf(rows.map((each) => toAnswer(personId, each))).last,
           listVersion: (await modelOf(tx, personId)).lettersVersion,
           send: send && {
-            isBegun: send.beganAt !== null,
-            hasItsLetter: (await lettersOf(tx, send.id as SendId)).some(isToGoFor(ref)),
+            isAtWork: jobState === 'running' || send.beganAt !== null,
+            hasItsLetter: isAnyWaiting || (await lettersOf(tx, send.id as SendId)).some(isFor(ref)),
           },
           inDoubt: (await doubtsOf(tx, personId)).map(({ state }) => state),
           isActing: isTellingAbout(
@@ -273,7 +275,8 @@ export class PostgresSendingRepository implements SendingRepository {
           })
           .where(its);
         await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
-        await giveOtherVersions(tx, personId);
+        // The list of letters is another one only when one of them is to this company.
+        await (isAnyWaiting ? giveOtherVersions : giveOtherVersion)(tx, personId);
       }
       if (act !== undefined) {
         const { about, job: added } = act;
@@ -543,9 +546,31 @@ async function doubtsOf(tx: Transaction, personId: PersonId): Promise<LetterInDo
   return toDoubts(rows, first);
 }
 
-async function isJobOpen(tx: Transaction, jobId: string): Promise<boolean> {
-  const [row] = await tx.select({ state: job.state }).from(job).where(eq(job.id, jobId));
-  return row?.state === 'queued' || row?.state === 'running';
+/** With `and keep it`, no job takes it up before the end of the transaction. One that does so now comes first. */
+async function stateOf(
+  tx: Transaction,
+  jobId: string,
+  keeps?: 'and keep it',
+): Promise<string | undefined> {
+  const asking = tx.select({ state: job.state }).from(job).where(eq(job.id, jobId));
+  const [row] = await (keeps === undefined ? asking : asking.for('no key update'));
+  return row?.state;
+}
+const isOpen = (state: string | undefined): boolean => state === 'queued' || state === 'running';
+const isJobOpen = async (tx: Transaction, jobId: string): Promise<boolean> =>
+  isOpen(await stateOf(tx, jobId));
+
+async function isLetterWaiting(
+  tx: Transaction,
+  personId: PersonId,
+  ref: RequestRef,
+): Promise<boolean> {
+  const its = and(
+    eq(letter.personId, personId),
+    eq(letter.status, 'waiting'),
+    eq(letter.requestRef, ref),
+  );
+  return (await tx.select({ number: letter.number }).from(letter).where(its).limit(1)).length > 0;
 }
 
 /**

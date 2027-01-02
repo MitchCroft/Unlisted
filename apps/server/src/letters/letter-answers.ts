@@ -582,7 +582,7 @@ function endedAnswer(
 }
 
 /** What somebody decided, or time. The page says it in words of its own, and there is nothing to repair. */
-const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen'];
+const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen', 'answer-said'];
 
 /** Undefined when nothing went wrong in the app or at the mail server. */
 function codeOf(stop: SendStop): ProblemCode | undefined {

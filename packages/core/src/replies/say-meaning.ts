@@ -44,9 +44,9 @@ export interface BeforeMeaning {
   /** The one send of the person that has not ended, while its job waits or runs. */
   readonly send:
     | {
-        /** Letters may be on their way. */
-        readonly isBegun: boolean;
-        /** One of the letters that are to go is for this request. */
+        /** Its job runs: it may leave letters out by now, or have begun to send. */
+        readonly isAtWork: boolean;
+        /** One of its letters is for this request (`isFor`), or one waits that was not shown with them. */
         readonly hasItsLetter: boolean;
       }
     | undefined;
@@ -75,8 +75,8 @@ export type MeaningResult =
 export interface MeaningDecision {
   readonly result: MeaningResult;
   /**
-   * Letters that somebody approved have not begun to go, and one of them is for this request. So none of them
-   * goes, and whoever approved them looks again. It is ended in the same step: then it cannot begin any more.
+   * The job for letters that somebody approved has not begun, and one of them is for this request. So none of
+   * them goes, and whoever approved them looks again. It is ended in the same step: then it cannot begin any more.
    */
   readonly endsSend: boolean;
 }
@@ -97,15 +97,17 @@ export function decideMeaning(
   if (!isAsSeen) return no('look-again');
   const isSame = now === meaning;
   if (isSame && act === undefined) return no('same');
-  // The removal tool gets nothing else to do while it sends, and a letter of this request may be gone by now.
-  if (send?.isBegun === true && (send.hasItsLetter || act !== undefined)) return no('on-their-way');
+  // The removal tool gets nothing else to do while it sends, and a letter of this request may be gone by now. What
+  // the job has left out is saved only at its end, so nobody ends it before. One that has died is not at work.
+  if (send?.isAtWork === true && (send.hasItsLetter || act !== undefined))
+    return no('on-their-way');
   if (before.isActing) return no('still-telling');
   if (act !== undefined && inDoubt.length > 0) {
     return no(inDoubt.every((state) => state === 'to-mark') ? 'still-telling' : 'open-question');
   }
   return {
     result: isSame ? 'same' : 'said',
-    endsSend: send !== undefined && !send.isBegun && send.hasItsLetter,
+    endsSend: send !== undefined && !send.isAtWork && send.hasItsLetter,
   };
 }
 
@@ -161,16 +163,19 @@ const OPEN: ReadonlySet<string> = new Set([
 export const isRequestOpen = ({ sentAt, state }: Pick<RequestFacts, 'sentAt' | 'state'>): boolean =>
   sentAt !== undefined && OPEN.has(state);
 
-/** A letter of an approval that is to go for this request. */
-export const isToGoFor =
+/**
+ * A letter of an approval for this request, whatever its part is. One that was left out counts too: it can be
+ * the answer that what somebody says now needs, and the job would take it out.
+ */
+export const isFor =
   (ref: RequestRef) =>
   (letter: Pick<ApprovedLetter, 'ref' | 'part'>): boolean =>
-    letter.ref === ref && letter.part === 'send';
+    letter.ref === ref;
 
-/** How a send ends that has not begun, and that lets a letter go which is not to go any more. */
+/** How a send ends whose job has not begun, when somebody says what an answer to one of its letters means. */
 export const calledOff = (at: Date): SendEnded => ({
   at,
-  stopped: 'letters-differ',
+  stopped: 'answer-said',
   mayHaveGone: 'none',
 });
 

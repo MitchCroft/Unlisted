@@ -362,7 +362,7 @@ export const canReport = (
 };
 
 /** Upstream's name for a letter or a form, as `JobArguments.letters` has it. */
-const nameInJob = ({ followUp, ref }: LetterId): string =>
+export const nameInJob = ({ followUp, ref }: LetterId): string =>
   followUp === undefined ? ref : `${ref}:${followUp}`;
 
 /** Every letter and form that waits, by its name. */

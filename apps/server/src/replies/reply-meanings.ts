@@ -6,6 +6,7 @@ import {
   isDecline,
   isRequestOpen,
   letterName,
+  nameInJob,
   whatToAct,
   whyNoAnswer,
   withoutKeptBack,
@@ -14,6 +15,7 @@ import {
   type CanSayMeaning,
   type Clock,
   type IdGenerator,
+  type Job,
   type JobArguments,
   type JobRepository,
   type JobToQueue,
@@ -84,6 +86,8 @@ interface Sayable {
   readonly lettersVersion: string;
   readonly mark: string;
   readonly noAnswerBecause: WhyNoAnswer | undefined;
+  /** The answer that declines waits, and no job is about to take it out. */
+  readonly declineStays: boolean;
 }
 
 const MOST_RUNS = 100;
@@ -178,7 +182,11 @@ export class ReplyMeanings {
     const { lettersVersion, reply, request } = sayable;
     const before = wordOf(reply);
     const about = this.actFor(sayable, meaning);
-    const again = about && (await this.openRun(personId, about));
+    // A job that writes the answer does nothing while something else counts, and can be over before this is saved.
+    // So one from before is enough only when the same is said again. Otherwise another one comes last in the queue.
+    const canBeOld = about?.action !== 'decline-details' || before === meaning;
+    const again = about && canBeOld ? await this.openRun(personId, about) : undefined;
+    const isThere = meaning === 'details' && sayable.declineStays;
     const said: MeaningToSave = {
       ...{ replyId: reply.id, ref: request.ref, meaning, by: actor.accountId, at: clock.now() },
       seen: { meaning: before, text: textOf(reply), listVersion: lettersVersion },
@@ -197,7 +205,7 @@ export class ReplyMeanings {
       );
 
     let run = again;
-    if (about === undefined || again !== undefined) {
+    if (about === undefined || again !== undefined || isThere) {
       const result = await save();
       if (result !== 'said' && result !== 'same') return notSaid(result);
     } else {
@@ -230,8 +238,9 @@ export class ReplyMeanings {
     meaning: MeaningWord,
   ): JobArguments | undefined {
     if (meaning === 'details') {
-      const isThere = waiting.some(isDecline);
-      return noAnswerBecause !== undefined || isThere
+      // Also when one waits that is about to be taken out, by what somebody said before. The job looks, and has
+      // it written only when it is not there.
+      return noAnswerBecause !== undefined
         ? undefined
         : { action: 'decline-details', letters: [request.ref], reply: reply.id };
     }
@@ -276,13 +285,21 @@ export class ReplyMeanings {
   }
 
   private async openRun(personId: PersonId, about: JobArguments): Promise<RunAnswer | undefined> {
+    const isIt = (each: Job): boolean => isDeepStrictEqual({ ...each.arguments }, { ...about });
+    const undoes = (each: Job): boolean =>
+      about.action === 'decline-details' &&
+      takenOutBy(each).some((name) => about.letters?.some((ref) => isDeclineOf(ref, name)));
     const job = (await this.parts.jobs.listNewest(personId, MOST_RUNS)).find(
-      (each) =>
-        each.kind === 'act' &&
-        each.state === 'queued' &&
-        isDeepStrictEqual({ ...each.arguments }, { ...about }),
+      (each) => each.kind === 'act' && each.state === 'queued' && (isIt(each) || undoes(each)),
     );
-    return job && runAnswer(job);
+    return job && isIt(job) ? runAnswer(job) : undefined;
+  }
+
+  /** The letters that a job takes out which has not ended. */
+  private async leaving(personId: PersonId): Promise<readonly string[]> {
+    return (await this.parts.jobs.listNewest(personId, MOST_RUNS))
+      .filter(isOpen)
+      .flatMap(takenOutBy);
   }
 
   /** Undefined when nobody can say anything about it, or not any more. */
@@ -302,6 +319,8 @@ export class ReplyMeanings {
     const waiting = withoutKeptBack(all, keptBack);
     // A first letter that waits is for a request that begins again.
     if (waiting.some(({ followUp }) => followUp === undefined)) return undefined;
+    const leaving = waiting.length === 0 ? [] : await this.leaving(personId);
+    const staying = waiting.filter((letter) => !leaving.includes(nameInJob(letter)));
     const went = request.log.some((line) => readHistoryLine(line).toldThem === 'asks-for-more');
     return {
       ...{ reply, request, waiting, lettersVersion: stored.lettersVersion },
@@ -309,7 +328,8 @@ export class ReplyMeanings {
         ? undefined
         : went
           ? 'went-before'
-          : whyNoAnswer(request, waiting),
+          : whyNoAnswer(request, staying),
+      declineStays: staying.some(isDecline),
       mark: markOfAnswer(reply, request, waiting, hash),
     };
   }
@@ -324,6 +344,14 @@ export class ReplyMeanings {
     return decision.allowed ? decision.via === 'owner' : undefined;
   }
 }
+
+/** As `JobArguments.letters` has them. */
+const takenOutBy = ({ arguments: { action, letters }, kind }: Job): readonly string[] =>
+  kind === 'act' && action === 'set-aside' ? (letters ?? []) : [];
+const isDeclineOf = (ref: string, name: string): boolean => {
+  const [its, followUp] = name.split(':');
+  return its === ref && isDecline(followUp === undefined ? {} : { followUp });
+};
 
 /** Of all that a page shows before somebody says something. It changes as soon as any of that does. */
 export const markOfAnswer = (

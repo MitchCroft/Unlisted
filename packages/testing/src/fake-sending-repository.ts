@@ -12,8 +12,8 @@ import {
   decideApproval,
   decideMeaning,
   inDoubt,
+  isFor,
   isTellingAbout,
-  isToGoFor,
   isYesFor,
   keptOf,
   letterName,
@@ -223,6 +223,8 @@ export class FakeSendingRepository implements SendingRepository {
       const running = (await jobs.listInTurn(personId, 'act')).filter(
         ({ state }) => state === 'running',
       );
+      const sendJob = send && (await jobs.find(personId, send.sending.jobId));
+      const isAnyWaiting = requests.isLetterWaiting(personId, ref);
       const { endsSend, result } = decideMeaning(
         {
           isPersonThere: (await people.find(personId)) !== undefined,
@@ -230,8 +232,8 @@ export class FakeSendingRepository implements SendingRepository {
           last: standingOf(answers).last,
           listVersion: (await requests.load(personId))?.lettersVersion ?? '',
           send: send && {
-            isBegun: send.sending.beganAt !== undefined,
-            hasItsLetter: send.sending.letters.some(isToGoFor(ref)),
+            isAtWork: sendJob?.state === 'running' || send.sending.beganAt !== undefined,
+            hasItsLetter: isAnyWaiting || send.sending.letters.some(isFor(ref)),
           },
           inDoubt: this.inDoubt(personId).map(({ state }) => state),
           isActing: isTellingAbout(
@@ -250,7 +252,7 @@ export class FakeSendingRepository implements SendingRepository {
       if (result === 'said') {
         replies.saveMeaning(said);
         await audit.add(auditEntry);
-        requests.afterSend(personId, requests.countSent(personId), []);
+        requests.afterMeaning(personId, isAnyWaiting);
       }
       return result;
     });

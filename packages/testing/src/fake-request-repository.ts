@@ -282,6 +282,18 @@ export class FakeRequestRepository implements RequestRepository {
     });
   }
 
+  /** For `FakeSendingRepository`: a letter of this request waits. */
+  isLetterWaiting(personId: PersonId, ref: RequestRef): boolean {
+    return ofRequest(this.person(personId).waiting, ref).length > 0;
+  }
+
+  /** For `FakeSendingRepository`: somebody said what an answer means. */
+  afterMeaning(personId: PersonId, isAnotherList: boolean): void {
+    this.change(personId, ({ lettersVersion }) =>
+      isAnotherList || lettersVersion === '' ? { lettersVersion: this.nextList() } : {},
+    );
+  }
+
   private nextList(): string {
     this.lists += 1;
     return `list-${String(this.lists)}`;

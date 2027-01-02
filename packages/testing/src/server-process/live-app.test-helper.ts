@@ -216,6 +216,14 @@ async function make(
     const [job] = await repositories.jobRepository.listRunning();
     if (job === undefined) throw new Error('It did not run');
     expect(await repositories.jobRepository.failAbandoned(job, clock.now(), 'cut-off')).toBe(true);
+    const left = await repositories.jobRepository.listNewest(personId, 10);
+    if (left.some(({ state }) => state === 'queued')) {
+      // Those fail by themselves, and nobody can say "use what is there" before.
+      await app.startWorker();
+      await idle();
+      await useWhatIsThere();
+      return meanwhile;
+    }
     await useWhatIsThere();
     await app.startWorker();
     return meanwhile;
