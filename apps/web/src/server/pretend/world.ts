@@ -431,6 +431,8 @@ export const lineOf = ({
   waiting,
   form,
   setAsideByMove,
+  countedAsSent,
+  reminderCountedAsSent,
 }: RequestAnswer): RequestLine => ({
   ref,
   company: name,
@@ -443,6 +445,8 @@ export const lineOf = ({
   next,
   ...oldDetailsIn([...waiting, ...(form === undefined ? [] : [form])]),
   ...(setAsideByMove && { setAsideByMove }),
+  ...(countedAsSent && { countedAsSent }),
+  ...(reminderCountedAsSent && { reminderCountedAsSent }),
 });
 
 /** As the real server, for which one text is enough. */

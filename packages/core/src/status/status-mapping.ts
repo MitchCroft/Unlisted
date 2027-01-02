@@ -1,3 +1,4 @@
+import type { CountedRequest } from '../requests/counted-as-sent.js';
 import type { KeptBackReason } from '../requests/kept-back.js';
 
 /**
@@ -89,6 +90,8 @@ export interface RequestFacts {
   readonly reminderAfterDays: number | undefined;
   /** Upstream's name for the regulator, or null where it has none. */
   readonly regulator: string | null;
+  /** Which letters only count as sent, because nobody knows whether they went (`countedAsSent`). */
+  readonly counted?: Pick<CountedRequest, 'isOnly' | 'isReminder'> | undefined;
 }
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
@@ -184,8 +187,8 @@ export function mapStatus(input: StatusInput): StatusView {
         movedByReminder(input) ??
         mapped(
           'waiting_on_broker',
-          input.hasFormSheet ? 'Form submitted and waiting' : 'Sent and waiting',
-          whatComesNext(input),
+          waitingLabel(input),
+          joined(whatComesNext(input), noComplaintYet(input)),
         )
       );
     case 'suppressed':
@@ -207,6 +210,11 @@ export function mapStatus(input: StatusInput): StatusView {
     default:
       return { kind: 'unmapped', upstreamState: input.upstreamState };
   }
+}
+
+function waitingLabel({ counted, hasFormSheet }: StatusInput): string {
+  if (hasFormSheet) return 'Form submitted and waiting';
+  return counted?.isOnly === true ? 'Counted as sent, and waiting' : 'Sent and waiting';
 }
 
 /**
@@ -298,19 +306,18 @@ function movedByReminder(input: StatusInput, known?: string): StatusView | undef
     return mapped(
       'needs_you',
       'Reminder ready',
-      joined(known, reminderWaits(input), complaint(input)),
+      joined(known, reminderWaits(input), complaint(input), noComplaintYet(input)),
     );
   }
   const next = complaint(input);
   return next === undefined
     ? undefined
-    : mapped(
-        'needs_escalation',
-        input.reminder === 'sent'
-          ? 'No result after the reminder'
-          : 'No result, and no reminder went',
-        joined(known, next),
-      );
+    : mapped('needs_escalation', noResult(input), joined(known, next));
+}
+
+function noResult({ counted, reminder }: StatusInput): string {
+  if (reminder !== 'sent') return 'No result, and no reminder went';
+  return counted?.isReminder === true ? 'No result so far' : 'No result after the reminder';
 }
 
 /**
@@ -321,27 +328,41 @@ function movedByReminder(input: StatusInput, known?: string): StatusView | undef
  * days count from when one was due, whether it is kept back, not written yet, or waits for approval.
  */
 function complaint(input: StatusInput): string | undefined {
-  if (!isCounted(input)) return;
-  if (input.regulator === null || input.answer === 'queued') return;
-  // Without a readable date this is NaN, which is never more than the 14 days.
-  const waited = input.now.getTime() - (startOf(input)?.getTime() ?? Number.NaN);
-  const isOver = waited > DAYS_AFTER_REMINDER * DAY_IN_MS;
-  if (!isOver) return;
+  if (input.counted?.isOnly === true || !isTimeToComplain(input)) return;
+  const days = String(DAYS_AFTER_REMINDER);
   const what =
-    input.reminder === 'sent'
-      ? `The reminder went more than ${String(DAYS_AFTER_REMINDER)} days ago.`
-      : 'No reminder went to this company.';
+    input.reminder !== 'sent'
+      ? 'No reminder went to this company.'
+      : input.counted?.isReminder === true
+        ? `${REMINDER_COUNTS} That was more than ${days} days ago.`
+        : `The reminder went more than ${days} days ago.`;
   const named = `${what} You can complain to ${input.regulator}.`;
   return input.reminder === 'not_written' ? `${named} ${COMES_NEXT_TIME}` : named;
 }
 
-type Counted = Extract<StatusInput, { readonly now: Date }>;
-type Written = Extract<Counted, { readonly remindedAt: Date | undefined }>;
-const isCounted = (input: StatusInput): input is Counted =>
+/**
+ * Why nobody is named to complain to where somebody would be: a company that may never have got a letter did
+ * not fail to answer. What the person does by themselves is up to them.
+ */
+const noComplaintYet = (input: StatusInput): string | undefined =>
+  input.counted?.isOnly === true && isTimeToComplain(input)
+    ? 'Unlisted offers no complaint yet, because nobody knows whether anything went to this company.'
+    : undefined;
+
+function isTimeToComplain(input: StatusInput): boolean {
+  if (!hasDays(input) || input.regulator === null || input.answer === 'queued') return false;
+  // Without a readable date this is NaN, which is never more than the 14 days.
+  const waited = input.now.getTime() - (startOf(input)?.getTime() ?? Number.NaN);
+  return waited > DAYS_AFTER_REMINDER * DAY_IN_MS;
+}
+
+type WithDays = Extract<StatusInput, { readonly now: Date }>;
+type Written = Extract<WithDays, { readonly remindedAt: Date | undefined }>;
+const hasDays = (input: StatusInput): input is WithDays =>
   input.reminder !== 'none' && input.reminder !== 'no_further' && input.reminder !== 'unknown';
-const isWritten = (input: Counted): input is Written =>
+const isWritten = (input: WithDays): input is Written =>
   input.reminder === 'sent' || input.reminder === 'never_went';
-const startOf = (input: Counted): Date | undefined =>
+const startOf = (input: WithDays): Date | undefined =>
   isWritten(input) ? input.remindedAt : input.dueAt;
 
 function reminderWaits(input: Extract<StatusInput, { reminder: 'queued' }>): string {
@@ -367,8 +388,10 @@ function whatComesNext(input: StatusInput): string {
       return reminderWaits(input);
     case 'sent':
       return input.regulator === null
-        ? 'The reminder has gone. We have no regulator to name for this place.'
-        : `The reminder has gone. We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${input.regulator}.`;
+        ? `${reminderGone(input)} We have no regulator to name for this place.`
+        : input.counted?.isOnly === true
+          ? reminderGone(input)
+          : `${reminderGone(input)} We wait ${String(DAYS_AFTER_REMINDER)} days after it for a result, then tell you who to complain to: ${input.regulator}.`;
     case 'never_went':
     case 'none':
       return 'No reminder will go to this company.';
@@ -378,6 +401,10 @@ function whatComesNext(input: StatusInput): string {
       return 'We cannot tell whether a reminder went.';
   }
 }
+
+const REMINDER_COUNTS = 'The reminder counts as sent, and nobody knows whether it went.';
+const reminderGone = ({ counted }: StatusInput): string =>
+  counted?.isReminder === true ? REMINDER_COUNTS : 'The reminder has gone.';
 
 /** Undefined when there is nothing to say. */
 function joined(...sentences: readonly (string | undefined)[]): string | undefined {

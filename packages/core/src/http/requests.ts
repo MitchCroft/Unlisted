@@ -57,6 +57,10 @@ export interface RequestLine {
    * this letter out, and it did not go. Name it: nothing else says why.
    */
   readonly setAsideByMove?: SetAsideByMove;
+  /** The letter of `sentAt` only counts as sent, as in `SentLetterAnswer`. Never say that it went. */
+  readonly countedAsSent?: true;
+  /** The same of the reminder of `remindedAt`. */
+  readonly reminderCountedAsSent?: true;
 }
 
 /** A follow-up that the removal tool set aside by itself. */
@@ -134,6 +138,11 @@ export interface Overview {
   /** When the app last read what is below. Undefined before the first time. */
   readonly readAt: IsoTime | undefined;
   readonly counts: Readonly<Record<Bucket, number>>;
+  /**
+   * Of those that wait for the company, how many have a letter that only counts as sent (`countedAsSent`). Never
+   * say of them that they have it. Left out when there is none.
+   */
+  readonly waitingForCounted?: number;
   /** Requests in a state that this version does not know. */
   readonly unknown: number;
   /** The most urgent first. */

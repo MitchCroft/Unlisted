@@ -10,6 +10,7 @@ import {
   inDoubt,
 } from '@unlisted/core';
 import type {
+  AnsweredLetter,
   Approval,
   KeptLetter,
   LetterInDoubt,
@@ -34,9 +35,26 @@ export type LetterRow = typeof schema.sendingLetter.$inferSelect;
 export const anyState = (state: Column): SQL<LetterState> =>
   sql<LetterState>`cast(${state} as text)`;
 
+/** What was said of a letter, as it is stored. A damaged one does not keep the others from being read. */
+export const anyWord = (said: Column): SQL<string> => sql<string>`cast(${said} as text)`;
+
 const SETTLED = Object.keys(LETTER_STATES).filter((state) => inDoubt(state) === undefined);
 /** Every other state, a damaged one included. */
 export const isInDoubt = (state: Column): SQL => sql`${state} not in ${SETTLED}`;
+
+export const toAnswered = (row: {
+  readonly requestRef: string;
+  readonly followUp: string | null;
+  readonly brokerName: string;
+  readonly fingerprint: string;
+  readonly said: string;
+}): AnsweredLetter => ({
+  ref: asRequestRef(row.requestRef),
+  ...(row.followUp === null ? {} : { followUp: row.followUp }),
+  brokerName: row.brokerName,
+  fingerprint: row.fingerprint,
+  said: row.said,
+});
 
 /** A row of a letter as the rules of the core take it, with what only the database needs. */
 export interface LetterOfRow extends SendingLetter {

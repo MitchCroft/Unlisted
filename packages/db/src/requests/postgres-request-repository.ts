@@ -41,6 +41,7 @@ import {
   toModel,
   toRequestWithLetters,
   toStored,
+  withoutTime,
   type ModelRow,
   type StoredLetterRow,
 } from './request-row.js';
@@ -261,6 +262,15 @@ export class PostgresRequestRepository implements RequestRepository {
     for (const portion of inPortions(ids)) {
       await this.db.delete(untoldNews).where(inArray(untoldNews.id, portion));
     }
+  }
+
+  async isAnyWithoutTime(personId: PersonId): Promise<boolean> {
+    const rows = await this.db
+      .select({ number: letter.number })
+      .from(letter)
+      .where(withoutTime(letter, personId))
+      .limit(1);
+    return rows.length > 0;
   }
 
   async listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>> {

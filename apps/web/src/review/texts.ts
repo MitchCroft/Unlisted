@@ -78,6 +78,7 @@ export const texts = {
   goesAgain: 'Goes again',
   goesAgainOld: 'Goes again, old details',
   wentBefore: 'Went before',
+  countedBefore: 'Counts as sent',
   notTaken: 'Not taken last time',
   byHand: 'You send these yourself',
   byHandHint: 'They are not part of what you send here. Each has its own steps.',
@@ -215,6 +216,8 @@ export const texts = {
   perhapsTwice: 'Perhaps twice',
   twice: (name: string, day: string | undefined) =>
     `The same text went to ${name} ${day === undefined ? 'before' : `on ${day}`}.`,
+  twiceCounted: (name: string, day: string | undefined) =>
+    `The same text counts as sent to ${name} ${day === undefined ? 'already' : `since ${day}`}, and nobody knows whether it went.`,
   sentByHand: (name: string) =>
     `Somebody said that they sent the letter to ${name} themselves. You are asked about it once more.`,
   notAside: 'What was not set aside',
@@ -256,6 +259,8 @@ export const texts = {
   arriveTwice: (what: string) => `Send ${what} again?`,
   arriveTwiceText: (name: string) =>
     `Somebody has said that this letter went. If it goes now, ${name} may get it twice.`,
+  arriveTwiceCounted: (name: string) =>
+    `This letter counts as sent already, and nobody knows whether it went. If it goes now, ${name} may get it twice.`,
   arriveTwiceByHand: (name: string) =>
     `Somebody has said that they sent this letter themselves. If it goes now, ${name} may get it twice.`,
   ifYouSentIt: 'If you sent it, go back, open it, and press “I sent it” beside the letter.',

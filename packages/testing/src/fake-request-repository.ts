@@ -296,6 +296,14 @@ export class FakeRequestRepository implements RequestRepository {
     return Promise.resolve();
   }
 
+  isAnyWithoutTime(personId: PersonId): Promise<boolean> {
+    return answer(
+      this.person(personId).sent.some(
+        ({ item: { sentAt, to } }) => sentAt === undefined && to !== undefined,
+      ),
+    );
+  }
+
   listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>> {
     return answer(this.putAways.get(personId) ?? new Map<RequestRef, string>());
   }

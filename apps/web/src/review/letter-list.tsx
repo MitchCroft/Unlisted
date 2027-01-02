@@ -39,7 +39,9 @@ export const LetterRows = memo(function LetterRows(props: {
     const isOld = letter.oldDetails?.isCertain === true;
     if (letter.goesAgain !== undefined) return isOld ? texts.goesAgainOld : texts.goesAgain;
     if (isOld) return oldDetailsTexts.row;
-    if (letter.wentAlready !== undefined) return texts.wentBefore;
+    if (letter.wentAlready !== undefined) {
+      return letter.wentAlready.countedAsSent === true ? texts.countedBefore : texts.wentBefore;
+    }
     // That the newest details are not in the letters yet is about all of them, and each says so itself.
     const isUnsure = letter.oldDetails !== undefined && letter.oldDetails.isBehind !== true;
     if (isUnsure) return oldDetailsTexts.rowUnsure;

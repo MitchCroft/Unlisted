@@ -874,9 +874,13 @@ function TwiceQuestion(props: {
   const { asking, others = 0, busy, onAnswer, onClose } = props;
   const letter = asking.letters[asking.at];
   if (letter === undefined) return null;
-  const isByHand = asking.list.letters.some(
-    (one) => partOf(one) === partOf(letter) && one.didNotWork === 'mark-sent',
-  );
+  const its = asking.list.letters.find((one) => partOf(one) === partOf(letter));
+  const isByHand = its?.didNotWork === 'mark-sent';
+  const why = isByHand
+    ? texts.arriveTwiceByHand
+    : its?.wentAlready?.countedAsSent === true || its?.goesAgain?.countedAsSent === true
+      ? texts.arriveTwiceCounted
+      : texts.arriveTwiceText;
   return (
     <Question
       title={texts.arriveTwice(within(letter))}
@@ -897,7 +901,7 @@ function TwiceQuestion(props: {
         <p>{texts.ofSeveral(asking.at + 1, asking.letters.length)}</p>
       )}
       <p>
-        <b>{(isByHand ? texts.arriveTwiceByHand : texts.arriveTwiceText)(letter.company)}</b>{' '}
+        <b>{why(letter.company)}</b>
         {isByHand ? texts.ifYouSentIt : null}
       </p>
       <p>

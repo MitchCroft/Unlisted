@@ -34,9 +34,13 @@ export const texts = {
   detailsText: 'An answer is written. Look at what it says about the person before it goes.',
   wentAlready:
     'The same text went to this company before. If it goes again, they can get it twice.',
+  countedAlready:
+    'The same text counts as sent to this company already. Nobody knows whether it went. If it goes now, they may get it twice.',
   againReady: 'The letter to their new address is ready',
   goesAgain: (address: string) =>
     `The request went to them before, and they have a new address since. When letters go, this one goes there: ${address}.`,
+  goesAgainCounted: (address: string) =>
+    `The request to them counts as sent, and nobody knows whether it went. They have a new address since. When letters go, this one goes there: ${address}.`,
   notSentTitle: 'The letter to their new address did not go',
   notSentText: (company: string) =>
     `${company} wrote again before it went. The tool that Unlisted uses counts it as sent since then, so it does not go any more.`,
@@ -191,6 +195,15 @@ export const texts = {
   short: 'Compact',
   complete: 'Complete',
   earlier: (count: number, since: string) => `${String(count)} earlier, since ${since}`,
+  /** With `counted` under it. */
+  letterCounted: {
+    'first-letter': 'The first letter',
+    answer: 'Your answer',
+    reminder: 'A reminder',
+    'final-notice': 'A final notice',
+    other: 'A letter',
+  } satisfies Record<LetterKind, string>,
+  counted: 'Counted as sent. Nobody knows whether it went.',
   letterWent: {
     'first-letter': 'The first letter went',
     answer: 'Your answer went',
@@ -258,6 +271,8 @@ export const texts = {
   answeredAfter: (time: string) => `They answered after ${time}.`,
   sinceFirst: (time: string) => `${time} since the first letter.`,
   wentOn: (day: string) => `Went ${day}`,
+  sinceCounted: (time: string) => `${time} since the first letter was counted as sent.`,
+  countedOn: (day: string) => `Counted as sent ${day}`,
 
   // Only for experts
   details: 'Details for experts',
@@ -267,6 +282,8 @@ export const texts = {
   theirRef: 'Their reference',
   bouncedTo: 'Address that failed',
   notes: 'Notes of the removal tool',
+  notesCounted:
+    'The tool notes a letter that only counts as sent in the same words as one that went.',
 
   // What Unlisted did
   runsTitle: 'What Unlisted did',

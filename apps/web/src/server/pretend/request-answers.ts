@@ -286,6 +286,9 @@ export const requestAnswers: Answers<
     const count = (bucket: Bucket | 'unknown') =>
       of.requests.filter((request) => bucketOf(request) === bucket).length;
     const lines = of.requests.map(lineOf);
+    const counted = of.requests.filter(
+      (request) => request.countedAsSent === true && bucketOf(request) === 'waiting_on_broker',
+    ).length;
     return {
       readAt: of.requests.length === 0 ? undefined : NOW,
       counts: {
@@ -295,6 +298,7 @@ export const requestAnswers: Answers<
         needs_escalation: count('needs_escalation'),
         closed: count('closed'),
       },
+      ...(counted === 0 ? {} : { waitingForCounted: counted }),
       unknown: count('unknown'),
       toDo: lines.filter(({ toDo }) => toDo !== undefined).sort((a, b) => urgency(a) - urgency(b)),
       next: lines

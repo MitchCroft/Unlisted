@@ -5,6 +5,7 @@ import { GoesAgain } from '../letters/goes-again.js';
 import { OldDetailsNote } from '../letters/old-details.js';
 import { MarkSwitch, WholeLetter } from '../letters/letter-sheet.js';
 import { texts as letterTexts } from '../letters/texts.js';
+import { wentBeforeText } from '../letters/went-before.js';
 import { useIsOwn } from '../navigation/account.js';
 import { ReplyWords } from '../request/reply.js';
 import { useAnswer } from '../server/use-server.js';
@@ -59,11 +60,7 @@ export function LetterPane(props: {
         advice={onAside === undefined || isAside ? undefined : 'set-aside'}
       />
       {wentAlready === undefined || goesAgain !== undefined ? null : (
-        <Note kind="warning">
-          {wentAlready.at === undefined
-            ? letterTexts.wentBeforeNoDay
-            : letterTexts.wentBefore(longDay(wentAlready.at))}
-        </Note>
+        <Note kind="warning">{wentBeforeText(wentAlready)}</Note>
       )}
       {kind === 'answer' ? <WhatTheyWrote personId={person.id} request={letter.ref} /> : null}
       <WholeLetter

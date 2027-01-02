@@ -6,6 +6,7 @@ import {
   oldDetailsOf,
   textOfLetter,
   wentBeforeAt,
+  type CountedAsSent,
   type KeptLetter,
   type KnownRequest,
   type ReplySummary,
@@ -42,6 +43,7 @@ export function waitingLetterAnswer(
   unclear: ReadonlyMap<RequestRef, Date>,
   /** The removal tool does not have the details of now, or nobody knows whether it has. */
   isBehind: boolean,
+  counted: CountedAsSent,
 ): WaitingLetterAnswer {
   const { ref, followUp, kind, brokerName: company, to, subject, text, byHandOnly } = letter;
   const law = request?.law;
@@ -68,8 +70,18 @@ export function waitingLetterAnswer(
     wentAlready:
       before === undefined || before === 'unreadable'
         ? undefined
-        : { at: before.sentAt?.toISOString() },
-    ...(wentAt === undefined ? {} : { goesAgain: { at: wentAt.toISOString() } }),
+        : {
+            at: before.sentAt?.toISOString(),
+            ...(counted.letters.has(before) ? { countedAsSent: true } : {}),
+          },
+    ...(wentAt === undefined
+      ? {}
+      : {
+          goesAgain: {
+            at: wentAt.toISOString(),
+            ...(counted.requests.get(ref)?.isFirst === true ? { countedAsSent: true } : {}),
+          },
+        }),
     ...(oldDetails === undefined ? {} : { oldDetails }),
     ...(didNotWork === undefined ? {} : { didNotWork }),
     ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
