@@ -18,6 +18,7 @@ import { isOwner, pageOf } from '../navigation/people.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
 import { useLookAgain } from '../server/use-look-again.js';
 import type { Again, Loaded } from '../server/use-server.js';
+import { longDay } from '../time/dates.js';
 import { Button, Buttons, Card, Note, Outcome, Press, Presses, Problem } from '../ui/index.js';
 import { hasText } from './events.js';
 import { texts as requestTexts } from './texts.js';
@@ -148,7 +149,11 @@ export function Meaning(props: {
       <Card look="soft" title={texts.title}>
         {onlyOwner === null ? (
           <>
-            <p>{texts.lead}</p>
+            <p>
+              {words.state === 'there' && words.answer.content === undefined
+                ? texts.leadWithoutText(longDay(reply.receivedAt), about(can).mailbox)
+                : texts.lead}
+            </p>
             {came}
             <Presses name={texts.title}>
               {choices(MEANINGS, can)}

@@ -245,6 +245,10 @@ describe('[reply-classes] what an unclear answer means', () => {
     await openApp(PAGE, readBefore({ reply: { text: 'not-fetched', content: undefined } }));
     await openInTimeline();
     expect(pane()).toHaveTextContent('Its text is not in Unlisted.');
+    // They may have written twice, and this is about one of these mails.
+    expect(pane()).toHaveTextContent(
+      'Look for their answer of 20 December in your mailbox, and press what fits that one.',
+    );
     await press(NOTHING);
     expect(
       inPane().getByRole('heading', {
@@ -338,6 +342,9 @@ describe('[review-approve] letters that wait while somebody says what an answer 
       'The reminder that waits is taken out, and does not come back by itself. No reminder and no other letter goes to them, unless they write again.',
     );
     expect(does(DETAILS)).toContain('The reminder that waits is taken out for it');
+    expect(does('Mark as read')).toContain(
+      'The reminder that waits stays here, and goes only after your check.',
+    );
     await press(DELETED);
     expect(pretend.world.of(ZOE).letters.some(({ ref }) => ref === refOf(COMPANY))).toBe(false);
     expect(pane()).not.toHaveTextContent('A reminder is written');

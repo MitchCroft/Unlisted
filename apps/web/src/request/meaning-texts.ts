@@ -15,6 +15,8 @@ type LetterKind = NamedLetter['kind'];
 export const texts = {
   title: 'What do they mean?',
   lead: 'Unlisted cannot tell. Read it, and press what fits. It counts for this answer only, and you can change it.',
+  leadWithoutText: (day: string, mailbox: string) =>
+    `Unlisted cannot tell, and has no text of it. Look for their answer of ${day} in ${mailbox}, and press what fits that one. It counts for that answer only, and you can change it.`,
   word: {
     deleted: () => 'They say it is deleted',
     nothing: (whom) => `They say they have nothing about ${whom}`,
@@ -72,6 +74,7 @@ export const texts = {
     `For anything else, such as a receipt. The request stays open. If they want something, answer them from ${mailbox}.`,
   reminder: {
     usual: 'The reminder comes as usual.',
+    stays: (check: string) => `The reminder that waits stays here, and goes only after ${check}.`,
     again: (check: string) =>
       `The next reminder that is due comes again, and waits for ${check} before it goes.`,
     wasOne: 'No other reminder comes, because there was one.',
@@ -217,9 +220,10 @@ export function answerOf({ can, check, mailbox }: About): string {
 }
 
 /** What comes after a choice that does not end it. One reason can stay after another is gone. */
-export function reminderAfter({ request, check }: Pick<About, 'request' | 'check'>): string {
+export function reminderAfter({ can, request, check }: About): string {
   const { remindedAt, reminderKeptBack } = request;
   const { reminder } = texts;
+  if (can.takesOut.some(({ kind }) => kind === 'reminder')) return reminder.stays(check);
   if (remindedAt !== undefined) return reminder.wasOne;
   if (reminderKeptBack === 'left-out') return reminder.leftOut;
   if (reminderKeptBack === 'unclear') return reminder.damaged;
