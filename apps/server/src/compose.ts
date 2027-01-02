@@ -180,6 +180,7 @@ import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
 import { AnswersByHand } from './replies/answers-by-hand.js';
 import { ReplyAnswers } from './replies/reply-answers.js';
+import { ReplyMeanings } from './replies/reply-meanings.js';
 import { CountedLetters } from './requests/counted-letters.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import { lookAtService } from './start-check/sign-in-service.js';
@@ -512,6 +513,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     lettersSoFar,
     largeRecords,
     access,
+    accounts,
     people,
     requests,
     keptBackReminders,
@@ -565,7 +567,11 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     people,
     replies,
     replyAnswers: new ReplyAnswers({
-      ...{ access, replies, requests, jobs: jobRepository, looks: adapters.looks },
+      meanings: new ReplyMeanings({
+        ...{ access, replies, requests, keptBackReminders, sendings, jobStarts },
+        ...{ jobs: jobRepository, readHistoryLine, hash, clock, ids },
+      }),
+      ...{ access, accounts, replies, requests, jobs: jobRepository, looks: adapters.looks },
       people,
       ...{ unclearMail, mailboxes: credentials, jobStarts, hash },
     }),

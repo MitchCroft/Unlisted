@@ -1,6 +1,4 @@
 import {
-  DatabaseError,
-  UNREADABLE_VALUE,
   asAuditEntryId,
   namedIn,
   showEntry,
@@ -24,6 +22,7 @@ import {
   type TrailLine,
   type WhoseTrail,
 } from '@unlisted/core';
+import { SOMEBODY, isDamage, shownAccount } from './shown-accounts.js';
 
 /** So many entries are on one page. */
 export const TRAIL_PAGE = 50;
@@ -160,13 +159,8 @@ export class AuditAnswers {
     id: AccountId,
     entryId: AuditEntryId,
   ): Promise<ShownAccount> {
-    if (id === actor.accountId) return { is: 'you' };
     try {
-      const found = await this.parts.accounts.find(id);
-      if (found === undefined) return { is: 'deleted' };
-      // A sign-in service that says no name leaves the address in its place.
-      const isName = 'person' in whose && !found.displayName.includes('@');
-      return isName ? { is: 'somebody', name: found.displayName } : SOMEBODY;
+      return await shownAccount(this.parts.accounts, actor, id, 'person' in whose);
     } catch (error) {
       if (!isDamage(error)) throw error;
       this.report('names an account that cannot be read', entryId, 'account');
@@ -185,8 +179,4 @@ export class AuditAnswers {
   }
 }
 
-const SOMEBODY: ShownAccount = { is: 'somebody' };
 const isByAnAdmin = ({ action }: AuditEntry): boolean => action === 'used-what-is-there';
-/** Something stored that is damaged, and not a database that does not answer. */
-const isDamage = (error: unknown): boolean =>
-  error instanceof DatabaseError && 'code' in error && error.code === UNREADABLE_VALUE;

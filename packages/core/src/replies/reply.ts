@@ -1,4 +1,5 @@
 import type { RequestRef } from '../ids.js';
+import type { SaidMeaning } from './meaning.js';
 
 declare const brand: unique symbol;
 /** The app's own id of a stored reply. It is random and says nothing about the mail. */
@@ -53,6 +54,8 @@ export interface ReplySummary {
   readonly origin: ReplyOrigin;
   /** What it says can be about anything, so nobody gets the content but the owner of the person (#474). */
   readonly forOwnerOnly: boolean;
+  /** What somebody said that it means (#523). Left out when nobody did. */
+  readonly said?: SaidMeaning | 'damaged';
   readonly content: 'kept' | NoContentBecause;
 }
 

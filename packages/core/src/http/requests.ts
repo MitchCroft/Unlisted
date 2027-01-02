@@ -7,7 +7,7 @@ import type { OldDetails } from '../requests/old-details.js';
 import type { RequestSummary } from '../requests/request.js';
 import type { Bucket, StatusView } from '../status/status-mapping.js';
 import type { NamedLetter, SentLetterAnswer, WaitingLetterAnswer } from './letters.js';
-import type { ReplyLine } from './replies.js';
+import type { ReplyLine, SaidOfRequest } from './replies.js';
 import { route, type IsoTime } from './route.js';
 import { object, oneOf, optional, text, yesOrNo } from './shape.js';
 
@@ -57,6 +57,11 @@ export interface RequestLine {
    * this letter out, and it did not go. Name it: nothing else says why.
    */
   readonly setAsideByMove?: SetAsideByMove;
+  /**
+   * What somebody here said that the newest answer means, while that counts. With `deleted`, `nothing` and
+   * `refused` the status comes from it, and not from the company.
+   */
+  readonly said?: SaidOfRequest;
   /** The letter of `sentAt` only counts as sent, as in `SentLetterAnswer`. Never say that it went. */
   readonly countedAsSent?: true;
   /** The same of the reminder of `remindedAt`. */
@@ -140,6 +145,11 @@ export interface Overview {
   readonly readAt: IsoTime | undefined;
   readonly counts: Readonly<Record<Bucket, number>>;
   /**
+   * So many of `they_say_resolved` and of `needs_escalation` are there because of what somebody here said that an
+   * answer means, and not because of the word of the company. Keep the two apart wherever there is a number.
+   */
+  readonly saidHere: Readonly<Record<'they_say_resolved' | 'needs_escalation', number>>;
+  /**
    * Of those that wait for the company, how many have a letter that only counts as sent (`countedAsSent`). Never
    * say of them that they have it. Left out when there is none.
    */
@@ -219,7 +229,7 @@ export interface RequestAnswer extends RequestLine {
   readonly damagedToRead: readonly string[];
   /**
    * Why no reminder goes to this company, while one would be due some day. The owner can undo it
-   * (`letReminderGo`).
+   * (`letReminderGo`), but not `said`: that ends when somebody says something else about the answer.
    */
   readonly reminderKeptBack?: KeptBackReason;
   readonly form: FormAnswer | undefined;
@@ -297,8 +307,11 @@ export const requestRoutes = {
   /**
    * The owner undoes that the reminder was set aside. The next time the app looks for what is due, it is
    * written again, and it waits for a look like any other. Nothing changes when it was not set aside.
+   *
+   * With `stillKeptBack`, none comes all the same: somebody said that an answer means that it is over or that they
+   * refuse. Do not say then that the company can get a reminder again.
    */
-  letReminderGo: route<undefined>()({
+  letReminderGo: route<{ readonly stillKeptBack?: KeptBackReason }>()({
     method: 'DELETE',
     url: '/api/people/:personId/requests/:ref/reminder-left-out',
     access: { person: 'manage' },

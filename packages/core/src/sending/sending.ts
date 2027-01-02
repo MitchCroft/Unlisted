@@ -159,6 +159,8 @@ export type SendStop =
   | 'unknown-law'
   /** Upstream could not leave out what the person set aside, so nothing went. */
   | 'not-set-aside'
+  /** Somebody said what an answer means of a company that has a letter in it (#523), so nothing went. */
+  | 'answer-said'
   /** Nothing may go any more today (`lettersToday`), so nothing went. */
   | 'daily-limit'
   /** The time that a job has was running out. What had not gone still waits, and none is in doubt. */

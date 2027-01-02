@@ -18,8 +18,9 @@ import type {
 import { and, eq, getTableColumns, inArray, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { toRow } from '../audit/audit-row.js';
+import { NOTHING_SAID, type RawAnswerRow } from '../replies/meaning-row.js';
 import * as schema from '../schema/postgres.js';
-import { keptBackRow, rowsWithout, toKeptBack } from './kept-back-row.js';
+import { keptBackRow, meaningsToForget, rowsWithout, toKeptBack } from './kept-back-row.js';
 import { newsRow, toUntoldNews } from './news-row.js';
 import {
   HIGHEST_VERSION,
@@ -53,6 +54,7 @@ const {
   person,
   readModel,
   reminderKeptBack,
+  reply,
   requestView,
   untoldNews,
 } = schema;
@@ -78,6 +80,9 @@ const NEXT_VERSION = sql<number>`case
   then ${readModel.version} + 1 else 1 end`;
 
 const ANOTHER_LIST = sql<string>`gen_random_uuid()::text`;
+/** As it is, or the first one. */
+const SAME_LIST = sql`case when ${readModel.lettersVersion} = '' then ${ANOTHER_LIST}
+  else ${readModel.lettersVersion} end`;
 
 /** Every statement of a read sees what was there when it began, whatever others save meanwhile. */
 export const AT_ONCE = { isolationLevel: 'repeatable read', accessMode: 'read only' } as const;
@@ -186,11 +191,7 @@ export class PostgresRequestRepository implements RequestRepository {
           set: {
             version: NEXT_VERSION,
             ...model,
-            lettersVersion:
-              waiting === undefined && !isOtherCopy
-                ? sql`case when ${readModel.lettersVersion} = '' then ${ANOTHER_LIST}
-                    else ${readModel.lettersVersion} end`
-                : ANOTHER_LIST,
+            lettersVersion: waiting === undefined && !isOtherCopy ? SAME_LIST : ANOTHER_LIST,
           },
         });
       if (news !== undefined) await tx.insert(untoldNews).values(newsRow(personId, news));
@@ -301,7 +302,11 @@ export class PostgresRequestRepository implements RequestRepository {
   }
 
   async listKeptBack(personId: PersonId): Promise<KeptBack> {
-    return toKeptBack(personId, await keptBackOf(this.db, personId));
+    return this.db.transaction(
+      async (tx) =>
+        toKeptBack(personId, await keptBackOf(tx, personId), await answerRowsOf(tx, personId)),
+      AT_ONCE,
+    );
   }
 
   async letReminderGo(
@@ -312,8 +317,16 @@ export class PostgresRequestRepository implements RequestRepository {
   ): Promise<boolean> {
     return this.db.transaction(async (tx) => {
       if (!(await lock(tx, personId))) return false;
-      const left = rowsWithout(personId, await keptBackOf(tx, personId), ref, others, at);
+      const answers = await answerRowsOf(tx, personId);
+      const rows = await keptBackOf(tx, personId);
+      const left = rowsWithout(personId, rows, ref, others, at, answers);
       if (left === undefined) return false;
+      for (const id of meaningsToForget(personId, answers, ref)) {
+        await tx
+          .update(reply)
+          .set(NOTHING_SAID)
+          .where(and(eq(reply.personId, personId), eq(reply.id, id)));
+      }
       await tx.delete(reminderKeptBack).where(eq(reminderKeptBack.personId, personId));
       for (const rows of inPortions(left)) await tx.insert(reminderKeptBack).values(rows);
       await tx.insert(auditEvent).values(toRow(entry, at));
@@ -324,6 +337,29 @@ export class PostgresRequestRepository implements RequestRepository {
 
 const keptBackOf = (db: Reader, personId: PersonId) =>
   db.select().from(reminderKeptBack).where(eq(reminderKeptBack.personId, personId));
+
+/** What is known of each answer of a company, without its text. */
+export const answerRowsOf = (
+  db: Reader,
+  personId: PersonId,
+  ref?: RequestRef,
+): Promise<RawAnswerRow[]> =>
+  db
+    .select({
+      id: reply.id,
+      requestRef: reply.requestRef,
+      number: reply.number,
+      class: reply.class,
+      meaning: reply.meaning,
+      meaningBy: reply.meaningBy,
+      meaningAt: reply.meaningAt,
+      meaningChecksum: reply.meaningChecksum,
+    })
+    .from(reply)
+    .where(
+      and(eq(reply.personId, personId), ref === undefined ? undefined : eq(reply.requestRef, ref)),
+    )
+    .execute();
 
 /** From now on no reminder goes to the companies of these requests. */
 export async function keepRemindersBack(
@@ -405,6 +441,17 @@ export async function giveOtherVersions(tx: Transaction, personId: PersonId): Pr
     .onConflictDoUpdate({
       target: readModel.personId,
       set: { version: NEXT_VERSION, lettersVersion },
+    });
+}
+
+/** For a change that is not about the letters that wait, so that what was approved of them still counts. */
+export async function giveOtherVersion(tx: Transaction, personId: PersonId): Promise<void> {
+  await tx
+    .insert(readModel)
+    .values({ personId, version: 1, lettersVersion: ANOTHER_LIST })
+    .onConflictDoUpdate({
+      target: readModel.personId,
+      set: { version: NEXT_VERSION, lettersVersion: SAME_LIST },
     });
 }
 

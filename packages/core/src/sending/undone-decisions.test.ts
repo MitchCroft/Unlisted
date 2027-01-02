@@ -20,6 +20,8 @@ const about = (action: string, ...letters: readonly string[]) => ({
   shown: letters.map(() => PRINT),
 });
 
+const REPLY = '00000006-0000-4000-8000-000000000001';
+
 describe('[review-approve] [manual-send] what somebody decided about letters, and no job got done', () => {
   it('is about each letter of a job that failed, whatever it was told to do', () => {
     const marked = job('failed', about('mark-sent', ONE, `${TWO}:reminder`));
@@ -48,6 +50,7 @@ describe('[review-approve] [manual-send] what somebody decided about letters, an
         job('running', about('set-aside', ONE)),
         job('failed', { action: 'mark-sent' }),
         job('failed', { ...about('report-form', ONE), problem: 'broken' }),
+        job('failed', { action: 'decline-details', letters: [ONE], reply: REPLY }),
       ]),
     ).toEqual([]);
   });

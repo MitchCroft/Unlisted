@@ -15,6 +15,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
 import type { LookResult, ReplyAnswers } from './reply-answers.js';
+import type { SayMeaningResult } from './reply-meanings.js';
 
 export interface RepliesRoutesDependencies {
   readonly replies: Pick<Replies, 'chooseKeptFor' | 'chooseReplyTexts'>;
@@ -53,6 +54,13 @@ export function installRepliesRoutes(
     const { text, insteadOf } = body;
     const result = await replyAnswers.pasteText(actor, personId, id, text, insteadOf);
     return result.ok ? result.answer : no(reply, result);
+  });
+
+  addRoute(app, ROUTES.sayWhatReplyMeans, async ({ actor, personId, params, body, reply }) => {
+    const id = asReplyId(params.replyId ?? '');
+    const result = await replyAnswers.say(actor, personId, id, body.meaning, body.seen);
+    if (result.ok) return result.answer;
+    return result.reason === 'too-often' ? askToWait(reply, result.seconds) : no(reply, result);
   });
 
   addRoute(app, ROUTES.chooseReplyTexts, async ({ actor, personId, body, reply }) => {
@@ -95,7 +103,8 @@ type No = Exclude<
     | ChooseTextsResult
     | LookedMyselfResult
     | LookResult
-    | ReplyResult,
+    | ReplyResult
+    | SayMeaningResult,
     { readonly ok: false }
   >,
   { readonly reason: 'too-often' }
@@ -116,6 +125,36 @@ function no(reply: FastifyReply, result: No): FastifyReply {
         statusCode: 403,
         message: 'Only the owner of this person may do this',
         reason: 'only-the-owner',
+        details: {},
+      });
+    case 'changed-since':
+      return refuse(reply, {
+        statusCode: 409,
+        message:
+          'This is not as it was on your screen any more, so nothing was noted. Load the answer again first',
+        reason: 'changed-since',
+        details: {},
+      });
+    case 'letters-on-their-way':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'Letters are on their way, so nothing was noted. Try again once that has ended',
+        reason: 'letters-on-their-way',
+        details: {},
+      });
+    case 'open-question':
+      return refuse(reply, {
+        statusCode: 409,
+        message: 'Say first what became of the earlier letters. Until then, nothing was noted',
+        reason: 'open-question',
+        details: {},
+      });
+    case 'still-telling':
+      return refuse(reply, {
+        statusCode: 409,
+        message:
+          'The removal tool is still being told what somebody decided, so nothing was noted. Try again soon',
+        reason: 'still-telling',
         details: {},
       });
     case 'has-text':
