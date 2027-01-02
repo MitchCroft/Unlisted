@@ -409,6 +409,73 @@ describe('[pretend-server] what it answers', () => {
       expect(await say([4], [2])).toMatchObject(changed);
     });
 
+    it('notes what counts for a whole list of which somebody cannot tell, or nothing', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      giveLetters(of, 6);
+      of.today = { limit: 50, left: 1, isOneMoreUsed: false };
+      const letters = of.letters.map(nameOf);
+      const named = (...those: readonly number[]) =>
+        letters.filter((_, at) => those.includes(at)).map(nameOnly);
+      of.sendEnds = ENDS['cut-off-at-once'];
+      expect(await pressSend(server)).toMatchObject({ ok: true });
+      const shown = await answered(server.send(ROUTES.sending, { params }));
+      if (shown.state !== 'ended') throw new Error('It has not ended');
+      const sendId = shown.id;
+      // Two answers and reminders of the six, and one first letter.
+      const most = shown.openAtMost ?? 0;
+      expect(most).toBeLessThan(5);
+      const first = { sendId, went: [], didNotGo: [], cannotTell: named(0, 1, 2, 3, 4) };
+      expect(await server.send(ROUTES.sayWhichWent, { params, body: first })).toMatchObject({
+        answer: { openAtMost: 1, unsureAtMost: most },
+      });
+      const count = (sendAgain: readonly number[], countAsSent: readonly number[]) =>
+        server.send(ROUTES.sayWhatCounts, {
+          params,
+          body: { sendId, sendAgain: named(...sendAgain), countAsSent: named(...countAsSent) },
+        });
+      const changed = { error: { reason: 'letters-changed' } };
+      // One in both, none at all, and one of which nobody has said anything.
+      expect(await count([0, 1], [1])).toMatchObject(changed);
+      expect(await count([], [])).toMatchObject(changed);
+      expect(await count([0], [5])).toMatchObject(changed);
+      expect(await count([0], [1, 2])).toMatchObject({
+        answer: {
+          open: { length: 3 },
+          stillWait: [{ company: letters[0]?.company }],
+          toTell: [{ said: 'count-as-sent' }, { said: 'count-as-sent' }],
+          unsureAtMost: 2,
+        },
+      });
+      expect(await count([0], [1, 2])).toMatchObject(changed);
+      expect(await whyNot(server)).toBe('open-question');
+    });
+
+    it('takes no answer about letters while the folder cannot be read', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      of.sendEnds = ENDS['cut-off-at-once'];
+      expect(await pressSend(server)).toMatchObject({ ok: true });
+      of.folderUnreadable = true;
+      const shown = await answered(server.send(ROUTES.sending, { params }));
+      if (shown.state !== 'ended') throw new Error('It has not ended');
+      expect(shown.folderUnreadable).toBe(true);
+      expect(shown).not.toHaveProperty('openAtMost');
+      const [name] = shown.open.map(nameOnly);
+      if (name === undefined) throw new Error('No letter');
+      const no = { error: { reason: 'folder-unreadable' } };
+      const body = { sendId: shown.id, letters: [name], said: 'went' as const };
+      expect(await server.send(ROUTES.sayWhatWent, { params, body })).toMatchObject(no);
+      const list = { sendId: shown.id, went: [name], didNotGo: [], cannotTell: [] };
+      expect(await server.send(ROUTES.sayWhichWent, { params, body: list })).toMatchObject(no);
+      const counts = { sendId: shown.id, sendAgain: [name], countAsSent: [] };
+      expect(await server.send(ROUTES.sayWhatCounts, { params, body: counts })).toMatchObject(no);
+      of.folderUnreadable = false;
+      expect(await server.send(ROUTES.sayWhichWent, { params, body: list })).toMatchObject({
+        ok: true,
+      });
+    });
+
     it('says of letters that were cut off only as many as the day had room for', async () => {
       const { server, pretend } = await signedIn();
       const of = pretend.world.of(ZOE);
