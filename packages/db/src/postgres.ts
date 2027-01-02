@@ -185,9 +185,10 @@ export function connectPostgres(
     pool.on('connect', (client) => {
       queryLimit.apply(client);
       let reported = false;
-      client.on('error', () => {
-        // One loss can show twice: as the server's last message, and as the end of the connection.
-        if (!reported) logger.warn('Lost a Postgres connection');
+      client.on('error', (error) => {
+        // One loss can show twice: as the server's last message, and as the end of the connection. The
+        // first one says more. It has no problem code, because the app gets a new connection by itself.
+        if (!reported) logger.warn('Lost a Postgres connection', describeError(error));
         reported = true;
       });
     });

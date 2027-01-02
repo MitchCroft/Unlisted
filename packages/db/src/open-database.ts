@@ -1,4 +1,11 @@
-import { ProblemError, type Clock, type Logger, type Timers } from '@unlisted/core';
+import {
+  ProblemError,
+  describeError,
+  type Clock,
+  type Logger,
+  type ProblemCode,
+  type Timers,
+} from '@unlisted/core';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from './postgres.js';
 import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
 
@@ -37,7 +44,11 @@ export async function openDatabase(options: DatabaseOptions): Promise<AppDatabas
     });
   } catch (error) {
     // Not awaited: the caller has to hear why, also if the driver never finishes closing.
-    void connection.close().catch(() => undefined);
+    void connection.close().catch((second: unknown) => {
+      const problemCode: ProblemCode = 'APP-02';
+      const message = 'Could not close the database after a failed start';
+      logger.warn(message, { ...describeError(second), problemCode });
+    });
     throw error;
   }
 }
