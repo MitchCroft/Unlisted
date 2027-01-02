@@ -91,13 +91,18 @@ export async function store(
     });
   }
   for (const its of HOUSEHOLDS) await storeHousehold(database, its, secretBox);
-  const admin = CALLERS.find(({ kind }) => kind === 'admin');
+  // By an admin who asks for nothing here, so that it is clear that using one is about nobody else.
+  const madeBy = 'eeeeeeee-0000-4000-8000-000000000001';
+  await db.insert(schema.account).values({
+    ...{ id: madeBy, displayName: 'Whoever invites', email: 'whoever.invites@example.org' },
+    ...{ role: 'admin', status: 'active', createdAt: NOW, updatedAt: NOW },
+  });
   for (const { name, things } of HOUSEHOLDS) {
     await db.insert(schema.accountLink).values({
       ...{ id: things.invitation, purpose: 'invitation', email: `invited-${name}@example.org` },
       tokenHash: new RandomTokenGenerator().hashOf(new Secret(invitationTokenOf(things))),
-      ...{ sentByMail: false, madeBy: admin && 'accountId' in admin ? admin.accountId : null },
-      ...{ madeAt: NOW, endsAt: new Date(NOW.getTime() + 86_400_000) },
+      ...{ sentByMail: false, madeBy, madeAt: NOW },
+      ...{ endsAt: new Date(NOW.getTime() + 86_400_000) },
     });
   }
   const { host, port } = mailSettingsOf('').sending;

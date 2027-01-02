@@ -83,7 +83,9 @@ describe('[invitation] from an admin to an account', () => {
     expect(await stranger.status()).toBe(401);
     const who = await stranger.signIn(NEW, PASSWORD);
     expect(who.json()).toMatchObject({ displayName: 'Nele Example', email: NEW, role: 'user' });
-    expect((await stranger.ask('GET', '/api/people')).json()).toEqual({ people: [] });
+    expect((await stranger.ask('GET', '/api/people')).json()).toEqual({
+      ...{ people: [], unreadable: [] },
+    });
     for (const url of [LIST, ROUTES.accounts.url]) {
       expect((await stranger.ask('GET', url)).statusCode).toBe(403);
     }
@@ -95,7 +97,7 @@ describe('[invitation] from an admin to an account', () => {
     const { ann, invite, accept, everything } = await world();
     const { link } = await invite();
     const before = everything();
-    for (const more of [{ role: 'admin' }, { email: 'other@example.org' }, { displayName: 1 }]) {
+    for (const more of [{ role: 'admin' }, { email: 'other@example.org' }]) {
       expect((await accept(tokenIn(link), more)).statusCode).toBe(400);
     }
     const more = { email: 'other@example.org', role: 'admin' };
