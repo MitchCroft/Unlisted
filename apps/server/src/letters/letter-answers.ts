@@ -16,6 +16,7 @@ import {
   type AccessService,
   type Actor,
   type Clock,
+  type CountedAsSent,
   type CredentialStore,
   type DailyLimit,
   type FolderDetails,
@@ -54,6 +55,7 @@ import {
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
 import type { KnownPlaces } from '../people/known-places.js';
+import type { CountedLetters } from '../requests/counted-letters.js';
 import { DamageReports } from '../requests/damage-reports.js';
 import type { HoldOf } from '../requests/request-answers.js';
 import { timelineOf } from '../requests/timeline.js';
@@ -78,6 +80,7 @@ export interface LetterAnswersParts {
   readonly remindersWait: Pick<RemindersWait, 'lookOf'>;
   readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly replies: Pick<Replies, 'list'>;
+  readonly countedLetters: Pick<CountedLetters, 'among'>;
   readonly places: KnownPlaces;
   readonly readHistoryLine: (line: string) => HistoryLine;
   readonly daily: DailyLimit;
@@ -144,6 +147,7 @@ export class LetterAnswers {
     const isOn = look !== undefined && (await isLookOn(this.parts.jobs, personId, look));
     const inFolder = await this.parts.folderDetails.versionIn(personId);
     const isBehind = inFolder !== person.profileVersion;
+    const counted = await this.parts.countedLetters.among(personId, loaded);
     const answer: LettersToCheck = {
       listVersion: listVersionShown(stored.lettersVersion, undone, hash),
       detailsVersion: person.profileVersion,
@@ -159,6 +163,7 @@ export class LetterAnswers {
           undone,
           unclear,
           isBehind,
+          counted,
         ),
       ),
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
@@ -226,7 +231,8 @@ export class LetterAnswers {
     const stored = await this.parts.requests.load(personId);
     if (stored === undefined) return { ok: false, reason: 'no_such_person' };
     this.damage.report(`the sent letters of ${personId}`, personId, stored.damaged.sent);
-    const lines = this.linesOf(stored);
+    const counted = await this.parts.countedLetters.among(personId, stored);
+    const lines = this.linesOf(stored, counted);
     const part = search.trim().toLowerCase();
     const sent = lines.filter(({ company }) => company.toLowerCase().includes(part));
     return {
@@ -262,7 +268,7 @@ export class LetterAnswers {
     if (last.inDoubt.some(({ state }) => state !== 'to-mark')) return 'open-question';
     const isTelling = await this.parts.openJobs.hasOpenJobs(person.id, 'act');
     if (last.inDoubt.length > 0 || isTelling) return 'still-telling';
-    if (mailbox === undefined) return 'no-mailbox';
+    if (mailbox === undefined) return person.sendsByHand ? 'sends-by-hand' : 'no-mailbox';
     if (connectedSettings(mailbox) === undefined) return 'mailbox-not-ready';
     if (stored.damaged.waiting.length > 0) return 'unreadable';
     if (stored.waiting.length > 0 && isBehind) return 'folder-behind';
@@ -364,7 +370,7 @@ export class LetterAnswers {
     return { ok: true, answer };
   }
 
-  private linesOf({ requests, sent }: StoredRequests): readonly SentLine[] {
+  private linesOf({ requests, sent }: StoredRequests, counted: CountedAsSent): readonly SentLine[] {
     const known = new Set<string>(requests.map(({ ref }) => ref));
     const lines = requests.flatMap((request) =>
       timelineOf({
@@ -372,6 +378,7 @@ export class LetterAnswers {
         sent: sent.filter(({ ref }) => ref === request.ref),
         replies: [],
         history: request.log.map(this.parts.readHistoryLine),
+        counted,
       }).flatMap((entry): SentLine[] => {
         const { ref, brokerName: company } = request;
         if (entry.kind === 'form') {
@@ -395,9 +402,14 @@ export class LetterAnswers {
     // The removal tool has forgotten their requests, or those cannot be read. The letters went all the same.
     const others = sent
       .filter(({ ref }) => !known.has(ref))
-      .map(({ brokerName, sentAt, subject, to, ...letter }) =>
-        lineOf(brokerName, sentAt?.toISOString(), { ...letter, subject, to }),
-      );
+      .map((letter) => {
+        const { brokerName, sentAt, subject, to, ...rest } = letter;
+        const isCounted = counted.letters.has(letter);
+        return lineOf(brokerName, sentAt?.toISOString(), {
+          ...{ ...rest, subject, to },
+          ...(isCounted ? { countedAsSent: true } : {}),
+        });
+      });
     const timeOf = ({ at }: SentLine): number => (at === undefined ? -Infinity : Date.parse(at));
     // Of those at the same time, the last one that went comes first as well.
     return [...lines, ...others].reverse().sort((a, b) => {
@@ -418,7 +430,15 @@ const asKnown =
 const lineOf = (
   company: string,
   at: string | undefined,
-  { followUp, kind, ref, subject, text, to }: Omit<SentLine, 'at' | 'company' | 'how'>,
+  {
+    countedAsSent,
+    followUp,
+    kind,
+    ref,
+    subject,
+    text,
+    to,
+  }: Omit<SentLine, 'at' | 'company' | 'how'>,
 ): SentLine => ({
   ref,
   ...(followUp === undefined ? {} : { followUp }),
@@ -426,10 +446,11 @@ const lineOf = (
   at,
   kind,
   // The app always notes where a letter goes. Upstream does not.
-  how: to === undefined ? 'not-by-the-app' : 'mail',
+  how: to === undefined && countedAsSent !== true ? 'not-by-the-app' : 'mail',
   to,
   subject,
   text,
+  ...(countedAsSent === true ? { countedAsSent } : {}),
 });
 
 const named = ({

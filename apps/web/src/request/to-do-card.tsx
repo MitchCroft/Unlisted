@@ -4,6 +4,7 @@ import {
   type PersonLine,
   type ReplyLine,
   type RequestAnswer,
+  type WaitingLetterAnswer,
 } from '@unlisted/core';
 import { ByHandSteps } from '../letters/by-hand-steps.js';
 import { didNotWorkText } from '../letters/letters.js';
@@ -78,7 +79,7 @@ export function ToDoCard(props: {
         const isAgain = letter.wentAlready !== undefined;
         const text =
           didNotWorkText(letter)?.text(letter.company) ??
-          (isAgain ? `${texts.identityAnswer} ${texts.wentAlready}` : texts.identityAnswer);
+          (isAgain ? `${texts.identityAnswer} ${wentAlreadyText(letter)}` : texts.identityAnswer);
         return card(texts.identityTitle, text, send(texts.checkIt, pageOf.letters));
       }
       return card(
@@ -87,10 +88,12 @@ export function ToDoCard(props: {
           : texts.againReady,
         (letter && didNotWorkText(letter)?.text(letter.company)) ??
           (letter?.goesAgain !== undefined
-            ? texts.goesAgain(letter.to)
+            ? (letter.goesAgain.countedAsSent === true ? texts.goesAgainCounted : texts.goesAgain)(
+                letter.to,
+              )
             : letter?.wentAlready === undefined
               ? texts.letterText
-              : texts.wentAlready),
+              : wentAlreadyText(letter)),
         <>
           {send(texts.checkIt, pageOf.letters)}
           {letter?.kind === 'reminder' || letter?.kind === 'final-notice' ? didAnswer : null}
@@ -172,3 +175,6 @@ function WhatTheySay(props: {
     </Card>
   );
 }
+
+const wentAlreadyText = ({ wentAlready }: Pick<WaitingLetterAnswer, 'wentAlready'>): string =>
+  wentAlready?.countedAsSent === true ? texts.countedAlready : texts.wentAlready;

@@ -271,6 +271,8 @@ describe('[review-approve] why "Send" is off', () => {
     const alone = await ready();
     await alone.credentialRepository.removeMailConnection(ZOE, 'mailbox-1');
     expect(await why(alone)).toBe('no-mailbox');
+    await alone.people.rememberByHand(ZOE, true);
+    expect(await why(alone)).toBe('sends-by-hand');
     const failed = {
       state: 'failed',
       about: 'sending',

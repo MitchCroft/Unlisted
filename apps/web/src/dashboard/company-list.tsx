@@ -25,7 +25,7 @@ const FIRST = 6;
 const NEEDS_SOMEBODY: ReadonlySet<Group> = new Set(['needs_you', 'needs_escalation', 'unknown']);
 
 const { groupHint } = texts;
-export const HINTS: Readonly<Record<Group, string>> = {
+const HINTS: Readonly<Record<Group, string>> = {
   needs_you: groupHint.needsYou,
   needs_escalation: groupHint.canComplain,
   waiting_on_broker: groupHint.waiting,
@@ -33,6 +33,12 @@ export const HINTS: Readonly<Record<Group, string>> = {
   closed: groupHint.closed,
   unknown: groupHint.unknown,
 };
+
+/** What is said of a group, which is never that a letter went of which nobody knows that. */
+export const hintOf = (group: Group, lines: readonly RequestLine[]): string =>
+  group === 'waiting_on_broker' && lines.some(({ countedAsSent }) => countedAsSent === true)
+    ? groupHint.waitingWithCounted
+    : HINTS[group];
 
 export const iconOf = (group: Group): IconName =>
   group === 'unknown' ? 'warning' : BUCKET_ICONS[group];
@@ -83,7 +89,7 @@ export function CompanyList({ groups, hrefOf, open, isSearch }: GroupsProps): Re
           bare
           title={nameOfGroup(group)}
           icon={iconOf(group)}
-          hint={HINTS[group]}
+          hint={hintOf(group, lines)}
           count={lines.length}
         >
           {partsOf(group, lines).map(({ key, title, lines: those }) =>
@@ -138,14 +144,17 @@ export function dueOf({ next }: RequestLine): string | undefined {
 }
 
 /** What stands at the end of the row: what its group does not say already. */
-function endOf({ status, answeredAt, sentAt }: RequestLine): { readonly end?: string } {
+function endOf({ status, answeredAt, countedAsSent, sentAt }: RequestLine): {
+  readonly end?: string;
+} {
   if (status.kind !== 'mapped') return {};
   switch (status.bucket) {
     case 'they_say_resolved':
       return answeredAt === undefined ? {} : { end: texts.answered(shortDay(answeredAt)) };
     case 'waiting_on_broker':
       if (answeredAt !== undefined) return { end: texts.answered(shortDay(answeredAt)) };
-      return sentAt === undefined ? {} : { end: texts.went(shortDay(sentAt)) };
+      if (sentAt === undefined) return {};
+      return { end: (countedAsSent === true ? texts.counted : texts.went)(shortDay(sentAt)) };
     // The heading above them says it.
     case 'needs_escalation':
     case 'closed':

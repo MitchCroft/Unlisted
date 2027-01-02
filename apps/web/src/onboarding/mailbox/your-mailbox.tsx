@@ -34,7 +34,7 @@ export function YourMailbox(props: {
   readonly forOther: boolean;
   /** The details are saved, so there is an address to connect. */
   readonly isThere: boolean;
-  /** The set-up is over, so nothing saves a choice any more. */
+  /** The set-up is over, so a helper has nothing to choose here any more. */
   readonly isFinished: boolean;
   /** Undefined for somebody who is not saved yet. */
   readonly person: PersonAnswer | undefined;
@@ -44,6 +44,8 @@ export function YourMailbox(props: {
   const { id, number, part, forOther, isThere } = props;
   const words = forOther ? mailboxTexts.them : mailboxTexts.you;
   const { mailbox, how, mayChange, no, failure, busy } = part;
+  /** Only to end the set-up: for anything else, the owner chooses. */
+  const isFixed = !mayChange && props.isFinished;
   const inside = useRef<HTMLDivElement>(null);
   const wasInside = useRef(false);
 
@@ -74,8 +76,13 @@ export function YourMailbox(props: {
             question={texts.how}
             value={how}
             options={[
-              { value: 'mailbox', label: words.connect },
-              { value: 'by-hand', label: words.byHand, small: words.byHandSmall },
+              { value: 'mailbox', label: words.connect, disabled: isFixed && how !== 'mailbox' },
+              {
+                value: 'by-hand',
+                label: words.byHand,
+                small: words.byHandSmall,
+                disabled: isFixed && how !== 'by-hand',
+              },
             ]}
             onChange={part.choose}
           />
@@ -85,10 +92,11 @@ export function YourMailbox(props: {
                 <ByHand
                   part={part}
                   isConnected={mailbox.state !== 'none'}
-                  isFinished={props.isFinished}
+                  isChosen={mailbox.sendsByHand === true}
                 />
               ) : (
                 <>
+                  <Outcome>{part.wasChosen ? <p>{texts.byHandOver}</p> : null}</Outcome>
                   {mayChange ? null : <Note>{texts.onlyOwner}</Note>}
                   {mailbox.state === 'none' ? (
                     mayChange ? null : (
@@ -182,12 +190,12 @@ function Saved({ settings }: { readonly settings: MailSettings }): ReactElement 
 function ByHand(props: {
   readonly part: MailboxPart;
   readonly isConnected: boolean;
-  readonly isFinished: boolean;
+  /** The owner chose it, so it counts from now on. */
+  readonly isChosen: boolean;
 }): ReactElement {
-  const { part, isConnected, isFinished } = props;
+  const { part, isConnected, isChosen } = props;
   return (
     <>
-      {isFinished ? null : <SmallText>{texts.byHandCounts}</SmallText>}
       {isConnected ? (
         <>
           <SmallText>{texts.stillConnected}</SmallText>
@@ -199,8 +207,23 @@ function ByHand(props: {
             </Buttons>
           ) : null}
         </>
-      ) : null}
-      <Outcome>{part.wasRemoved ? <p>{texts.disconnected}</p> : null}</Outcome>
+      ) : (
+        <SmallText>{texts.withoutMailbox}</SmallText>
+      )}
+      {part.mayChange ? null : isChosen ? (
+        <SmallText>{texts.onlyOwnerChooses}</SmallText>
+      ) : isConnected ? null : (
+        <SmallText>{texts.ownerForGood}</SmallText>
+      )}
+      <Outcome>
+        {part.busy === 'choosing' ? (
+          <p>{texts.choosing}</p>
+        ) : part.wasRemoved ? (
+          <p>{texts.disconnected}</p>
+        ) : part.wasChosen ? (
+          <p>{texts.byHandSaved}</p>
+        ) : null}
+      </Outcome>
     </>
   );
 }

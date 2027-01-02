@@ -92,6 +92,7 @@ export function lineOf(
   const facts = statusOf(request, context);
   const first = replyFirst(facts, replies, damagedReplies);
   const { ref, brokerName: company, via, sentAt, reminder, remindedAt } = request;
+  const counted = context.counted.get(ref);
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
   const toDo = first?.toDo ?? toDoOf(request, facts, waiting);
@@ -112,6 +113,8 @@ export function lineOf(
     next: first === undefined ? nextOf(request, facts, context) : undefined,
     ...oldDetailsIn(request, waiting, isBehind),
     ...setAsideByMove(request, facts),
+    ...(counted?.isFirst === true && sentAt !== undefined ? { countedAsSent: true } : {}),
+    ...(counted?.isReminder === true ? { reminderCountedAsSent: true } : {}),
   };
 }
 
@@ -249,7 +252,11 @@ function nextOf(request: RequestSummary, status: StatusView, context: StatusCont
   const { law, dueAt, reminder, remindedAt } = request;
   if (status.kind !== 'mapped' || status.bucket !== 'waiting_on_broker') return undefined;
   const isKeptBack = keptBackFor(request, context) !== undefined;
-  const hasRegulator = law !== undefined && context.regulatorOf(law) !== null;
+  const hasRegulator =
+    law !== undefined &&
+    context.regulatorOf(law) !== null &&
+    // No complaint comes next while nobody knows whether anything went.
+    context.counted.get(request.ref)?.isOnly !== true;
   const isToWrite = reminder === 'not_written' && !isKeptBack;
   // Once it is overdue, the days until somebody can complain count already.
   const isOverdue = isToWrite && dueAt !== undefined && context.now > dueAt;
@@ -325,11 +332,17 @@ export function filtered(
   );
 }
 
-type Summary = Pick<AnswerOf<typeof ROUTES.overview>, 'counts' | 'unknown' | 'toDo' | 'next'>;
+type Summary = Pick<
+  AnswerOf<typeof ROUTES.overview>,
+  'counts' | 'waitingForCounted' | 'unknown' | 'toDo' | 'next'
+>;
 
 export function summaryOf(lines: readonly RequestLine[]): Summary {
   const count = (bucket: Bucket | 'unknown'): number =>
     lines.filter((line) => bucketOf(line) === bucket).length;
+  const waitingForCounted = lines.filter(
+    (line) => line.countedAsSent === true && bucketOf(line) === 'waiting_on_broker',
+  ).length;
   return {
     counts: {
       needs_you: count('needs_you'),
@@ -338,6 +351,7 @@ export function summaryOf(lines: readonly RequestLine[]): Summary {
       needs_escalation: count('needs_escalation'),
       closed: count('closed'),
     },
+    ...(waitingForCounted === 0 ? {} : { waitingForCounted }),
     unknown: count('unknown'),
     toDo: sorted(lines.filter(({ toDo }) => toDo !== undefined)),
     next: lines

@@ -266,6 +266,22 @@ export const seedOldAccounts = (ids: readonly AccountId[], dialect: Dialect): SQ
     sql` `,
   );
 
+/** The same for people, with the columns of `seedPerson` only. */
+export const seedOldPeople = (people: readonly ReturnType<typeof seedPerson>[]): SQL =>
+  sql.join(
+    [
+      sql`insert into person (id, owner_account_id, display_name, review_mode, status) values`,
+      sql.join(
+        people.map(
+          ({ id, ownerAccountId, displayName, reviewMode, status }) =>
+            sql`(${id}, ${ownerAccountId}, ${displayName}, ${reviewMode}, ${status})`,
+        ),
+        sql`, `,
+      ),
+    ],
+    sql` `,
+  );
+
 export function seedPerson(
   id: PersonId,
   ownerAccountId: AccountId,

@@ -286,6 +286,9 @@ const unclearAnswerTo = ({ waiting }: RequestAnswer, replies: readonly ReplyLine
 function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElement {
   const { ref, expert } = request;
   const notes = notesIn(request);
+  const isAnyCounted = request.timeline.some(
+    (entry) => entry.kind === 'letter' && entry.letter.countedAsSent === true,
+  );
   const facts = [
     { name: texts.ref, value: ref },
     { name: texts.state, value: expert.state },
@@ -298,6 +301,7 @@ function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElem
       <Facts facts={facts.filter(({ value }) => value !== undefined)} />
       {notes.length === 0 ? null : (
         <Section title={texts.notes}>
+          {isAnyCounted ? <SmallText>{texts.notesCounted}</SmallText> : null}
           <EventNotes
             notes={notes.map(({ at, text }) => ({
               date: at === undefined ? texts.noDay : fullDay(at),

@@ -216,6 +216,11 @@ export interface RequestRepository {
    */
   addSent(personId: PersonId, letters: readonly KeptLetter[]): Promise<boolean>;
   /**
+   * Whether a letter is kept with its address and without a time. That is one of which nobody knew whether it
+   * went, and `countedAsSent` tells more.
+   */
+  isAnyWithoutTime(personId: PersonId): Promise<boolean>;
+  /**
    * The people whose last job left another record than the one that their list was read from. Nobody whose
    * job is at work or was cut off is among them, and nobody whose mark is damaged.
    */

@@ -1147,6 +1147,8 @@ describe('[review-approve] why nothing can go', () => {
     ['no-consent', 'Read it and agree', 'set-up'],
     ['no-mailbox', 'Connect a mailbox', 'set-up#your-mailbox'],
     ['no-mailbox', 'Send them yourself', 'letters/by-hand'],
+    ['sends-by-hand', 'Send them yourself', 'letters/by-hand'],
+    ['sends-by-hand', 'Connect a mailbox', 'set-up#your-mailbox'],
     ['mailbox-not-ready', 'Look at the mailbox', 'set-up#your-mailbox'],
     ['on-hold', 'Go to the overview', ''],
   ] as const)('leads from %s to the repair: %s', async (why, name, to) => {
@@ -1159,6 +1161,35 @@ describe('[review-approve] why nothing can go', () => {
       `/people/${ZOE}${to === '' ? '' : `/${to}`}`,
     );
     expect(main()).not.toHaveTextContent('still being built');
+  });
+
+  it.each([
+    ['sends-by-hand', ['Send them yourself', 'Connect a mailbox']],
+    ['no-mailbox', ['Connect a mailbox', 'Send them yourself']],
+  ] as const)('has one main button, and it comes first: %s', async (why, [first, second]) => {
+    const { pretend } = withLetters(12, (of) => {
+      of.whyNotSend = why;
+    });
+    await openApp(page(), pretend);
+    const links = within(main())
+      .getAllByRole('link')
+      .filter(({ className }) => className.includes('ui-button'));
+    expect(links.map(({ textContent }) => textContent)).toEqual([first, second]);
+    expect(links.map(({ className }) => className.includes('ui-button-main'))).toEqual([
+      true,
+      false,
+    ]);
+  });
+
+  it('[mailbox] says nothing of a missing mailbox to somebody who chose to send by hand', async () => {
+    const { pretend } = withLetters(12, (of) => {
+      of.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
+      of.sendsByHand = true;
+    });
+    await openApp(page(), pretend);
+    expect(main()).toHaveTextContent('You send every letter yourself.');
+    expect(main()).not.toHaveTextContent('No mailbox is connected');
+    expect(main()).toHaveTextContent('Read them, and set aside the ones that should not go.');
   });
 
   it('takes out letters for companies that are not chosen any more', async () => {
@@ -1448,6 +1479,7 @@ describe('[review-approve] what somebody set aside or sent themselves', () => {
       name: `Send the first letter to ${COMPANY.fifth} again?`,
     });
     expect(twice).toHaveTextContent('Somebody has said that they sent this letter themselves.');
+    expect(twice).toHaveTextContent('may get it twice. If you sent it, go back');
     expect(twice).toHaveTextContent('press “I sent it” beside the letter');
     await answer('Send it, even if it arrives twice');
     expect(sentBody(app)?.letters.filter(({ mayArriveTwice }) => mayArriveTwice)).toMatchObject([

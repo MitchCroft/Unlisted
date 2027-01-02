@@ -1,4 +1,5 @@
 import { mapStatus, type ReminderFacts, type StatusView } from '../status/status-mapping.js';
+import type { CountedAsSent } from './counted-as-sent.js';
 import { whyKeptBack, type KeptBack, type KeptBackReminder } from './kept-back.js';
 import type { RequestSummary } from './request.js';
 
@@ -13,6 +14,8 @@ export interface StatusContext {
   readonly keptBack: KeptBack;
   /** Whether the owner of the person asks. Others get told who can undo that a reminder was set aside. */
   readonly isOwner: boolean;
+  /** The requests with a letter of which nobody knows whether it went. */
+  readonly counted: CountedAsSent['requests'];
 }
 
 /**
@@ -36,6 +39,7 @@ export function statusOf(request: RequestSummary, context: StatusContext): Statu
     ownPhoneCompany: request.ownPhoneCompany,
     byHandOnly: request.byHandOnly && !isHiddenOnly,
     answer,
+    counted: context.counted.get(request.ref),
     reminderAfterDays: request.reminderAfterDays,
     regulator: request.law === undefined ? null : regulatorOf(request.law),
   });

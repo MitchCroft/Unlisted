@@ -18,6 +18,7 @@ import type { AuditRepository } from '../ports/audit-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
 import type { Logger } from '../ports/logger.js';
 import type { OpenJobs } from '../ports/open-jobs.js';
+import { UnreadablePersonError, type PersonRepository } from '../ports/person-repository.js';
 import type { Timers } from '../ports/timers.js';
 import { mailProblemCode } from '../problems/mail-problems.js';
 import type { ProblemCode } from '../problems/problems.js';
@@ -38,6 +39,7 @@ export interface QueuesTests {
 export interface MailboxesParts {
   readonly access: Pick<AccessService, 'authorise'>;
   readonly people: Pick<People, 'find'>;
+  readonly repository: Pick<PersonRepository, 'find' | 'rememberByHand'>;
   readonly store: CredentialStore;
   readonly mailServers: Pick<MailServerCheck, 'check'>;
   readonly openJobs: OpenJobs;
@@ -116,6 +118,14 @@ export class Mailboxes {
     return mailbox !== undefined && connectedSettings(mailbox) !== undefined;
   }
 
+  /**
+   * Whether the owner sends every letter by hand, so that no mailbox is missing. Somebody who has a mailbox does
+   * not, whatever they chose before. Ask it once somebody may see the person.
+   */
+  async sendsByHand(personId: PersonId): Promise<boolean> {
+    return (await this.only(personId)) === undefined && (await this.choseByHand(personId));
+  }
+
   /** Saves the settings and the password together, in place of what was there, and starts a test. */
   async save(
     actor: Actor,
@@ -154,7 +164,9 @@ export class Mailboxes {
       settings,
       secret: new Secret(given.password),
     });
-    await this.note(actor, personId, isNew ? 'mailbox-connected' : 'mailbox-changed');
+    // The entry about the mailbox says it. Would this fail, the mailbox still counts for more.
+    await this.parts.repository.rememberByHand(personId, false);
+    await this.note(actor, personId, isNew ? CONNECTED : CHANGED);
     await this.startTest(actor, mailbox);
     return this.answer(personId);
   }
@@ -191,7 +203,7 @@ export class Mailboxes {
       ? mailbox.lastTest && storeMailTest({ ...NOT_TESTED, refused: count }, mailbox.lastTest.at)
       : mailbox.lastTest;
     if (await this.parts.store.changeMailboxesToRead(mailbox, { mailboxes, lastTest })) {
-      await this.note(actor, personId, 'mailbox-changed');
+      await this.note(actor, personId, CHANGED);
       if (canTest) await this.startTest(actor, mailbox);
     }
     // Otherwise it was saved again or removed at this moment, and the answer shows what is there now.
@@ -217,13 +229,34 @@ export class Mailboxes {
     return this.answer(personId);
   }
 
-  /** Takes the mailbox and its password away. Harmless when there is none. */
+  /** That every letter is sent by hand, or no longer. Somebody who has a mailbox takes that away instead. */
+  async chooseByHand(actor: Actor, personId: PersonId, byHand: boolean): Promise<MailboxResult> {
+    const not = await this.whyNot(actor, personId);
+    if (not !== undefined) return not;
+    if (
+      (await this.only(personId)) === undefined &&
+      (await this.parts.repository.rememberByHand(personId, byHand))
+    ) {
+      await this.note(actor, personId, {
+        action: 'sending-by-hand-switched',
+        details: { on: byHand },
+      });
+    }
+    return this.answer(personId);
+  }
+
+  /**
+   * Takes the mailbox and its password away. From then on every letter is sent by hand, and whoever does it is
+   * told so. Harmless when there is none.
+   */
   async remove(actor: Actor, personId: PersonId): Promise<{ readonly ok: true } | MailboxRefusal> {
     const not = await this.whyNot(actor, personId);
     if (not !== undefined) return not;
     const mailboxes = await this.parts.store.listMailConnections(personId);
+    // First, because it counts only once the mailbox is gone: the app can stop anywhere in between.
+    if (mailboxes.length > 0) await this.parts.repository.rememberByHand(personId, true);
     for (const { id } of mailboxes) await this.parts.store.removeMailConnection(personId, id);
-    if (mailboxes.length > 0) await this.note(actor, personId, 'mailbox-removed');
+    if (mailboxes.length > 0) await this.note(actor, personId, REMOVED);
     return { ok: true };
   }
 
@@ -323,30 +356,47 @@ export class Mailboxes {
     // In this order: a test that ends in between is then shown as running once more, and not as missing.
     const isTesting = await this.isTesting(personId);
     const mailbox = await this.only(personId);
-    return { ok: true, mailbox: shown(mailbox, isTesting) };
+    const byHand = mailbox === undefined && (await this.choseByHand(personId));
+    return {
+      ok: true,
+      mailbox: { ...shown(mailbox, isTesting), ...(byHand ? { sendsByHand: true } : {}) },
+    };
+  }
+
+  /** What cannot be read is no choice. */
+  private async choseByHand(personId: PersonId): Promise<boolean> {
+    try {
+      return (await this.parts.repository.find(personId))?.sendsByHand === true;
+    } catch (error) {
+      if (!(error instanceof UnreadablePersonError)) throw error;
+      return false;
+    }
   }
 
   /** What was saved is saved all the same when this fails. The log then has what the entry would have. */
-  private async note(
-    { accountId }: Actor,
-    personId: PersonId,
-    action: 'mailbox-connected' | 'mailbox-changed' | 'mailbox-removed',
-  ): Promise<void> {
+  private async note({ accountId }: Actor, personId: PersonId, what: Noted): Promise<void> {
     const { audit, ids, logger } = this.parts;
     try {
       const id = asAuditEntryId(ids.newId());
-      const entry: NewAuditEntry = { id, personId, accountId, action, details: {} };
+      const entry: NewAuditEntry = { id, personId, accountId, ...what };
       await audit.add(entry);
     } catch (error) {
       logger.error('A change was saved, and the audit trail has no entry about it', {
         ...describeError(error),
-        action,
+        action: what.action,
         accountId,
         personId,
       });
     }
   }
 }
+
+type Noted = {
+  [Entry in NewAuditEntry as Entry['action']]: Pick<Entry, 'action' | 'details'>;
+}['mailbox-connected' | 'mailbox-changed' | 'mailbox-removed' | 'sending-by-hand-switched'];
+const CONNECTED = { action: 'mailbox-connected', details: {} } as const;
+const CHANGED = { action: 'mailbox-changed', details: {} } as const;
+const REMOVED = { action: 'mailbox-removed', details: {} } as const;
 
 /** Chosen field by field. What is stored can be damaged, and never comes out as it is. */
 function shown(mailbox: MailConnection | undefined, isTesting: boolean): MailboxAnswer {

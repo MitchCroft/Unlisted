@@ -122,6 +122,7 @@ export const texts = {
   to: 'To',
   from: 'From',
   sentAt: 'Sent',
+  countedAt: 'Counted as sent',
   subject: 'Subject',
   law: 'Law',
   lawHint: 'The law that this letter quotes. It follows from where you live.',
@@ -176,10 +177,18 @@ export const texts = {
   wentBeforeNoDay:
     'The same text went to this company before. If it goes again, they can get it twice.',
 
+  /** The same of one that only counts as sent. */
+  countedBefore: (when: string) =>
+    `The same text counts as sent to this company since ${when}. Nobody knows whether it went. If it goes now, they may get it twice.`,
+  countedBeforeNoDay:
+    'The same text counts as sent to this company already. Nobody knows whether it went. If it goes now, they may get it twice.',
+
   // Something went to this company before, and this goes to their new address
   goesAgainTitle: 'This letter goes again, to a new address',
   goesAgain: (company: string, day: string, address: string) =>
     `The request went to ${company} on ${day}. They have a new address since, and this letter goes there: ${address}.`,
+  goesAgainCounted: (company: string, day: string, address: string) =>
+    `The request to ${company} counts as sent since ${day}, and nobody knows whether it went. They have a new address since, and this letter goes there: ${address}.`,
   goesAgainAlways:
     'It cannot be set aside. When you send letters, this one goes too. If it must not go, send no letters for now.',
 
@@ -229,7 +238,15 @@ export const texts = {
 
   // The letters that went
   sentTab: 'Sent letters',
-  sentTitle: (count: number) => `${letters(count)} sent`,
+  /** `counted`: those of which nobody knows whether they went. They are not in `count`. */
+  sentTitle: (count: number, counted: number) =>
+    counted === 0
+      ? `${letters(count)} sent`
+      : count === 0
+        ? `${letters(counted)} counted as sent`
+        : `${letters(count)} sent, ${String(counted)} counted as sent`,
+  counted: 'Counted as sent. Nobody knows whether it went.',
+  countedEnd: (kind: string) => `${kind}, counted as sent`,
   sentSmall: (count: number) =>
     count === 0
       ? 'Newest first.'

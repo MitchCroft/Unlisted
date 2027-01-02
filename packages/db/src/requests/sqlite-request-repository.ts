@@ -44,6 +44,7 @@ import {
   toModel,
   toRequestWithLetters,
   toStored,
+  withoutTime,
   type ModelRow,
   type Read,
 } from './request-row.js';
@@ -285,6 +286,18 @@ export class SqliteRequestRepository implements RequestRepository {
         tx.delete(untoldNews).where(inArray(untoldNews.id, portion)).run();
       }
     });
+  }
+
+  isAnyWithoutTime(personId: PersonId): Promise<boolean> {
+    return answered(
+      () =>
+        this.db
+          .select({ number: letter.number })
+          .from(letter)
+          .where(withoutTime(letter, personId))
+          .limit(1)
+          .all().length > 0,
+    );
   }
 
   listPutAway(personId: PersonId): Promise<ReadonlyMap<RequestRef, string>> {

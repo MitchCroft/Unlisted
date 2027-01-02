@@ -19,6 +19,7 @@ import {
 } from '@unlisted/core';
 import type {
   Answer,
+  AnsweredLetter,
   AnswerChanges,
   AnswerResult,
   AnswerToList,
@@ -267,6 +268,25 @@ export class FakeSendingRepository implements SendingRepository {
 
   listInDoubt(personId: PersonId): Promise<readonly LetterInDoubt[]> {
     return Promise.resolve(structuredClone(this.inDoubt(personId)));
+  }
+
+  listAnswered(personId: PersonId): Promise<readonly AnsweredLetter[]> {
+    const answered = this.of(personId).flatMap(({ sending }) =>
+      sending.letters.flatMap(({ brokerName, fingerprint, followUp, ref, said }) =>
+        said === undefined
+          ? []
+          : [
+              {
+                ref,
+                ...(followUp === undefined ? {} : { followUp }),
+                brokerName,
+                fingerprint,
+                said,
+              },
+            ],
+      ),
+    );
+    return Promise.resolve(answered);
   }
 
   answer(

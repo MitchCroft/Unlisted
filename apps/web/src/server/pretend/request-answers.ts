@@ -56,7 +56,7 @@ function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   if (sending.state === 'ended' && sending.open.length > 0) return 'open-question';
   if (sending.state === 'ended' && sending.toTell.length > 0) return 'still-telling';
   if (of.runs.some(({ kind, state }) => kind === 'act' && isOpen(state))) return 'still-telling';
-  if (mailbox.state === 'none') return 'no-mailbox';
+  if (mailbox.state === 'none') return of.sendsByHand ? 'sends-by-hand' : 'no-mailbox';
   if (mailbox.test.state !== 'passed') return 'mailbox-not-ready';
   if (of.folderBehind === true) return 'folder-behind';
   return foundNotChosen(of) ? 'not-chosen' : undefined;
@@ -286,6 +286,9 @@ export const requestAnswers: Answers<
     const count = (bucket: Bucket | 'unknown') =>
       of.requests.filter((request) => bucketOf(request) === bucket).length;
     const lines = of.requests.map(lineOf);
+    const counted = of.requests.filter(
+      (request) => request.countedAsSent === true && bucketOf(request) === 'waiting_on_broker',
+    ).length;
     return {
       readAt: of.requests.length === 0 ? undefined : NOW,
       counts: {
@@ -295,6 +298,7 @@ export const requestAnswers: Answers<
         needs_escalation: count('needs_escalation'),
         closed: count('closed'),
       },
+      ...(counted === 0 ? {} : { waitingForCounted: counted }),
       unknown: count('unknown'),
       toDo: lines.filter(({ toDo }) => toDo !== undefined).sort((a, b) => urgency(a) - urgency(b)),
       next: lines
@@ -312,6 +316,7 @@ export const requestAnswers: Answers<
       damagedReplies: 0,
       canFindReplies:
         of.mailbox.state !== 'none' && of.requests.some(({ sentAt }) => sentAt !== undefined),
+      sendsByHand: of.mailbox.state === 'none' && of.sendsByHand,
       isHistoryLarge: false,
       ...of.work,
     };

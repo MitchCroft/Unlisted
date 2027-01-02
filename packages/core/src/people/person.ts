@@ -71,4 +71,9 @@ export interface Person extends PersonSettings {
    * change later.
    */
   readonly isSetUp: boolean;
+  /**
+   * The owner chose to send every letter by hand, so that no mailbox is missing. It counts only while there is
+   * none: ask `Mailboxes.sendsByHand`, or look yourself whether there is one.
+   */
+  readonly sendsByHand: boolean;
 }

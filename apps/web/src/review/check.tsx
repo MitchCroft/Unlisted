@@ -192,7 +192,8 @@ export function CheckLetters(props: {
 /** What "Send" is about. All of them go together only when the day has room, and the app sends them. */
 function leadOf({ goes, stay }: Plan, count: number, whyNot: WhyNotSend | undefined): string {
   if (count === 1) return texts.leadOne;
-  if (whyNot === 'no-mailbox' || goes === 0) return texts.leadNone;
+  const hasMailbox = whyNot !== 'no-mailbox' && whyNot !== 'sends-by-hand';
+  if (!hasMailbox || goes === 0) return texts.leadNone;
   return goes === stay.length ? texts.lead : texts.leadSome;
 }
 
@@ -874,9 +875,13 @@ function TwiceQuestion(props: {
   const { asking, others = 0, busy, onAnswer, onClose } = props;
   const letter = asking.letters[asking.at];
   if (letter === undefined) return null;
-  const isByHand = asking.list.letters.some(
-    (one) => partOf(one) === partOf(letter) && one.didNotWork === 'mark-sent',
-  );
+  const its = asking.list.letters.find((one) => partOf(one) === partOf(letter));
+  const isByHand = its?.didNotWork === 'mark-sent';
+  const why = isByHand
+    ? texts.arriveTwiceByHand
+    : its?.wentAlready?.countedAsSent === true || its?.goesAgain?.countedAsSent === true
+      ? texts.arriveTwiceCounted
+      : texts.arriveTwiceText;
   return (
     <Question
       title={texts.arriveTwice(within(letter))}
@@ -897,8 +902,7 @@ function TwiceQuestion(props: {
         <p>{texts.ofSeveral(asking.at + 1, asking.letters.length)}</p>
       )}
       <p>
-        <b>{(isByHand ? texts.arriveTwiceByHand : texts.arriveTwiceText)(letter.company)}</b>{' '}
-        {isByHand ? texts.ifYouSentIt : null}
+        <b>{why(letter.company)}</b> {isByHand ? texts.ifYouSentIt : null}
       </p>
       <p>
         {texts.arriveTwiceNo} {texts.asideMeans[letter.kind](letter.company)}

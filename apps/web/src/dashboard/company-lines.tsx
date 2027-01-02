@@ -13,11 +13,18 @@ import {
   TrackRow,
   type TrackSign,
 } from '../ui/index.js';
-import { HINTS, MANY, byNextDate, dueOf, iconOf, type GroupsProps } from './company-list.js';
+import { MANY, byNextDate, dueOf, hintOf, iconOf, type GroupsProps } from './company-list.js';
 import { texts } from './texts.js';
 import { monthsIn, placeIn, spanOf, together, trackKey, trackOf } from './tracks.js';
 
-const SIGNS: readonly TrackSign[] = ['went', 'wrote', 'reminded', 'reminder', 'complain'];
+const SIGNS: readonly TrackSign[] = [
+  'went',
+  'counted',
+  'wrote',
+  'reminded',
+  'reminder',
+  'complain',
+];
 
 /** The same groups as lines in time. Companies whose dates are the same share one line. */
 export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProps): ReactElement {
@@ -26,6 +33,12 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
   const [whole, setWhole] = useState<ReadonlySet<string>>(new Set());
   const all = groups.flatMap(({ lines }) => lines);
   const span = spanOf(all, now);
+  // Hardly anybody has such a letter.
+  const isAnyCounted = all.some(
+    ({ countedAsSent, reminderCountedAsSent }) =>
+      countedAsSent === true || reminderCountedAsSent === true,
+  );
+  const signs = SIGNS.filter((sign) => sign !== 'counted' || isAnyCounted);
   // Whoever looks for a few sees them at once.
   const opensAll = isSearch && all.length <= MANY;
   const press = (key: string) => {
@@ -37,7 +50,7 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
     <>
       <TrackLegend
         name={texts.signs}
-        signs={SIGNS.map((sign) => ({ sign, says: texts.sign[sign] }))}
+        signs={signs.map((sign) => ({ sign, says: texts.sign[sign] }))}
       />
       <TrackChart
         months={monthsIn(span).map(({ at, first }) => ({ at, name: monthName(first) }))}
@@ -53,7 +66,7 @@ export function CompanyLines({ groups, hrefOf, open, isSearch, now }: GroupsProp
               bare
               title={nameOfGroup(group)}
               icon={iconOf(group)}
-              hint={HINTS[group]}
+              hint={hintOf(group, lines)}
               count={lines.length}
             >
               <Rows>
@@ -132,9 +145,16 @@ function wordsApart(
   const shared = tracks.map(({ lines }) => lines).filter(({ length }) => length > 1);
   const ways: readonly ((those: Those) => string)[] = [
     ([first]) => dueOf(first) ?? labelOf(first),
-    ([{ sentAt }]) => (sentAt === undefined ? '' : texts.lettersWent(pastDay(sentAt, now))),
-    ([{ remindedAt }]) =>
-      remindedAt === undefined ? '' : texts.remindersWent(pastDay(remindedAt, now)),
+    ([{ countedAsSent, sentAt }]) =>
+      sentAt === undefined
+        ? ''
+        : (countedAsSent === true ? texts.lettersCounted : texts.lettersWent)(pastDay(sentAt, now)),
+    ([{ remindedAt, reminderCountedAsSent }]) =>
+      remindedAt === undefined
+        ? ''
+        : (reminderCountedAsSent === true ? texts.remindersCounted : texts.remindersWent)(
+            pastDay(remindedAt, now),
+          ),
   ];
   const upTo = (count: number) => (those: Those) =>
     ways

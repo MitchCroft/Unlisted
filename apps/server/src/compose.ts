@@ -177,6 +177,7 @@ import { PersonAnswers } from './people/person-answers.js';
 import { SetUpEnd } from './people/set-up-end.js';
 import { AnswersByHand } from './replies/answers-by-hand.js';
 import { ReplyAnswers } from './replies/reply-answers.js';
+import { CountedLetters } from './requests/counted-letters.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import { lookAtService } from './start-check/sign-in-service.js';
 import { StartCheck } from './start-check/start-check.js';
@@ -456,6 +457,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const mailboxes = new Mailboxes({
     access,
     people,
+    repository: adapters.people,
     store: new CredentialStore(adapters.credentialRepository, secretBox, ids),
     mailServers,
     openJobs: adapters.openJobs,
@@ -483,6 +485,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const remindersWait = new RemindersWait({ looks: adapters.looks, mailboxes: credentials });
   const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const unclearMail = new UnclearMail(clock);
+  const countedLetters = new CountedLetters({ requests, sendings, hash });
   const notifyChannels = adapters.notifyChannels ?? [
     new NtfyChannel({
       ...{ names, timers, tokens },
@@ -551,6 +554,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     unclearMail,
     personAnswers: new PersonAnswers({
+      countedLetters,
       access,
       accounts,
       people,
@@ -575,6 +579,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     lettersSoFar,
     largeRecords,
     requestAnswers: new RequestAnswers({
+      countedLetters,
       lettersSoFar,
       largeRecords,
       access,
@@ -598,7 +603,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
-      ...{ goneByFolder, remindersWait, keptBackReminders, replies },
+      ...{ goneByFolder, remindersWait, keptBackReminders, replies, countedLetters },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions,

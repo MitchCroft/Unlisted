@@ -10,6 +10,7 @@ import {
   asPersonId,
   asSendId,
   consentFingerprint,
+  countedAsSent,
   fingerprintOf,
   idOf,
   JobArgumentError,
@@ -725,6 +726,42 @@ export function describeSendingRepositoryContract(
           expect((await storedOf(harness.requests, ann)).sent).toHaveLength(kept);
         },
       );
+
+      it('are listed with the last thing that somebody said about them', async () => {
+        expect(await harness.sendings.listAnswered(ann)).toEqual([]);
+        await cutOffSend();
+        expect(await harness.sendings.listAnswered(ann)).toEqual([]);
+        const say = async (word: Said, letters: readonly WaitingLetter[], job: number) => {
+          const entry = answeredEntry(word);
+          const answered = harness.sendings.answer(ann, says(word, letters), jobOf(job), entry);
+          expect(await answered).toBe('answered');
+        };
+        await say('cannot-tell', [FIRST, SECOND], 2);
+        await say('went', [REMINDER], 3);
+        await say('count-as-sent', [FIRST], 4);
+        const expected = [
+          [FIRST, 'count-as-sent'],
+          [SECOND, 'cannot-tell'],
+          [REMINDER, 'went'],
+        ] as const;
+        const listed = expected.map(([{ brokerName, followUp, ref }, said]) => ({
+          ...{ ref, brokerName, said },
+          ...(followUp === undefined ? {} : { followUp }),
+          fingerprint: expect.any(String) as string,
+        }));
+        expect(await harness.sendings.listAnswered(ann)).toEqual(listed);
+        // It stays so once upstream counts the letter as well.
+        const sendId = send(1);
+        await harness.sendings.settle(ann, [{ sendId, ref: FIRST.ref, state: 'went' }]);
+        expect(await harness.sendings.listAnswered(ann)).toEqual(listed);
+        expect(await harness.sendings.listAnswered(ben)).toEqual([]);
+
+        // The letter that is kept is that very one.
+        const { sent, requests } = await storedOf(harness.requests, ann);
+        const answered = await harness.sendings.listAnswered(ann);
+        const counted = countedAsSent({ requests, sent, answered, replies: [] }, testHash);
+        expect([...counted.letters].map(letterName)).toEqual([letterName(FIRST)]);
+      });
 
       describe('and that somebody answers for in one list', () => {
         type About = Partial<FirstAnswers>;

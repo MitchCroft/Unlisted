@@ -12,6 +12,7 @@ import {
   type Actor,
   type AnswerOf,
   type Clock,
+  type CountedAsSent,
   type CredentialStore,
   type EventRepository,
   type FolderDetails,
@@ -22,6 +23,7 @@ import {
   type KeptBackReminders,
   type KnownRequest,
   type LargeRecords,
+  type MailConnection,
   type Logger,
   type MailboxLookRepository,
   type People,
@@ -32,11 +34,13 @@ import {
   type RepliesResult,
   type RequestRef,
   type RequestRepository,
+  type RequestWithLetters,
   type ROUTES,
   type RunAnswer,
   type RunNeeds,
   type SendingRepository,
   type StatusContext,
+  type ShownSummary,
   type Stuck,
   type TextHash,
   type WaitingFormRepository,
@@ -46,6 +50,7 @@ import type { HistoryLine } from '@unlisted/upstream-adapter';
 import { unclearAnswers, waitingLetterAnswer } from '../letters/waiting-letter.js';
 import type { KnownPlaces } from '../people/known-places.js';
 import type { LettersSoFar } from '../worker/letters-so-far.js';
+import type { CountedLetters } from './counted-letters.js';
 import { DamageReports } from './damage-reports.js';
 import { formAnswer } from './form-answer.js';
 import {
@@ -72,6 +77,7 @@ export interface RequestAnswersParts {
   readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
   readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly replies: Pick<Replies, 'list'>;
+  readonly countedLetters: Pick<CountedLetters, 'of' | 'among'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
   readonly sendings: Pick<
     SendingRepository,
@@ -144,18 +150,20 @@ export class RequestAnswers {
     const open = openJobOf(jobs);
     // While a job is at work, nobody can say whether it leaves the folder as it should be.
     const hold = open === undefined ? await holdOf(personId) : undefined;
+    const person = found.ok ? found.person : undefined;
+    const [mailbox] = await this.parts.mailboxes.listMailConnections(personId);
     const answer = {
       readAt,
       ...summaryOf(lines),
       running: open && this.runAnswer(open),
-      stuck: hold ? 'on-hold' : await this.stuck(found.ok ? found.person : undefined, jobs),
+      stuck: hold ? 'on-hold' : await this.stuck(person, mailbox, jobs),
       hold,
       damaged,
       damagedReplies,
       // What cannot be read may have gone.
       canFindReplies:
-        (damaged > 0 || lines.some(({ sentAt }) => sentAt !== undefined)) &&
-        (await this.parts.mailboxes.listMailConnections(personId)).length > 0,
+        (damaged > 0 || lines.some(({ sentAt }) => sentAt !== undefined)) && mailbox !== undefined,
+      sendsByHand: mailbox === undefined && person?.sendsByHand === true,
       isHistoryLarge: this.parts.largeRecords.isLarge(personId),
     } as const;
     return { ok: true, answer };
@@ -185,7 +193,8 @@ export class RequestAnswers {
     if (found === 'unreadable') return { ok: false, reason: 'unreadable' };
     if (found === undefined) return NO_SUCH_REQUEST;
     const { request, sent, damaged } = found;
-    const context = await this.context(personId, received);
+    const counted = await this.countedOf(personId, found, received.replies);
+    const context = await this.context(personId, received, counted);
     const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { replies } = received;
     const { state, law, bouncedTo } = request;
@@ -212,10 +221,20 @@ export class RequestAnswers {
         timeline: timelineOf({
           ...{ request, sent, replies, history },
           reminderLeftOut: leftOutOf(request, context),
+          counted,
         }),
         ...(keptBack === undefined ? {} : { reminderKeptBack: keptBack.reason }),
         waiting: waiting.map((letter) =>
-          waitingLetterAnswer(this.parts, letter, request, sent, undone, unclear, isBehind),
+          waitingLetterAnswer(
+            this.parts,
+            letter,
+            request,
+            sent,
+            undone,
+            unclear,
+            isBehind,
+            counted,
+          ),
         ),
         ...(notSent === undefined
           ? {}
@@ -265,7 +284,8 @@ export class RequestAnswers {
       return { ok: true };
     }
     const { request } = found;
-    const context = await this.context(personId, received);
+    const counted = await this.countedOf(personId, found, received.replies);
+    const context = await this.context(personId, received, counted);
     const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { toDo } = lineOf(request, waiting, received.replies, context, received.damaged);
     if (toDo !== 'complain') return { ok: false, reason: 'changed-since' };
@@ -327,7 +347,8 @@ export class RequestAnswers {
     this.damage.report(`the list of ${personId}`, personId, damaged);
     const { replies, damaged: damagedReplies } = received;
     const putAway = await this.parts.requests.listPutAway(personId);
-    const context = await this.context(personId, received);
+    const counted = await this.parts.countedLetters.of(personId, replies);
+    const context = await this.context(personId, received, counted);
     const waiting = withoutKeptBack(list.waiting, context.keptBack);
     const isBehind = await this.isBehind(actor, personId);
     const facts = { ...list, waiting, replies, damagedReplies, putAway, isBehind };
@@ -352,6 +373,7 @@ export class RequestAnswers {
   private async context(
     personId: PersonId,
     { isOwner }: Pick<StatusContext, 'isOwner'>,
+    { requests: counted }: CountedAsSent,
   ): Promise<StatusContext> {
     const { clock, keptBackReminders, places } = this.parts;
     return {
@@ -360,7 +382,16 @@ export class RequestAnswers {
       autopilotSendsIt: false,
       keptBack: await keptBackReminders.of(personId),
       isOwner,
+      counted,
     };
+  }
+
+  private countedOf(
+    personId: PersonId,
+    { request, sent }: RequestWithLetters,
+    replies: readonly ShownSummary[],
+  ): Promise<CountedAsSent> {
+    return this.parts.countedLetters.among(personId, { requests: [request], sent }, replies);
   }
 
   private async find(personId: PersonId, ref: RequestRef) {
@@ -379,6 +410,7 @@ export class RequestAnswers {
   /** Undefined for somebody whose details are damaged. The jobs are the newest first. */
   private async stuck(
     person: Person | undefined,
+    mailbox: MailConnection | undefined,
     jobs: readonly Job[],
   ): Promise<Stuck | undefined> {
     if (person?.profile === undefined) return 'no-details';
@@ -390,13 +422,12 @@ export class RequestAnswers {
     if (inDoubt.some(({ state, jobId }) => state !== 'to-mark' && !atWork.has(jobId))) {
       return 'open-question';
     }
-    return this.mailboxProblem(person.id);
+    if (mailbox !== undefined) return this.mailboxProblem(mailbox);
+    return person.sendsByHand ? undefined : 'no-mailbox';
   }
 
-  private async mailboxProblem(personId: PersonId): Promise<Stuck | undefined> {
-    const [mailbox] = await this.parts.mailboxes.listMailConnections(personId);
-    if (mailbox === undefined) return 'no-mailbox';
-    const { secretState, settings, lastTest } = mailbox;
+  private async mailboxProblem(mailbox: MailConnection): Promise<Stuck | undefined> {
+    const { personId, secretState, settings, lastTest } = mailbox;
     if (secretState !== 'stored' || !checkMailSettings(settings).ok) return 'reconnect-mailbox';
     // A job whose password was refused is noted there too.
     const test = readMailTest(lastTest);

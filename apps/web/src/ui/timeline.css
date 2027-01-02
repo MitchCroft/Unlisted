@@ -46,13 +46,18 @@
   stroke: var(--colour-text);
   stroke-width: 1.8;
 }
+.ui-mark-counted {
+  fill: var(--colour-page);
+  stroke: var(--colour-text-quiet);
+  stroke-width: 2;
+}
 .ui-mark-reminder,
 .ui-mark-complain {
   fill: var(--colour-page);
   stroke: var(--colour-accent);
   stroke-width: 2;
 }
-.ui-pane .ui-mark:is(.ui-mark-wrote, .ui-mark-reminder, .ui-mark-complain) {
+.ui-pane .ui-mark:is(.ui-mark-counted, .ui-mark-wrote, .ui-mark-reminder, .ui-mark-complain) {
   fill: var(--colour-pane);
 }
 .ui-track-big {
@@ -565,7 +570,7 @@
     fill: CanvasText;
     stroke: CanvasText;
   }
-  .ui-mark:is(.ui-mark-wrote, .ui-mark-reminder, .ui-mark-complain) {
+  .ui-mark:is(.ui-mark-counted, .ui-mark-wrote, .ui-mark-reminder, .ui-mark-complain) {
     fill: Canvas;
   }
   :is(.ui-track, .ui-chart) text {

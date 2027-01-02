@@ -15,7 +15,7 @@ import type {
   TakenBack,
 } from '@unlisted/core';
 import { UnreadablePersonError, asPersonId } from '@unlisted/core';
-import { and, eq, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
 import {
@@ -54,6 +54,7 @@ const READ = {
   startingSet: person.startingSet,
   workContacts: person.workContacts,
   status: person.status,
+  sendsByHand: person.sendsByHand,
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
@@ -195,6 +196,15 @@ export class PostgresPersonRepository implements PersonRepository {
       .where(eq(person.id, personId))
       .returning({ id: person.id });
     return updated.length > 0;
+  }
+
+  async rememberByHand(personId: PersonId, sendsByHand: boolean): Promise<boolean> {
+    const changed = await this.db
+      .update(person)
+      .set({ sendsByHand })
+      .where(and(eq(person.id, personId), ne(person.sendsByHand, sendsByHand)))
+      .returning({ id: person.id });
+    return changed.length > 0;
   }
 
   async addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {

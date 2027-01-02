@@ -72,6 +72,17 @@ export const texts = {
     count === 1
       ? '1 has the letter and has time to answer.'
       : `${String(count)} have the letter and have time to answer.`,
+  /** For some of them nobody knows whether the letter went. */
+  waitWithCounted: (count: number) =>
+    count === 1 ? '1 has time to answer.' : `${String(count)} have time to answer.`,
+  countedOf: (counted: number, count: number) =>
+    counted === count
+      ? count === 1
+        ? 'The letter to it only counts as sent. Nobody knows whether it went.'
+        : 'The letters to them only count as sent. Nobody knows whether they went.'
+      : counted === 1
+        ? 'The letter to 1 of them only counts as sent. Nobody knows whether it went.'
+        : `The letters to ${String(counted)} of them only count as sent. Nobody knows whether they went.`,
   settled: (count: number) =>
     count === 1 ? '1 says it is settled.' : `${String(count)} say it is settled.`,
   cannotCheck: 'Unlisted cannot check that.',
@@ -137,6 +148,26 @@ export const texts = {
     {
       first: 'If a company says nothing,',
       rest: 'a reminder is written after some weeks. You check that too.',
+    },
+  ],
+
+  // Without a mailbox, because somebody chose that
+  byHand: {
+    owner:
+      'You send every letter yourself. So Unlisted reads no replies, and writes no reminders by itself. When a company answers, add the answer to its request.',
+    others:
+      'Every letter is sent by hand here. So Unlisted reads no replies, and writes no reminders by itself.',
+    onlyOwner: (name: string) => `Only whoever added ${name} can change that.`,
+    change: 'Change how letters go',
+  },
+  stepsByHand: [
+    {
+      first: 'You check the letters.',
+      rest: 'They wait here. You send them from your own mail, and say here when they went.',
+    },
+    {
+      first: 'The companies answer.',
+      rest: 'Many take weeks. The answers come to your mail, and you add each of them to its request.',
     },
   ],
 
@@ -247,6 +278,8 @@ export const texts = {
       'The company refused twice, or gave no result in time. You can take it further, if you like.',
     waiting:
       'The letter has gone. Companies often take weeks to answer. There is nothing for you to do.',
+    waitingWithCounted:
+      'The letter has gone, or counts as sent where nobody knows whether it went. Companies often take weeks to answer. There is nothing for you to do.',
     settled: 'The company says so. Unlisted cannot look into its records.',
     closed: 'The letter could not be delivered, and there is no form to use in its place.',
     unknown: 'A newer version of Unlisted may know what these mean. Ask your admin.',
@@ -258,6 +291,7 @@ export const texts = {
   } satisfies Record<Next, (day: string) => string>,
   noDate: 'No date yet',
   went: (day: string) => `went ${day}`,
+  counted: (day: string) => `counted as sent ${day}`,
   answered: (day: string) => `answered ${day}`,
   unknownState: 'Unlisted does not know this state yet',
   chosenCompany: 'The company you chose',
@@ -268,13 +302,16 @@ export const texts = {
   signs: 'What the signs on the lines mean',
   sign: {
     went: 'Letter went',
+    counted: 'Counted as sent, nobody knows whether it went',
     wrote: 'They wrote',
     reminded: 'Reminder went',
     reminder: 'Reminder is due',
     complain: 'You can complain',
   },
   lettersWent: (day: string) => `letters went ${day}`,
+  lettersCounted: (day: string) => `letters counted as sent ${day}`,
   remindersWent: (day: string) => `reminders went ${day}`,
+  remindersCounted: (day: string) => `reminders counted as sent ${day}`,
   today: 'Today',
   notSent: 'not sent yet',
   yourTurn: 'your turn',
