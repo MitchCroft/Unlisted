@@ -11,6 +11,9 @@ export default defineConfig({
   server: { proxy: { '/api': 'http://127.0.0.1:3000' } },
   test: {
     environment: 'jsdom',
+    // A test that runs out of time goes on behind the next ones and makes them all fail. On a busy machine on
+    // GitHub, 5 seconds were too short for the first page of a file.
+    testTimeout: 30_000,
     // For the one test with the real server. Vitest looks for a package of this name.
     alias: {
       'vitest-environment-page-and-server': `${import.meta.dirname}/src/auth/page-and-server.test-environment.ts`,
