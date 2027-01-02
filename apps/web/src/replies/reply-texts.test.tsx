@@ -61,6 +61,8 @@ describe('[reply-texts] [onboarding] what becomes of the texts of replies', () =
     const app = await openSetUp(pretend);
     await press(NONE, 'radio');
     expect(dialog().getByRole('heading')).toHaveTextContent('Take out the texts of 3 replies?');
+    expect(screen.getByRole('dialog')).toHaveTextContent('A backup from before still has them');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('cannot be undone');
     expect(pretend.world.of(ZOE).person.replyTexts).toBe('read-by-the-app');
     await answer('Go back');
     expect(screen.queryByRole('dialog')).toBeNull();

@@ -1,10 +1,23 @@
-import { FIRST_LETTERS, MOST_TRIES, asReplyId, asRequestRef, retentionStep } from '@unlisted/core';
+import {
+  DAY_MS,
+  FEWEST_KEPT_FOR_DAYS,
+  FIRST_LETTERS,
+  MOST_KEPT_FOR_DAYS,
+  MOST_TRIES,
+  NOTED_BEFORE_DAYS,
+  asReplyId,
+  asRequestRef,
+  olderThan,
+} from '@unlisted/core';
 import type {
+  ChosenKeptFor,
   ChosenReplyTexts,
   FetchedTexts,
+  KeptFor,
   PasteResult,
   PersonId,
   ReadInLook,
+  RemovedOld,
   Reply,
   ReplyContent,
   ReplyId,
@@ -13,13 +26,13 @@ import type {
   ReplyTexts,
   ReplyWithoutText,
   RequestRef,
-  RetentionLook,
   SeenMail,
 } from '@unlisted/core';
 import {
   and,
   count,
   eq,
+  gte,
   inArray,
   isNotNull,
   like,
@@ -35,15 +48,19 @@ import * as schema from '../schema/sqlite.js';
 import {
   ANY_DOUBT,
   HIGHEST_NUMBER,
+  damagedIn,
   chosenIn,
   contentColumns,
   firstTry,
+  keptForColumn,
+  keptForIn,
   marksOf,
   marksToKeep,
   notDone,
   replyRows,
-  toAge,
+  stepFor,
   toAskFor,
+  toKeptFor,
   toList,
   toReply,
   toReplyTexts,
@@ -96,8 +113,9 @@ const ONE_MORE_TRY = {
   isDone: sql`${seenMail.isDone} or ${seenMail.tries} + 1 >= ${MOST_TRIES}`,
 };
 const CHOICE = { texts: asStored(person.replyTexts) };
+const KEPT_FOR = asStored(person.replyTextsKeptFor);
 /** SQLite's own number of a row. Nothing that is stored can damage it. */
-const ROWID = sql<number>`rowid`;
+const ROWID = sql<number>`${reply}.rowid`;
 
 export class SqliteReplyRepository implements ReplyRepository {
   constructor(
@@ -323,17 +341,68 @@ export class SqliteReplyRepository implements ReplyRepository {
     });
   }
 
-  removeOld(look: RetentionLook): Promise<number> {
+  keptFor(personId: PersonId): Promise<KeptFor | undefined> {
+    return answered(() => {
+      const row = this.db
+        .select({ keptFor: KEPT_FOR })
+        .from(person)
+        .where(eq(person.id, personId))
+        .get();
+      return row === undefined ? undefined : toKeptFor(personId, row.keptFor);
+    });
+  }
+
+  chooseKeptFor(
+    personId: PersonId,
+    keptFor: KeptFor,
+    now: Date,
+    atMost: number,
+  ): Promise<ChosenKeptFor | undefined> {
+    return this.alone((tx): ChosenKeptFor | undefined => {
+      const row = tx
+        .select({ keptFor: KEPT_FOR })
+        .from(person)
+        .where(eq(person.id, personId))
+        .get();
+      if (row === undefined) return undefined;
+      const before = keptForIn(row.keptFor);
+      const theirs = eq(reply.personId, personId);
+      const old = and(theirs, CONTENT, isOlderThan(keptFor, now));
+      const found = tx.select({ replies: count() }).from(reply).where(old).get()?.replies ?? 0;
+      if (before === keptFor) return { chosen: true, before, old: found };
+      if (found > atMost) return { chosen: false, replies: found };
+      tx.update(person)
+        .set({ replyTextsKeptFor: keptForColumn(keptFor) })
+        .where(eq(person.id, personId))
+        .run();
+      // What was noted for another time says nothing about this one, and one look alone would be enough.
+      tx.update(reply)
+        .set({ oldNotedAt: null })
+        .where(and(theirs, isNotNull(reply.oldNotedAt)))
+        .run();
+      if (found > 0) tx.update(reply).set({ oldNotedAt: now }).where(old).run();
+      return { chosen: true, before, old: found };
+    });
+  }
+
+  removeOld(now: Date): Promise<RemovedOld> {
     return this.deleting((tx) => {
       const { storedAt, oldNotedAt } = reply;
+      const damaged = damagedIn(tx.select({ id: person.id, keptFor: KEPT_FOR }).from(person).all());
       const rows = tx
-        .select({ row: ROWID, storedAt: asStored(storedAt), oldNotedAt: asStored(oldNotedAt) })
+        .select({
+          row: ROWID,
+          storedAt: asStored(storedAt),
+          oldNotedAt: asStored(oldNotedAt),
+          keptFor: KEPT_FOR,
+        })
         .from(reply)
+        .innerJoin(person, eq(reply.personId, person.id))
         .where(
           and(
             CONTENT,
             or(
-              lt(storedAt, look.oldSoonBefore),
+              isNearlyOver(now),
               lt(storedAt, FIRST_LETTERS),
               isNotNull(oldNotedAt),
               sql`typeof(${storedAt}) <> 'integer'`,
@@ -341,25 +410,25 @@ export class SqliteReplyRepository implements ReplyRepository {
           ),
         )
         .all()
-        .map(({ row, ...age }) => ({
+        .map(({ row, keptFor, ...its }) => ({
           row,
-          step: retentionStep(
-            toAge({ storedAt: toTime(age.storedAt), oldNotedAt: toTime(age.oldNotedAt) }),
-            look,
+          step: stepFor(
+            { storedAt: toTime(its.storedAt), oldNotedAt: toTime(its.oldNotedAt), keptFor },
+            now,
           ),
         }));
-      const set = (step: ReturnType<typeof retentionStep>, values: Changes): number => {
+      const set = (step: ReturnType<typeof stepFor>, values: Changes): number => {
         const its = rows.filter((each) => each.step === step).map(({ row }) => row);
         for (const portion of inPortions(its)) {
           tx.update(reply).set(values).where(inArray(ROWID, portion)).run();
         }
         return its.length;
       };
-      set('note', { oldNotedAt: look.now });
+      set('note', { oldNotedAt: now });
       set('forget-note', { oldNotedAt: null });
-      set('start-again', { storedAt: look.now, oldNotedAt: null });
+      set('start-again', { storedAt: now, oldNotedAt: null });
       const deleted = set('delete', contentColumns('too-old'));
-      return { result: deleted, deleted };
+      return { result: { replies: deleted, damaged }, deleted };
     });
   }
 
@@ -396,6 +465,21 @@ const answered = <Result>(work: () => Result): Promise<Result> =>
 /** Both have to fit: an id alone may be somebody else's. */
 const itsReply = (personId: PersonId, id: ReplyId): SQL | undefined =>
   and(eq(reply.id, id), eq(reply.personId, personId));
+
+/**
+ * Compared row by row, because each person can have a time of their own. What is damaged is no number from 7 to
+ * 36,500, so it never counts here.
+ */
+const isNearlyOver = (now: Date): SQL => sql`${reply.storedAt} < case
+  when ${person.replyTextsKeptFor} between ${FEWEST_KEPT_FOR_DAYS} and ${MOST_KEPT_FOR_DAYS}
+  then ${now.getTime()} - (${person.replyTextsKeptFor} - ${NOTED_BEFORE_DAYS}) * ${DAY_MS} end`;
+
+/** A time that is no number is larger than every number here, so that one is not among them. */
+const isOlderThan = (keptFor: KeptFor, now: Date): SQL | undefined => {
+  if (keptFor === 'until-deleted') return sql`false`;
+  const { from, before } = olderThan(keptFor, now);
+  return and(gte(reply.storedAt, from), lt(reply.storedAt, before));
+};
 
 const waitForText = (personId: PersonId): SQL | undefined =>
   and(eq(reply.personId, personId), eq(reply.noContentBecause, 'not-yet'));

@@ -34,7 +34,15 @@ import {
   useNarrow,
   type IconName,
 } from '../ui/index.js';
-import { endingOf, kindTexts, onlyCounted, planOf, stillThere, within } from './plan.js';
+import {
+  endingOf,
+  hasTakenAnother,
+  kindTexts,
+  onlyCounted,
+  planOf,
+  stillThere,
+  within,
+} from './plan.js';
 import { texts, whyNot } from './texts.js';
 import { NotSetAside, useSetAside } from './use-set-aside.js';
 
@@ -149,7 +157,10 @@ export function OutcomePane(props: {
   const { person, ended, isOther, list, requests, now, onLetters, onAllTheSame } = props;
   const narrow = useNarrow();
   const { open, setAside, stopped, toTell } = ended;
-  const ending = endingOf(ended);
+  // It stays known after those letters were set aside, when the server does not name them any more.
+  const [tookAnother, setTookAnother] = useState<string>();
+  if (hasTakenAnother(ended) && tookAnother !== ended.id) setTookAnother(ended.id);
+  const ending = endingOf(ended, tookAnother === ended.id);
   const owner = isOwner(person);
   const code = stopped?.problemCode;
   const waiting = list.letters.filter(({ byHandOnly }) => !byHandOnly).length;

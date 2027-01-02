@@ -201,6 +201,7 @@ async function openServer(
   const { onHold, worker } = composeWorker({
     ...options,
     access: container.access,
+    largeRecords: container.largeRecords,
     lettersSoFar: container.lettersSoFar,
     secretBox: container.secretBox,
     daily: config.daily,

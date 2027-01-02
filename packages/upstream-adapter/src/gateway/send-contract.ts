@@ -351,9 +351,16 @@ export function describeStoppedSendContract(create: CreateGatewayHarness): void 
           });
           expect((await gateway.readRecord(person)).waiting).toEqual(waiting);
         } else {
-          // Not one of the four goes unnoticed: the send still ends at the first one.
-          expect(result).toMatchObject({ stopped: 'addresses-refused', bounced: [{}] });
-          expect(result).not.toHaveProperty('refusedWhenAsked');
+          // Not one of the four goes unnoticed: the send ends at the first one, and names the others.
+          const [first, ...others] = those(true);
+          expect(result).toEqual({
+            ...NOTHING_WENT,
+            bounced: [first],
+            doubtfulBounces: [first],
+            refusedWhenAsked: others,
+            stopped: 'addresses-refused',
+            mayHaveGone: 'none',
+          });
         }
 
         async function sixLetters(): Promise<UpstreamRecord> {
@@ -370,7 +377,7 @@ export function describeStoppedSendContract(create: CreateGatewayHarness): void 
 
     // The careful stop has a price. Decision 0014 and the screen (#184) name these numbers.
     it.for([
-      { dead: 4, alive: 3, presses: 5, withSettingAside: 5 },
+      { dead: 4, alive: 3, presses: 5, withSettingAside: 2 },
       { dead: 5, alive: 3, presses: 7, withSettingAside: 2 },
       { dead: 6, alive: 2, presses: 9, withSettingAside: 3 },
     ] as const)(

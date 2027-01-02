@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { Secret } from '@unlisted/core';
-import { EVERY_BROKER, HELD, NEVER_STOPS } from '@unlisted/testing';
+import { LargeRecords, Secret, type Job } from '@unlisted/core';
+import { EVERY_BROKER, FakeTimers, HELD, NEVER_STOPS, RecordingLogger } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
+import { StateFileSizes } from '../state/record-sizes.js';
 import { LIVE_TEST_LIMIT_MS } from '../live-upstream.test-helper.js';
 import {
   diskFullAfter,
@@ -319,6 +320,46 @@ describe
         await zoe.call('fdb_send', { accept_warning: 'yes' });
         expect(zoe.delivered).toEqual([BRAVO.email]);
         expect(await zoe.checkInbox()).toMatchObject({ replies: [{ ref, kind: 'received' }] });
+      });
+
+      it('[record-size-warning] adds the whole id of each mail to the record, so a few odd ones add more than 1 MiB, and the app can tell', async (test) => {
+        const { zoe, gateway, letters } = await personWith(test, [ALPHA]);
+        const ref = letters[0]?.ref ?? '';
+        await zoe.call('fdb_mark_sent', { refs: ref });
+        const sizes = new StateFileSizes({ open: () => Promise.resolve(zoe.home) });
+        const logger = new RecordingLogger();
+        const people = { listWithFolder: () => Promise.resolve([]) };
+        const records = new LargeRecords({ people, sizes, timers: new FakeTimers(), logger });
+        const look = async () => {
+          const before = (await sizes.sizeOf(person)) ?? 0;
+          const { read_replies: job } = records.around({
+            read_replies: {
+              run: async () => {
+                expect((await gateway.readReplies(person, zoe.mailbox, HELD)).stopped).toBe(
+                  undefined,
+                );
+                return { outcome: 'done' };
+              },
+            },
+          });
+          await job?.run({ personId: person, kind: 'read_replies' } as Job, HELD);
+          return ((await sizes.sizeOf(person)) ?? 0) - before;
+        };
+        const mail = { from: ALPHA.email, subject: `Re: ${ref}`, body: 'We received it.' };
+        zoe.receive({ ...mail, messageId: '<made-up-1@alpha.example.org>' });
+        expect(await look()).toBeLessThan(2000);
+        expect(logger.entries).toEqual([]);
+
+        for (const letter of ['a', 'b', 'c']) {
+          zoe.receive({ ...mail, messageId: `<${letter.repeat(400_000)}@alpha.example.org>` });
+        }
+        const added = await look();
+        expect(added).toBeGreaterThan(1_200_000);
+        expect(logger.entries).toMatchObject([
+          { level: 'warn', fields: { problemCode: 'RECORD-03', addedBytes: added } },
+        ]);
+        // The record can still be read.
+        expect((await gateway.readRecord(person)).mailRead).toHaveLength(4);
       });
 
       it('[state-contract] with each save, upstream first keeps the record that it replaces, and a mailbox check saves once', async (test) => {

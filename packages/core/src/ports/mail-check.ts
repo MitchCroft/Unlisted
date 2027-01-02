@@ -38,6 +38,8 @@ export type MailCheckAnswer =
    */
   | {
       readonly outcome: 'taken';
+      /** Those that it refused as an address before it took one. Otherwise as `refused` below. */
+      readonly refused: readonly string[];
       /** How many addresses were left out. */
       readonly leftOut: number;
     }

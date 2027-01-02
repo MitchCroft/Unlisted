@@ -5,7 +5,9 @@ import {
   checkProfile,
   countMoreCompanies,
   isSameProfile,
+  olderThan,
   placeListOf,
+  stayUntil,
   wordingAsText,
   type AddsCompanies,
   type PersonAnswer,
@@ -78,6 +80,7 @@ export const peopleAnswers: Answers<
   | 'testMailbox'
   | 'removeMailbox'
   | 'chooseReplyTexts'
+  | 'chooseTextsKeptFor'
 > = {
   places: () => PLACES,
 
@@ -238,5 +241,27 @@ export const peopleAnswers: Answers<
     of.person.replyTexts = body.replyTexts;
     of.choiceIsDamaged = false;
     return { replyTexts: body.replyTexts };
+  },
+
+  chooseTextsKeptFor: ({ of, asks: { body } }) => {
+    const { days, deletes } = body;
+    const textsKeptFor = body.keep === 'until-deleted' ? body.keep : days;
+    if (textsKeptFor === undefined) throw new Refused(400);
+    const now = new Date(NOW);
+    const texts = of.replies.filter(
+      ({ text, receivedAt }) =>
+        textsKeptFor !== 'until-deleted' &&
+        (text === 'kept' || text === 'pasted') &&
+        new Date(receivedAt) < olderThan(textsKeptFor, now).before,
+    ).length;
+    const isNew = of.person.textsKeptFor !== textsKeptFor;
+    if (isNew && texts > (deletes ?? 0)) {
+      throw new Refused(409, {
+        refusal: { reason: 'confirm-delete-replies', details: { texts } },
+      });
+    }
+    of.person.textsKeptFor = textsKeptFor;
+    const until = isNew && texts > 0 ? stayUntil(now).toISOString() : undefined;
+    return { textsKeptFor, older: texts, stayUntil: until };
   },
 };

@@ -11,7 +11,7 @@ import {
 export class FakeMailCheck implements MailCheck {
   readonly asked: MailCheckQuestion[] = [];
   /** By default it takes everything. */
-  answer: MailCheckAnswer = { outcome: 'taken', leftOut: 0 };
+  answer: MailCheckAnswer = { outcome: 'taken', refused: [], leftOut: 0 };
   /** Called while it is asked. */
   whileAsked: (() => Promise<void> | void) | undefined;
 
