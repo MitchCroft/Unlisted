@@ -268,6 +268,12 @@ export const SENTENCES: {
     on
       ? `${whoDid(by)} chose to send every letter by hand, without a mailbox.`
       : `${whoDid(by)} no longer wants to send every letter by hand.`,
+  'channel-added': (_, by) => `${whoDid(by)} added a place outside Unlisted where messages go.`,
+  'channel-changed': (_, by) => `${whoDid(by)} changed a place outside Unlisted where messages go.`,
+  'channel-switched': ({ on }, by) =>
+    `${whoDid(by)} switched ${on ? 'on' : 'off'} the messages to a place outside Unlisted.`,
+  'channel-removed': (_, by) =>
+    `${whoDid(by)} removed a place outside Unlisted where messages went.`,
   'person-added': (_, by) => `${whoDid(by)} began the set-up.`,
   'profile-changed': (_, by) => `${whoDid(by)} changed the details.`,
   'consent-given': (_, by) => `${whoDid(by)} gave the agreement that letters may go out.`,

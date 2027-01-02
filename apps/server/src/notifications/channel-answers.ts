@@ -60,7 +60,7 @@ export class ChannelAnswers {
     id: string,
     { isEnabled, kinds }: Partial<ChannelChoice>,
   ): Promise<ChannelAnswer | undefined> {
-    const isThere = await this.parts.repository.choose(accountId, id, {
+    const isThere = await this.parts.channels.choose(accountId, id, {
       ...(isEnabled === undefined ? {} : { isEnabled }),
       ...(kinds === undefined ? {} : { kinds: [...new Set(kinds)] }),
     });
@@ -70,8 +70,7 @@ export class ChannelAnswers {
   /** False when the account has no such channel. */
   async remove(accountId: AccountId, id: string): Promise<boolean> {
     if ((await this.find(accountId, id)) === undefined) return false;
-    await this.parts.repository.remove(accountId, id);
-    return true;
+    return this.parts.channels.remove(accountId, id);
   }
 
   private async saved(accountId: AccountId, result: SavedChannel): Promise<ChannelResult> {

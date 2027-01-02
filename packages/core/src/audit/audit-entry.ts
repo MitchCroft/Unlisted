@@ -131,6 +131,14 @@ export const AUDIT_ACTIONS = {
   'mailbox-removed': {},
   /** The owner chose to send every letter by hand, or took that back (#552). */
   'sending-by-hand-switched': { on: 'yes-or-no' },
+  /**
+   * A place outside the app that gets the messages of the account (#603). Which one is never here: its server
+   * and its topic were typed.
+   */
+  'channel-added': {},
+  'channel-changed': {},
+  'channel-switched': { on: 'yes-or-no' },
+  'channel-removed': {},
   'person-added': {},
   'profile-changed': {},
   /** Also to what the consent screen says about first letters. What it was stands in the consent itself. */
