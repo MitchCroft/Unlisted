@@ -19,7 +19,7 @@ export const texts = {
   // A letter, and going from one to the next
   copy: 'Copy',
   copied: 'Copied',
-  selectToCopy: 'This browser did not copy it. It is selected now, so copy it with the keys.',
+  selectToCopy: 'This browser did not copy it. It is selected now, so copy it yourself.',
   before: 'Letter before',
   next: 'Next letter',
   /** Between two numbers: "4 of 12". */

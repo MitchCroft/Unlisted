@@ -1,10 +1,12 @@
 import type { ListedAccount } from '../auth/accounts.js';
-import { route } from './route.js';
+import { route, type IsoTime } from './route.js';
 import { object, oneOf } from './shape.js';
 
 /** One account, for an admin. Whom it looks after is not said, and not how many they are. */
 export interface AccountAnswer extends Omit<ListedAccount, 'id'> {
   readonly id: string;
+  /** The link for a new password that is open now. Without the link itself, which is shown only once. */
+  readonly passwordLink?: { readonly id: string; readonly endsAt: IsoTime } | undefined;
 }
 
 export interface AccountsAnswer {

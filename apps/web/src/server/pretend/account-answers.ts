@@ -21,7 +21,8 @@ const who = (world: World): WhoIsSignedIn => ({
 
 /** All accounts, with that of whoever is signed in. */
 function accountsOf(world: World): readonly AccountAnswer[] {
-  const { takesPasswords, service, adminGroup, canDisconnect, connectedWith } = world;
+  const { takesPasswords, service, adminGroup, canDisconnect, connectedWith, passwordLinks } =
+    world;
   const own: OtherAccount = {
     ...{ id: world.accountId, displayName: world.displayName, email: world.email },
     ...{ role: world.role, status: 'active' },
@@ -34,15 +35,21 @@ function accountsOf(world: World): readonly AccountAnswer[] {
     const its = { id, displayName, email, role, status };
     const isOfService = service !== undefined && has.includes('service');
     const password = has.includes('password');
+    const link = takesPasswords ? passwordLinks.find(({ account }) => account === id) : undefined;
     return {
       ...its,
       signsInWith: has,
       canSignIn: status === 'active' && ((password && takesPasswords) || isOfService),
       serviceDecides: isOfService && adminGroup !== undefined,
+      passwordLink: link && { id: link.id, endsAt: link.endsAt },
     };
   });
   const admins = all.filter(({ role, canSignIn }) => role === 'admin' && canSignIn);
   return all.map((its) => ({ ...its, isLastAdmin: admins.length === 1 && admins[0] === its }));
+}
+
+function endPasswordLink(world: World, account: string): void {
+  world.passwordLinks = world.passwordLinks.filter((each) => each.account !== account);
 }
 
 /** What both sides refuse is refused here as well. */
@@ -58,6 +65,7 @@ function changeAccount(
   if (its.isLastAdmin && (to.role === 'user' || to.status === 'disabled')) {
     throw refuse('last-admin');
   }
+  if (to.role === 'admin' || to.status === 'disabled') endPasswordLink(world, id);
   if (id !== world.accountId) {
     world.otherAccounts = world.otherAccounts.map((each) =>
       each.id === id ? { ...each, ...to } : each,
@@ -110,8 +118,10 @@ const same = (one: string, other: string) =>
   one.trim().toLowerCase() === other.trim().toLowerCase();
 
 /** Everybody else who signs in here is the one who was there before. */
-function becomeWhoWasInvited(world: World, email: string): void {
-  const found = world.otherAccounts.find((each) => each.isNew === true && same(each.email, email));
+function becomeWhoUsedALink(world: World, email: string): void {
+  const found = world.otherAccounts.find(
+    (each) => each.hasNewPassword === true && same(each.email, email),
+  );
   if (found === undefined) return;
   const { id: accountId, displayName, role } = found;
   const before = accountsOf(world).find(({ id }) => id === world.accountId);
@@ -122,18 +132,28 @@ function becomeWhoWasInvited(world: World, email: string): void {
     world.otherAccounts = [...world.otherAccounts, own];
   }
   Object.assign(world, { accountId, displayName, role, email: found.email });
-  // Nobody is in a new account.
+  // Nobody is in it here.
   world.people.clear();
 }
+
+const linkOver = () =>
+  new Refused(409, {
+    problemCode: 'SIGNIN-18',
+    refusal: { reason: 'link-over', details: {} },
+  });
 
 function invitationOf(world: World, token: string): PretendInvitation {
   if (!world.takesPasswords) throw refuse('passwords-off', 403);
   const found = world.invitations.find((each) => each.token === token && each.isOpen);
-  if (found !== undefined) return found;
-  throw new Refused(409, {
-    problemCode: 'SIGNIN-18',
-    refusal: { reason: 'link-over', details: {} },
-  });
+  if (found === undefined) throw linkOver();
+  return found;
+}
+
+/** Whose password the link with this token changes. */
+function whoseLink(world: World, token: string): AccountAnswer | undefined {
+  if (!world.takesPasswords) throw refuse('passwords-off', 403);
+  const link = world.passwordLinks.find((each) => each.token === token);
+  return accountsOf(world).find(({ id }) => id === link?.account);
 }
 
 const hasAccount = (world: World, email: string) =>
@@ -156,6 +176,9 @@ export const accountAnswers: Answers<
   | 'withdrawInvitation'
   | 'lookAtLink'
   | 'acceptInvitation'
+  | 'makePasswordLink'
+  | 'withdrawPasswordLink'
+  | 'usePasswordLink'
   | 'whoWaits'
   | 'connectAndSignIn'
   | 'ownService'
@@ -274,7 +297,7 @@ export const accountAnswers: Answers<
   signIn: ({ world, asks: { body } }) => {
     if (!world.takesPasswords) throw refuse('passwords-off', 403);
     if (body.password === WRONG) throw refuse('wrong-login', 401);
-    becomeWhoWasInvited(world, body.email);
+    becomeWhoUsedALink(world, body.email);
     Object.assign(world, { signedIn: true, signedInWith: 'local' });
     return who(world);
   },
@@ -344,10 +367,12 @@ export const accountAnswers: Answers<
     world.damagedLinks = world.damagedLinks.filter((each) => !isIt(each));
     return undefined;
   },
-  lookAtLink: ({ world, asks: { body } }) => ({
-    purpose: 'invitation',
-    email: invitationOf(world, body.token).email,
-  }),
+  lookAtLink: ({ world, asks: { body } }) => {
+    const its = whoseLink(world, body.token);
+    return its === undefined
+      ? { purpose: 'invitation', email: invitationOf(world, body.token).email }
+      : { purpose: 'new-password', displayName: its.displayName, email: its.email };
+  },
   acceptInvitation: ({ world, asks: { body } }) => {
     const found = invitationOf(world, body.token);
     const { displayName } = body;
@@ -360,9 +385,45 @@ export const accountAnswers: Answers<
       ...world.otherAccounts,
       {
         ...{ id: world.newId('account'), displayName, email: found.email, role: 'user' },
-        ...{ status: 'active', has: ['password'], isNew: true },
+        ...{ status: 'active', has: ['password'], hasNewPassword: true },
       },
     ];
+    return undefined;
+  },
+
+  makePasswordLink: ({ world, asks: { params } }) => {
+    if (world.role !== 'admin') throw new Refused(403);
+    if (!world.takesPasswords) throw refuse('passwords-off', 403);
+    const its = accountsOf(world).find(({ id }) => id === params.account);
+    if (its === undefined) throw new Refused(404);
+    if (its.id === world.accountId) throw refuse('own-account');
+    if (its.status === 'disabled') throw refuse('account-not-active');
+    if (!its.signsInWith.includes('password')) throw refuse('no-password');
+    endPasswordLink(world, its.id);
+    const token = world.newId('made-up-token');
+    const endsAt = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+    const made = { id: world.newId('link'), account: its.id, endsAt, token };
+    world.passwordLinks = [...world.passwordLinks, made];
+    return { id: made.id, link: `https://unlisted.example.org/link#${token}`, endsAt };
+  },
+  withdrawPasswordLink: ({ world, asks: { params } }) => {
+    if (world.role !== 'admin') throw new Refused(403);
+    const found = world.passwordLinks.find(({ id }) => id === params.link);
+    if (found === undefined) throw new Refused(404);
+    endPasswordLink(world, found.account);
+    return undefined;
+  },
+  usePasswordLink: ({ world, asks: { body } }) => {
+    const its = whoseLink(world, body.token);
+    if (its === undefined) throw linkOver();
+    const problems = passwordProblems(new Secret(body.password));
+    if (problems.length > 0) throw new Refused(400, { problems });
+    endPasswordLink(world, its.id);
+    world.otherAccounts = world.otherAccounts.map((each) =>
+      each.id === its.id ? { ...each, hasNewPassword: true } : each,
+    );
+    // Every session of the account ends.
+    if (its.id === world.accountId) world.signedIn = false;
     return undefined;
   },
 

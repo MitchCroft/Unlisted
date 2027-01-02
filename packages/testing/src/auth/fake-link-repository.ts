@@ -19,10 +19,11 @@ import type {
 import type { FakeAccountData } from './fake-account-repository.js';
 
 /** What the app's own links do, as `LINK_CHANGES` in `packages/db` does it. */
-export function changeAccounts(
-  data: FakeAccountData,
-  { kind: _, accountId, ...more }: LinkChange,
-): LinkRefusal | undefined {
+export function changeAccounts(data: FakeAccountData, change: LinkChange): LinkRefusal | undefined {
+  if (change.kind === 'set-password') {
+    return data.setPassword(change.accountId, change.passwordHash) ? undefined : 'no-password';
+  }
+  const { kind: _, accountId, ...more } = change;
   if (data.whyNotAdded(more) !== undefined) return 'address-has-account';
   data.addAccount({ ...more, id: accountId, role: 'user' });
   return undefined;
@@ -52,6 +53,7 @@ export class FakeLinkRepository<
       const loginName = loginNameOf(email ?? '');
       const reason = whyNot({
         account: accounts.get(accountId ?? NOBODY),
+        hasPassword: this.data.hasPassword(accountId ?? NOBODY),
         isMakerAdmin: this.isAdmin(link.madeBy),
         isAddressTaken:
           loginName !== undefined &&
@@ -151,6 +153,7 @@ export class FakeLinkRepository<
     return {
       link: link satisfies StoredLink,
       account: this.data.accounts.get(link.accountId ?? NOBODY),
+      hasPassword: this.data.hasPassword(link.accountId ?? NOBODY),
       isMakerAdmin: this.isAdmin(link.madeBy),
     };
   }

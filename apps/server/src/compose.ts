@@ -36,6 +36,7 @@ import {
   Invitations,
   Links,
   OwnPassword,
+  PasswordLinks,
   PasswordSignIn,
   PastedAnswers,
   People,
@@ -212,6 +213,7 @@ export interface Container {
   readonly ownPassword: OwnPassword;
   readonly links: Links;
   readonly invitations: Invitations;
+  readonly passwordLinks: PasswordLinks;
   /** The next six are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
@@ -388,7 +390,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ...{ repository: adapters.linkRepository, baseUrl: config.baseUrl, ways },
     ...{ tokens, ids, clock, timers, logger },
   });
-  const invitations = new Invitations({ links, hasher, ids, logger, ways });
+  const invitations = new Invitations({ links, hasher, ids, logger, timers, ways });
+  const passwordLinks = new PasswordLinks({ links, hasher, ways });
   const waiting = new ForAWhile<WaitingPerson>(timers);
   const signedInAnew = new ForAWhile<SignedInAnew>(timers);
   const signOutProofs = fromService && new SignOutProofs({ sessions, tokens, timers, logger });
@@ -515,6 +518,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ownPassword,
     links,
     invitations,
+    passwordLinks,
     signInService: fromService?.signInService,
     serviceSignIn,
     serviceSignOut,

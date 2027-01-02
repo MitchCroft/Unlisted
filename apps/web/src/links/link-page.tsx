@@ -4,6 +4,8 @@ import {
   ROUTES,
   Secret,
   checkNewLogin,
+  loginNameOf,
+  passwordProblems,
   withoutFieldName,
   type FieldProblem,
   type LinkLookedAt,
@@ -13,6 +15,7 @@ import { DoorPage } from '../auth/door-page.js';
 import { useFocusOnWrong } from '../auth/focus-wrong.js';
 import { Refusal, type No } from '../auth/refusal.js';
 import { texts as authTexts } from '../auth/texts.js';
+import { useSignedOut } from '../auth/use-who.js';
 import { useAnswer, useSaving, useServer, type Loaded } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import {
@@ -56,14 +59,19 @@ function WithToken(props: LinkPageProps & { readonly token: Secret }): ReactElem
   const isNoLink = token.length > LONGEST_LINK_TOKEN;
   const looked = useAnswer(ROUTES.lookAtLink, isNoLink ? undefined : { body: { token } });
   const [over, setOver] = useState<Over | undefined>(isNoLink ? 'link-over' : undefined);
-  const [isMade, setIsMade] = useState(false);
+  const [isDone, setIsDone] = useState(false);
   const { who } = props;
-  const email = looked.state === 'there' ? looked.answer.email : '';
+  const its = looked.state === 'there' ? looked.answer : undefined;
+  const email = its?.email ?? '';
 
-  if (isMade) {
+  if (isDone) {
+    const [title, lead] =
+      its?.purpose === 'new-password'
+        ? [texts.saved, texts.savedText(email)]
+        : [texts.made, texts.madeText(email)];
     return (
-      <Ended title={texts.made} lead={texts.madeText(email)} {...props}>
-        {who === undefined ? null : <p>{texts.madeOther(who.displayName)}</p>}
+      <Ended title={title} lead={lead} {...props}>
+        {who === undefined ? null : <p>{texts.stillIn(who.displayName)}</p>}
       </Ended>
     );
   }
@@ -79,19 +87,19 @@ function WithToken(props: LinkPageProps & { readonly token: Secret }): ReactElem
       <Ended title={texts.over} lead={texts.overText} {...props}>
         <Note isQuiet title={<WithCode sentence={texts.overAsk} code="SIGNIN-18" />}>
           <p>{texts.overHow}</p>
-          <p>{texts.overMade}</p>
+          <p>{texts.overUsed}</p>
         </Note>
       </Ended>
     );
   }
-  if (looked.state === 'there') {
+  if (its !== undefined) {
     return (
-      <Invitation
+      <Choosing
         {...props}
-        email={email}
+        its={its}
         onOver={setOver}
-        onMade={() => {
-          setIsMade(true);
+        onDone={() => {
+          setIsDone(true);
         }}
       />
     );
@@ -121,7 +129,7 @@ function NotYet({ looked }: { readonly looked: Loaded<LinkLookedAt> }): ReactEle
             </Buttons>
           </>
         ) : (
-          <WhenLoaded from={looked} what={texts.theInvitation}>
+          <WhenLoaded from={looked} what={texts.theLink}>
             {() => null}
           </WhenLoaded>
         )}
@@ -175,18 +183,24 @@ const errorsFrom = (problems: readonly FieldProblem[]): Errors =>
       .map(({ field, message }) => [field, withoutFieldName(message)]),
   );
 
-/** Somebody makes their own account. The fields have no names, as on the page to sign in. */
-function Invitation(
+/**
+ * Somebody makes their own account, or chooses a new password for the one that they have. The fields have no
+ * names, as on the page to sign in.
+ */
+function Choosing(
   props: LinkPageProps & {
     readonly token: Secret;
-    readonly email: string;
+    readonly its: LinkLookedAt;
     readonly onOver: (why: Over) => void;
-    /** The account is there, and signing in did not work. */
-    readonly onMade: () => void;
+    /** The link has done what it is for, and nobody was signed in. */
+    readonly onDone: () => void;
   },
 ): ReactElement {
-  const { token, email, who, onLeave, onSignedIn, onOver, onMade } = props;
+  const { token, its, who, onLeave, onSignedIn, onOver, onDone } = props;
+  const { email } = its;
+  const isInvitation = its.purpose === 'invitation';
   const server = useServer();
+  const signedOut = useSignedOut();
   const { save, saving } = useSaving();
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
@@ -197,24 +211,39 @@ function Invitation(
   const [isIn, setIsIn] = useState(false);
   const form = useFocusOnWrong(errors);
 
-  const make = () => {
+  const send = () => {
+    const typed = { token: token.reveal(), password };
+    return isInvitation
+      ? server.send(ROUTES.acceptInvitation, { body: { ...typed, displayName: name } })
+      : server.send(ROUTES.usePasswordLink, { body: typed });
+  };
+  /** Nobody waits to get into an empty account of their own. */
+  const signIn = async () => {
+    const signedIn = await server.send(ROUTES.signIn, { body: { email, password } });
+    if (!signedIn.ok) {
+      onDone();
+      return;
+    }
+    setIsIn(true);
+    await onSignedIn();
+    onLeave();
+  };
+  /** They sign in like everybody. If this browser was signed in with the same account, it is not any more. */
+  const leaveOld = async () => {
+    onDone();
+    if (who === undefined) return;
+    const asked = await server.send(ROUTES.whoIsSignedIn, {});
+    if (!asked.ok && asked.error?.statusCode === 401) signedOut();
+  };
+  const go = () => {
     setNo(undefined);
-    const wrong = check(name, email, password);
+    const wrong = isInvitation ? check(name, email, password) : checkPassword(password);
     setErrors(wrong);
     if (wrong !== undefined) return;
     save(async () => {
-      const sent = await server.send(ROUTES.acceptInvitation, {
-        body: { token: token.reveal(), displayName: name, password },
-      });
+      const sent = await send();
       if (sent.ok) {
-        const signedIn = await server.send(ROUTES.signIn, { body: { email, password } });
-        if (!signedIn.ok) {
-          onMade();
-          return undefined;
-        }
-        setIsIn(true);
-        await onSignedIn();
-        onLeave();
+        await (isInvitation ? signIn() : leaveOld());
         return undefined;
       }
       const why = overIn(sent);
@@ -227,21 +256,21 @@ function Invitation(
   };
 
   return (
-    <DoorPage title={texts.invited} lead={texts.invitedText}>
-      {who === undefined || isIn ? null : (
-        <Note
-          kind="warning"
-          isQuiet
-          title={texts.signedInAs(who.displayName, who.email)}
-          actions={<Button onClick={onLeave}>{texts.backToApp}</Button>}
-        >
-          <p>{texts.signedInText(email)}</p>
-          <p>{texts.signedInNotYou}</p>
-        </Note>
+    <DoorPage
+      title={isInvitation ? texts.invited : texts.newPassword}
+      lead={isInvitation ? texts.invitedText : texts.newPasswordText(its.displayName, email)}
+    >
+      {who === undefined || isIn ? null : <AlreadyIn who={who} its={its} onLeave={onLeave} />}
+      {isInvitation ? (
+        <>
+          <Details summary={texts.how} open>
+            <PlainList points={texts.howPoints} />
+          </Details>
+          <p>{texts.yourAccountText}</p>
+        </>
+      ) : (
+        <PlainList points={texts.newPasswordPoints} />
       )}
-      <Details summary={texts.how} open>
-        <PlainList points={texts.howPoints} />
-      </Details>
       {no === undefined ? null : <Refusal no={no} signingIn={false} />}
       <form
         ref={form}
@@ -249,27 +278,29 @@ function Invitation(
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
-          make();
+          go();
         }}
       >
         <TextField
           label={authTexts.email}
-          hint={texts.emailHint}
+          hint={isInvitation ? texts.emailHint : texts.emailStays}
           type="email"
           autoComplete="username"
           value={email}
           readOnly
         />
+        {isInvitation ? (
+          <TextField
+            label={authTexts.name}
+            hint={authTexts.nameHint}
+            autoComplete="name"
+            value={name}
+            onChange={setName}
+            error={errors?.displayName}
+          />
+        ) : null}
         <TextField
-          label={authTexts.name}
-          hint={authTexts.nameHint}
-          autoComplete="name"
-          value={name}
-          onChange={setName}
-          error={errors?.displayName}
-        />
-        <TextField
-          label={authTexts.password}
+          label={isInvitation ? authTexts.password : texts.newPasswordField}
           hint={authTexts.passwordHint}
           below={authTexts.passwordBelow}
           type={isShown ? 'text' : 'password'}
@@ -282,7 +313,7 @@ function Invitation(
         <Checkbox label={authTexts.show} checked={isShown} onChange={setShown} />
         <Buttons>
           <Button type="submit" look="main" size="big">
-            {saving ? texts.making : texts.make}
+            {saving ? texts.saving[its.purpose] : texts.save[its.purpose]}
           </Button>
         </Buttons>
       </form>
@@ -290,12 +321,49 @@ function Invitation(
   );
 }
 
+/** What the link means for somebody who is signed in, before they use it. */
+function AlreadyIn(props: {
+  readonly who: WhoIsSignedIn;
+  readonly its: LinkLookedAt;
+  readonly onLeave: () => void;
+}): ReactElement {
+  const { who, its, onLeave } = props;
+  const isTheirs =
+    its.purpose === 'new-password' && loginNameOf(who.email) === loginNameOf(its.email);
+  return (
+    <Note
+      kind="warning"
+      isQuiet
+      title={isTheirs ? texts.signedInWithIt : texts.signedInAs(who.displayName, who.email)}
+      actions={<Button onClick={onLeave}>{texts.backToApp}</Button>}
+    >
+      {isTheirs ? (
+        <p>{texts.signedInWithItText}</p>
+      ) : (
+        <>
+          <p>
+            {its.purpose === 'invitation'
+              ? texts.signedInText(its.email)
+              : texts.signedInOther(its.email)}
+          </p>
+          <p>{texts.signedInNotYou}</p>
+        </>
+      )}
+    </Note>
+  );
+}
+
 /** The same rules as in the server, so that nobody waits for an answer to a password that is too short. */
 function check(displayName: string, email: string, password: string): Errors | undefined {
-  const isEmpty = password === '';
   // A secret cannot be empty, so a made-up one stands in for it.
   const checked = checkNewLogin({ displayName, email, password: new Secret(password || 'x') });
-  const found = checked.ok ? {} : errorsFrom(checked.problems);
-  const wrong = isEmpty ? { ...found, password: texts.noPassword } : found;
+  return wrongIn(checked.ok ? [] : checked.problems, password);
+}
+const checkPassword = (password: string): Errors | undefined =>
+  wrongIn(passwordProblems(new Secret(password || 'x')), password);
+
+function wrongIn(problems: readonly FieldProblem[], password: string): Errors | undefined {
+  const found = errorsFrom(problems);
+  const wrong = password === '' ? { ...found, password: texts.noPassword } : found;
   return Object.keys(wrong).length === 0 ? undefined : wrong;
 }

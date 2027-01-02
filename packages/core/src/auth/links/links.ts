@@ -65,6 +65,8 @@ export type NoLinkMade =
   | 'address-has-account'
   | 'no-such-account'
   | 'account-not-active'
+  /** The account signs in only with the service, so there is nothing to replace. Only for an admin to know. */
+  | 'no-password'
   /** Nobody vouches for the address of the account, so a mail there could let in somebody else. */
   | 'address-not-known';
 
@@ -230,8 +232,8 @@ export class Links<
    * the same moment one gets through, and the other one reads that the link is over.
    *
    * The account of the change is the one that the audit trail names. A link for an account is never about
-   * another one. `changeOf` can be called without anything being changed afterwards, so it must not do anything itself. What takes
-   * long, such as the hash of a password, comes before this, and after `look`.
+   * another one. `changeOf` can be called without anything being changed afterwards, so it must not do anything
+   * itself. What takes long, such as the hash of a password, comes before this, and after `look`.
    */
   use(
     { token, from, purpose }: TypedToken & { readonly purpose: LinkPurpose },
@@ -296,7 +298,10 @@ export class Links<
     });
   }
 
-  /** With the limit for tokens that do not work. Only those count. */
+  /**
+   * With the limit for tokens that do not work. One that works counts too when its change is refused, because
+   * that took work, and whoever has it could ask for it again and again.
+   */
   private async tried<Answer extends { readonly ok: boolean; readonly reason?: string }>(
     from: string | undefined,
     work: () => Promise<Answer>,
@@ -318,7 +323,7 @@ export class Links<
           { problemCode: 'SIGNIN-18' },
         );
       });
-    } else attempt.giveBack();
+    } else if (answer.reason !== 'refused') attempt.giveBack();
     return answer;
   }
 
@@ -403,13 +408,14 @@ function entryForWithdrawn(
 }
 
 function whyNotMade(
-  { accountId, email, isSentByMail, madeBy }: StoredLink,
-  { account, isMakerAdmin, isAddressTaken }: FoundForNewLink,
+  { purpose, accountId, email, isSentByMail, madeBy }: StoredLink,
+  { account, hasPassword, isMakerAdmin, isAddressTaken }: FoundForNewLink,
 ): NoLinkMade | undefined {
   if (madeBy !== undefined && !isMakerAdmin) return 'not-allowed';
   if (accountId !== undefined) {
     if (account === undefined) return 'no-such-account';
     if (account.status !== 'active') return 'account-not-active';
+    if (ruleOf(purpose).replacesPassword === true && !hasPassword) return 'no-password';
     // One for a new address goes there, and not to the one that the account has.
     const goesToAccount = isSentByMail && email === undefined;
     if (goesToAccount && account.addressKnownBy === 'nobody') return 'address-not-known';

@@ -623,8 +623,8 @@ export interface OtherAccount {
   readonly role: WhoIsSignedIn['role'];
   readonly status: 'active' | 'disabled';
   readonly has: AccountAnswer['signsInWith'];
-  /** Made with an invitation since the page was loaded. */
-  readonly isNew?: boolean;
+  /** Somebody has chosen its password with a link since the page was loaded. */
+  readonly hasNewPassword?: boolean;
 }
 
 export const NADIA = '00000000-0000-4000-8000-0000000000a1';
@@ -642,6 +642,14 @@ const otherAccounts = (): readonly OtherAccount[] => [
 
 /** With what stands behind the # of its link, which no answer but the first has. */
 export interface PretendInvitation extends ListedInvitationAnswer {
+  readonly token: string;
+}
+
+/** One that is open, for a new password of that account. */
+export interface PretendPasswordLink {
+  readonly id: string;
+  readonly account: string;
+  readonly endsAt: string;
   readonly token: string;
 }
 
@@ -684,6 +692,8 @@ export class World {
   otherAccounts = otherAccounts();
   /** The newest first. */
   invitations: readonly PretendInvitation[] = [];
+  /** At most one for each account. */
+  passwordLinks: readonly PretendPasswordLink[] = [];
   /** Links that cannot be read. */
   damagedLinks: InvitationsAnswer['damaged'] = [];
   /** The group of the sign-in service that says who is an admin. */

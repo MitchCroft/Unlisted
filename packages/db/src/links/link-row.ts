@@ -74,13 +74,18 @@ export const readableOf = ({
   accountId: isText(accountId) ? asAccountId(accountId) : undefined,
 });
 
-/** `accounts` are all those that the links name. */
-export function toFound(link: StoredLink, accounts: readonly Account[]): FoundLink {
+/** `accounts` are all those that the links name, and `withPassword` those of them that have one. */
+export function toFound(
+  link: StoredLink,
+  accounts: readonly Account[],
+  withPassword: readonly string[],
+): FoundLink {
   const byId = (id: AccountId | undefined) => accounts.find((each) => each.id === id);
   const maker = byId(link.madeBy);
   return {
     link,
     account: byId(link.accountId),
+    hasPassword: withPassword.some((id) => id === link.accountId),
     isMakerAdmin: maker?.role === 'admin' && maker.status === 'active',
   };
 }

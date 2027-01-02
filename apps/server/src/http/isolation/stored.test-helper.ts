@@ -64,6 +64,9 @@ export const PASSWORD = 'marker horse battery staple';
 /** What stands behind the # of the link that somebody was invited with. */
 export const invitationTokenOf = ({ invitation }: Things): string => `token-of-${invitation}`;
 
+/** The same for the link for a new password. */
+export const accountLinkTokenOf = ({ link }: Things): string => `token-of-${link}`;
+
 export async function store(
   database: SqliteAppDatabase,
   { hasher, secretBox }: { readonly hasher: PasswordHasher; readonly secretBox: SecretBox },
@@ -97,12 +100,22 @@ export async function store(
     ...{ id: madeBy, displayName: 'Whoever invites', email: 'whoever.invites@example.org' },
     ...{ role: 'admin', status: 'active', createdAt: NOW, updatedAt: NOW },
   });
-  for (const { name, things } of HOUSEHOLDS) {
+  const hashOf = (token: string) => new RandomTokenGenerator().hashOf(new Secret(token));
+  const open = {
+    ...{ sentByMail: false, madeBy, madeAt: NOW, endsAt: new Date(NOW.getTime() + 86_000_000) },
+  };
+  // Cleo has the same owner as Ann, so the two share the link of that account.
+  const withLink = new Set<string>();
+  for (const { name, accountId, things } of HOUSEHOLDS) {
     await db.insert(schema.accountLink).values({
       ...{ id: things.invitation, purpose: 'invitation', email: `invited-${name}@example.org` },
-      tokenHash: new RandomTokenGenerator().hashOf(new Secret(invitationTokenOf(things))),
-      ...{ sentByMail: false, madeBy, madeAt: NOW },
-      ...{ endsAt: new Date(NOW.getTime() + 86_400_000) },
+      ...{ tokenHash: hashOf(invitationTokenOf(things)), ...open },
+    });
+    if (withLink.has(accountId)) continue;
+    withLink.add(accountId);
+    await db.insert(schema.accountLink).values({
+      ...{ id: things.link, purpose: 'new-password', accountId },
+      ...{ tokenHash: hashOf(accountLinkTokenOf(things)), ...open },
     });
   }
   const { host, port } = mailSettingsOf('').sending;

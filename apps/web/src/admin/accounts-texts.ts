@@ -1,4 +1,5 @@
 import type { AccountAnswer } from '@unlisted/core';
+import { texts as passwordTexts } from './new-password-texts.js';
 
 type Ways = AccountAnswer['signsInWith'];
 /** The group that says who is an admin, as people read it. Undefined when none does. */
@@ -14,7 +15,13 @@ export const texts = {
   theService: (name: string | undefined) => name ?? 'the sign-in service',
 
   // At the end of a row, with commas between
-  ends: { admin: 'Admin', you: 'you', off: 'switched off', cannot: 'cannot sign in' },
+  ends: {
+    admin: 'Admin',
+    you: 'you',
+    off: 'switched off',
+    cannot: 'cannot sign in',
+    link: passwordTexts.inRow,
+  },
 
   noSuch: 'There is no such account',
   noSuchText: 'Maybe the address is not complete. All accounts are in the list.',
@@ -45,7 +52,7 @@ export const texts = {
   // The right of an admin
   admin: 'Admin',
   adminText:
-    'Admins see all accounts, switch them on and off, make others admins, and look after the settings of Unlisted. No admin can read the letters or replies of others.',
+    'Admins see all accounts, switch them on and off, make others admins, and look after the settings of Unlisted. They do not see the letters or replies of others. But with a link for a new password, they could get into an account, and its owner would notice.',
   make: (name: string) => `Make ${name} an admin`,
   take: 'Take the admin right back',
   giveUp: 'Give up your admin right',
@@ -110,6 +117,7 @@ export const texts = {
       ? `It counts at once. ${name} then sees all accounts, and can switch them off or take the admin right from them, also from you.`
       : `It counts at once. ${name} then sees all accounts, and can switch them off, also yours. ${name} can also take the admin right from others, unless ${byGroup} decides about it.`,
     `${name} can change what counts for everybody, such as the allowed mail servers.`,
+    `${name} can also make a link for a new password, for you too. Whoever has one gets into that account, and its owner notices.`,
     `${name} still sees no letters and no replies of others. Like every admin, ${name} sees the name of somebody whose work is on hold.`,
   ],
   yesMake: 'Make an admin',
