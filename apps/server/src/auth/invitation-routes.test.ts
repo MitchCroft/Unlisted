@@ -7,7 +7,7 @@ import {
 } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { serviceWorld } from '../auth/service-world.test-helper.js';
+import { serviceWorld } from './service-world.test-helper.js';
 import { FakeBrowser, fakeApp, origin } from '../test-support.js';
 
 /** All data is synthetic. */

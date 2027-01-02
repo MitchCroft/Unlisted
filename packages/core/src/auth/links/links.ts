@@ -24,7 +24,7 @@ import { OnceAnHour } from '../once-an-hour.js';
 import { isDamage } from '../sessions.js';
 import type { ChangeOfAccountByLink, LinkChange, LinkRefusal } from './link-changes.js';
 import { LinkLimits, type MayAsk } from './link-limits.js';
-import { LINK_PURPOSES, isOpen, ruleOf, type LinkPurpose } from './link-rules.js';
+import { LINK_ADDRESS, LINK_PURPOSES, isOpen, ruleOf, type LinkPurpose } from './link-rules.js';
 
 /** An admin who makes a link. They see it only when they pass it on by hand. */
 export interface ByAdmin {
@@ -213,7 +213,7 @@ export class Links<
     );
     if (reason !== undefined) return { ok: false, reason };
     // What stands after # is not sent to a server, so it gets into no log of one.
-    const whole = new Secret(`${baseUrl.replace(/\/+$/, '')}/link#${token.reveal()}`);
+    const whole = new Secret(`${baseUrl.replace(/\/+$/, '')}${LINK_ADDRESS}#${token.reveal()}`);
     return { ok: true, id: link.id, link: whole, endsAt: link.endsAt };
   }
 

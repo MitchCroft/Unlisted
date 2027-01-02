@@ -10,7 +10,7 @@ import type { Container, JobParts } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
-import { installInvitationRoutes } from './links/invitation-routes.js';
+import { installInvitationRoutes } from './auth/invitation-routes.js';
 import { installLettersRoutes } from './letters/letters-routes.js';
 import { installAnswersRoutes } from './replies/answers-routes.js';
 import { installRepliesRoutes } from './replies/replies-routes.js';

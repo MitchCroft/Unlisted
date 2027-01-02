@@ -160,7 +160,12 @@ describe('[invitation] an address that got an account in between', () => {
 describe('[invitation] a link that does nothing', () => {
   const over: readonly (readonly [string, (token: Secret) => unknown])[] = [
     ['was used', (token) => accept(token)],
-    ['ran out', () => app.clock.advanceMs(7 * DAY)],
+    [
+      'ran out',
+      () => {
+        app.clock.advanceMs(7 * DAY);
+      },
+    ],
     [
       'was withdrawn',
       async () => {
@@ -168,7 +173,12 @@ describe('[invitation] a link that does nothing', () => {
         if (link !== undefined) await invitations.withdraw(admin, link.id);
       },
     ],
-    ['never was there', () => app.data.links.clear()],
+    [
+      'never was there',
+      () => {
+        app.data.links.clear();
+      },
+    ],
     [
       'is from somebody who is no admin any more',
       () => {

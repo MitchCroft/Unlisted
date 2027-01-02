@@ -10,7 +10,7 @@ import {
   type Meant,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
-import { NO_PASSWORDS } from '../auth/sign-in-routes.js';
+import { NO_PASSWORDS } from './sign-in-routes.js';
 import type { Container } from '../compose.js';
 import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, optionsOf, refuse, withStatus, type HttpRefusal } from '../http/shared-route.js';
