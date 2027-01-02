@@ -660,6 +660,7 @@ A broker bounce with no form on file ends as `bounced`. Replies classed `click_l
 | Waiting for them | `sent`, `acknowledged` | Sent and waiting, or Form submitted and waiting | None. See the notes below |
 | Waiting for them | `sent`, when the first letter only counts as sent ([#589](https://github.com/MitchCroft/Unlisted/issues/589)) | Counted as sent, and waiting | None. See the notes below |
 | Waiting for them | `answered`, once the answer went | Answer sent and waiting | None. See the notes below |
+| Waiting for them | `answered`, when the answer only counts as sent ([#589](https://github.com/MitchCroft/Unlisted/issues/589)) | Answer counted as sent, and waiting | None. See the notes below |
 | Waiting for them | `answered`, when the answer was set aside, by the person or by upstream after a later reply | Answer set aside | None, but it says that the answer was not sent. See the notes below |
 | Waiting for them | `suppressed`, for a request made by letter | They say you are opted out. Deletion not confirmed | None. See the notes below |
 | They say resolved | `suppressed`, for a request made through a form | They say you are opted out. Deletion not confirmed | None. The form asked for deletion too, but upstream treats the request as settled and sends no reminder |
@@ -691,9 +692,9 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | None went and none will come, for example because the person skipped the broker (answers to it still go) | “No reminder will go to this company.” |
 | Gone, and then the person skipped the broker, or upstream took it off its list. Upstream does no more then, and names no regulator | “No further reminder will go to this company.” |
 | Upstream's record does not tell whether it went | “We cannot tell whether a reminder went.” |
-| Only counts as sent, because nobody could tell after a crash ([#589](https://github.com/MitchCroft/Unlisted/issues/589)) | “The reminder counts as sent, and nobody knows whether it went.” |
+| Only counts as sent, because nobody could tell after a crash ([#589](https://github.com/MitchCroft/Unlisted/issues/589)) | “The reminder counts as sent, and nobody knows whether it went.” Where the first letter only counts too: “The first letter and the reminder only count as sent. Unlisted writes no other reminder.” Once a complaint would be offered, it ends with “…, but you can still complain by yourself.” |
 
-While every letter to a company only counts as sent, no complaint is offered because nobody answered, and no regulator is named. Where one would be, the note says: “Unlisted offers no complaint yet, because nobody knows whether anything went to this company.” A reminder that went for certain, or an answer of the company, ends that. The time limit and the reminder stay as they are.
+While the newest first letter to a company only counts as sent, and nothing else went for certain that the company could have got, no complaint is offered because nobody answered, and no regulator is named. Where one would be, the note says: “Unlisted offers no complaint yet, because nobody knows whether anything went to this company.” A reminder that went for certain, or an answer of the company, ends that. An earlier letter does not end it once one came back as not deliverable. The time limit and the reminder stay as they are.
 
 The notes about a waiting reminder, and those that name the regulator, also stand beside “Answer not sent” and “Answer may not have gone”.
 

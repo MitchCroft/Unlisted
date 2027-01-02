@@ -57,7 +57,7 @@ export function countSomeAsSent(of: PersonWorld): void {
           status: mapped(
             'waiting_on_broker',
             COUNTED,
-            'The reminder counts as sent, and nobody knows whether it went. Unlisted offers no complaint yet, because nobody knows whether anything went to this company.',
+            'The first letter and the reminder only count as sent. Unlisted writes no other reminder, but you can still complain by yourself.',
           ),
           reminderCountedAsSent: true,
           next: undefined,

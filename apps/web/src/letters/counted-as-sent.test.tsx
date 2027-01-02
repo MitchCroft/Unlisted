@@ -76,7 +76,7 @@ describe('[review-approve] a letter that only counts as sent, on the page of its
   it('says what is left when the reminder only counts as well, and has no date for a complaint', async () => {
     await openApp(company(11), withCounted());
     expect(pane()).toHaveTextContent(
-      'Nobody knows whether the first letter or the reminder went. Unlisted writes no other reminder, but you can still complain by yourself.',
+      'The first letter and the reminder only count as sent. Unlisted writes no other reminder, but you can still complain by yourself.',
     );
     complete();
     expect(pane()).toHaveTextContent(`A reminder${SAYS}`);

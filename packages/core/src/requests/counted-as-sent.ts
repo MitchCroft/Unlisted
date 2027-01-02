@@ -21,7 +21,12 @@ export interface CountedRequest {
   readonly isFirst?: true;
   /** Its newest reminder is one. */
   readonly isReminder?: true;
-  /** No letter of it went for certain, and the company has not answered either. */
+  /** Its newest answer is one. */
+  readonly isAnswer?: true;
+  /**
+   * Nothing went for certain that the company could have got, and it has not answered either. What went before
+   * the newest first letter does not count once a letter of the request came back.
+   */
   readonly isOnly?: true;
 }
 
@@ -40,7 +45,7 @@ export const NONE_COUNTED: CountedAsSent = { letters: new Set(), requests: new M
 export interface CountedFacts {
   readonly requests: readonly Pick<
     KnownRequest,
-    'ref' | 'state' | 'via' | 'reminder' | 'lastLetterId'
+    'ref' | 'state' | 'via' | 'reminder' | 'lastLetterId' | 'bouncedTo'
   >[];
   /** Oldest first. */
   readonly sent: readonly KeptLetter[];
@@ -66,11 +71,14 @@ export function countedAsSent(facts: CountedFacts, hash: TextHash): CountedAsSen
     for (const letter of countedOf(its, facts, hash)) letters.add(letter);
   }
   if (letters.size === 0) return NONE_COUNTED;
+  const cameBackTo = new Set(
+    replies.filter(({ kind }) => kind === 'bounced').map(({ ref }) => ref),
+  );
   const answeredBy = new Set(
     replies.filter(({ kind }) => kind !== 'bounced').map(({ ref }) => ref),
   );
   const known = requests.flatMap((request): (readonly [RequestRef, CountedRequest])[] => {
-    const { ref, reminder, state, via } = request;
+    const { bouncedTo, ref, reminder, state, via } = request;
     const its = sent.filter((letter) => letter.ref === ref);
     if (!its.some((letter) => letters.has(letter))) return [];
     const isCounted = (kind: KeptLetter['kind']): boolean => {
@@ -80,13 +88,17 @@ export function countedAsSent(facts: CountedFacts, hash: TextHash): CountedAsSen
     const hasReminded = reminder === 'sent' || reminder === 'no_further';
     // Any other state says that the company wrote something, or the person submitted a form.
     const isSilent = state === 'sent' && via !== 'form' && !answeredBy.has(ref);
-    const isOnly = isSilent && its.every((letter) => letters.has(letter));
+    // Only the last address that failed is known, so after one nothing older is sure to have arrived.
+    const hasCameBack = bouncedTo !== undefined || cameBackTo.has(ref);
+    const since = hasCameBack ? its.findLastIndex(({ kind }) => kind === 'first-letter') : 0;
+    const isOnly = isSilent && its.every((letter, at) => at < since || letters.has(letter));
     return [
       [
         ref,
         {
           ...(isCounted('first-letter') ? { isFirst: true } : {}),
           ...(hasReminded && isCounted('reminder') ? { isReminder: true } : {}),
+          ...(isCounted('answer') ? { isAnswer: true } : {}),
           ...(isOnly ? { isOnly } : {}),
         },
       ],

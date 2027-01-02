@@ -91,7 +91,7 @@ export interface RequestFacts {
   /** Upstream's name for the regulator, or null where it has none. */
   readonly regulator: string | null;
   /** Which letters only count as sent, because nobody knows whether they went (`countedAsSent`). */
-  readonly counted?: Pick<CountedRequest, 'isOnly' | 'isReminder'> | undefined;
+  readonly counted?: Pick<CountedRequest, 'isAnswer' | 'isOnly' | 'isReminder'> | undefined;
 }
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
@@ -259,7 +259,13 @@ function answered(input: StatusInput): StatusView {
     case 'sent':
       return (
         movedByReminder(input) ??
-        mapped('waiting_on_broker', 'Answer sent and waiting', whatComesNext(input))
+        mapped(
+          'waiting_on_broker',
+          input.counted?.isAnswer === true
+            ? 'Answer counted as sent, and waiting'
+            : 'Answer sent and waiting',
+          whatComesNext(input),
+        )
       );
     case 'set_aside': {
       const notSent = 'The answer was not sent.';
@@ -342,10 +348,11 @@ function complaint(input: StatusInput): string | undefined {
 
 /**
  * Why nobody is named to complain to where somebody would be: a company that may never have got a letter did
- * not fail to answer. What the person does by themselves is up to them.
+ * not fail to answer. What the person does by themselves is up to them. Where the reminder only counts as well,
+ * `whatComesNext` says what is left.
  */
 const noComplaintYet = (input: StatusInput): string | undefined =>
-  input.counted?.isOnly === true && isTimeToComplain(input)
+  input.counted?.isOnly === true && !isAllCounted(input) && isTimeToComplain(input)
     ? 'Unlisted offers no complaint yet, because nobody knows whether anything went to this company.'
     : undefined;
 
@@ -403,8 +410,17 @@ function whatComesNext(input: StatusInput): string {
 }
 
 const REMINDER_COUNTS = 'The reminder counts as sent, and nobody knows whether it went.';
-const reminderGone = ({ counted }: StatusInput): string =>
-  counted?.isReminder === true ? REMINDER_COUNTS : 'The reminder has gone.';
+/** The first letter and the one reminder that there is only count as sent. */
+const isAllCounted = ({ counted, reminder }: StatusInput): boolean =>
+  reminder === 'sent' && counted?.isOnly === true && counted.isReminder === true;
+
+function reminderGone(input: StatusInput): string {
+  if (isAllCounted(input)) {
+    const left = isTimeToComplain(input) ? ', but you can still complain by yourself' : '';
+    return `The first letter and the reminder only count as sent. Unlisted writes no other reminder${left}.`;
+  }
+  return input.counted?.isReminder === true ? REMINDER_COUNTS : 'The reminder has gone.';
+}
 
 /** Undefined when there is nothing to say. */
 function joined(...sentences: readonly (string | undefined)[]): string | undefined {

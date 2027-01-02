@@ -901,8 +901,7 @@ function TwiceQuestion(props: {
         <p>{texts.ofSeveral(asking.at + 1, asking.letters.length)}</p>
       )}
       <p>
-        <b>{why(letter.company)}</b>
-        {isByHand ? texts.ifYouSentIt : null}
+        <b>{why(letter.company)}</b> {isByHand ? texts.ifYouSentIt : null}
       </p>
       <p>
         {texts.arriveTwiceNo} {texts.asideMeans[letter.kind](letter.company)}

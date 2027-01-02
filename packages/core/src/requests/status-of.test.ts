@@ -218,7 +218,7 @@ describe('[review-approve] the status of a request whose letter only counts as s
   it('names none either when the reminder only counts as sent as well', () => {
     const both = { ...ONLY, isReminder: true } as const;
     const says =
-      'Nobody knows whether the first letter or the reminder went. Unlisted writes no other reminder';
+      'The first letter and the reminder only count as sent. Unlisted writes no other reminder';
     expect(statusOf(reminded, counts(both, 13))).toMatchObject({ note: `${says}.` });
     expect(statusOf(reminded, counts(both, 15))).toEqual({
       kind: 'mapped',
