@@ -58,7 +58,7 @@ A password link by email lets in whoever reads that mailbox. So it goes only to 
 
 ## On the page
 
-- **The page takes the token out of the address bar before it asks or shows anything** (`LinkInAddress`), and keeps it only in its memory. So it is not in the address, not behind the button "back", and in nothing that the browser stores for the page. After a reload the page has no token any more, and asks to open the link again.
+- **The page takes the token out of the address bar before it asks or shows anything** (`LinkInAddress`), and keeps it only in its memory. So it is not in the address, not behind the button "back", and not in what the page stores. After a reload the page has no token any more, and asks to open the link again.
 - **The token goes to the server only in the body of a request.** `POST /api/links/look` is for strangers, so it picks each field by its name, and says only what the page has to show. Tokens that do not work count against the limit.
 - **One answer and one page, with the code SIGNIN-18,** for a link that was used, ran out, was withdrawn or never was there. Somebody with the link learns no more.
 - **Whoever is signed in already** sees who that is, and can go back without using the link up. If they go on, the browser is signed in with the new account, and their session ends, as with every other sign-in.
@@ -80,4 +80,5 @@ A password link by email lets in whoever reads that mailbox. So it goes only to 
 - **Whoever gets hold of a link for a password gets into the account.** They cannot do it unnoticed: the password of the owner stops working, and all sessions end.
 - **An invitation that was made twice for two spellings of an address is one,** but an address that the mail server treats as the same, such as with a dot more, is another one.
 - **Somebody who knows an address can end the link that an admin has just passed on,** by asking for one by email, because the newer one counts. That can happen only once asking by email exists, and 3 times an hour at most. What should happen then is open ([#379](https://github.com/MitchCroft/Unlisted/issues/379)).
+- **The list of visited pages that a browser keeps has the whole link, until somebody clears it.** The browser writes the address down before any page can do something about it, and no page can take it out again. Chromium 159 was tried (2 January 2027). After the link is used, that entry is worth nothing. Until then, whoever uses the same browser could find it.
 - **Two processes count the limits by themselves,** and a restart clears them.
