@@ -30,40 +30,41 @@ interface InDoubtProps {
   readonly onNotNoted: (wrong: NotNoted | undefined) => void;
 }
 
-/** What somebody has to say about the letters of the last send of which Unlisted does not know enough. */
+/**
+ * What somebody has to say about the letters of the last send of which Unlisted does not know enough. Give it the
+ * send as its key: what is ticked stays when the page looks again, and is gone with another send.
+ */
 export function InDoubt(props: InDoubtProps): ReactElement {
-  const { ended, person } = props;
-  const asked = ended.open.filter(({ said }) => said === 'nothing');
-  const [only] = asked;
+  const { ended } = props;
+  const ticks = useTicks();
+  const ticksAgain = useTicksAgain();
   const { canCloseAnyway, toTell } = ended;
   const [first] = toTell;
+  const counted = toTell.filter(isCounted).length;
   return (
     <>
-      {only === undefined ? null : asked.length === 1 ? (
-        <OneLetter key={partOf(only)} {...props} letter={only} />
-      ) : isOwner(person) ? (
-        // Another send is another list, and nothing is ticked in it.
-        <WhichWent key={ended.id} {...props} letters={asked} />
+      {ended.folderUnreadable === true ? (
+        ended.open.length === 0 ? null : (
+          <Card title={texts.cannotRead}>
+            <p>{texts.cannotReadText(ended.open.length)}</p>
+            <p>{texts.cannotReadWait}</p>
+          </Card>
+        )
       ) : (
-        <Card title={texts.didTheyGo(asked.length)}>
-          <p>
-            {whyNobodyKnows(ended, asked.length)} {texts.atMost(ended.openAtMost, asked.length)}
-          </p>
-          <p>{texts.onlyOwnerSays}</p>
-        </Card>
+        <>
+          <WhetherTheyWent {...props} ticks={ticks} />
+          <WhatTheyCountAs {...props} ticks={ticksAgain} />
+        </>
       )}
-      {ended.open
-        .filter(({ said }) => said === 'cannot-tell')
-        .map((letter) => (
-          <WhatCounts key={partOf(letter)} {...props} letter={letter} />
-        ))}
       {first === undefined ? null : canCloseAnyway ? (
         // Nothing tells them any more.
         toTell.map((letter) => <NotTold key={partOf(letter)} {...props} letter={letter} />)
       ) : (
         <Card
           title={
-            toTell.length === 1 ? texts.telling(first.company) : texts.tellingMany(toTell.length)
+            toTell.length === 1
+              ? texts.telling(first.company, isCounted(first))
+              : texts.tellingMany(toTell.length - counted, counted)
           }
         >
           <p>{texts.tellingText}</p>
@@ -72,6 +73,67 @@ export function InDoubt(props: InDoubtProps): ReactElement {
     </>
   );
 }
+
+/** The first question, about those of which nobody has said anything yet. */
+function WhetherTheyWent(props: InDoubtProps & { readonly ticks: Ticks }): ReactElement | null {
+  const { ended, person } = props;
+  const letters = ended.open.filter(({ said }) => said === 'nothing');
+  const [only] = letters;
+  if (only === undefined) return null;
+  if (letters.length === 1) return <OneLetter key={partOf(only)} {...props} letter={only} />;
+  if (isOwner(person)) return <WhichWent {...props} letters={letters} />;
+  return (
+    <Card title={texts.didTheyGo(letters.length)}>
+      <p>
+        {whyNobodyKnows(ended, letters.length)} {texts.atMost(ended.openAtMost, letters.length)}
+      </p>
+      <p>{texts.onlyOwnerSays}</p>
+    </Card>
+  );
+}
+
+/** The second one, about those of which somebody cannot tell. */
+function WhatTheyCountAs(
+  props: InDoubtProps & { readonly ticks: TicksAgain },
+): ReactElement | null {
+  const { ended, person } = props;
+  const letters = ended.open.filter(({ said }) => said === 'cannot-tell');
+  const [only] = letters;
+  if (only === undefined) return null;
+  if (letters.length === 1) return <WhatCounts key={partOf(only)} {...props} letter={only} />;
+  if (isOwner(person)) return <WhichAgain {...props} letters={letters} />;
+  return (
+    <Card title={texts.shouldGoAgain(letters.length)}>
+      <p>
+        {texts.nobodyCanTell(letters.length)}{' '}
+        {ended.unsureAtMost === undefined
+          ? null
+          : texts.canHaveGone(ended.unsureAtMost, letters.length)}
+      </p>
+      <p>
+        {texts.onlyOwnerSays} {texts.noneUntilSaid}
+      </p>
+    </Card>
+  );
+}
+
+/** What is ticked in the first list. */
+const useTicks = () => {
+  const [marks, setMarks] = useState<ReadonlyMap<string, 'went' | 'unsure'>>(new Map());
+  const [canBeUnsure, setCanBeUnsure] = useState(false);
+  return { marks, setMarks, canBeUnsure, setCanBeUnsure };
+};
+type Ticks = ReturnType<typeof useTicks>;
+
+/** What is ticked in the second one. */
+const useTicksAgain = () => {
+  const [ticked, setTicked] = useState<ReadonlySet<string>>(new Set());
+  return { ticked, setTicked };
+};
+type TicksAgain = ReturnType<typeof useTicksAgain>;
+
+/** It went only as far as somebody chose that, and the company may never have got it. */
+const isCounted = ({ said }: SendingEnded['toTell'][number]): boolean => said === 'count-as-sent';
 
 /** Says that an answer was not noted, or that nobody knows it, which is no reason to answer otherwise. */
 export function NotNotedNote({ no, isUpToDate }: NotNoted): ReactElement {
@@ -194,7 +256,7 @@ function OneLetter(props: OneProps<SendingEnded['open'][number]>): ReactElement 
 
 /** Nobody can tell whether it went, so the person has to choose what counts. */
 function WhatCounts(props: OneProps<NamedLetter>): ReactElement {
-  const { letter, person } = props;
+  const { ended, letter, person } = props;
   const { say, saving } = useSaying(props, letter);
   const button = (said: Said, label: string) => (
     <Buttons>
@@ -212,7 +274,10 @@ function WhatCounts(props: OneProps<NamedLetter>): ReactElement {
     <Card title={texts.didItGo(within(letter))}>
       {isOwner(person) ? (
         <>
-          <p>{texts.thenWhat}</p>
+          <p>
+            {texts.thenWhat}
+            {ended.unsureAtMost === 0 ? ` ${texts.itCannot}` : null}
+          </p>
           {button('send-again', texts.sendAgain)}
           <p>{texts.sendAgainText}</p>
           {button('count-as-sent', texts.countAsSent)}
@@ -230,7 +295,7 @@ function NotTold(props: OneProps<SendingEnded['toTell'][number]>): ReactElement 
   const { letter, person } = props;
   const { say, saving } = useSaying(props, letter);
   return (
-    <Card title={texts.notTold(letter.company)}>
+    <Card title={texts.notTold(letter.company, isCounted(letter))}>
       <p>{texts.notToldText}</p>
       {isOwner(person) ? (
         <Buttons>
@@ -262,13 +327,13 @@ function NotTold(props: OneProps<SendingEnded['toTell'][number]>): ReactElement 
  * one press notes all: those went, and the others did not. Nothing is ticked before, and where the answer is
  * easily a mistake, it is asked once more. It refuses nothing that can be true.
  */
-function WhichWent(props: InDoubtProps & { readonly letters: SendingEnded['open'] }): ReactElement {
-  const { ended, letters, now, person } = props;
+function WhichWent(
+  props: InDoubtProps & { readonly letters: SendingEnded['open']; readonly ticks: Ticks },
+): ReactElement {
+  const { ended, letters, now, person, ticks } = props;
   const server = useServer();
   const { note, saving } = useNoting(props);
-  // It stays when the page looks again. What somebody has seen in their mailbox is still there.
-  const [marks, setMarks] = useState<ReadonlyMap<string, 'went' | 'unsure'>>(new Map());
-  const [canBeUnsure, setCanBeUnsure] = useState(false);
+  const { canBeUnsure, marks, setCanBeUnsure, setMarks } = ticks;
   const [asks, setAsks] = useState(false);
   const those = (mark: 'went' | 'unsure' | undefined) =>
     letters.filter((letter) => marks.get(partOf(letter)) === mark);
@@ -384,5 +449,142 @@ function WhichWent(props: InDoubtProps & { readonly letters: SendingEnded['open'
         </Question>
       ) : null}
     </Card>
+  );
+}
+
+/**
+ * One question for all letters of which somebody cannot tell whether they went. Those that are ticked go again with
+ * the next send, and the others count as sent. Either can be wrong: a company gets its letter twice, or never. So
+ * nothing is ticked before, and nothing is noted before a question that says both, also when none or all are ticked.
+ */
+function WhichAgain(
+  props: InDoubtProps & { readonly letters: SendingEnded['open']; readonly ticks: TicksAgain },
+): ReactElement {
+  const { ended, letters, person, ticks } = props;
+  const { setTicked, ticked } = ticks;
+  const server = useServer();
+  const { note, saving } = useNoting(props);
+  // What the question is about. It does not change under somebody who reads it, and exactly this is sent.
+  const [asking, setAsking] = useState<Shares>();
+  const shares: Shares = {
+    again: letters.filter((letter) => ticked.has(partOf(letter))),
+    counted: letters.filter((letter) => !ticked.has(partOf(letter))),
+    atMost: ended.unsureAtMost,
+  };
+  const { unsureAtMost } = ended;
+  const isAll = shares.counted.length === 0;
+  const noteAll = ({ again, counted }: Shares) => {
+    setAsking(undefined);
+    note(
+      () =>
+        server.send(ROUTES.sayWhatCounts, {
+          params: { personId: person.id },
+          body: {
+            sendId: ended.id,
+            sendAgain: again.map(nameOnly),
+            countAsSent: counted.map(nameOnly),
+          },
+        }),
+      texts.notedAgain(again.length, counted.length),
+    );
+  };
+  return (
+    <Card title={texts.whichAgain}>
+      <p>
+        {texts.nobodyCanTell(letters.length)}{' '}
+        {unsureAtMost === undefined ? null : (
+          <b>{texts.canHaveGone(unsureAtMost, letters.length)}</b>
+        )}
+      </p>
+      <p>{texts.tickAgain}</p>
+      {unsureAtMost !== undefined && unsureAtMost > 0 && unsureAtMost < letters.length ? (
+        <p>{texts.mostLikelyFirst}</p>
+      ) : null}
+      <CheckboxList label={texts.whichAgain}>
+        {letters.map((letter) => {
+          const part = partOf(letter);
+          return (
+            <Checkbox
+              key={part}
+              label={letter.company}
+              small={texts.findIt(kindTexts(letter.kind).one, letter)}
+              checked={ticked.has(part)}
+              disabled={saving}
+              onChange={(isOn) => {
+                setTicked((before) => {
+                  const after = new Set(before);
+                  if (isOn) after.add(part);
+                  else after.delete(part);
+                  return after;
+                });
+              }}
+            />
+          );
+        })}
+      </CheckboxList>
+      <p>{texts.canLeave}</p>
+      <Buttons>
+        <Button
+          look="main"
+          disabled={saving}
+          onClick={() => {
+            setAsking(shares);
+          }}
+        >
+          {`${texts.againAndCounted(shares.again.length, shares.counted.length)}…`}
+        </Button>
+        <Button
+          disabled={saving}
+          onClick={() => {
+            setTicked(new Set(isAll ? [] : letters.map(partOf)));
+          }}
+        >
+          {isAll ? texts.untickAll : texts.tickAll}
+        </Button>
+      </Buttons>
+      {asking === undefined ? null : (
+        <AskWhatFollows
+          {...asking}
+          onYes={() => {
+            noteAll(asking);
+          }}
+          onClose={() => {
+            setAsking(undefined);
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
+interface Shares {
+  readonly again: SendingEnded['open'];
+  readonly counted: SendingEnded['open'];
+  /** How many of both together can have gone at most. Undefined when nobody can tell. */
+  readonly atMost: number | undefined;
+}
+
+/** What follows from it, with both numbers, before anything is noted. */
+function AskWhatFollows(
+  props: Shares & { readonly onYes: () => void; readonly onClose: () => void },
+): ReactElement {
+  const { atMost, onClose, onYes } = props;
+  const [again, counted] = [props.again.length, props.counted.length];
+  const neverWent = atMost === undefined ? 0 : counted - atMost;
+  return (
+    <Question
+      title={texts.againTitle(again, counted)}
+      yes={texts.noteIt(texts.againAndCounted(again, counted))}
+      no={texts.chooseAgain}
+      onYes={onYes}
+      onClose={onClose}
+    >
+      <p>{texts.theseAgain(again, counted === 0)}</p>
+      <p>
+        {texts.theseCount(counted, again === 0)}
+        {neverWent > 0 ? ` ${texts.neverWent(neverWent, counted)}` : null}
+      </p>
+      <p>{texts.nothingNow}</p>
+    </Question>
   );
 }

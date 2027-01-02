@@ -5,6 +5,7 @@ import {
   type Job,
   type AnswerOf,
   type NamedLetter,
+  type RecordProblem,
   type ROUTES,
   type RunAnswer,
   type SendAnswer,
@@ -29,7 +30,7 @@ import {
   world,
   type World,
 } from '../people/people-world.test-helper.js';
-import type { WentSoFar } from './letter-answers.js';
+import type { WentSoFar } from './gone-by-folder.js';
 import { ANSWERS_ABOUT_LETTERS, SENDS } from './letter-decisions.js';
 import {
   BY_HAND,
@@ -82,6 +83,10 @@ const EMPTY = { went: [], didNotGo: [], cannotTell: [] };
 /** What somebody says about a whole list. */
 const sayList = (it: World, list: Partial<typeof EMPTY> | object, sendId: string, who = owner) =>
   it.ask(who, 'POST', url('/open/list'), { ...EMPTY, ...list, sendId });
+
+/** What counts for those of which somebody cannot tell. */
+const sayUnsure = (it: World, list: object, sendId: string, who = owner) =>
+  it.ask(who, 'POST', url('/open/unsure'), { sendAgain: [], countAsSent: [], ...list, sendId });
 
 const NO_DETAILS = { profile: undefined } as unknown as object;
 
@@ -896,12 +901,146 @@ describe('[review-approve] what became of a send', () => {
       expect([digits(answer.went), digits(answer.open)]).toEqual(['1', '32']);
     });
 
-    it('takes back no answer that somebody gave, and asks about all when nobody can tell', async () => {
+    it('takes back no answer that somebody gave', async () => {
       const said = await cutOff({ wentSoFar }, { ...OPEN, 1: 'to-mark' });
       const answer = await ended(said);
       expect([digits(answer.toTell), digits(answer.went)]).toEqual(['1', '']);
-      const none = await cutOff({ wentSoFar: () => Promise.reject(new Error('made up')) });
-      expect(digits((await ended(none)).open)).toBe('312');
+    });
+
+    describe('and while the folder cannot be read', () => {
+      const ONE = [{ ref: ref('1') }];
+      const LIST = { didNotGo: [...ONE, { ref: ref('2') }] };
+      const withFolder = async () => {
+        const folder: { canBeRead: boolean; why: RecordProblem } = {
+          canBeRead: true,
+          why: 'cut-off',
+        };
+        const it = await cutOff({
+          holdOf: () => Promise.resolve({ ...HELD, why: folder.why }),
+          wentSoFar: (...given) =>
+            folder.canBeRead ? wentSoFar(...given) : Promise.reject(new Error('made up')),
+        });
+        return { it, folder, id: (await last(it)).id };
+      };
+
+      it('calls none of them unknown, because some went for certain, and says so to everybody', async () => {
+        const { it, folder } = await withFolder();
+        const before = await ended(it);
+        expect([digits(before.went), digits(before.open)]).toEqual(['1', '32']);
+        expect(before).not.toHaveProperty('folderUnreadable');
+        folder.canBeRead = false;
+        for (const who of [owner, manager, viewer]) {
+          const answer = await ended(it, who);
+          expect(answer).toMatchObject({ folderUnreadable: true, went: [] });
+          // How many can have gone is not known either.
+          expect(answer).not.toHaveProperty('openAtMost');
+          expect(answer).not.toHaveProperty('unsureAtMost');
+        }
+        folder.canBeRead = true;
+        expect(await ended(it)).toEqual(before);
+      });
+
+      it('says so too when the folder is gone, or what was approved cannot be read', async () => {
+        const { it, folder } = await withFolder();
+        folder.why = 'lost';
+        expect(await ended(it)).toMatchObject({ folderUnreadable: true, went: [] });
+        folder.why = 'cut-off';
+        folder.canBeRead = false;
+        it.sendings.find = () =>
+          Promise.reject(new UnreadableSendingError(ZOE, 'sending.began_at'));
+        expect(await ended(it)).toMatchObject({ folderUnreadable: true, went: [] });
+      });
+
+      it('takes no answer until it can, whichever way somebody gives it', async () => {
+        const { it, folder, id } = await withFolder();
+        await say(it, 'cannot-tell', [{ ref: ref('2') }], id);
+        const before = await last(it);
+        folder.canBeRead = false;
+        const asked = [
+          say(it, 'did-not-go', ONE, id),
+          say(it, 'went', ONE, id),
+          say(it, 'cannot-tell', ONE, id),
+          say(it, 'send-again', [{ ref: ref('2') }], id),
+          say(it, 'count-as-sent', [{ ref: ref('2') }], id),
+          sayList(it, { didNotGo: ONE }, id),
+          sayList(it, { went: ONE }, id),
+          sayUnsure(it, { sendAgain: [{ ref: ref('2') }] }, id),
+          sayUnsure(it, { countAsSent: [{ ref: ref('2') }] }, id),
+        ];
+        for (const answer of asked) {
+          expect(refusal(await answer)).toEqual(refused('folder-unreadable'));
+        }
+        // Who may not answer does not learn it.
+        for (const [who, status] of [
+          [stranger, 404],
+          [admin, 404],
+          [viewer, 403],
+          [manager, 403],
+        ] as const) {
+          const answer = await sayList(it, LIST, id, who);
+          expect([answer.statusCode, answer.body.includes('folder')]).toEqual([status, false]);
+        }
+        expect(await last(it)).toEqual(before);
+        folder.canBeRead = true;
+        expect(
+          (await sayList(it, { didNotGo: [{ ref: ref('3'), followUp: 'reminder' }] }, id))
+            .statusCode,
+        ).toBe(200);
+      });
+
+      it('takes no answer about one that went for certain, from a page that is older', async () => {
+        const { it, id } = await withFolder();
+        const before = await last(it);
+        expect(refusal(await sayList(it, LIST, id))).toEqual(refused('letters-changed'));
+        expect(refusal(await say(it, 'did-not-go', ONE, id))).toEqual(refused('letters-changed'));
+        expect(await last(it)).toEqual(before);
+      });
+
+      it('still lets somebody try again what the removal tool was not told, or close it', async () => {
+        const { it, folder, id } = await withFolder();
+        expect((await say(it, 'went', [{ ref: ref('2') }], id)).statusCode).toBe(200);
+        await finish(it, await begin(it), 'upstream');
+        folder.canBeRead = false;
+        expect((await say(it, 'went', [{ ref: ref('2') }], id)).statusCode).toBe(200);
+        await finish(it, await begin(it), 'upstream');
+        expect((await say(it, 'close-anyway', [{ ref: ref('2') }], id)).statusCode).toBe(200);
+      });
+
+      it('has it in the log once until it can be read again, and nothing of a letter', async () => {
+        const { it, folder } = await withFolder();
+        const entries = () =>
+          it.logger.entries.filter(({ message }) => message.includes('which letters went'));
+        folder.canBeRead = false;
+        await ended(it);
+        await ended(it);
+        expect(entries()).toMatchObject([{ level: 'warn', fields: { personId: ZOE } }]);
+        folder.canBeRead = true;
+        await ended(it);
+        folder.canBeRead = false;
+        await ended(it);
+        expect(entries()).toHaveLength(2);
+        for (const personal of ['example.org', 'Company', 'req-']) {
+          expect(JSON.stringify(entries())).not.toContain(personal);
+        }
+      });
+    });
+
+    it('does not ask about one that went for certain while a job waits, which hides that the work is on hold', async () => {
+      const parts: { it?: World } = {};
+      const it = await cutOff({
+        wentSoFar,
+        // As the jobs say it.
+        holdOf: async (personId) =>
+          (await parts.it?.jobRepository.hasOpenJobs(personId)) === true ? undefined : HELD,
+      });
+      parts.it = it;
+      const { id } = await last(it);
+      const queued = it.jobRepository.queued.length;
+      const answer = (await sayList(it, { went: [{ ref: ref('2') }] }, id)).json<SendingEnded>();
+      // The job that tells the removal tool what somebody said.
+      expect(it.jobRepository.queued).toHaveLength(queued + 1);
+      expect([digits(answer.went), digits(answer.open)]).toEqual(['1', '3']);
+      expect(await ended(it)).toEqual(answer);
     });
 
     it('leaves the question while nothing is on hold, because then the next work settles it', async () => {
@@ -1105,12 +1244,12 @@ describe('[review-approve] what became of a send', () => {
       // All that could go have gone, as far as anybody has noted.
       const all = await begun({ ...held, wentSoFar: noted('1234') });
       expect((await ended(all.it)).openAtMost).toBe(0);
-      // Nobody could ask the removal tool.
+      // Nobody could ask the removal tool, so nobody knows which of them are the open ones.
       const broken = await begun({
         ...held,
         wentSoFar: () => Promise.reject(new Error('made up')),
       });
-      expect((await ended(broken.it)).openAtMost).toBe(4);
+      expect(await ended(broken.it)).not.toHaveProperty('openAtMost');
     });
 
     it('does not get smaller by what somebody says', async () => {
@@ -1157,6 +1296,46 @@ describe('[review-approve] what became of a send', () => {
       const done = await begun();
       await sayList(done.it, { didNotGo: many.map(({ ref: its }) => ({ ref: its })) }, done.id);
       expect(await ended(done.it)).not.toHaveProperty('openAtMost');
+    });
+  });
+
+  describe('how many of those of which somebody cannot tell can have gone at most', () => {
+    const many = '123456789'.split('').map((digit) => waits(digit));
+    const names = (digits: string) => digits.split('').map((digit) => ({ ref: ref(digit) }));
+    const begun = async (firstLetters: number, parts: Parameters<typeof ready>[0] = {}) => {
+      const it = await ready(parts, many);
+      const { id } = await approve(it);
+      await cutOffWhileSending(it, firstLetters);
+      return { it, id };
+    };
+
+    it('is beside the number for the open ones, and does not get smaller by what somebody says', async () => {
+      const { it, id } = await begun(4);
+      expect(await ended(it)).not.toHaveProperty('unsureAtMost');
+      await sayList(it, { went: names('1'), cannotTell: names('23') }, id);
+      expect(await ended(it)).toMatchObject({ openAtMost: 4, unsureAtMost: 2 });
+      await sayList(it, { didNotGo: names('4'), cannotTell: names('56789') }, id);
+      const answer = await ended(it);
+      expect([digits(answer.open), answer.unsureAtMost]).toEqual(['2356789', 4]);
+      expect(answer).not.toHaveProperty('openAtMost');
+    });
+
+    it('is without those that the removal tool has noted, and nothing when nobody can tell', async () => {
+      const HELD = { why: 'cut-off', since: undefined, adminsWereTold: true } as const;
+      const noted = { now: '' };
+      const { it, id } = await begun(4, {
+        holdOf: () => Promise.resolve(HELD),
+        wentSoFar: (_, letters) =>
+          Promise.resolve(letters.filter((each) => noted.now.includes(each.ref.slice(-1)))),
+      });
+      await sayList(it, { cannotTell: names('123456789') }, id);
+      noted.now = '123';
+      expect(await ended(it)).toMatchObject({ unsureAtMost: 1, open: { length: 6 } });
+      // More than could go, so these numbers are about something else.
+      noted.now = '12345';
+      expect(await ended(it)).not.toHaveProperty('unsureAtMost');
+      it.sendings.find = () => Promise.reject(new UnreadableSendingError(ZOE, 'sending.tries'));
+      expect(await ended(it)).not.toHaveProperty('unsureAtMost');
     });
   });
 
@@ -1304,6 +1483,154 @@ describe('[review-approve] the answer to an open question', () => {
     expect(refusal(await say(other, 'went', one, on))).toEqual(refused('letters-on-their-way'));
     const list = await sayList(other, { went: one }, on);
     expect(refusal(list)).toEqual(refused('letters-on-their-way'));
+  });
+});
+
+describe('[review-approve] the answer to what counts when somebody cannot tell', () => {
+  const REMINDED = { ref: ref('3'), followUp: 'reminder' } as const;
+  const ALL = [{ ref: ref('1') }, { ref: ref('2') }, REMINDED] as const;
+  const [one, two] = ALL;
+  /** Somebody has said of all three that they cannot tell. */
+  async function unsure(
+    parts: Parameters<typeof ready>[0] = {},
+  ): Promise<{ it: World; id: string }> {
+    const it = await ready(parts);
+    const { id } = await approve(it);
+    await over(it, { 1: 'open', 2: 'open', 3: 'open' }, { stopped: 'cut-off', mayHaveGone: 'any' });
+    const answer = await sayList(it, { cannotTell: ALL }, id);
+    expect(answer.statusCode, answer.body).toBe(200);
+    return { it, id };
+  }
+  const saidNow = async (it: World) =>
+    (await it.audit.list(ZOE)).entries
+      .flatMap(({ action, details }) => (action === 'letters-in-doubt-answered' ? [details] : []))
+      .filter(({ said }) => said !== 'cannot-tell');
+
+  it('is taken for all of them in one step, and "counts as sent" is not "went"', async () => {
+    const { it, id } = await unsure();
+    const queued = it.jobRepository.queued.length;
+    const response = await sayUnsure(it, { sendAgain: [two], countAsSent: [one, REMINDED] }, id);
+    expect(response.statusCode, response.body).toBe(200);
+    const answer = response.json<SendingEnded>();
+    expect([digits(answer.open), digits(answer.stillWait), digits(answer.went)]).toEqual([
+      '',
+      '2',
+      '',
+    ]);
+    expect(answer.toTell.map(({ ref: its, said }) => [its.slice(-1), said])).toEqual([
+      ['3', 'count-as-sent'],
+      ['1', 'count-as-sent'],
+    ]);
+    // One job tells the removal tool of both.
+    expect(it.jobRepository.queued.slice(queued)).toMatchObject([
+      { kind: 'act', arguments: { action: 'mark-sent' } },
+    ]);
+    const said = await saidNow(it);
+    expect(said).toHaveLength(2);
+    expect(said).toContainEqual({ said: 'send-again', letters: 1 });
+    expect(said).toContainEqual({ said: 'count-as-sent', letters: 2 });
+    // It could not be told, and somebody closes the question. That is no "went" either.
+    await finish(it, await begin(it), 'upstream');
+    await say(it, 'close-anyway', [one], id);
+    expect((await ended(it)).saidToHaveGone).toMatchObject([
+      { ref: one.ref, said: 'close-anyway' },
+    ]);
+  });
+
+  it('sends nothing itself: those that go again wait for another approval', async () => {
+    const { it, id } = await unsure();
+    expect(refusal(await send(it, approval(await page(it))))).toEqual(refused('open-question'));
+    const before = sends(it);
+    expect((await sayUnsure(it, { sendAgain: ALL }, id)).statusCode).toBe(200);
+    expect(sends(it)).toBe(before);
+    const answer = await ended(it);
+    expect([digits(answer.stillWait), digits(answer.toTell)]).toEqual(['312', '']);
+    expect((await send(it, approval(await page(it)))).json()).toMatchObject({ state: 'waiting' });
+    expect(sends(it)).toBe(before + 1);
+  });
+
+  it('is refused as a whole when anything has changed, and a repeated press changes nothing', async () => {
+    const { it, id } = await unsure();
+    await say(it, 'did-not-go', [one], id);
+    const before = await last(it);
+    for (const list of [
+      { sendAgain: ALL },
+      { countAsSent: ALL },
+      { sendAgain: [one], countAsSent: [two, REMINDED] },
+      { sendAgain: [two], countAsSent: [two, REMINDED] },
+      { sendAgain: [two, two] },
+      { sendAgain: [two], countAsSent: [{ ref: ref('3') }] },
+      {},
+    ]) {
+      expect(refusal(await sayUnsure(it, list, id))).toEqual(refused('letters-changed'));
+    }
+    expect(await last(it)).toEqual(before);
+    expect(await saidNow(it)).toHaveLength(1);
+
+    const list = { sendAgain: [two], countAsSent: [REMINDED] };
+    expect((await sayUnsure(it, list, id)).statusCode).toBe(200);
+    const after = await last(it);
+    const queued = it.jobRepository.queued.length;
+    // The answer got lost, and somebody presses again. Or it comes from another window.
+    expect(refusal(await sayUnsure(it, list, id))).toEqual(refused('letters-changed'));
+    expect(refusal(await sayUnsure(it, { sendAgain: [REMINDED] }, id))).toEqual(
+      refused('letters-changed'),
+    );
+    expect(await last(it)).toEqual(after);
+    expect(it.jobRepository.queued).toHaveLength(queued);
+    expect(await saidNow(it)).toHaveLength(3);
+  });
+
+  it('is not taken for one of which nobody has said that they cannot tell', async () => {
+    const it = await ready();
+    const { id } = await approve(it);
+    await over(it, { 1: 'open', 2: 'open' }, { stopped: 'cut-off', mayHaveGone: 'any' });
+    await say(it, 'cannot-tell', [one], id);
+    const before = await last(it);
+    for (const list of [{ sendAgain: [one, two] }, { sendAgain: [one], countAsSent: [two] }]) {
+      expect(refusal(await sayUnsure(it, list, id))).toEqual(refused('letters-changed'));
+    }
+    // Nor the first question for one of which somebody has said so.
+    expect(refusal(await sayList(it, { didNotGo: [one, two] }, id))).toEqual(
+      refused('letters-changed'),
+    );
+    expect(await last(it)).toEqual(before);
+  });
+
+  it('takes one of several that come at the same moment, and only from the owner', async () => {
+    const { it, id } = await unsure();
+    const answers = await Promise.all([
+      sayUnsure(it, { countAsSent: ALL }, id, manager),
+      sayUnsure(it, { countAsSent: ALL }, id, viewer),
+      sayUnsure(it, { countAsSent: ALL }, id, admin),
+      sayUnsure(it, { countAsSent: ALL }, id, stranger),
+      sayUnsure(it, { sendAgain: ALL }, id),
+      sayUnsure(it, { countAsSent: ALL }, id),
+      say(it, 'count-as-sent', [one], id),
+    ]);
+    const statuses = answers.map(({ statusCode }) => statusCode);
+    expect(statuses.slice(0, 4)).toEqual([403, 403, 404, 404]);
+    expect(statuses.slice(4).sort()).toEqual([200, 409, 409]);
+    const states = new Set(
+      (await last(it)).letters.filter(({ part }) => part === 'send').map(({ state }) => state),
+    );
+    expect([...states]).toEqual([statuses[4] === 200 ? 'waits' : 'to-mark']);
+    expect(await saidNow(it)).toHaveLength(1);
+  });
+
+  it('is refused for another send, and while letters are on their way', async () => {
+    const { it, id } = await unsure();
+    for (const sendId of ['made-up', '\u0000', `${id}0`]) {
+      expect(refusal(await sayUnsure(it, { sendAgain: ALL }, sendId))).toEqual(
+        refused('letters-changed'),
+      );
+    }
+    await sayUnsure(it, { sendAgain: ALL }, id);
+    const { id: on } = await approve(it);
+    for (const sendId of [id, on]) {
+      const reason = sendId === on ? 'letters-on-their-way' : 'letters-changed';
+      expect(refusal(await sayUnsure(it, { sendAgain: ALL }, sendId))).toEqual(refused(reason));
+    }
   });
 });
 

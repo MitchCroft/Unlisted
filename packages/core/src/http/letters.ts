@@ -166,7 +166,7 @@ export interface OpenLetter extends NamedLetter {
 
 export interface SendingEnded {
   readonly state: 'ended';
-  /** Names this send in `sayWhatWent` and `sayWhichWent`. */
+  /** Names this send in `sayWhatWent`, `sayWhichWent` and `sayWhatCounts`. */
   readonly id: string;
   /** When the first letter could go, to find the letters in a mailbox. Left out when that cannot be read. */
   readonly beganAt?: IsoTime;
@@ -230,6 +230,14 @@ export interface SendingEnded {
    * and ask them once more. Left out when nobody can tell: say so then, and name no number.
    */
   readonly openAtMost?: number;
+  /** The same for those of `open` with `cannot-tell`. */
+  readonly unsureAtMost?: number;
+  /**
+   * The folder of the person cannot be read at the moment, and the work for them is on hold or about to be. Some of
+   * `open` may have gone for certain, and only the folder says which. So do not call them unknown and do not ask
+   * about them, because every answer about them is refused (`folder-unreadable`). Say so, and ask again soon.
+   */
+  readonly folderUnreadable?: true;
   /**
    * Somebody has said that these went, and the removal tool does not know it yet. Nothing is sent before it
    * does. Try it again with the same `said`.
@@ -353,6 +361,24 @@ export const letterRoutes = {
       went: list(object(letterName), MOST_LETTERS),
       didNotGo: list(object(letterName), MOST_LETTERS),
       cannotTell: list(object(letterName), MOST_LETTERS),
+    }),
+  }),
+  /**
+   * What counts for those with `cannot-tell`, each of them in one of the two. Those in `sendAgain` wait with the
+   * others, go only with another approval, and may arrive twice. The companies in `countAsSent` may never have got
+   * one. So say both before you send this. All of it is saved in one step, or none (`letters-changed`). One that is in
+   * none of them stays as it is, and nothing goes before it has an answer.
+   */
+  sayWhatCounts: route<Sending>()({
+    method: 'POST',
+    url: '/api/people/:personId/letters/open/unsure',
+    access: { person: 'manage' },
+    ownerOnly: true,
+    takesLongLists: true,
+    body: object({
+      sendId: id,
+      sendAgain: list(object(letterName), MOST_LETTERS),
+      countAsSent: list(object(letterName), MOST_LETTERS),
     }),
   }),
   /**

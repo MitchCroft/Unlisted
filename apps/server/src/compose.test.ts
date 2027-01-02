@@ -5,6 +5,8 @@ import {
   asPersonId,
   asRequestRef,
   asSendId,
+  letterName,
+  UpstreamError,
   type Actor,
   type LetterInDoubt,
   type UpstreamRecord,
@@ -24,6 +26,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { compose, composeWorker, openRepositories, type Adapters } from './compose.js';
 import { loadConfig } from './config.js';
 import { fakeRepositories } from './fake-repositories.test-helper.js';
+import { GoneByFolder } from './letters/gone-by-folder.js';
 import { fakeAdapters } from './test-support.js';
 
 const SETTINGS = {
@@ -165,47 +168,47 @@ describe('[audit-trail] how far back the audit trail goes', () => {
 });
 
 describe('[review-approve] which letters have gone so far', () => {
-  it('are those that the removal tool has noted as gone, and not one that came back', async () => {
-    const zoe = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
-    const letterOf = (digit: string): LetterInDoubt => ({
-      ...{ sendId: asSendId('send-1'), jobId: asJobId('job-1'), fingerprint: digit },
-      ...{ ref: asRequestRef(`req-0000000${digit}`), brokerName: `Company ${digit}` },
-      ...{ kind: 'first-letter', state: 'open', isWithFirst: false },
-      letter: {
-        ...{ to: `privacy@company-${digit}.example.org`, subject: 'Request' },
-        text: `Letter ${digit}`,
-      },
-    });
-    const letters = ['1', '2', '3'].map(letterOf);
-    const requestOf = ({ letter, ref }: LetterInDoubt, more: Partial<UpstreamRequest>) =>
-      ({
-        ...{ ref, state: 'sent', answer: 'not_sent', reminder: 'not_written', log: [] },
-        sentLetter: { subject: letter?.subject, text: letter?.text },
-        ...more,
-      }) as unknown as UpstreamRequest;
-    const [went, cameBack, waits] = letters;
-    if (!went || !cameBack || !waits) throw new Error('No letters');
-    const record = {
-      requests: [
-        requestOf(went, {}),
-        requestOf(cameBack, { state: 'bounced', bouncedTo: cameBack.letter?.to ?? '' }),
-        requestOf(waits, { state: 'draft' }),
-      ],
-      waiting: [waits],
-    } as unknown as UpstreamRecord;
-
+  const zoe = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
+  const letterOf = (digit: string): LetterInDoubt => ({
+    ...{ sendId: asSendId('send-1'), jobId: asJobId('job-1'), fingerprint: digit },
+    ...{ ref: asRequestRef(`req-0000000${digit}`), brokerName: `Company ${digit}` },
+    ...{ kind: 'first-letter', state: 'open', isWithFirst: false },
+    letter: {
+      ...{ to: `privacy@company-${digit}.example.org`, subject: 'Request' },
+      text: `Letter ${digit}`,
+    },
+  });
+  const letters = ['1', '2', '3'].map(letterOf);
+  const requestOf = ({ letter, ref }: LetterInDoubt, more: Partial<UpstreamRequest>) =>
+    ({
+      ...{ ref, state: 'sent', answer: 'not_sent', reminder: 'not_written', log: [] },
+      sentLetter: { subject: letter?.subject, text: letter?.text },
+      ...more,
+    }) as unknown as UpstreamRequest;
+  const [went, cameBack, waits] = letters;
+  if (!went || !cameBack || !waits) throw new Error('No letters');
+  const record = {
+    requests: [
+      requestOf(went, {}),
+      requestOf(cameBack, { state: 'bounced', bouncedTo: cameBack.letter?.to ?? '' }),
+      requestOf(waits, { state: 'draft' }),
+    ],
+    waiting: [waits],
+  } as unknown as UpstreamRecord;
+  const partsOfJobs = () => {
     const repositories = fakeRepositories();
     const container = compose(config, { ...adapters, ...repositories });
     const gateway = new FakeUpstreamGateway();
-    vi.spyOn(gateway, 'readRecord').mockResolvedValue(record);
-    const { wentSoFar } = composeWorker({
+    const readRecord = vi.spyOn(gateway, 'readRecord').mockResolvedValue(record);
+    const logger = new RecordingLogger();
+    const fromJobs = composeWorker({
       ...{ repositories, daily: config.daily, createGateway: () => gateway },
       ...{ access: container.access, lettersSoFar: container.lettersSoFar },
       largeRecords: container.largeRecords,
       ...{ mailServers: container.mailServers, secretBox: container.secretBox },
       ...{ unclearMail: container.unclearMail, ids: adapters.ids },
       ...{ notifyChannels: container.notifyChannels, baseUrl: config.baseUrl },
-      ...{ clock: new FakeClock(), timers: new FakeTimers(), logger: new RecordingLogger() },
+      ...{ clock: new FakeClock(), timers: new FakeTimers(), logger },
       folders: new FakePersonFolders(repositories.knownPeople),
       createReplyReader: () => new FakeReplyTextReader(),
       createMailboxTester: () => ({
@@ -213,6 +216,56 @@ describe('[review-approve] which letters have gone so far', () => {
         reader: new FakeReplyTextReader(),
       }),
     });
-    expect((await wentSoFar(zoe, letters)).map(({ ref }) => ref)).toEqual([went.ref]);
+    return { repositories, readRecord, logger, fromJobs };
+  };
+
+  it('are those that the removal tool has noted as gone, and not one that came back', async () => {
+    const { fromJobs } = partsOfJobs();
+    expect((await fromJobs.wentSoFar(zoe, letters)).map(({ ref }) => ref)).toEqual([went.ref]);
+  });
+
+  it('are known while the work is on hold, and not known while the folder cannot be read', async () => {
+    const { repositories, readRecord, logger, fromJobs } = partsOfJobs();
+    const gone = new GoneByFolder({ openJobs: repositories.openJobs, logger });
+    const look = () => gone.of(zoe, letters, fromJobs);
+    const [names, cut] = [
+      new Set([letterName(went)]),
+      { kind: 'job', jobId: asJobId('job-1') } as const,
+    ];
+    const unreadable = () =>
+      readRecord.mockRejectedValue(new UpstreamError('unreadable-record', 'made up'));
+    // The last job was cut off, as the app remembers it.
+    await repositories.requests.replaceMark(zoe, { kind: 'none' }, cut);
+    expect((await fromJobs.holdOf(zoe))?.why).toBe('cut-off');
+    expect(await look()).toEqual(names);
+    unreadable();
+    expect((await fromJobs.holdOf(zoe))?.why).toBe('lost');
+    expect(await look()).toBe('unreadable');
+    readRecord.mockResolvedValue(record);
+
+    // A job waits, so nobody can say that the work is on hold. The letters went all the same.
+    await repositories.jobRepository.add({
+      ...{ id: asJobId('job-2'), personId: zoe, kind: 'act', arguments: {} },
+      ...{ requestedBy: admin.accountId, createdAt: new Date(0) },
+    });
+    expect(await fromJobs.holdOf(zoe)).toBeUndefined();
+    expect(await look()).toEqual(names);
+    unreadable();
+    expect(await look()).toBe('unreadable');
+  });
+
+  it('are asked for only while the work can be on hold, because then the next job stores it', async () => {
+    const { repositories, readRecord, logger } = partsOfJobs();
+    const gone = new GoneByFolder({ openJobs: repositories.openJobs, logger });
+    const wentSoFar = vi.fn(() => Promise.resolve([went]));
+    const holdOf = () => Promise.resolve(undefined);
+    expect(await gone.of(zoe, letters, { holdOf, wentSoFar })).toEqual(new Set());
+    const told = letters.map((letter) => ({ ...letter, state: 'to-mark' as const }));
+    const lost = { why: 'lost', since: undefined, adminsWereTold: true } as const;
+    // Somebody has said already that these went.
+    const held = { holdOf: () => Promise.resolve(lost), wentSoFar };
+    expect(await gone.of(zoe, told, held)).toEqual(new Set());
+    expect(wentSoFar).not.toHaveBeenCalled();
+    expect(readRecord).not.toHaveBeenCalled();
   });
 });

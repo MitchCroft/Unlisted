@@ -115,6 +115,10 @@ export const FIRST_ANSWERS = [
 ] as const satisfies readonly Said[];
 export type FirstSaid = (typeof FIRST_ANSWERS)[number];
 
+/** What counts for a letter of which somebody has said that they cannot tell. */
+export const LAST_ANSWERS = ['send-again', 'count-as-sent'] as const satisfies readonly Said[];
+export type LastSaid = (typeof LAST_ANSWERS)[number];
+
 /** Why an approval may not be sent now. */
 export const WHY_NOT_NOW = [
   /** It has begun before, or is over. */

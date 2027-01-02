@@ -275,6 +275,11 @@ export async function withAnOpenQuestion({ db, schema }: SqliteAppDatabase): Pro
   await db.update(schema.sendingLetter).set({ state: 'open' });
 }
 
+/** The same, and somebody has said that they cannot tell. */
+export async function withAnUnsureAnswer({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.sendingLetter).set({ state: 'cannot-tell' });
+}
+
 /** The last look into each mailbox is over and failed, so reminders wait. */
 export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.job).set({ state: 'failed', finishedAt: NOW });

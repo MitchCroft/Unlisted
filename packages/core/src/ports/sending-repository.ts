@@ -69,7 +69,10 @@ export interface Answer {
   readonly at: Date;
 }
 
-/** What the person says about a list of letters of which nobody has said anything yet. */
+/**
+ * What the person says about a list of letters of which nobody has said anything yet, or what counts for a list of
+ * which they cannot tell.
+ */
 export interface AnswerToList {
   readonly sendId: SendId;
   /** One or more letters of this send, each once. */
