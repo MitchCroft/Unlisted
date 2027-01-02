@@ -19,6 +19,7 @@ import {
   type UpstreamRequest,
   type UpstreamRuns,
   type WaitingForm,
+  type WrittenReminders,
   type WaitingLetter,
 } from '@unlisted/core';
 import type { ServerGateway } from '../../../../apps/server/src/worker/writing-gateway.js';
@@ -136,6 +137,11 @@ export class ToolOnDisk implements ServerGateway {
 
   prepare(): Promise<never> {
     return Promise.reject(new UpstreamError('refused', 'This one writes no letters'));
+  }
+
+  /** Nobody is late here. */
+  writeReminders(personId: PersonId): Promise<WrittenReminders> {
+    return this.change(personId, () => Promise.resolve({ reminders: 0 }));
   }
 
   setAside(personId: PersonId, letter: ShownLetter): Promise<void> {

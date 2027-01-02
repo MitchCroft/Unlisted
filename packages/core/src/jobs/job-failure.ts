@@ -157,6 +157,55 @@ const WHY: Readonly<Record<JobFailure, string>> = {
  */
 export const whyJobFailed = (reason: JobFailure | undefined): string => WHY[reason ?? 'other'];
 
+const WITH_THE_NEXT = 'Unlisted tries again with its next daily round.';
+const IF_IT_STAYS = 'If this stays so, ask whoever runs Unlisted.';
+const NO_NEW_REPLIES =
+  'Until then it writes no reminders, because there may be replies that it does not know of.';
+
+/**
+ * What is said of a job of the daily round in place of `WHY`. Nobody started it, so nobody has to start it again,
+ * and it sends nothing.
+ */
+const WHY_BY_ITSELF: Readonly<Partial<Record<JobFailure, string>>> = {
+  'not-started': `The daily round did not start. ${WITH_THE_NEXT}`,
+  'not-allowed':
+    'The daily round did not start: the owner of this person may not use Unlisted at the moment.',
+  'letters-in-doubt':
+    'The daily round did not start: nobody has said yet whether some letters were sent. Answer that, and ' +
+    'the rounds go on.',
+  'unknown-law':
+    'Some requests were made with a newer version of Unlisted, and this version does not know the law in ' +
+    'them. So it read no replies. Ask whoever runs Unlisted to run the newer version again. Choosing another ' +
+    'place in the details does not help.',
+  folder:
+    'Unlisted cannot use the folder of this person as it is, so there are no daily rounds for now. Ask ' +
+    'whoever runs Unlisted.',
+  system:
+    'The computer that Unlisted runs on did not let it finish its daily round. Ask whoever runs Unlisted. ' +
+    WITH_THE_NEXT,
+  'cut-off': `The daily round was cut off. Nothing was sent. ${WITH_THE_NEXT} ${IF_IT_STAYS}`,
+  'took-too-long': `The daily round took too long, so Unlisted stopped it. ${WITH_THE_NEXT} ${IF_IT_STAYS}`,
+  'app-stopped': `Unlisted was stopped during its daily round. ${WITH_THE_NEXT}`,
+  'wrong-password':
+    'The mailbox did not accept the password, so Unlisted looks for no replies and writes no reminders. ' +
+    'Connect the mailbox again, and the daily rounds go on.',
+  'server-not-usable':
+    'Unlisted could not use the mail server of this mailbox in its daily round. ' +
+    `${NO_NEW_REPLIES} ${WITH_THE_NEXT} If this stays so, the name of the server is not known, or an admin has ` +
+    'to allow it: look at the settings of the mailbox, or ask your admin.',
+  'mailbox-not-read':
+    `Unlisted could not read the mailbox to the end in its daily round. ${NO_NEW_REPLIES} ${WITH_THE_NEXT} ` +
+    'If this stays so, let Unlisted read fewer folders of the mailbox.',
+  upstream: `The removal tool did not finish its part of the daily round. ${WITH_THE_NEXT} ${IF_IT_STAYS}`,
+  other:
+    `Something went wrong in the daily round, and Unlisted cannot say what. ${WITH_THE_NEXT} ` +
+    IF_IT_STAYS,
+};
+
+/** As `whyJobFailed`, for a job that the app began by itself. */
+export const whyRoundFailed = (reason: JobFailure | undefined): string =>
+  WHY_BY_ITSELF[reason ?? 'other'] ?? whyJobFailed(reason);
+
 /** After these, it is certain that the removal tool did not get the answer that somebody pasted. */
 const NOT_GIVEN: readonly (JobFailure | undefined)[] = [
   'not-started',

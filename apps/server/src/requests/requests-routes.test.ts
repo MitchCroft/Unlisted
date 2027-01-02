@@ -14,6 +14,7 @@ import {
   type Hold,
   type JobEnd,
   type JobKind,
+  type NewJob,
   type KnownRequest,
   type LetterInDoubt,
   type MailTestResult,
@@ -165,6 +166,7 @@ async function job(
   kind: JobKind,
   day: number,
   end?: 'running' | JobEnd,
+  more: Pick<NewJob, 'origin'> = {},
 ): Promise<string> {
   number += 1;
   const id = asJobId(`job-${String(number)}`);
@@ -175,6 +177,7 @@ async function job(
     arguments: {},
     requestedBy: owner.accountId,
     createdAt: at(day),
+    ...more,
   });
   if (end === undefined) return id;
   await jobRepository.claimNext({ mark: 'mark', startedAt: at(day), except: [] });
@@ -184,7 +187,7 @@ async function job(
 const done = (day: number): JobEnd => ({ state: 'done', exitCode: 0, finishedAt: at(day) });
 const failed = (
   day: number,
-  failure: 'wrong-password' | 'upstream' | 'unknown-place' | 'unknown-law',
+  failure: 'wrong-password' | 'upstream' | 'unknown-place' | 'unknown-law' | 'mailbox-not-read',
 ): JobEnd => ({
   state: 'failed',
   exitCode: 1,
@@ -1261,6 +1264,13 @@ describe('[job-cycle] what the app did for a person', () => {
       outcome: expect.stringContaining('The mailbox did not accept the password.') as string,
       problemCode: 'MAILBOX-02',
     });
+  });
+
+  it('[schedule] asks nobody to start again what the app began by itself', async () => {
+    const it = await ready();
+    await job(it, 'read_replies', 3, failed(4, 'mailbox-not-read'), { origin: 'schedule' });
+    const [round] = await runs(it);
+    expect(round?.outcome).toContain('Unlisted tries again with its next daily round.');
   });
 
   it.each([

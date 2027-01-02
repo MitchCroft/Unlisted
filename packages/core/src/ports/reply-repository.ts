@@ -54,6 +54,8 @@ export interface LineOfReply {
 
 /** What the app knows of a look that has just read the mailbox, and that no later look can know. */
 export interface ReadInLook {
+  /** When the look began. */
+  readonly at: Date;
   /**
    * Mails whose text may be asked for from now on (`notLookedAt`). Of any other mail, nobody knows whether the
    * removal tool doubted it, so remember that as looked at.
@@ -193,7 +195,7 @@ export interface ReplyRepository {
    * Two of these mails with the same id are one mail if they say the same, as when it is in two folders.
    * Otherwise the sender gave two mails the same id, and both replies are stored.
    *
-   * `read` is saved in the same step. Without it, nothing is known about the mails of which the replies tell.
+   * `read` is saved in the same step, with the doubts in it (`listDoubts`). Without it, nothing is known about the mails of which the replies tell.
    *
    * Answers with the ids of the replies that were stored now, or undefined when there is no such person.
    * Fails with an `UnreadableReplyError` when there is content to store, and nobody can tell whether the
@@ -204,6 +206,12 @@ export interface ReplyRepository {
     mails: readonly SeenMail[],
     read?: ReadInLook,
   ): Promise<readonly ReplyId[] | undefined>;
+  /**
+   * The requests about which the removal tool named a mail that it did not act on (`ReadInLook.doubted`), with
+   * the time of the look that did so first. Unlike for the texts, such a doubt never ends here. Those with a
+   * damaged time have that of the year 1970.
+   */
+  listDoubts(personId: PersonId): Promise<ReadonlyMap<RequestRef, Date>>;
   /** Those that wait for their text (`later`), by request and then by their line. */
   listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]>;
   /**

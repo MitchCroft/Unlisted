@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { JOB_LIMITS } from '../../../jobs/src/index.js';
+import { JOB_LIMITS, LOOK_EVERY_MS } from '../../../jobs/src/index.js';
 import { FakeTimers } from '../fake-timers.js';
 import { LOOKS_EVERY_MS, LooksOften } from './looks-often.test-helper.js';
 
@@ -15,9 +15,20 @@ describe('[job-cycle] the timers with which tests of the whole app look for jobs
     return over;
   };
 
+  it('shorten the wait between two looks for a daily round', async () => {
+    const fake = new FakeTimers();
+    expect(await lasting(new LooksOften(fake), fake, [LOOK_EVERY_MS])).toEqual([LOOKS_EVERY_MS]);
+  });
+
   it('shorten the wait between two looks, and no other', async () => {
     const fake = new FakeTimers();
-    const others = [0, JOB_LIMITS.pollEveryMs - 1, JOB_LIMITS.pollEveryMs + 1, 6_500, 10_000];
+    const others = [
+      0,
+      JOB_LIMITS.pollEveryMs - 1,
+      JOB_LIMITS.pollEveryMs + 1,
+      6_500,
+      LOOK_EVERY_MS + 1,
+    ];
     const waits = [JOB_LIMITS.pollEveryMs, ...others];
     expect(await lasting(new LooksOften(fake), fake, waits)).toEqual([LOOKS_EVERY_MS, ...others]);
     expect(LOOKS_EVERY_MS).toBeLessThan(JOB_LIMITS.pollEveryMs);

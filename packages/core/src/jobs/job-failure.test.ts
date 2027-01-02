@@ -8,6 +8,7 @@ import {
   jobFailureOf,
   whyAnswerFailed,
   whyJobFailed,
+  whyRoundFailed,
 } from './job-failure.js';
 
 const ONE_LETTER = 'If it was sending letters, one may arrive twice.';
@@ -85,6 +86,27 @@ describe('[job-cycle] why a job failed', () => {
 
   it('is not known for a job from before there were reasons, and that is all it says', () => {
     expect(whyJobFailed(undefined)).toBe(whyJobFailed('other'));
+  });
+
+  it('[schedule] is told in other words for a round that nobody started, which is never to be started again', () => {
+    const all = JOB_FAILURES.map((each) => [each, whyRoundFailed(each)] as const);
+    // For these, a round is no different. Only the first four can come from one.
+    const same = all.filter(([each, words]) => words === whyJobFailed(each)).map(([each]) => each);
+    expect(same).toEqual([
+      ...['no-details', 'unknown-place', 'no-mailbox', 'mailbox-stops-reading', 'nothing-sent'],
+      ...['letters-changed', 'which-request', 'still-waits', 'same-answer', 'no-answer-written'],
+      'sending-stopped',
+    ]);
+    for (const [each, words] of all.filter(([each]) => !same.includes(each))) {
+      expect(words, each).not.toMatch(/start it again|start this again|start it yourself|twice/);
+      expect(words, each).toMatch(/daily round|read no replies|looks for no replies/);
+    }
+    expect(whyRoundFailed(undefined)).toBe(whyRoundFailed('other'));
+    expect(whyRoundFailed('mailbox-not-read')).toBe(
+      'Unlisted could not read the mailbox to the end in its daily round. Until then it writes no ' +
+        'reminders, because there may be replies that it does not know of. Unlisted tries again with its ' +
+        'next daily round. If this stays so, let Unlisted read fewer folders of the mailbox.',
+    );
   });
 
   it('says that nothing was sent only when that is certain', () => {

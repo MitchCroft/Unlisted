@@ -8,7 +8,7 @@ import {
   type PersonFolders,
   type UpToDate,
 } from '@unlisted/core';
-import type { JobRunner } from '@unlisted/jobs';
+import type { JobRunner, Scheduler } from '@unlisted/jobs';
 
 export interface WorkerParts {
   readonly folders: Pick<PersonFolders, 'setUp'>;
@@ -16,6 +16,8 @@ export interface WorkerParts {
   readonly pastedAnswers: Pick<PastedAnswers, 'removeLeft'>;
   /** Its handlers and its queue are the guarded ones (`RecordCheck.guard`). */
   readonly runner: Pick<JobRunner, 'start' | 'stop'>;
+  /** Asks for the jobs of the daily rounds. */
+  readonly scheduler: Pick<Scheduler, 'start' | 'stop'>;
   /** The one that the handlers use. Alone it does what they could not. */
   readonly upToDate: Pick<UpToDate, 'start' | 'stop'>;
   readonly logger: Logger;
@@ -66,6 +68,7 @@ export class Worker {
     if (!this.isReady) return;
     this.parts.upToDate.start();
     this.parts.runner.start();
+    this.parts.scheduler.start();
   }
 
   /**
@@ -73,7 +76,8 @@ export class Worker {
    * when one has not ended by then. It ends together with the process, so end that soon.
    */
   async stop(): Promise<boolean> {
-    const [allEnded] = await Promise.all([this.parts.runner.stop(), this.parts.upToDate.stop()]);
+    const { runner, scheduler, upToDate } = this.parts;
+    const [allEnded] = await Promise.all([runner.stop(), upToDate.stop(), scheduler.stop()]);
     return allEnded;
   }
 }

@@ -590,6 +590,20 @@ If somebody looked for replies with a version that does not have this message ye
 
 If it comes back, or more than one person has it, something else changed the database, or the disk fails. Put back a backup from before that.
 
+### JOB-12: The daily round does not come, or cannot go on
+
+**What it means.** Once a day, Unlisted looks for replies for each person, and then writes the reminders that are due. This did not work, or the clock of the computer is not right. Nothing was sent, because a round never sends. Until it works again, people can still look for replies with the button.
+
+**How to check.** The log says which of these it is:
+
+- **"The clock of this computer is behind the last daily round"**: the clock was ahead for a while, or it is behind now. `today` is the day that it shows.
+- **"The app could not look whose daily round is due"**: the database did not answer, or something in it is wrong. `error` and `code` say more. If everything else works, it is most likely over already.
+- **"The daily round of a person could not go on"**: only one person is affected, and the log has their id.
+
+A round that only waits is no fault. Then the log says "The daily round of a person waits" without a code, and why: for example the account of the owner is disabled, or nobody has said yet whether some letters went.
+
+**How to fix it.** For the clock: set it, and let the computer keep it right by itself (most systems do that over the internet). Nobody has a round on the day on which Unlisted notices this. From the next day on, the rounds go by the clock as it is. For the database: see the other entries that the log names at the same time. Unlisted tries again every few seconds, and every 10 minutes for a single person. The log says each cause once, until all goes well again.
+
 ## Mailboxes
 
 ### MAILBOX-01: The port of a mail server is one that Unlisted or its database uses

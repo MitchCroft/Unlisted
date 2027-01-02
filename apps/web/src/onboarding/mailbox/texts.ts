@@ -35,7 +35,7 @@ export const texts = {
   byHandOver: 'Saved. Until a mailbox is connected, you still send every letter yourself.',
   notChosen: 'How the letters go could not be saved',
   withoutMailbox:
-    'Unlisted reads no replies then, and writes no reminders by itself. When a company answers, add the answer to its request. You can connect a mailbox here at any time.',
+    'Unlisted reads no replies then. When a company answers, add the answer to its request. Otherwise Unlisted writes a reminder after some weeks. You check it, and send it yourself. You can connect a mailbox here at any time.',
   ownerForGood:
     'You can finish the set-up like this. Only the owner can choose it for good: until then the overview says that no mailbox is connected.',
   onlyOwnerChooses: 'Only the owner of these requests can change how the letters go.',

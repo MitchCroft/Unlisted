@@ -25,6 +25,7 @@ import type {
   ReplyOrigin,
   ReplySummary,
   ReplyTexts,
+  RequestRef,
   SeenMail,
 } from '@unlisted/core';
 import type * as schema from '../schema/sqlite.js';
@@ -221,6 +222,25 @@ export const notDone = { tries: 0, isDone: false };
 export const marksToKeep = (read: ReadInLook | undefined): readonly string[] => [
   ...new Set([...(read?.toFetch ?? []).map(markOf), ...(read?.doubted ?? []).map(doubtOf)]),
 ];
+
+/** The rows of `request_doubt`. */
+export const doubtRows = (
+  personId: PersonId,
+  read: ReadInLook | undefined,
+): readonly (typeof schema.requestDoubt.$inferInsert)[] =>
+  [...new Set(read?.doubted)].map((requestRef) => ({
+    ...{ personId, requestRef, since: read?.at ?? new Date(0) },
+  }));
+
+export const toDoubts = (
+  rows: readonly { readonly requestRef: string; readonly since: unknown }[],
+): ReadonlyMap<RequestRef, Date> =>
+  new Map(
+    rows.map(({ requestRef, since }) => {
+      const time = typeof since === 'number' ? new Date(since) : since;
+      return [asRequestRef(requestRef), isTime(time) ? time : new Date(0)];
+    }),
+  );
 
 /** Those of the replies that wait for a text and cannot get one. `marks` has all doubts that are there. */
 export const withDoubt = <Row extends { readonly ref: string }>(

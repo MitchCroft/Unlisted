@@ -55,6 +55,7 @@ import {
   keptForColumn,
   keptForIn,
   marksOf,
+  doubtRows,
   marksToKeep,
   notDone,
   replyRows,
@@ -66,12 +67,13 @@ import {
   toReplyTexts,
   whatToPaste,
   whatToSave,
+  toDoubts,
   withDoubt,
   withoutText,
   type SummaryValues,
 } from './reply-row.js';
 
-const { person, reply, seenMail } = schema;
+const { person, reply, requestDoubt, seenMail } = schema;
 
 /**
  * SQLite stores any type of value in any column, and Drizzle then fails for the whole query. So the
@@ -160,6 +162,9 @@ export class SqliteReplyRepository implements ReplyRepository {
           .onConflictDoNothing()
           .run();
       }
+      for (const rows of inPortions(doubtRows(personId, read))) {
+        tx.insert(requestDoubt).values(rows).onConflictDoNothing().run();
+      }
       const last = tx
         .select({ number: sql<number | null>`max(${reply.number})` })
         .from(reply)
@@ -197,6 +202,18 @@ export class SqliteReplyRepository implements ReplyRepository {
       }
       return added;
     });
+  }
+
+  listDoubts(personId: PersonId): Promise<ReadonlyMap<RequestRef, Date>> {
+    return answered(() =>
+      toDoubts(
+        this.db
+          .select({ requestRef: requestDoubt.requestRef, since: sql`${requestDoubt.since}` })
+          .from(requestDoubt)
+          .where(eq(requestDoubt.personId, personId))
+          .all(),
+      ),
+    );
   }
 
   listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {

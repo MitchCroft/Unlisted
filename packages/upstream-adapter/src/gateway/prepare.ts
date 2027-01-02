@@ -1,11 +1,15 @@
 import {
+  isReminderDue,
   NOTHING_KEPT_BACK,
   problemCodeOf,
   UpstreamError,
   type LettersWritten,
   type PrepareOptions,
   type PrepareResult,
+  type RemindersToWrite,
   type RequestRef,
+  type WrittenReminders,
+  whyKeptBack,
 } from '@unlisted/core';
 import type { McpSession, ToolArguments } from '../mcp/index.js';
 import { decode, isRecord, isString, own, parseJsonRecord } from '../state/json.js';
@@ -71,6 +75,29 @@ export async function prepare(
     // This asks the registry only if the list is from before an update, and takes that one in then.
     await askFirst(upstream, 'fdb_status');
     return undefined;
+  });
+}
+
+/** Only the reminders. See `UpstreamGateway.writeReminders`. */
+export async function writeReminders(
+  job: PersonJob,
+  { keptBack, now }: RemindersToWrite,
+): Promise<WrittenReminders> {
+  return job.run(async (upstream) => {
+    await requireRecord(job);
+    // A list from before an update of upstream is replaced with the first call, whichever that is.
+    await askFirst(upstream, 'fdb_status');
+    // Upstream writes one that was set aside again each time, with two more lines in its history. Every day, that
+    // would be many.
+    const isAnyDue = job
+      .leftRecord()
+      .requests.some(
+        (request) =>
+          isReminderDue(request, now) && whyKeptBack(keptBack, request.ref) === undefined,
+      );
+    const reminders = isAnyDue ? await listed(upstream, 'fdb_chase', 'reminders') : [];
+    const setAside = await setRemindersAside(job, upstream, keptBack);
+    return { reminders: reminders.filter((ref) => !setAside.has(ref)).length };
   });
 }
 

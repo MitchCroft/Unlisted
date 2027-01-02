@@ -1,4 +1,10 @@
-import type { KeptBack, PersonProfile, RequestRef, UpstreamRequest } from '@unlisted/core';
+import {
+  NOTHING_KEPT_BACK,
+  type KeptBack,
+  type PersonProfile,
+  type RequestRef,
+  type UpstreamRequest,
+} from '@unlisted/core';
 import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, type TestContext } from 'vitest';
 import {
@@ -251,6 +257,74 @@ export function describePrepareContract(create: CreateGatewayHarness): void {
           reminders: 1,
         });
         expect(await requestIn(harness, one)).toMatchObject({ reminder: 'queued' });
+      });
+    });
+
+    describe('[schedule] writing only the reminders that are due', () => {
+      const due = (keptBack = NOTHING_KEPT_BACK) => ({ keptBack, now: new Date() });
+      const waitingIn = async ({ gateway, person }: GatewayHarness) =>
+        (await gateway.readRecord(person)).waiting.map(({ ref, followUp }) => [ref, followUp]);
+
+      it('writes none before the time is over, then one for each company, and nothing else ever', async (test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person } = harness;
+        const [late, waits] = await twoLetters(harness);
+        await harness.letterWent(late.ref);
+        const before = await gateway.readRecord(person);
+        expect(await gateway.writeReminders(person, due(), NEVER_STOPS)).toEqual({ reminders: 0 });
+        expect((await gateway.readRecord(person)).requests).toEqual(before.requests);
+
+        harness.waitingTimeIsOver();
+        expect(await gateway.writeReminders(person, due(), NEVER_STOPS)).toEqual({ reminders: 1 });
+        expect(await waitingIn(harness)).toEqual([
+          [late.ref, 'reminder'],
+          [waits.ref, undefined],
+        ]);
+        expect(await requestIn(harness, late.ref)).toMatchObject({ reminder: 'queued' });
+        for (let day = 0; day < 3; day += 1) {
+          expect(await gateway.writeReminders(person, due(), NEVER_STOPS)).toEqual({
+            reminders: 0,
+          });
+        }
+        const { requests } = await gateway.readRecord(person);
+        expect(requests).toHaveLength(before.requests.length);
+        expect(await waitingIn(harness)).toHaveLength(2);
+      });
+
+      it('leaves one out that must not go, day after day, without a line more in its history', async (test) => {
+        const harness = await create(test.onTestFinished);
+        const { gateway, person } = harness;
+        const [one, other] = await twoLetters(harness);
+        await harness.letterWent(one.ref);
+        await harness.letterWent(other.ref);
+        harness.waitingTimeIsOver();
+        const keptBack: KeptBack = {
+          requests: new Map([[one.ref, { reason: 'left-out', since: undefined }]]),
+          damaged: [],
+        };
+        expect(await gateway.writeReminders(person, due(keptBack), NEVER_STOPS)).toEqual({
+          reminders: 1,
+        });
+        const linesOf = async () => (await requestIn(harness, one.ref)).log.length;
+        const lines = await linesOf();
+        for (let day = 0; day < 3; day += 1) {
+          expect(await gateway.writeReminders(person, due(keptBack), NEVER_STOPS)).toEqual({
+            reminders: 0,
+          });
+          expect(await waitingIn(harness)).toEqual([[other.ref, 'reminder']]);
+        }
+        expect(await linesOf()).toBe(lines);
+        expect(await gateway.writeReminders(person, due(), NEVER_STOPS)).toEqual({ reminders: 1 });
+        // And it is taken out again when somebody leaves it out only now.
+        await gateway.writeReminders(person, due(keptBack), NEVER_STOPS);
+        expect(await waitingIn(harness)).toEqual([[other.ref, 'reminder']]);
+      });
+
+      it('refuses a person without details', async (test) => {
+        const { gateway, newPerson } = await create(test.onTestFinished);
+        await expect(gateway.writeReminders(newPerson, due(), NEVER_STOPS)).rejects.toMatchObject(
+          REFUSED,
+        );
       });
     });
 

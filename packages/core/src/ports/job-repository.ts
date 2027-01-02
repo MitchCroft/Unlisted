@@ -1,7 +1,7 @@
 import type { AccountId, JobId, PersonId } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
 import type { JobFailure } from '../jobs/job-failure.js';
-import type { Job, JobKind } from '../jobs/job.js';
+import type { Job, JobKind, JobOrigin } from '../jobs/job.js';
 
 export interface NewJob {
   readonly id: JobId;
@@ -9,6 +9,8 @@ export interface NewJob {
   readonly kind: JobKind;
   readonly arguments: JobArguments;
   readonly requestedBy: AccountId;
+  /** As in `Job`. */
+  readonly origin?: JobOrigin;
   readonly createdAt: Date;
 }
 
@@ -46,7 +48,7 @@ export type JobEnd = {
 } & ({ readonly state: 'done' } | { readonly state: 'failed'; readonly failure: JobFailure });
 
 /** A failed job about which nobody was told yet. */
-export interface UntoldJob extends Pick<Job, 'id' | 'personId'> {
+export interface UntoldJob extends Pick<Job, 'id' | 'personId' | 'origin'> {
   readonly failure: JobFailure;
 }
 
@@ -123,6 +125,14 @@ export interface JobRepository {
    * the app noted reasons are never among them.
    */
   listUntold(): Promise<readonly UntoldJob[]>;
-  /** Harmless when it was called before, and for a job that is gone. */
+  /**
+   * When people were last told, up to `now`, that a job of the schedule failed for this person and for this
+   * reason. Undefined when they never were.
+   */
+  lastTold(personId: PersonId, failure: JobFailure, now: Date): Promise<Date | undefined>;
+  /**
+   * `at` is when they had the message that is about this job. Harmless when it was called before, and for a job
+   * that is gone.
+   */
   markTold(jobId: JobId, at: Date): Promise<void>;
 }

@@ -20,9 +20,11 @@ import type {
   DeliveryProblem,
   EventKind,
   EventSeverity,
+  HowOften,
   JobArguments,
   JobFailure,
   JobKind,
+  JobOrigin,
   JobState,
   News,
   LetterPart,
@@ -350,6 +352,7 @@ export const job = pgTable(
     kind: text('kind').$type<JobKind>().notNull(),
     state: text('state').$type<JobState>().notNull(),
     arguments: json('arguments').$type<JobArguments>().notNull().default({}),
+    origin: text('origin').$type<JobOrigin | 'person'>().notNull().default('person'),
     requestedBy: text('requested_by').references(() => account.id, { onDelete: 'set null' }),
     createdAt: time('created_at').notNull(),
     startedAt: time('started_at'),
@@ -372,6 +375,9 @@ export const job = pgTable(
     uniqueIndex('job_one_running_per_person')
       .on(table.personId)
       .where(sql`${table.state} = 'running'`),
+    uniqueIndex('job_one_open_of_schedule')
+      .on(table.origin)
+      .where(sql`${table.origin} = 'schedule' and ${table.state} in ('queued', 'running')`),
   ],
 );
 
@@ -656,6 +662,38 @@ export const mailboxLook = pgTable('mailbox_look', {
   hadMore: flag('had_more').notNull().default(false),
   lookedMyselfAt: time('looked_myself_at'),
 });
+
+export const personSchedule = pgTable('person_schedule', {
+  personId: text('person_id')
+    .primaryKey()
+    .references(() => person.id, { onDelete: 'cascade' }),
+  minute: integer('minute').notNull(),
+  begunOn: text('begun_on').notNull(),
+  begunThatDay: integer('begun_that_day').notNull(),
+  wroteNewOn: text('wrote_new_on').notNull(),
+  jobId: text('job_id'),
+  behindSince: text('behind_since'),
+  version: integer('version').notNull(),
+});
+
+export const appSetting = pgTable('app_setting', {
+  id: text('id').primaryKey(),
+  howOften: text('how_often').$type<HowOften>().notNull(),
+});
+
+export const requestDoubt = pgTable(
+  'request_doubt',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+    since: time('since').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'request_doubt_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
 
 export const pastedReply = pgTable(
   'pasted_reply',

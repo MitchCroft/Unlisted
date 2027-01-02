@@ -5,6 +5,7 @@ export type ServerGateway = Pick<
   UpstreamGateway,
   | 'setProfile'
   | 'prepare'
+  | 'writeReminders'
   | 'readRecord'
   | 'setAside'
   | 'markSent'
@@ -28,12 +29,16 @@ export type ReadingGateway = Pick<ServerGateway, 'readReplies' | 'readRecord'>;
 export type ListingGateway = Pick<ServerGateway, 'listForms' | 'readRecord'>;
 
 /** What writes letters and reads the record of a person. It has no way to send one. */
-export type WritingGateway = Pick<ServerGateway, 'setProfile' | 'prepare' | 'readRecord'>;
+export type WritingGateway = Pick<
+  ServerGateway,
+  'setProfile' | 'prepare' | 'writeReminders' | 'readRecord'
+>;
 
 /** The type alone would leave the other methods there, for whoever gets around it. */
 export const onlyWriting = (gateway: WritingGateway): WritingGateway => ({
   setProfile: (...given) => gateway.setProfile(...given),
   prepare: (...given) => gateway.prepare(...given),
+  writeReminders: (...given) => gateway.writeReminders(...given),
   readRecord: (...given) => gateway.readRecord(...given),
 });
 

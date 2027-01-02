@@ -11,6 +11,7 @@ import {
   asAccountId,
   asPersonId,
   type LettersToCheck,
+  type PersonId,
   type RunAnswer,
   type SavedPerson,
   type Sending,
@@ -142,12 +143,13 @@ async function make(
   // An admin says that this is right.
   await idle();
   const personId = asPersonId(id);
-  const home = join(dataRoot, 'people', id);
+  const homeOf = (whose: string): string => join(dataRoot, 'people', whose);
+  const home = homeOf(id);
   cpSync(zoe.home, home, { recursive: true });
   const { folderDetails, openJobs, requests: repository, sendings } = repositories;
   const gateway = {
-    readRecord: async () => {
-      const { record } = await readCountingRecord(home);
+    readRecord: async (whose: PersonId = personId) => {
+      const { record } = await readCountingRecord(homeOf(whose));
       if (record === undefined) throw new Error('There is no record');
       return record;
     },
@@ -164,10 +166,10 @@ async function make(
     accountId: asAccountId('9f0c1b52-7d7e-4a55-9a0e-1c2d3e4f5a6b'),
     role: 'admin',
   } as const;
-  const useWhatIsThere = async () => {
-    const look = await check.look(admin, personId);
+  const useWhatIsThere = async (whose = personId) => {
+    const look = await check.look(admin, whose);
     if (!look.ok || look.problem === undefined) throw new Error(JSON.stringify(look));
-    expect(await check.useWhatIsThere(admin, personId, look.fingerprint)).toEqual({ ok: true });
+    expect(await check.useWhatIsThere(admin, whose, look.fingerprint)).toEqual({ ok: true });
   };
   await useWhatIsThere();
   await folderDetails.noteVersion(personId, basedOn);
@@ -238,6 +240,7 @@ async function make(
     folder,
     /** The folder of the person, which the removal tool works with. */
     home,
+    homeOf,
     /** An admin has looked at a folder that something else has changed, and says that it is right. */
     useWhatIsThere,
     personId,

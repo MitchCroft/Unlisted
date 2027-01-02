@@ -2,6 +2,7 @@ import {
   mailProblemCode,
   whyAnswerFailed,
   whyJobFailed,
+  whyRoundFailed,
   type Job,
   type JobKind,
   type RunAnswer,
@@ -34,6 +35,7 @@ export function runAnswer(
   lettersWritten?: number,
 ): RunAnswer {
   const { id, kind, state, createdAt, startedAt, finishedAt, failure } = job;
+  const whyFailed = job.origin === undefined ? whyJobFailed : whyRoundFailed;
   const isAnswer = job.arguments.action === 'add-reply';
   return {
     id,
@@ -44,7 +46,7 @@ export function runAnswer(
       state === 'done'
         ? (result ?? (isAnswer ? ANSWER_NOTED : DONE[kind]))
         : state === 'failed'
-          ? (isAnswer ? whyAnswerFailed : whyJobFailed)(failure)
+          ? (isAnswer ? whyAnswerFailed : whyFailed)(failure)
           : undefined,
     problemCode: codeOf(failure),
     needs,

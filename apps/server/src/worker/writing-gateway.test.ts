@@ -19,7 +19,7 @@ describe('[job-cycle] what the server can use of upstream', () => {
     const all: object = onlyForServer(upstream);
     expect(Object.keys(all).sort()).toEqual([
       ...['addReply', 'listForms', 'markSent', 'prepare', 'readRecord', 'readReplies'],
-      ...['reportForm', 'sendQueued', 'setAside', 'setProfile'],
+      ...['reportForm', 'sendQueued', 'setAside', 'setProfile', 'writeReminders'],
     ]);
     const reading: object = onlyReading(upstream);
     expect(Object.keys(reading).sort()).toEqual(['readRecord', 'readReplies']);
@@ -38,13 +38,16 @@ describe('[job-cycle] what the server can use of upstream', () => {
       'sendQueued',
       'setAside',
       'setProfile',
+      'writeReminders',
     ]);
     expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);
   });
 
   it('has no way to send a letter for the jobs that write, whatever its type says', () => {
     const gateway: object = onlyWriting(new FakeUpstreamGateway());
-    expect(Object.keys(gateway).sort()).toEqual(['prepare', 'readRecord', 'setProfile']);
+    expect(Object.keys(gateway).sort()).toEqual([
+      ...['prepare', 'readRecord', 'setProfile', 'writeReminders'],
+    ]);
     expect(Object.getPrototypeOf(gateway)).toBe(Object.prototype);
   });
 

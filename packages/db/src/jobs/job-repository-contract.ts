@@ -434,6 +434,54 @@ export function describeJobRepositoryContract(
       expect(await jobs.listUntold()).toEqual([all[2]]);
     });
 
+    it('[schedule] knows a job that nobody asked for, in all that it returns', async () => {
+      await add(newJob('job-1', ann, { origin: 'schedule' }), newJob('job-2', ben));
+      expect(await jobs.claimNext(next())).toMatchObject({ id: 'job-1', origin: 'schedule' });
+      expect(await jobs.claimNext(next({ mark: 'mark-2' }))).not.toHaveProperty('origin');
+      expect(await jobs.find(ann, id('job-1'))).toMatchObject({ origin: 'schedule' });
+      expect((await jobs.listNewest(ben, 5))[0]).not.toHaveProperty('origin');
+      const end = { state: 'failed', exitCode: 1, finishedAt: at(5), failure: 'upstream' } as const;
+      await jobs.finish(start('job-1'), end);
+      await jobs.finish(start('job-2', 'mark-2'), { ...end, finishedAt: at(6) });
+      expect(await jobs.listUntold()).toEqual([
+        { id: 'job-1', personId: ann, failure: 'upstream', origin: 'schedule' },
+        { id: 'job-2', personId: ben, failure: 'upstream' },
+      ]);
+    });
+
+    it('[schedule] says when somebody was last told of the same failure of the schedule', async () => {
+      const told = async (
+        jobId: string,
+        when: Date,
+        failure: JobFailure = 'upstream',
+        more: Partial<NewJob> = { origin: 'schedule' },
+        personId = ann,
+      ): Promise<void> => {
+        await add(newJob(jobId, personId, more));
+        await claim();
+        await jobs.finish(start(jobId), {
+          state: 'failed',
+          exitCode: 1,
+          finishedAt: at(5),
+          failure,
+        });
+        await jobs.markTold(id(jobId), when);
+      };
+      const last = () => others.lastTold(ann, 'upstream', at(30));
+      await told('pressed', at(20), 'upstream', {});
+      await told('of-ben', at(20), 'upstream', { origin: 'schedule' }, ben);
+      await told('other', at(20), 'folder');
+      expect(await last()).toBeUndefined();
+      await told('job-1', at(10));
+      await told('job-2', at(8));
+      // With a clock that was wrong.
+      await told('later', at(31));
+      expect(await last()).toEqual(at(10));
+      await add(newJob('untold', ann, { origin: 'schedule' }));
+      await claim();
+      expect(await last()).toEqual(at(10));
+    });
+
     it('[isolation-rule-6] keeps no other reason than one from the list', async () => {
       await failing('job-1', ann, 'marker of Ann' as JobFailure);
       expect(await jobs.find(ann, id('job-1'))).toMatchObject({ failure: 'other' });

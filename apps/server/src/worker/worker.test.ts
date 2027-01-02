@@ -25,6 +25,12 @@ function world(fail: Readonly<Record<string, Error>> = {}, hasEnded = true) {
         return Promise.resolve(hasEnded);
       },
     },
+    scheduler: {
+      start: () => {
+        calls.push('startRounds');
+      },
+      stop: call('stopRounds'),
+    },
     upToDate: {
       start: () => {
         calls.push('look');
@@ -45,7 +51,7 @@ describe('[job-cycle] the start of the jobs', () => {
     await worker.setUp();
     expect(calls).toEqual(['removeLeft', 'setUp', 'makeMissing']);
     worker.start();
-    expect(calls.slice(3)).toEqual(['look', 'start']);
+    expect(calls.slice(3)).toEqual(['look', 'start', 'startRounds']);
     expect(logger.entries).toEqual([]);
   });
 
@@ -93,6 +99,6 @@ describe('[job-cycle] the start of the jobs', () => {
   it.each([true, false])('says whether every job has ended: %s', async (hasEnded) => {
     const { calls, worker } = world({}, hasEnded);
     expect(await worker.stop()).toBe(hasEnded);
-    expect(calls).toEqual(['stop', 'stopLooking']);
+    expect(calls).toEqual(['stop', 'stopLooking', 'stopRounds']);
   });
 });

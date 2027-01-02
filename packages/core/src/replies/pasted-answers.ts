@@ -93,6 +93,7 @@ export class PastedAnswers {
         return isSaved;
       },
       listUntold: () => queue.listUntold(),
+      lastTold: (personId, failure, now) => queue.lastTold(personId, failure, now),
       markTold: async (jobId, at) => {
         // First, so that it is done again if the app ends in between.
         await this.removeLeft();

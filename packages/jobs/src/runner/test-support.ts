@@ -75,7 +75,7 @@ export class ControlledHandler implements JobHandler {
 
 export type Method = keyof JobRepository | keyof AccessRepository | 'raise';
 /** What the runner does to tell people of failed jobs. The queue goes on without it. */
-export const TELLING: readonly Method[] = ['listUntold', 'raise', 'markTold'];
+export const TELLING: readonly Method[] = ['listUntold', 'lastTold', 'raise', 'markTold'];
 /** Stands between a process and the database. It can fail, wait, or answer something else. */
 export type Interference = <T>(method: Method, call: () => Promise<T>) => Promise<T>;
 
@@ -187,6 +187,8 @@ export class AppProcess {
         failAbandoned: (job, at, failure) =>
           call('failAbandoned', () => database.failAbandoned(job, at, failure)),
         listUntold: () => call('listUntold', () => database.listUntold()),
+        lastTold: (person, failure, now) =>
+          call('lastTold', () => database.lastTold(person, failure, now)),
         markTold: (job, at) => call('markTold', () => database.markTold(job, at)),
       },
       rights: {

@@ -26,6 +26,7 @@ import {
   MailServersForAdmins,
   Messages,
   MailboxLooks,
+  MayRemind,
   MailboxTests,
   Mailboxes,
   NewPersonFolders,
@@ -106,6 +107,7 @@ import {
   type Timers,
   type TokenGenerator,
   type UpstreamRuns,
+  type ScheduleRepository,
   type WaitingFormRepository,
   type SignedInAnew,
   type WaitingPerson,
@@ -130,6 +132,7 @@ import {
   createSendingRepository,
   createServiceAccountRepository,
   createLinkRepository,
+  createScheduleRepository,
   createSessionRepository,
   createWaitingFormRepository,
   databasePort,
@@ -137,7 +140,7 @@ import {
   openExistingDatabase,
   type DatabaseOptions,
 } from '@unlisted/db';
-import { DiskPersonFolders, JobQueue, JobRunner, NodeTimers } from '@unlisted/jobs';
+import { DiskPersonFolders, JobQueue, JobRunner, NodeTimers, Scheduler } from '@unlisted/jobs';
 import { NtfyChannel } from '@unlisted/notify-ntfy';
 import {
   JURISDICTION_EXPORT,
@@ -659,6 +662,8 @@ export interface Repositories {
   /** Texts on their way to the removal tool. Each goes when its job has ended. */
   readonly pastedAnswers: PastedAnswerRepository;
   readonly waitingForms: WaitingFormRepository;
+  /** When the daily round of each person comes. */
+  readonly schedule: ScheduleRepository;
 }
 
 /** Those that `compose` needs. The others are for the jobs. */
@@ -715,6 +720,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     channels: createChannelRepository(database),
     pastedAnswers: createPastedAnswerRepository(database),
     waitingForms: createWaitingFormRepository(database),
+    schedule: createScheduleRepository(database),
     close: () => database.close(),
   };
 }
@@ -943,6 +949,8 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     mailboxes: credentialRepository,
   });
   const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
+  const places = new KnownPlaces(JURISDICTION_EXPORT);
+  const mailboxes = new CredentialStore(credentialRepository, needs.secretBox, ids);
   const questions = new OpenQuestions({ sendings, readModel, logger });
   const keeper = new ReplyKeeper({ repository: repositories.replies, clock, ids, logger });
   const sending = withoutReadingMail(gateway);
@@ -964,7 +972,12 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
       listing({
         ...createWritingHandlers({
           ...{ people, folderDetails, questions, remindersWait, lettersSoFar, logger },
-          keptBackReminders,
+          ...{ keptBackReminders, clock },
+          mayRemind: new MayRemind({
+            looks: repositories.looks,
+            mailboxes,
+            clock,
+          }),
           gateway: onlyWriting(gateway),
         }),
         send_approved: new SendApproved({
@@ -993,7 +1006,15 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     needs.largeRecords.around(lettersSoFar.around(handlers)),
     pastedAnswers.forgetWith(repositories.jobRepository),
   );
+  const scheduler = new Scheduler({
+    repository: repositories.schedule,
+    ...{ access, people, check, sendings, clock, timers, ids, logger },
+    mailboxes,
+    hasLetters: (place) => places.of({ place })?.hasLetters === true,
+    timeZone: needs.daily.timeZone,
+  });
   const worker = new Worker({
+    scheduler,
     folders,
     newFolders: new NewPersonFolders(people, folders, logger),
     pastedAnswers,

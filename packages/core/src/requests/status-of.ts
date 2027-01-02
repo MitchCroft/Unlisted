@@ -56,6 +56,16 @@ export function statusOf(request: RequestSummary, context: StatusContext): Statu
 /** The states in which upstream writes a reminder that goes by mail, or leaves one waiting. */
 const CAN_BE_REMINDED: readonly string[] = ['sent', 'acknowledged', 'answered', 'suppressed'];
 
+/** Whether upstream writes a reminder for this request now, if it is asked to. */
+export const isReminderDue = (
+  { dueAt, reminder, state }: Pick<RequestSummary, 'dueAt' | 'reminder' | 'state'>,
+  now: Date,
+): boolean =>
+  CAN_BE_REMINDED.includes(state) &&
+  reminder === 'not_written' &&
+  dueAt !== undefined &&
+  dueAt.getTime() <= now.getTime();
+
 /**
  * Why the reminder of this request does not go, when that decides anything: undefined also where it went
  * already, or where upstream writes none.

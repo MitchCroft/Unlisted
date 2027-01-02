@@ -23,6 +23,9 @@ export type JobKind = (typeof JOB_KINDS)[number];
  */
 export type JobState = 'queued' | 'running' | 'done' | 'failed';
 
+/** Who asked for a job, when that was not a person: the daily round (`packages/core/src/schedule`). */
+export type JobOrigin = 'schedule';
+
 /** One run of upstream for one person, as it is recorded. */
 export interface Job {
   readonly id: JobId;
@@ -30,6 +33,8 @@ export interface Job {
   readonly kind: JobKind;
   readonly state: JobState;
   readonly arguments: JobArguments;
+  /** Left out when somebody asked for it. Then `requestedBy` is that one, and otherwise the owner. */
+  readonly origin?: JobOrigin;
   /** Undefined when that account has since been deleted. */
   readonly requestedBy: AccountId | undefined;
   readonly createdAt: Date;

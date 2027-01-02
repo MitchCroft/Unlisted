@@ -61,6 +61,16 @@ export interface UpstreamGateway {
     onWritten?: LettersWritten,
   ): Promise<PrepareResult>;
   /**
+   * Writes the reminders that are due, and nothing else: it asks no registry for a newer list of companies, as
+   * long as the one that is there fits this version, and writes to nobody new. Those that are kept back are set
+   * aside as with `prepare`. When only such ones are due, upstream is not asked to write any.
+   */
+  writeReminders(
+    personId: PersonId,
+    what: RemindersToWrite,
+    stop: StopSignal,
+  ): Promise<WrittenReminders>;
+  /**
    * Throws a waiting letter away. For a first letter this also leaves the broker out from now on. For
    * an answer the request stays, and no new one comes before the broker writes again. A reminder is
    * written again by the next `prepare`, unless that is told to keep it back (`PrepareOptions.keptBack`).
@@ -181,6 +191,18 @@ export interface PrepareOptions extends ChosenCompanies {
    * this ends, also one that waits from a job that was cut off. None of them is counted.
    */
   readonly keptBack?: KeptBack;
+}
+
+export interface RemindersToWrite {
+  /** As in `PrepareOptions`. */
+  readonly keptBack: KeptBack;
+  /** Only to see whether any is due that is not kept back. Upstream goes by its own clock. */
+  readonly now: Date;
+}
+
+export interface WrittenReminders {
+  /** Without those that were set aside. */
+  readonly reminders: number;
 }
 
 /** Is told how many new first letters one `prepare` has written so far. Forms and reminders are not among them. */

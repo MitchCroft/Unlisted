@@ -4,6 +4,7 @@ import {
   asEventId,
   requestsIn,
   whyJobFailed,
+  whyRoundFailed,
   type Actor,
   type Message,
   type MessageAnswer,
@@ -172,7 +173,10 @@ function toAnswer(
     isRead,
     requests,
     unnamed: requestsIn(payload).filter((ref) => !named.has(ref)).length,
-    why: kind === 'job_failed' ? whyJobFailed(payload.reason) : undefined,
+    why:
+      kind === 'job_failed'
+        ? (payload.byItself ? whyRoundFailed : whyJobFailed)(payload.reason)
+        : undefined,
   };
 }
 
