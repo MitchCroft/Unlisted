@@ -12,8 +12,9 @@ import { ACCOUNT } from '../auth/address.js';
 import { useFocusOnWrong } from '../auth/focus-wrong.js';
 import { useAccount } from '../navigation/account.js';
 import { OwnFrame } from '../navigation/person-frame.js';
+import { useUnsaved } from '../pages/unsaved.js';
 import type { Sent } from '../server/send.js';
-import { useAnswer, useSaving, useServer, type Again } from '../server/use-server.js';
+import { useAnswer, useSaving, useServer, type Again, type Loaded } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import { moment } from '../time/dates.js';
 import { useNow } from '../time/use-now.js';
@@ -51,13 +52,9 @@ export function MessagesOutside(): ReactElement {
               {texts.title}
             </PageTitle>
             <Section title={texts.leaves}>
-              <PlainList points={texts.leavesPoints} />
+              <WhatLeaves />
             </Section>
-            <WhenLoaded from={loaded} what={texts.what}>
-              {(answer) =>
-                loaded.state === 'there' ? <Channels answer={answer} again={loaded.again} /> : null
-              }
-            </WhenLoaded>
+            <ChannelsOf from={loaded} />
           </>
         }
       />
@@ -65,15 +62,50 @@ export function MessagesOutside(): ReactElement {
   );
 }
 
+export function WhatLeaves(): ReactElement {
+  return <PlainList points={texts.leavesPoints} />;
+}
+
+/** Each of the places with everything that can be done to it, and the form for another one. */
+export function ChannelsOf(props: {
+  readonly from: Loaded<ChannelsAnswer>;
+  /** The form comes only after a press, for a page that is about more than this. */
+  readonly isFolded?: boolean;
+}): ReactElement {
+  const { from, isFolded = false } = props;
+  return (
+    <WhenLoaded from={from} what={texts.what}>
+      {(answer) =>
+        from.state === 'there' ? (
+          <Channels answer={answer} again={from.again} isFolded={isFolded} />
+        ) : null
+      }
+    </WhenLoaded>
+  );
+}
+
 const nameOf = ({ server }: ChannelAnswer): string => server ?? texts.noServer;
 
-function Channels(props: { readonly answer: ChannelsAnswer; readonly again: Again }): ReactElement {
-  const { answer, again } = props;
+function Channels(props: {
+  readonly answer: ChannelsAnswer;
+  readonly again: Again;
+  readonly isFolded: boolean;
+}): ReactElement {
+  const { answer, again, isFolded } = props;
   const { channels, appServer, damaged } = answer;
   const [said, setSaid] = useState<string>();
   /** Only here, and gone with the page: nobody can ask for it again. */
   const [made, setMade] = useState<{ readonly server: string; readonly topic: string }>();
+  useUnsaved(made !== undefined);
+  const [isAdding, setIsAdding] = useState(false);
   const news = useRef<HTMLDivElement>(null);
+  const begin = useRef<HTMLDivElement>(null);
+  const wasCancelled = useRef(false);
+  useEffect(() => {
+    if (isAdding || !wasCancelled.current) return;
+    wasCancelled.current = false;
+    begin.current?.querySelector('button')?.focus();
+  }, [isAdding]);
   // What was pressed is gone with its card, so the keys go on where the page says what came of it.
   const say = (words: string) => {
     setSaid(words);
@@ -95,7 +127,7 @@ function Channels(props: { readonly answer: ChannelsAnswer; readonly again: Agai
           />
         )}
         {damaged === 0 ? null : (
-          <Note kind="warning" title={texts.damaged(damaged)}>
+          <Note kind="warning" isQuiet title={texts.damaged(damaged)}>
             {texts.damagedText}
           </Note>
         )}
@@ -112,16 +144,40 @@ function Channels(props: { readonly answer: ChannelsAnswer; readonly again: Agai
           />
         ))}
       </Section>
-      <Section title={texts.add}>
-        <AddOne
-          appServer={appServer}
-          again={again}
-          onAdded={(server, topic) => {
-            say(texts.added);
-            setMade(topic === undefined ? undefined : { server, topic });
-          }}
-        />
-      </Section>
+      {isFolded && !isAdding ? (
+        <div ref={begin}>
+          <Buttons>
+            <Button
+              onClick={() => {
+                setSaid(undefined);
+                setIsAdding(true);
+              }}
+            >
+              {texts.add}
+            </Button>
+          </Buttons>
+        </div>
+      ) : (
+        <Section title={texts.add}>
+          <AddOne
+            appServer={appServer}
+            again={again}
+            onAdded={(server, topic) => {
+              say(texts.added);
+              setMade(topic === undefined ? undefined : { server, topic });
+              setIsAdding(false);
+            }}
+            onCancel={
+              isFolded
+                ? () => {
+                    wasCancelled.current = true;
+                    setIsAdding(false);
+                  }
+                : undefined
+            }
+          />
+        </Section>
+      )}
     </>
   );
 }
@@ -167,6 +223,8 @@ function OneChannel(props: {
   const now = useNow();
   const { saving, failure, save, forget } = useSaving();
   const [testing, setTesting] = useState(false);
+  /** A failure from before is there when the page opens, so nobody is interrupted with it. */
+  const [wasTested, setWasTested] = useState(false);
   const [said, setSaid] = useState<string>();
   const [hint, setHint] = useState<string>();
   const [wait, setWait] = useState<number>();
@@ -200,6 +258,7 @@ function OneChannel(props: {
     save(async () => {
       begin();
       setTesting(true);
+      setWasTested(true);
       const sent = await server.send(ROUTES.testChannel, { params });
       const reason = sent.ok ? undefined : sent.error?.reason;
       // Before the page says it, so that it never shows what came of the one before.
@@ -251,7 +310,11 @@ function OneChannel(props: {
         ) : (
           <>
             {notArrived === undefined || testing ? null : (
-              <NotArrived problem={notArrived.problem} when={moment(notArrived.at, now)} />
+              <NotArrived
+                problem={notArrived.problem}
+                when={moment(notArrived.at, now)}
+                isQuiet={!wasTested}
+              />
             )}
             <Switch
               label={texts.isOn}
@@ -319,12 +382,13 @@ function OneChannel(props: {
 function NotArrived(props: {
   readonly problem: DeliveryProblemAnswer;
   readonly when: string;
+  readonly isQuiet: boolean;
 }): ReactElement {
-  const { problem, when } = props;
+  const { problem, when, isQuiet } = props;
   // A server that is newer than the page can know more.
   const known = Object.hasOwn(texts.problems, problem) ? problem : 'other';
   return (
-    <Note kind="warning" title={texts.failed}>
+    <Note kind="warning" isQuiet={isQuiet} title={texts.failed}>
       {texts.problems[known].map((sentence) => (
         <p key={sentence}>{sentence}</p>
       ))}
@@ -383,8 +447,9 @@ function AddOne(props: {
   readonly appServer: string | undefined;
   readonly again: Again;
   readonly onAdded: (server: string, topic: string | undefined) => void;
+  readonly onCancel: (() => void) | undefined;
 }): ReactElement {
-  const { appServer = '', again, onAdded } = props;
+  const { appServer = '', again, onAdded, onCancel } = props;
   const server = useServer();
   return (
     <>
@@ -392,6 +457,7 @@ function AddOne(props: {
       <TargetForm
         isNew
         server={appServer}
+        onCancel={onCancel}
         send={(body) => server.send(ROUTES.addChannel, { body: { kind: 'ntfy', ...body } })}
         onSaved={async ({ channel, madeTopic }) => {
           // Before the list is loaded again, so that the topic is there also when that does not work.
@@ -421,7 +487,8 @@ function TargetForm<Answer>(props: {
   readonly server: string;
   readonly send: (typed: Partial<Record<Field, string>>) => Promise<Sent<Answer>>;
   readonly onSaved: (answer: Answer) => ReturnType<Again>;
-  readonly onCancel?: () => void;
+  /** Given when a press has opened the form: the keys go on in it, and another press closes it. */
+  readonly onCancel?: (() => void) | undefined;
 }): ReactElement {
   const { isNew, onCancel } = props;
   const begin = { server: props.server, topic: '', token: '', username: '', password: '' };
@@ -431,10 +498,12 @@ function TargetForm<Answer>(props: {
   const [withPassword, setWithPassword] = useState(false);
   const { failure, save, forget } = useSaving();
   const form = useFocusOnWrong(errors);
-  // The form of a change has just taken the place of a button, and the keys go on in it.
+  useUnsaved(FIELDS.some((name) => typed[name] !== begin[name]));
+  const wasOpened = onCancel !== undefined;
+  // The form has just taken the place of a button.
   useEffect(() => {
-    if (!isNew) form.current?.querySelector('input')?.focus();
-  }, [form, isNew]);
+    if (wasOpened) form.current?.querySelector('input')?.focus();
+  }, [form, wasOpened]);
 
   const field = (name: Field) => ({
     value: typed[name],

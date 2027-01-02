@@ -25,6 +25,8 @@ import { OldTexts } from './about/old-texts.js';
 import { Saving } from './about/saving.js';
 import { aboutTexts } from './about/texts.js';
 import { useAbout } from './about/use-about.js';
+import { Alerts, goesOutside } from './alerts/alerts.js';
+import { texts as alertsTexts } from './alerts/texts.js';
 import { texts as companiesTexts } from './companies/texts.js';
 import { useCompanies } from './companies/use-companies.js';
 import { WhichCompanies } from './companies/which-companies.js';
@@ -89,8 +91,9 @@ const ABOUT = 'about-you';
 const AGREEMENT = 'your-agreement';
 const MAILBOX = MAILBOX_PART;
 const COMPANIES = 'which-companies';
+const ALERTS = 'checking-and-alerts';
 const START = 'start';
-const PARTS: readonly string[] = [ABOUT, AGREEMENT, MAILBOX, COMPANIES, START];
+const PARTS: readonly string[] = [ABOUT, AGREEMENT, MAILBOX, COMPANIES, ALERTS, START];
 
 /** While it loads there is nothing to choose from. */
 const NO_PLACES: PlacesAnswer = { places: [], countries: [], regions: [] };
@@ -99,8 +102,8 @@ const NO_WORDING: ConsentWording = { id: '', points: [], yes: '' };
 /**
  * One page with all parts of the set-up, and beside it the letter that comes out of them. A part is a
  * `StepPart` and a line in `steps`. The first two are one form. Each of the others saves by itself, for
- * somebody whose details are saved. The part about messages outside the app
- * is still to come (#177).
+ * somebody whose details are saved, except for the one about messages: those go to whoever is signed in,
+ * so they need no details, and nothing waits for them.
  */
 function SetUp(props: {
   /** Undefined for somebody new. */
@@ -151,6 +154,7 @@ function SetUp(props: {
     setSaved(now);
     peopleChanged();
   };
+  const channels = useAnswer(ROUTES.channels, {});
   const mailbox = useMailbox(person);
   const companies = useCompanies({ person, places: known, onSaved: store });
   const about = useAbout({
@@ -220,6 +224,13 @@ function SetUp(props: {
       title: companiesTexts.title,
       done: isLoaded && isThere && companies.asking === undefined,
       says: says(isLoaded && isThere && companies.asking === undefined, isThere),
+    },
+    {
+      id: ALERTS,
+      title: alertsTexts.title,
+      // Without messages outside the app there is nothing left to do here either, once the set-up is over.
+      done: goesOutside(channels) || person?.setUp === 'none',
+      says: goesOutside(channels) ? texts.done : alertsTexts.optional,
     },
     {
       id: START,
@@ -297,9 +308,10 @@ function SetUp(props: {
             loadNewest={about.loadNewest}
             notLoaded={about.failure?.failure}
           />
+          <Alerts id={ALERTS} number={5} forOther={forOther} channels={channels} />
           <Start
             id={START}
-            number={5}
+            number={6}
             person={person}
             byHand={mailbox.how === 'by-hand'}
             missing={whatIsMissing({

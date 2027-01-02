@@ -648,7 +648,7 @@ input.ui-input[readonly] {
 .ui-step-part :is(p:not([class]), .ui-outcome:not(:empty)) + p:not([class]),
 .ui-step-part .ui-choices + p:not([class]),
 .ui-step-part .ui-field + p:not([class]),
-.ui-step-part > div + p:not([class]) {
+.ui-step-part > :is(div, .ui-section) + p:not([class]) {
   margin-top: 12px;
 }
 .ui-numbered {

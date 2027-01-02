@@ -54,6 +54,7 @@ describe('[onboarding] the end of the set-up', () => {
   it('names what is missing, and leads to it', async () => {
     const pretend = new PretendServer();
     pretend.world.people.clear();
+    pretend.world.channels = [];
     const opened = await openApp('/', pretend);
     expect(missing()).toEqual([
       ['Enter the details and save them', '#about-you'],
@@ -71,6 +72,7 @@ describe('[onboarding] the end of the set-up', () => {
   it('counts the same parts in the text, in the menu and at the top of a phone', async () => {
     const pretend = new PretendServer();
     pretend.world.people.clear();
+    pretend.world.channels = [];
     await openApp('/', pretend);
     const menu = within(screen.getByRole('navigation', { name: 'Parts of the set-up' }));
     expect(menu.getAllByRole('listitem')).toHaveLength(6);
@@ -152,7 +154,7 @@ describe('[onboarding] the end of the set-up', () => {
     expect(start()).toHaveTextContent('Nothing is sent: every letter waits until somebody has');
     expect(start()).toHaveTextContent('then you find them under “Check and send”.');
     expect(document.body).not.toHaveTextContent('still being built');
-    expect(document.body).toHaveTextContent('4 of 5 parts done');
+    expect(document.body).toHaveTextContent('5 of 6 parts done');
     await press(WRITE);
     expect(ends(opened)).toEqual([{ byHand: false }]);
     expect(window.location.pathname).toBe(`/people/${ZOE}`);

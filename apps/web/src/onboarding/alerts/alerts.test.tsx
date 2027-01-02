@@ -15,7 +15,7 @@ import {
   type,
 } from '../../server/pretend/open-set-up.js';
 import { PretendServer } from '../../server/pretend/pretend-server.js';
-import { BEN, ZOE } from '../../server/pretend/world.js';
+import { BEN, NOW, ZOE } from '../../server/pretend/world.js';
 import { setNarrow } from '../../ui/narrow.test-helper.js';
 
 /** All data is synthetic. */
@@ -33,6 +33,7 @@ const channels = (count: number, pretend = atTheMailbox()): PretendServer => {
     ...{ ...channel, id: `channel-${String(index)}`, kinds: KINDS_SENT_OUTSIDE },
     ...{ server: SERVER, isEnabled: true, failure: undefined },
   }));
+  pretend.world.appServer = undefined;
   return pretend;
 };
 
@@ -144,6 +145,20 @@ describe('[accessibility] test 21: the alerts without a mouse and without the sc
     expect(said(outside.topic)).toContain('can have only letters');
   });
 
+  it('reads out a failure only after a test, and not one that is there from the start', async () => {
+    const pretend = channels(1);
+    pretend.world.channels = pretend.world.channels.map((channel) => ({
+      ...channel,
+      failure: { at: NOW, problem: 'not-reached' },
+    }));
+    pretend.world.testFails = 'not-reached';
+    await openSetUp(pretend);
+    expect(alerts()).toHaveTextContent('The last message did not arrive');
+    expect(screen.queryByRole('alert')).toBeNull();
+    await press(/^Send a test message/);
+    expect(screen.getByRole('alert')).toHaveTextContent('The last message did not arrive');
+  });
+
   it('has a name for everything', async () => {
     await openSetUp(channels(1));
     await press(BEGIN);
@@ -170,11 +185,11 @@ describe('[accessibility] test 21: the alerts without a mouse and without the sc
     await press(BEGIN);
     type(outside.server, SERVER);
     expect(leave()).toHaveTextContent('Leave without saving?');
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Go back' }));
     await press('Add');
     expect(alerts()).toHaveTextContent(MADE_TOPIC);
     expect(leave()).toHaveTextContent('Leave without saving?');
-    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Go back' }));
     await press('I have copied it');
     expect(leave()).toBeNull();
     expect(window.location.pathname).toBe(`/people/${ZOE}`);
