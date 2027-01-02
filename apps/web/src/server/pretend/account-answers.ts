@@ -29,10 +29,7 @@ function accountsOf(world: World): readonly AccountAnswer[] {
     const password = has.includes('password');
     return {
       ...its,
-      signsInWith: {
-        ...{ password, service: isOfService },
-        anotherService: has.includes('another-service'),
-      },
+      signsInWith: has,
       canSignIn: its.status === 'active' && ((password && takesPasswords) || isOfService),
       serviceDecides: isOfService && adminGroup !== undefined,
     };
@@ -46,7 +43,7 @@ function changeAccount(
   world: World,
   id: string,
   to: Partial<Pick<OtherAccount, 'role' | 'status'>>,
-): undefined {
+): void {
   if (world.role !== 'admin') throw new Refused(403);
   const its = accountsOf(world).find((each) => each.id === id);
   if (its === undefined) throw new Refused(404);
@@ -60,7 +57,6 @@ function changeAccount(
     );
   } else if (to.status === 'disabled') world.signedIn = false;
   else world.role = to.role ?? world.role;
-  return undefined;
 }
 
 function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
@@ -177,12 +173,18 @@ export const accountAnswers: Answers<
       service: service && { name: service.name, adminGroup },
     };
   },
-  disableAccount: ({ world, asks: { params } }) =>
-    changeAccount(world, params.account, { status: 'disabled' }),
-  enableAccount: ({ world, asks: { params } }) =>
-    changeAccount(world, params.account, { status: 'active' }),
-  setRole: ({ world, asks: { params, body } }) =>
-    changeAccount(world, params.account, { role: body.role }),
+  disableAccount: ({ world, asks: { params } }) => {
+    changeAccount(world, params.account, { status: 'disabled' });
+    return undefined;
+  },
+  enableAccount: ({ world, asks: { params } }) => {
+    changeAccount(world, params.account, { status: 'active' });
+    return undefined;
+  },
+  setRole: ({ world, asks: { params, body } }) => {
+    changeAccount(world, params.account, { role: body.role });
+    return undefined;
+  },
 
   allowedMailServers: ({ world }) => world.allowedServers,
 

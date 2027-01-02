@@ -54,11 +54,7 @@ const toAnswer = (its: ListedAccount): AccountAnswer => ({
   email: its.email,
   role: its.role,
   status: its.status,
-  signsInWith: {
-    password: its.signsInWith.password,
-    service: its.signsInWith.service,
-    anotherService: its.signsInWith.anotherService,
-  },
+  signsInWith: its.signsInWith,
   canSignIn: its.canSignIn,
   isLastAdmin: its.isLastAdmin,
   serviceDecides: its.serviceDecides,

@@ -1,5 +1,6 @@
 import { CONSENT_WORDINGS, PROBLEM_CODES, REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
+  AccountAnswer,
   AllowedServersAnswer,
   ChannelAnswer,
   ConsentAnswer,
@@ -607,7 +608,7 @@ export interface OtherAccount {
   readonly email: string;
   readonly role: WhoIsSignedIn['role'];
   readonly status: 'active' | 'disabled';
-  readonly has: readonly ('password' | 'service' | 'another-service')[];
+  readonly has: AccountAnswer['signsInWith'];
 }
 
 export const NADIA = '00000000-0000-4000-8000-0000000000a1';

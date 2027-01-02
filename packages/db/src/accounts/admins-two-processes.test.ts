@@ -1,4 +1,6 @@
+import { fork } from 'node:child_process';
 import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { RecordingLogger } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { openDatabase } from '../open-database.js';
@@ -13,7 +15,13 @@ describe('[admin-role] two processes on one SQLite file', { timeout: 60_000 }, (
       const url = `sqlite:${join(folder, 'unlisted.db')}`;
       const database = await openDatabase({ ...APP, url, logger: new RecordingLogger() });
       try {
-        await twoProcesses(database, url);
+        await twoProcesses(
+          database,
+          fork(fileURLToPath(new URL('./admins-in-own-process.ts', import.meta.url)), [url], {
+            execArgv: ['--import', 'tsx'],
+            stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+          }),
+        );
       } finally {
         await database.close();
       }

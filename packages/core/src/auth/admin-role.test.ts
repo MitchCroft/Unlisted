@@ -145,17 +145,17 @@ describe('[admin-role] the list of all accounts', () => {
     expect(of(listed, ann.accountId)).toEqual({
       ...{ id: ann.accountId, displayName: 'Ann Example', email: 'ann@example.org' },
       ...{ role: 'admin', status: 'active' },
-      signsInWith: { password: true, service: true, anotherService: false },
+      signsInWith: ['password', 'service'],
       ...{ canSignIn: true, isLastAdmin: true, serviceDecides: true },
     });
     expect(of(listed, ben.accountId)).toEqual({
       ...{ id: ben.accountId, displayName: 'ben', email: 'ben@example.org' },
       ...{ role: 'user', status: 'disabled' },
-      signsInWith: { password: false, service: true, anotherService: false },
+      signsInWith: ['service'],
       ...{ canSignIn: false, isLastAdmin: false, serviceDecides: true },
     });
     expect(of(listed, former.accountId)).toMatchObject({
-      signsInWith: { password: false, service: false, anotherService: true },
+      signsInWith: ['another-service'],
       ...{ canSignIn: false, isLastAdmin: false, serviceDecides: false },
     });
   });

@@ -1,9 +1,6 @@
-/** With what somebody signs in, as the texts need to know it. */
-interface Ways {
-  readonly password: boolean;
-  readonly service: boolean;
-  readonly anotherService: boolean;
-}
+import type { AccountAnswer } from '@unlisted/core';
+
+type Ways = AccountAnswer['signsInWith'];
 
 /** What an admin reads about the accounts, in one place so that it can be translated. */
 export const texts = {
@@ -23,12 +20,16 @@ export const texts = {
   kind: 'Kind of account',
   kinds: { admin: 'Admin', user: 'User' },
   signsInWith: 'Signs in with',
-  ways: ({ password, service, anotherService }: Ways, name: string) =>
-    [
-      ...(password ? ['a password'] : []),
-      ...(service ? [name] : []),
-      ...(anotherService ? ['another sign-in service than the one of now'] : []),
-    ]
+  ways: (ways: Ways, service: string) =>
+    ways
+      .map(
+        (way) =>
+          ({
+            password: 'a password',
+            service,
+            'another-service': 'another sign-in service than the one of now',
+          })[way],
+      )
       .join(' or ')
       .replace(/^(a|the) /, (word) => upper(word)) || 'Nothing',
   state: 'State',
@@ -140,10 +141,12 @@ export const texts = {
 const upper = (words: string): string => words.replace(/^./, (first) => first.toUpperCase());
 
 /** For an active account that has no way in, as the app is set up now. */
-function whyNot({ password, anotherService }: Ways): string {
+function whyNot(ways: Ways): string {
   const reasons = [
-    ...(password ? ['signing in with a password is off here'] : []),
-    ...(anotherService ? ['the sign-in service of this account is not set here any more'] : []),
+    ...(ways.includes('password') ? ['signing in with a password is off here'] : []),
+    ...(ways.includes('another-service')
+      ? ['the sign-in service of this account is not set here any more']
+      : []),
   ];
   return reasons.join(', and ') || 'it has neither a password nor a sign-in service';
 }

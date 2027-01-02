@@ -182,7 +182,7 @@ describe('[admin-role] the accounts beside a sign-in service', () => {
     const its = await of('ada@example.org');
     expect(its).toMatchObject({
       ...{ role: 'user', canSignIn: true, serviceDecides: true },
-      signsInWith: { password: false, service: true, anotherService: false },
+      signsInWith: ['service'],
     });
     expect(await of('ann@example.org')).toMatchObject({ serviceDecides: false, isLastAdmin: true });
     for (const role of ['admin', 'user'] as const) {
@@ -223,12 +223,12 @@ describe('[isolation-rule-2] the list of accounts', () => {
         {
           ...{ id: ids.ann, displayName: 'Ann Example', email: 'ann@example.org', role: 'admin' },
           ...{ status: 'active', canSignIn: true, isLastAdmin: true, serviceDecides: false },
-          signsInWith: { password: true, service: false, anotherService: false },
+          signsInWith: ['password'],
         },
         {
           ...{ id: ids.ben, displayName: 'Ann Example', email: 'ben@example.org', role: 'user' },
           ...{ status: 'active', canSignIn: true, isLastAdmin: false, serviceDecides: false },
-          signsInWith: { password: true, service: false, anotherService: false },
+          signsInWith: ['password'],
         },
       ],
     });

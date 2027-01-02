@@ -1,6 +1,4 @@
-import { fork } from 'node:child_process';
-import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
+import { once, type EventEmitter } from 'node:events';
 import type { AccountChanged, AccountId, AccountRepository } from '@unlisted/core';
 import { expect } from 'vitest';
 import type { AppDatabase } from '../open-database.js';
@@ -72,15 +70,14 @@ export async function oneIsLeft(
 
 const ROUNDS = 6;
 
-/** Each pair some times over, with one of the two in a process of its own. */
-export async function twoProcesses(database: AppDatabase, url: string): Promise<void> {
+/** A process that runs `admins-in-own-process.ts` on the same database. Only a test may start one. */
+type OtherProcess = EventEmitter & { send(change: TakeAway): boolean; kill(): boolean };
+
+/** Each pair some times over, with one of the two in the other process, which it ends. */
+export async function twoProcesses(database: AppDatabase, child: OtherProcess): Promise<void> {
   const accounts = createAccountRepository(database, { now: () => new Date() });
-  for (const id of [ann, ben]) await accounts.addLocal(local(id, { role: 'admin' }), entry());
-  const child = fork(fileURLToPath(new URL('./admins-in-own-process.ts', import.meta.url)), [url], {
-    execArgv: ['--import', 'tsx'],
-    stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-  });
   try {
+    for (const id of [ann, ben]) await accounts.addLocal(local(id, { role: 'admin' }), entry());
     expect(await once(child, 'message')).toEqual(['ready', undefined]);
     for (let round = 0; round < ROUNDS; round += 1) {
       for (const [at, pair] of PAIRS.entries()) {

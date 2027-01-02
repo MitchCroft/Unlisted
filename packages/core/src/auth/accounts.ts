@@ -47,13 +47,11 @@ export type ChangeAccountResult =
 
 /** One of all accounts, as an admin sees it. It says nothing about the people of the account. */
 export interface ListedAccount extends Account {
-  readonly signsInWith: {
-    readonly password: boolean;
-    /** With the service that is set up now. */
-    readonly service: boolean;
-    /** With one that is not set up now, which lets nobody in. */
-    readonly anotherService: boolean;
-  };
+  /**
+   * All that it has, also a password while signing in with one is off. `service` is the one that is set up now,
+   * and `another-service` one that is not, which lets nobody in.
+   */
+  readonly signsInWith: readonly ('password' | 'service' | 'another-service')[];
   /** As the app is set up now. */
   readonly canSignIn: boolean;
   /** Nobody else could manage the app, so this one stays an admin and active. */
@@ -162,11 +160,13 @@ export class Accounts {
       const { account, hasPassword, services } = each;
       return {
         ...account,
-        signsInWith: {
-          password: hasPassword,
-          service: services.some((issuer) => issuer === ways.service),
-          anotherService: services.some((issuer) => issuer !== ways.service),
-        },
+        signsInWith: [
+          ...(hasPassword ? (['password'] as const) : []),
+          ...(services.some((issuer) => issuer === ways.service) ? (['service'] as const) : []),
+          ...(services.some((issuer) => issuer !== ways.service)
+            ? (['another-service'] as const)
+            : []),
+        ],
         canSignIn: canSignInNow(each, ways),
         isLastAdmin: admins.length === 1 && admins[0] === each,
         serviceDecides: services.some((issuer) => issuer === deciding),

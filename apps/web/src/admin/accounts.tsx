@@ -380,7 +380,8 @@ function questionOf(
         ...(isYou ? { alone: [texts.offYou, texts.offYouText] } : {}),
       };
     case 'on': {
-      const canSignInThen = (ways.password && takesPasswords) || ways.service;
+      const canSignInThen =
+        (takesPasswords && ways.includes('password')) || ways.includes('service');
       const isByService = isAdmin && serviceDecides;
       return {
         title: texts.onQuestion(name),

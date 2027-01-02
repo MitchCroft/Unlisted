@@ -1,3 +1,5 @@
+import { fork } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { asAccountId } from '@unlisted/core';
 import type {
@@ -655,7 +657,13 @@ describe
 describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_000 }, () => {
   it('[admin-role] leaves one admin when the other one is in a process of its own', async () => {
     await withProcesses('read committed', async ({ database }, _two, url) => {
-      await twoProcesses(database, url);
+      await twoProcesses(
+        database,
+        fork(fileURLToPath(new URL('./admins-in-own-process.ts', import.meta.url)), [url], {
+          execArgv: ['--import', 'tsx'],
+          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        }),
+      );
     });
   });
 
