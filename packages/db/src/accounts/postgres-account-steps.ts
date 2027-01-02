@@ -173,6 +173,28 @@ export async function endLinks(
   if (ended !== undefined) await tx.delete(accountLink).where(ended);
 }
 
+/**
+ * Replaces the password of an account that has one, and ends its sessions and its links. Gives whether there was
+ * one. It writes nothing for the audit trail.
+ */
+export async function setPassword(
+  tx: Transaction,
+  accountId: AccountId,
+  passwordHash: string,
+): Promise<boolean> {
+  // First, not only before the sessions end: a sign-in compares the password while it holds the account.
+  await hold(tx, accountId);
+  const changed = await tx
+    .update(localLogin)
+    .set({ passwordHash })
+    .where(eq(localLogin.accountId, accountId))
+    .returning({ accountId: localLogin.accountId });
+  if (changed.length === 0) return false;
+  await endSessions(tx, accountId);
+  await endLinks(tx, accountId, { hasNewPassword: true });
+  return true;
+}
+
 export async function record(tx: Transaction, entry: NewAuditEntry, now: Date): Promise<void> {
   await tx.insert(auditEvent).values(toRow(entry, now));
 }

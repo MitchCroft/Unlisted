@@ -50,6 +50,7 @@ interface Params {
   readonly replyId?: string;
   readonly account?: string;
   readonly invitation?: string;
+  readonly link?: string;
 }
 
 /** What somebody who is signed in sent to a route. */
@@ -99,6 +100,14 @@ function meant(shape: Route['body'], given: unknown): unknown {
 /** For an answer in the words of the access check: only the status is told. */
 export const withStatus = (statusCode: 400 | 401 | 403 | 404): Error =>
   Object.assign(new Error('Refused'), { statusCode });
+
+const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+
+/** The id in an address. Any other text is the id of nothing, and a database must not be asked about it. */
+export function idIn(typed = ''): string {
+  if (!ID.test(typed)) throw withStatus(404);
+  return typed;
+}
 
 const NAMES = {
   400: 'Bad Request',

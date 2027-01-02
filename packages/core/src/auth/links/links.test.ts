@@ -284,15 +284,18 @@ describe('[links] opening and using', () => {
     expect((await use(purpose, token)).ok).toBe(true);
   });
 
-  it('keeps a link whose change is refused, and says why', async () => {
+  it('keeps a link whose change is refused, says why, and counts that as a try that did not work', async () => {
     const { token } = await made(samples['new-password']);
     app.data.entries.length = 0;
-    for (let count = 0; count < 30; count += 1) {
+    for (let count = 0; count < 10; count += 1) {
       expect(await use('new-password', token, 'Taken')).toEqual({
         ...{ ok: false, reason: 'refused', why: 'name-taken' },
       });
     }
+    const wait = { ok: false, reason: 'wait', seconds: 60 };
+    expect(await use('new-password', token, 'Taken')).toEqual(wait);
     expect(app.data.entries).toEqual([]);
+    await app.timers.advance(60_000);
     expect((await use('new-password', token)).ok).toBe(true);
   });
 

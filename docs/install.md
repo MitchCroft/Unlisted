@@ -51,7 +51,7 @@ The usual settings are in `.env`, and `.env.example` explains them. After a chan
 
 ## Let others in
 
-Everybody gets an account of their own. Nobody sees the letters and replies of others, also not an admin.
+Everybody gets an account of their own. Unlisted shows nobody the letters and replies of others, also not an admin. An admin could still get into an account with [a link for a new password](#when-somebody-does-not-know-their-password), and its owner would notice. So make only those an admin whom all of you trust.
 
 1. Open **Accounts**, then **Invite somebody**, and enter their email address. You get a link, and see it only that once.
 2. Pass it on yourself, for example in a message. Unlisted sends nothing. **Whoever has the link can make the account,** so give it only to the one it is for.
@@ -63,6 +63,20 @@ Everybody gets an account of their own. Nobody sees the letters and replies of o
 - While signing in with a password is off, there are no invitations. Accounts then come from [your sign-in service](wiki/sign-in-service.md).
 
 If a link does nothing, [SIGNIN-18](wiki/troubleshooting.md#signin-18-a-link-from-unlisted-does-not-work-or-not-any-more) says why.
+
+## When somebody does not know their password
+
+An admin can give them a link with which they choose a new one.
+
+1. Open **Accounts**, then their account, and press **Make a link for a new password**. You see the link only that once.
+2. Pass it on yourself, and only to them. **Whoever has the link gets into that account, with everything in it.**
+3. They open it, choose a new password, and sign in with it. The link works once, and for 24 hours.
+
+- After that, the old password does not work any more, and every browser that was signed in to this account is signed out. Everything in the account stays as it is.
+- Until the link is used, you can withdraw it on the same page.
+- The audit trail records who made it, and the owner of the account reads under "Your sign-ins" that an admin did.
+- It is also how one admin helps another one. Your own password you change under **Your account**, with the old one.
+- Somebody who signs in only with your sign-in service has no password here. They get a new one from that service.
 
 ## Settings of your own
 

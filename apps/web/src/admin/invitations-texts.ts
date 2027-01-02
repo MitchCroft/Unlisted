@@ -1,8 +1,6 @@
 import type { IsoTime } from '@unlisted/core';
 import { clock, dayInWords, daysBetween, howLong } from '../time/dates.js';
-
-/** The end of a link, with the day first: "7 January, 9:30 am". */
-const at = (time: IsoTime, now: Date): string => `${dayInWords(time, now)}, ${clock(time)}`;
+import { endInWords } from './link-to-pass-on-texts.js';
 
 /** What an admin reads about invitations, in one place so that it can be translated. */
 export const texts = {
@@ -20,13 +18,6 @@ export const texts = {
   making: 'Making it...',
 
   // The link, which is shown only once
-  linkFor: (email: string) => `The link for ${email}`,
-  link: 'Link',
-  now: 'You see it only now',
-  nowText:
-    'Copy it before you leave this page. If it gets lost, make a new one for the same address.',
-  passOn: 'Pass it on yourself, for example in a message or a mail. Unlisted sends nothing.',
-  worksUntil: (time: IsoTime, now: Date) => `It works once, until ${at(time, now)}.`,
   whoeverHasIt:
     'Whoever has it can make the account, so give it only to the one it is for. You can withdraw it until it is used.',
   noAdmin:
@@ -38,10 +29,11 @@ export const texts = {
   list: 'Invitations',
   none: 'Nobody is invited at the moment.',
   listText:
-    'Who was invited and has no account yet. One that ran out goes off the list by itself after a week. For a new link, enter the address once more.',
+    'Who was invited and has no account yet. One that ran out goes off the list by itself after a week.',
+  listNew: 'For a new link, enter the address once more.',
   ends: (time: IsoTime, now: Date) => {
     const days = daysBetween(now, time);
-    if (days > 1) return `${howLong(days)} left, until ${at(time, now)}`;
+    if (days > 1) return `${howLong(days)} left, until ${endInWords(time, now)}`;
     return `Ends ${days === 1 ? 'tomorrow' : 'today'}, ${clock(time)}`;
   },
   ranOut: (time: IsoTime, now: Date) => {

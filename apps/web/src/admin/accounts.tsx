@@ -24,6 +24,7 @@ import {
   Section,
 } from '../ui/index.js';
 import { texts } from './accounts-texts.js';
+import { NewPassword } from './new-password.js';
 
 const useIsAdmin = (): boolean => useAccount().who.role === 'admin';
 /** The server refuses everybody else as well. */
@@ -89,6 +90,7 @@ function endOf(its: AccountAnswer, own: string): { readonly end?: string } {
     ...(its.role === 'admin' ? [ends.admin] : []),
     ...(its.id === own ? [ends.you] : []),
     ...(its.status === 'disabled' ? [ends.off] : its.canSignIn ? [] : [ends.cannot]),
+    ...(its.passwordLink === undefined ? [] : [ends.link]),
   ].join(', ');
   return words === '' ? {} : { end: words.replace(/^./, (first) => first.toUpperCase()) };
 }
@@ -242,6 +244,15 @@ function Account(props: {
           },
         ]}
       />
+      {all.takesPasswords ? (
+        <NewPassword
+          {...{ its, isYou, again }}
+          onForbidden={() => {
+            onOver(true);
+            return renewed();
+          }}
+        />
+      ) : null}
       <AdminRight
         {...{ its, isYou, service, saving, byGroup, onAsk: ask }}
         group={all.service?.adminGroup ?? ''}

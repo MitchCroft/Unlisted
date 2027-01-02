@@ -23,7 +23,7 @@ import {
   type Transaction,
 } from '../accounts/postgres-account-steps.js';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, accountLink } from '../schema/postgres.js';
+import { account, accountLink, localLogin } from '../schema/postgres.js';
 import type { LinkChanges } from './link-changes.js';
 import { addedLink, endedByNew, readableOf, toFound, toLink, toList } from './link-row.js';
 import { Refused, unlessRefused } from './refused.js';
@@ -46,12 +46,13 @@ export class PostgresLinkRepository<Change, Refusal extends string> implements L
     return inTurn(this.db, async (tx) => {
       const { accountId, email, purpose } = link;
       const all = await allAccounts(tx);
-      const { account: own, isMakerAdmin } = toFound(link, all);
+      const have = await withPassword(tx);
+      const { account: own, hasPassword, isMakerAdmin } = toFound(link, all, have);
       const loginName = loginNameOf(email ?? '');
       const isAddressTaken =
         loginName !== undefined &&
         (isTaken(loginName, all, accountId) || (await isLoginTaken(tx, loginName, accountId)));
-      const reason = whyNot({ account: own, isMakerAdmin, isAddressTaken });
+      const reason = whyNot({ account: own, hasPassword, isMakerAdmin, isAddressTaken });
       if (reason !== undefined) return reason;
       const others = await tx
         .select(PART)
@@ -114,8 +115,9 @@ export class PostgresLinkRepository<Change, Refusal extends string> implements L
           .from(accountLink)
           .orderBy(...newest);
         const accounts = await allAccounts(tx);
+        const have = await withPassword(tx);
         return toList(
-          rows.map((row) => ({ id: row.id, read: () => toFound(toLink(row), accounts) })),
+          rows.map((row) => ({ id: row.id, read: () => toFound(toLink(row), accounts, have) })),
         );
       },
       { isolationLevel: 'repeatable read', accessMode: 'read only' },
@@ -148,11 +150,21 @@ const accountsOf = async (db: Reader, ids: readonly AccountId[]): Promise<readon
       .where(inArray(account.id, [...ids]))
   ).map(toAccount);
 
+/** Those who have a password: of all, or only this one if it does. */
+const withPassword = async (db: Reader, only?: AccountId): Promise<readonly string[]> =>
+  (
+    await db
+      .select({ accountId: localLogin.accountId })
+      .from(localLogin)
+      .where(only && eq(localLogin.accountId, only))
+  ).map(({ accountId }) => accountId);
+
 async function findLink(db: Reader, tokenHash: string): Promise<FoundLink | undefined> {
   const [row] = await db.select().from(accountLink).where(eq(accountLink.tokenHash, tokenHash));
   if (row === undefined) return undefined;
   const link = toLink(row);
-  return toFound(link, await accountsOf(db, [link.accountId, link.madeBy].filter(isGiven)));
+  const accounts = await accountsOf(db, [link.accountId, link.madeBy].filter(isGiven));
+  return toFound(link, accounts, await withPassword(db, link.accountId));
 }
 
 const isGiven = (id: AccountId | undefined): id is AccountId => id !== undefined;

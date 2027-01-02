@@ -22,6 +22,8 @@ interface LinkRule {
   readonly for: 'account' | 'address' | 'account-and-address';
   /** Whether it is only for people who sign in with a password. */
   readonly needsPasswords: boolean;
+  /** Whether it is only for an account that has a password already. */
+  readonly replacesPassword?: true;
   /** How long one lasts. Nobody but these can make one. */
   readonly lastsMs: Readonly<Partial<Record<LinkMaker, number>>>;
 }
@@ -37,6 +39,7 @@ export const LINK_RULES = {
   'new-password': {
     for: 'account',
     needsPasswords: true,
+    replacesPassword: true,
     lastsMs: { admin: DAY_MS, visitor: HOUR_MS, command: HOUR_MS },
   },
   /** For an account that an admin has disconnected from the sign-in service. */
@@ -72,7 +75,7 @@ function longestMs(purpose: LinkPurpose, isFromAdmin: boolean): number {
  * the same door, and the only one for the time.
  */
 export function isOpen(
-  { link, account, isMakerAdmin }: FoundLink,
+  { link, account, hasPassword, isMakerAdmin }: FoundLink,
   now: Date,
   ways: WaysToSignIn,
 ): boolean {
@@ -86,6 +89,7 @@ export function isOpen(
     ageMs < longestMs(link.purpose, link.madeBy !== undefined) &&
     (link.madeBy === undefined || isMakerAdmin) &&
     (rule.for === 'address' || account?.status === 'active') &&
-    (!rule.needsPasswords || ways.password)
+    (!rule.needsPasswords || ways.password) &&
+    (rule.replacesPassword !== true || hasPassword)
   );
 }

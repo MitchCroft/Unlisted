@@ -134,6 +134,22 @@ export function endLinks(tx: Transaction, accountId: AccountId, change: ChangeOf
   if (ended !== undefined) tx.delete(accountLink).where(ended).run();
 }
 
+/**
+ * Replaces the password of an account that has one, and ends its sessions and its links. Gives whether there was
+ * one. It writes nothing for the audit trail.
+ */
+export function setPassword(tx: Transaction, accountId: AccountId, passwordHash: string): boolean {
+  const { changes } = tx
+    .update(localLogin)
+    .set({ passwordHash })
+    .where(eq(localLogin.accountId, accountId))
+    .run();
+  if (changes === 0) return false;
+  endSessions(tx, accountId);
+  endLinks(tx, accountId, { hasNewPassword: true });
+  return true;
+}
+
 export function record(tx: Transaction, entry: NewAuditEntry, now: Date): void {
   tx.insert(auditEvent).values(toRow(entry, now)).run();
 }

@@ -43,6 +43,7 @@ describe('[endpoint-coverage] routes open to anyone', () => {
       'POST /api/first-admin',
       'POST /api/links/invitation',
       'POST /api/links/look',
+      'POST /api/links/password',
       'POST /api/oidc/connect',
       'POST /api/oidc/login',
       'POST /api/session',

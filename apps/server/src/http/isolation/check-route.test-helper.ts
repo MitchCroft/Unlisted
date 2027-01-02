@@ -56,6 +56,12 @@ export interface Entry {
    * ends in another way, and every other row still count.
    */
   readonly endsWaitingJobs?: string;
+  /**
+   * Why whoever asks rightly sets a new password for Ann, with a link for that in the body. Only what belongs to
+   * it is left out of what is not theirs: her password, the end of her sessions and of her links, and the line
+   * in the audit trail. A session that is new, and every other row, still count.
+   */
+  readonly newPasswordOfAnn?: string;
 }
 
 type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE';
@@ -214,15 +220,24 @@ async function problemsFor(caller: Caller, asked: Asked): Promise<readonly strin
   const { method, entry } = asked;
   const { who } = entry;
   const expected = answerFor(caller, who);
-  const { response, changes } = await send(caller, withThese([], NOTHING), asked);
+  const sent = await send(caller, withThese([], NOTHING), asked);
+  const { response, changes } = sent;
   const endsJobs = expected === 'yes' && who === 'admin' && entry.endsWaitingJobs !== undefined;
-  const others = endsJobs ? withoutEndedJobs(changes, ANN.things.account) : changes;
+  const setsPassword = expected === 'yes' && entry.newPasswordOfAnn !== undefined;
+  const others = endsJobs
+    ? withoutEndedJobs(changes, ANN.things.account)
+    : setsPassword
+      ? withoutNewPassword(sent, ANN.things.account)
+      : changes;
   const problems = [
     ...wrongStatus(response, expected === 'yes' ? (entry.answer ?? 'yes') : expected),
     ...notForThem(response, others, mayHaveNames(notFor(caller, who), caller, entry)),
   ];
   if (endsJobs && others.length === changes.length) {
     problems.push('it has ended no job that waits, so endsWaitingJobs does not fit');
+  }
+  if (setsPassword && others.length === changes.length) {
+    problems.push('it has set no new password of Ann, so newPasswordOfAnn does not fit');
   }
   if (expected !== 'yes') {
     if (changes.length > 0) {
@@ -374,6 +389,34 @@ function withoutEndedJobs(changes: readonly string[], accountId: string): readon
   return changes.filter((change) => !ended.includes(change));
 }
 
+/** The changes without those that a new password of this account makes, by a link. Nothing if it has none. */
+function withoutNewPassword({ changes, gone }: Sent, accountId: string): readonly string[] {
+  const rows = changes.map((change) => {
+    const at = change.indexOf(' ');
+    const row = JSON.parse(change.slice(at + 1)) as Record<string, unknown>;
+    return { change, table: change.slice(0, at), row, isGone: gone.includes(change) };
+  });
+  const isNew = ({ table, row, isGone }: (typeof rows)[number]) =>
+    table === 'localLogin' && !isGone && row['accountId'] === accountId;
+  const [login] = rows.filter(isNew);
+  if (login === undefined) return changes;
+  const belongs = (each: (typeof rows)[number]): boolean => {
+    const { table, row, isGone } = each;
+    switch (table) {
+      case 'localLogin':
+        return isDeepStrictEqual({ ...row, passwordHash: '' }, { ...login.row, passwordHash: '' });
+      case 'session':
+      case 'accountLink':
+        return isGone && row['accountId'] === accountId;
+      case 'auditEvent':
+        return !isGone && row['action'] === 'link-used' && row['accountId'] === null;
+      default:
+        return false;
+    }
+  };
+  return rows.filter((each) => !belongs(each)).map(({ change }) => change);
+}
+
 const NOT_ABOUT_A_PERSON: readonly Who[] = [
   'anyone',
   'signed-in',
@@ -398,6 +441,8 @@ interface Sent {
   readonly response: LightMyRequestResponse;
   /** Every row and file that is new, gone or another one. */
   readonly changes: readonly string[];
+  /** Those of them that are as they were before. */
+  readonly gone: readonly string[];
 }
 
 async function send(caller: Caller, its: Filled, asked: Asked): Promise<Sent> {
@@ -413,11 +458,12 @@ async function send(caller: Caller, its: Filled, asked: Asked): Promise<Sent> {
   const before = await world.contents();
   const response = await browser.ask(method, url, entry.body && made(entry.body, its.body));
   const after = await world.contents();
-  const changes = [...notIn(after, before), ...notIn(before, after)];
+  const gone = notIn(before, after);
+  const changes = [...notIn(after, before), ...gone];
   // What the server counts is in no row: a change that worked can also change what the next one gets.
   const isDone = method !== 'GET' && method !== 'HEAD' && response.statusCode < 400;
   if (isDone || changes.length > 0) await stage.leave();
-  return { response, changes };
+  return { response, changes, gone };
 }
 
 function notIn(these: readonly string[], those: readonly string[]): readonly string[] {

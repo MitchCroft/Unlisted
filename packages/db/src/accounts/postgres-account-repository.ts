@@ -42,6 +42,7 @@ import {
   isLastAdmin,
   isOfService,
   record,
+  setPassword,
   type Transaction,
 } from './postgres-account-steps.js';
 
@@ -189,18 +190,9 @@ export class PostgresAccountRepository implements AccountRepository {
 
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean> {
     return inTurn(this.db, async (tx) => {
-      // First, not only before the sessions end: a sign-in compares the password while it holds the account.
-      await hold(tx, accountId);
-      const changed = await tx
-        .update(localLogin)
-        .set({ passwordHash })
-        .where(eq(localLogin.accountId, accountId))
-        .returning({ accountId: localLogin.accountId });
-      if (changed.length === 0) return false;
-      await endSessions(tx, accountId);
-      await endLinks(tx, accountId, { hasNewPassword: true });
-      await record(tx, entry, this.clock.now());
-      return true;
+      const isSet = await setPassword(tx, accountId, passwordHash);
+      if (isSet) await record(tx, entry, this.clock.now());
+      return isSet;
     });
   }
 
@@ -211,9 +203,7 @@ export class PostgresAccountRepository implements AccountRepository {
       await hold(tx, accountId);
       if ((await findProven(tx, proven)) === undefined) return false;
       const now = this.clock.now();
-      await tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId));
-      await endSessions(tx, accountId);
-      await endLinks(tx, accountId, { hasNewPassword: true });
+      await setPassword(tx, accountId, passwordHash);
       await record(tx, entry, now);
       await addSession(tx, session, now);
       return true;

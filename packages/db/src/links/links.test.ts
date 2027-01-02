@@ -239,8 +239,14 @@ describe.each(accountHarnesses())('[links] links that work once: %s', (_name, cr
       if (!came.ok) throw new Error(came.reason);
       const { accountId } = came;
       const theirs = linksToMake({ admin, accountId, email: 'new@example.org' });
+      // There is no password that this one could replace.
+      const refused = { ok: false, reason: 'no-password' };
+      expect(await on.links.make(theirs['new-password'])).toEqual(refused);
       const made = new Map<LinkPurpose, Made>();
-      for (const purpose of LINK_PURPOSES) made.set(purpose, await on.make(theirs[purpose]));
+      for (const purpose of others(['new-password'])) {
+        made.set(purpose, await on.make(theirs[purpose]));
+      }
+      expect(await openOf(made)).toEqual([...made.keys()]);
       await happens(accountId);
       expect(await openOf(made)).toEqual(others(forAccount));
       return accounts.find(accountId);
