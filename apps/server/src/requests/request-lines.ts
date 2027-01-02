@@ -41,12 +41,13 @@ export interface LineFacts {
   readonly damagedReplies: readonly ReplyDamage[];
   /** The complaints that somebody has put away (`complaintOf`). */
   readonly putAway: PutAway;
+  readonly isBehind: boolean;
 }
 type PutAway = ReadonlyMap<RequestRef, string>;
 
 /** Each request with what it asks somebody to do now, in the order in which they are given. */
 export function linesOf(
-  { requests, waiting, replies, damagedReplies, putAway }: LineFacts,
+  { requests, waiting, replies, damagedReplies, putAway, isBehind }: LineFacts,
   context: StatusContext,
 ): RequestLine[] {
   const waitingFor = byRef(waiting);
@@ -60,6 +61,7 @@ export function linesOf(
       context,
       damagedTo.get(request.ref),
       putAway,
+      isBehind,
     ),
   );
 }
@@ -84,6 +86,8 @@ export function lineOf(
   context: StatusContext,
   damagedReplies: readonly Pick<ReplyDamage, 'id' | 'isRead'>[] = [],
   putAway: PutAway = new Map(),
+  /** The removal tool does not have the details of now, or nobody knows whether it has. */
+  isBehind = false,
 ): RequestLine {
   const facts = statusOf(request, context);
   const first = replyFirst(facts, replies, damagedReplies);
@@ -106,7 +110,7 @@ export function lineOf(
     answeredAt: answered.length === 0 ? undefined : new Date(Math.max(...answered)).toISOString(),
     remindedAt: hasReminded ? remindedAt?.toISOString() : undefined,
     next: first === undefined ? nextOf(request, facts, context) : undefined,
-    ...oldDetailsIn(request, waiting),
+    ...oldDetailsIn(request, waiting, isBehind),
     ...setAsideByMove(request, facts),
   };
 }
@@ -114,14 +118,20 @@ export function lineOf(
 function oldDetailsIn(
   request: RequestSummary,
   waiting: readonly WaitingNote[],
+  isBehind: boolean,
 ): Pick<RequestLine, 'oldDetails'> {
   const { state, via } = request;
   const isForm = via === 'form' && (state === 'draft' || state === 'form');
   const names = [...waiting.map(textOfLetter), ...(isForm ? [{ what: 'form' as const }] : [])];
-  const old = names.flatMap((name) => oldDetailsOf(request, name) ?? []);
+  const old = names.flatMap((name) => oldDetailsOf(request, name, isBehind) ?? []);
   return old.length === 0
     ? {}
-    : { oldDetails: { isCertain: old.some(({ isCertain }) => isCertain) } };
+    : {
+        oldDetails: {
+          isCertain: old.some(({ isCertain }) => isCertain),
+          ...(isBehind ? { isBehind } : {}),
+        },
+      };
 }
 
 /** Nothing of it matters any more once the company says that it is settled. */

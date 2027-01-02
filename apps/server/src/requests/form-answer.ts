@@ -36,6 +36,8 @@ export function formAnswer(
   },
   request: Pick<KnownRequest, 'ref' | 'formText' | 'state' | 'log' | 'sentAt' | 'details'>,
   listed: ListedForm | undefined,
+  /** The removal tool does not have the details of now, or nobody knows whether it has. */
+  isBehind: boolean,
 ): FormAnswer | undefined {
   const { formText, log, ref } = request;
   if (listed === undefined || formText === undefined || !isFormWaiting(request)) return undefined;
@@ -43,7 +45,9 @@ export function formAnswer(
   if (listed.fingerprint !== fingerprint) return undefined;
   const { asksFor, enter, instructions, page } = listed.form;
   const history = log.map(readHistoryLine);
-  const oldDetails = formText === '' ? undefined : oldDetailsOf(request, { what: 'form' });
+  // What to fill in is from the same look as the text.
+  const isAnyOld = isBehind || formText !== '';
+  const oldDetails = isAnyOld ? oldDetailsOf(request, { what: 'form' }, isBehind) : undefined;
   const known = Object.keys(LABELS);
   const placeOf = (name: string): number =>
     known.includes(name) ? known.indexOf(name) : known.length;

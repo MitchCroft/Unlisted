@@ -40,7 +40,7 @@ export function withDetails(
       if (!isOfNow && !isNewOne) return written;
       return {
         ...written,
-        with: Object.fromEntries(text.has.map((part) => [part, now[part]])),
+        with: writtenWith(text.has, now),
         ...(text.isCertain === false ? { isCertain: false } : {}),
       };
     });
@@ -55,6 +55,11 @@ export function withDetails(
     }),
   };
 }
+
+const writtenWith = (has: readonly DetailPart[], now: DetailPrints): Partial<DetailPrints> => ({
+  ...Object.fromEntries(has.map((part) => [part, now[part]])),
+  ...(has.includes('place') && now.letter !== undefined ? { letter: now.letter } : {}),
+});
 
 /** Upstream writes it again with each change, as long as nothing went for the request. */
 const isWrittenAgain = (
@@ -117,16 +122,21 @@ export interface OldDetails {
   /** False when nobody can tell. Then `changed` is what changed since, if anybody knows. */
   readonly isCertain: boolean;
   readonly changed: readonly OldPart[];
+  /** The newest details are not with the removal tool yet, and it writes the texts. */
+  readonly isBehind?: true;
 }
-/** `place` is where the person lives, and the law that follows from it. */
-export type OldPart = 'name' | 'addresses' | 'place';
+/**
+ * `place` is where the person lives. `law` is the one that a first letter names, and `authority` is where a final
+ * notice says that the person will complain. Both can change for somebody who lives where they did.
+ */
+export type OldPart = 'name' | 'addresses' | 'place' | 'law' | 'authority';
 
 const SHOWN: Readonly<Record<DetailPart, OldPart>> = {
   name: 'name',
   addresses: 'addresses',
   where: 'place',
-  place: 'place',
-  law: 'place',
+  place: 'law',
+  law: 'authority',
 };
 
 export const textOfLetter = ({ followUp }: LetterId): TextName =>
@@ -134,18 +144,28 @@ export const textOfLetter = ({ followUp }: LetterId): TextName =>
 
 /** Undefined when this text, which waits, has the details of now. */
 export function oldDetailsOf(
-  request: Pick<RequestSummary, 'sentAt' | 'details'>,
+  /** Undefined when it is not known. */
+  request: Pick<RequestSummary, 'sentAt' | 'details'> | undefined,
   name: TextName,
+  /** From `FolderDetails`: the removal tool does not have the details of now, or nobody knows whether it has. */
+  isBehind: boolean,
 ): OldDetails | undefined {
-  if (isWrittenAgain(request, name)) return undefined;
-  const { now, texts = [] } = request.details ?? {};
+  // What is known of the texts is about the details that the removal tool has.
+  if (isBehind) return { isCertain: false, changed: [], isBehind };
+  if (request !== undefined && isWrittenAgain(request, name)) return undefined;
+  const { now, texts = [] } = request?.details ?? {};
   const text = texts.find((each) => isNamed(each, name));
   if (now === undefined || text?.with === undefined) return { isCertain: false, changed: [] };
   const { isCertain = true, with: then } = text;
-  const changed = [...OF_PERSON, 'law' as const].filter(
+  const differs = [...OF_PERSON, 'law' as const].filter(
     (part) => then[part] !== undefined && then[part] !== now[part],
   );
-  return changed.length === 0
-    ? undefined
-    : { isCertain, changed: [...new Set(changed.map((part) => SHOWN[part]))] };
+  if (differs.length === 0) return undefined;
+  // The choice for another place changes a letter only when its words would be others there.
+  const isUnclear = then.letter === undefined || now.letter === undefined;
+  const changed = differs.filter(
+    (part) => part !== 'place' || (!isUnclear && then.letter !== now.letter),
+  );
+  if (changed.length > 0) return { isCertain, changed: changed.map((part) => SHOWN[part]) };
+  return isUnclear ? { isCertain: false, changed: [] } : undefined;
 }

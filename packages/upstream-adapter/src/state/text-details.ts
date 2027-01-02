@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto';
-import type { DetailPart, TextDetails, UpstreamRequest } from '@unlisted/core';
+import type { DetailPart, DetailPrints, TextDetails, UpstreamRequest } from '@unlisted/core';
+import { firstLetterOf } from '../jurisdictions/jurisdictions.js';
 import { isRecord, own, type JsonRecord } from './json.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
 
 type Details = Pick<UpstreamRequest, 'details'>;
-type Prints = Readonly<Record<Exclude<DetailPart, 'law'>, string>>;
+type Prints = Omit<DetailPrints, 'law'>;
 
 /**
  * Which details of the person each text of a request would have if upstream wrote it now, and a print of each
@@ -79,18 +80,24 @@ function partsOfFollowUp(label: string): readonly DetailPart[] | undefined {
 
 /** The forms of which upstream keeps the details away from the text (`templates.form_text`). */
 const namesNobody = (brokerKey: string, text: string): boolean =>
-  ['more-serasa', 'more-marknadsinformation-analys-mia-ab'].includes(brokerKey) ||
+  (['more-serasa', 'more-marknadsinformation-analys-mia-ab'].includes(brokerKey) &&
+    !isReminder(text)) ||
   text.startsWith('Please remove my own matching record and stop sharing it. Reference ');
+
+/** Without an address, a reminder takes the place of the text for the form (`tracker.chase`). It has the name. */
+const isReminder = (text: string): boolean => text.startsWith('To the privacy contact at ');
 
 function detailsIn(profile: unknown): Prints | undefined {
   if (!isRecord(profile)) return undefined;
   const print = (...keys: readonly string[]): string =>
     printOf(JSON.stringify(keys.map((key) => asSaved(own(profile, key)))));
+  const letter = firstLetterOf(own(profile, 'place'));
   return {
     name: print('name'),
     addresses: print('email', 'email2', 'reply_only', 'own_domain', 'alias_domain'),
     where: print('city', 'region', 'country'),
     place: print('place'),
+    ...(letter === undefined ? {} : { letter: printOf(letter) }),
   };
 }
 

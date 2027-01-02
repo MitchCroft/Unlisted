@@ -1,4 +1,4 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
 import { ROUTES, type PersonAnswer, type RequestLine } from '@unlisted/core';
 import { oldDetailsTexts } from '../../letters/old-details-texts.js';
 import { pageOf } from '../../navigation/people.js';
@@ -32,11 +32,20 @@ export function OldTexts(props: {
     if (loaded.state !== 'loading') await loaded.again();
     setKnown(version);
   });
+  const again = loaded.state === 'loading' ? undefined : loaded.again;
+  const isOnItsWay = known !== version;
+  // At once too: until they are there, each text may have those from before.
+  useEffect(() => {
+    if (isOnItsWay) void again?.();
+  }, [again, isOnItsWay]);
   // What is not known here is beside each letter too, so a failure needs no words.
   if (loaded.state !== 'there') return null;
   const { requests } = loaded.answer;
   const old = requests.filter(({ oldDetails }) => oldDetails?.isCertain === true);
-  const unsure = requests.filter(({ oldDetails }) => oldDetails?.isCertain === false);
+  const behind = requests.filter(({ oldDetails }) => oldDetails?.isBehind === true);
+  const unsure = requests.filter(
+    ({ oldDetails }) => oldDetails?.isCertain === false && oldDetails.isBehind !== true,
+  );
   const moved = requests.filter(({ setAsideByMove }) => setAsideByMove !== undefined);
   const { title, unsureTitle } = forOther ? oldDetailsTexts.them : oldDetailsTexts.you;
   return (
@@ -45,6 +54,11 @@ export function OldTexts(props: {
         <Note kind="warning" title={title}>
           <p>{texts.oldTexts}</p>
           <Companies personId={id} requests={old} />
+        </Note>
+      )}
+      {behind.length === 0 ? null : (
+        <Note kind="warning" title={texts.behindTitle}>
+          <p>{texts.behindTexts(behind.length)}</p>
         </Note>
       )}
       {unsure.length === 0 ? null : (

@@ -398,7 +398,13 @@ export type DetailPart =
   /** That of the request, which names the authority. It stays after most moves, but not between places in the EU. */
   | 'law';
 /** For each of them something that is another one as soon as it changes. It is only compared. */
-export type DetailPrints = Readonly<Record<DetailPart, string>>;
+export type DetailPrints = Readonly<Record<DetailPart, string>> & {
+  /**
+   * Which first letter upstream writes for `place`. It is the same one for two places whose letters are the same
+   * word for word, such as the EU and a country of it. Left out when nobody can tell.
+   */
+  readonly letter?: string;
+};
 
 export interface TextName {
   /** `letter` is the first one, also when it went and waits to go again. */

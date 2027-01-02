@@ -1,10 +1,4 @@
-import type {
-  DetailPart,
-  DetailPrints,
-  TextName,
-  UpstreamRequest,
-  WaitingLetter,
-} from '../ports/upstream.js';
+import type { DetailPrints, TextName, UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
 
 /**
  * What the app keeps of a request to show it in a list. These are facts and not a status, because a
@@ -51,7 +45,7 @@ export interface KnownText extends TextName {
   /** `TextDetails.text` */
   readonly text: string;
   /** What it says about the person, as that was when it was written. Left out when nobody can tell. */
-  readonly with?: Readonly<Partial<Record<DetailPart, string>>>;
+  readonly with?: Partial<DetailPrints>;
   readonly isCertain?: false;
 }
 

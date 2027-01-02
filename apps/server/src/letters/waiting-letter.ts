@@ -40,14 +40,13 @@ export function waitingLetterAnswer(
   undone: readonly UndoneDecision[],
   /** From `unclearAnswers`. Only a reminder says something about it. */
   unclear: ReadonlyMap<RequestRef, Date>,
+  /** The removal tool does not have the details of now, or nobody knows whether it has. */
+  isBehind: boolean,
 ): WaitingLetterAnswer {
   const { ref, followUp, kind, brokerName: company, to, subject, text, byHandOnly } = letter;
   const law = request?.law;
   const wentAt = request && wentBeforeAt(letter, [request]);
-  const oldDetails =
-    request === undefined
-      ? { isCertain: false, changed: [] }
-      : oldDetailsOf(request, textOfLetter(letter));
+  const oldDetails = oldDetailsOf(request, textOfLetter(letter), isBehind);
   const before = sent.findLast(
     (one) => one !== 'unreadable' && goneBefore([letter], [one]).length > 0,
   );

@@ -446,7 +446,12 @@ function oldDetailsIn(
   const old = texts.flatMap(({ oldDetails }) => oldDetails ?? []);
   return old.length === 0
     ? {}
-    : { oldDetails: { isCertain: old.some(({ isCertain }) => isCertain) } };
+    : {
+        oldDetails: {
+          isCertain: old.some(({ isCertain }) => isCertain),
+          ...(old.some(({ isBehind }) => isBehind === true) ? { isBehind: true as const } : {}),
+        },
+      };
 }
 
 export const sameLetter = (some: LetterName, other: LetterName): boolean =>

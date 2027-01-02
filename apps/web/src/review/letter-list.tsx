@@ -40,7 +40,9 @@ export const LetterRows = memo(function LetterRows(props: {
     if (letter.goesAgain !== undefined) return isOld ? texts.goesAgainOld : texts.goesAgain;
     if (isOld) return oldDetailsTexts.row;
     if (letter.wentAlready !== undefined) return texts.wentBefore;
-    if (letter.oldDetails !== undefined) return oldDetailsTexts.rowUnsure;
+    // That the newest details are not in the letters yet is about all of them, and each says so itself.
+    const isUnsure = letter.oldDetails !== undefined && letter.oldDetails.isBehind !== true;
+    if (isUnsure) return oldDetailsTexts.rowUnsure;
     return notTaken.has(identity) ? texts.notTaken : undefined;
   };
   return (

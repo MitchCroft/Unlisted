@@ -34,7 +34,8 @@ export interface WaitingLetterAnswer
   readonly goesAgain?: { readonly at: IsoTime };
   /**
    * The person's details changed after it was written, and it still has the old ones. Say so, with what changed.
-   * It goes as it is. When `isCertain` is false, say only that nobody can tell.
+   * It goes as it is. When `isCertain` is false, say only that nobody can tell. With `isBehind`, the newest details
+   * have not reached the removal tool: no letter goes from here until they have, but somebody can send it by hand.
    */
   readonly oldDetails?: OldDetails;
   /**

@@ -8,6 +8,11 @@ const listed = (names: readonly string[]): string =>
 const changed = (names: Record<OldPart, string>) => (parts: readonly OldPart[]) =>
   `This has changed since it was written: ${listed(parts.map((part) => names[part]))}.`;
 
+/** As long as this is so, nothing goes from here, but somebody can send a letter or a form by hand. */
+const behind = (whom: string): string =>
+  'The details were saved again, and the tool that Unlisted uses may not have the newest ones yet. So this can ' +
+  `still say what was there before. Read it, and check what it says about ${whom}.`;
+
 /** What the pages say about texts that were written before the details of the person changed. */
 export const oldDetailsTexts = {
   /** About the person who reads it. */
@@ -15,20 +20,26 @@ export const oldDetailsTexts = {
     title: 'Written with your old details',
     unsureTitle: 'Perhaps written with your old details',
     unsure: 'Unlisted cannot tell. Read it, and check what it says about you.',
+    behind: behind('you'),
     changed: changed({
       name: 'your name',
       addresses: 'your email addresses',
       place: 'where you live',
+      law: 'the privacy law that counts for you',
+      authority: 'the authority for a complaint',
     }),
   },
   them: {
     title: 'Written with the old details',
     unsureTitle: 'Perhaps written with the old details',
     unsure: 'Unlisted cannot tell. Read it, and check what it says about the person.',
+    behind: behind('the person'),
     changed: changed({
       name: 'the name',
       addresses: 'the email addresses',
       place: 'where the person lives',
+      law: 'the privacy law that counts for the person',
+      authority: 'the authority for a complaint',
     }),
   },
   advice: {

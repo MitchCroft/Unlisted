@@ -51,7 +51,7 @@ export interface RequestLine {
    * A letter or a form waits that was written before the person's details changed (`WaitingLetterAnswer` and
    * `FormAnswer` have the same). When `isCertain` is false, nobody can tell.
    */
-  readonly oldDetails?: Pick<OldDetails, 'isCertain'>;
+  readonly oldDetails?: Pick<OldDetails, 'isCertain' | 'isBehind'>;
   /**
    * The person moved, and the removal tool does not write to this company for where they live now. So it took
    * this letter out, and it did not go. Name it: nothing else says why.
@@ -230,7 +230,7 @@ export interface FormAnswer extends Pick<WaitingForm, 'page' | 'asksFor' | 'inst
   readonly enter: readonly { readonly label: string; readonly value: string }[];
   /** The text to paste. */
   readonly text: string | undefined;
-  /** As in `WaitingLetterAnswer`, about `text`. What is in `enter` has the details of now. */
+  /** As in `WaitingLetterAnswer`, about `text`. What is in `enter` has the details of now, except with `isBehind`. */
   readonly oldDetails?: OldDetails;
   /** False when "it demands an identity document" was said already: a second time ends the request. */
   readonly canDemandId: boolean;

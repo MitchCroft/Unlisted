@@ -289,6 +289,14 @@ if (asked.has('acting') && zoe !== undefined) {
 const behind = asked.get('behind');
 if (behind !== null && zoe !== undefined) {
   zoe.folderBehind = true;
+  const oldDetails = { isCertain: false, changed: [], isBehind: true } as const;
+  const mayBeOld = (letter: WaitingLetterAnswer) => ({ ...letter, oldDetails });
+  zoe.letters = zoe.letters.map(mayBeOld);
+  zoe.requests = zoe.requests.map((request) => ({
+    ...request,
+    waiting: request.waiting.map(mayBeOld),
+    form: request.form && { ...request.form, oldDetails },
+  }));
   if (behind === 'now') zoe.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
 }
 const trail = asked.get('trail');

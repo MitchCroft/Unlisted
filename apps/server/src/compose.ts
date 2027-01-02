@@ -536,6 +536,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       people,
       requests,
       keptBackReminders,
+      folderDetails,
       replies,
       jobs: jobRepository,
       sendings,

@@ -151,6 +151,9 @@ export const texts = {
     'The text for these companies was written before the details changed, and it stays as it is. Look at each, and decide whether it should go:',
   unsureTexts:
     'Unlisted cannot tell which details the text for these companies has. Read it before it goes:',
+  behindTitle: 'The newest details may not be in the letters yet',
+  behindTexts: (count: number) =>
+    `What waits for ${count === 1 ? '1 company' : `${String(count)} companies`} can still say what was there before, because the tool that Unlisted uses may not have the newest details yet. Read a letter or a form before you send it yourself.`,
   movedTitle: 'Some letters did not go because the place is another one',
   movedText:
     'The tool that Unlisted uses does not write to these companies for the new place, so it set what waited for them aside:',
