@@ -109,18 +109,18 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         };
         await jobs.finish({ id, mark: 'mark' }, end);
 
-        // The person answers in two windows while the lost process comes back with its result.
+        // The person answers in two windows while the lost process comes back with its result. One of them has
+        // the list, and the other one an older page with a question for each letter.
+        const { letters, said, ...rest } = says('did-not-go', TO_SEND.slice(1), number);
+        const list = { ...rest, about: { went: [], 'did-not-go': letters, 'cannot-tell': [] } };
+        const note = answeredEntry('did-not-go');
         const answers = await Promise.all([
-          ...each
-            .slice(0, 3)
-            .map((sendings, window) =>
-              sendings.answer(
-                ann,
-                says('did-not-go', TO_SEND.slice(1), number),
-                jobOf(number + 50 + window),
-                answeredEntry('did-not-go'),
-              ),
-            ),
+          ...each.slice(0, 3).map((sendings, window) => {
+            const job = jobOf(number + 50 + window);
+            return window === round % 3
+              ? sendings.answer(ann, { ...rest, letters, said }, job, note)
+              : sendings.answerList(ann, list, job, [note]);
+          }),
           each[3]?.end(ann, send(number), endedWith([[FIRST, 'went']]), []),
           each[4]?.end(ann, send(number), endedWith([[FIRST, 'went']]), []),
         ]);

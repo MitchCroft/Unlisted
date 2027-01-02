@@ -309,3 +309,79 @@ describe('[review-approve] saying what became of a letter that nobody knows abou
     ).toEqual({ ok: false, reason: 'look-again' });
   });
 });
+
+describe('[review-approve] saying for a whole list which letters went', () => {
+  const about = {
+    went: [FIRST],
+    'did-not-go': [REMINDER],
+    'cannot-tell': [SECOND],
+  } as const;
+  const notes = async (audit: Awaited<ReturnType<typeof world>>['audit']) =>
+    (await audit.list(zoe)).entries.filter(({ action }) => action !== 'batch-approved');
+
+  it('writes down for each answer how many letters it was about, and who said so', async () => {
+    const { service, sendings, approved, audit, cutOff } = await world();
+    const sendId = await approved();
+    await cutOff(sendId);
+    expect(await service.answerList(owner, zoe, { sendId, about })).toEqual({ ok: true });
+    expect((await sendings.findLast(zoe))?.letters.map(({ said, state }) => [said, state])).toEqual(
+      [
+        ['went', 'to-mark'],
+        ['cannot-tell', 'cannot-tell'],
+        ['did-not-go', 'waits'],
+        [undefined, 'waits'],
+      ],
+    );
+    const entries = await notes(audit);
+    expect(entries.map(({ details }) => details)).toEqual(
+      expect.arrayContaining([
+        { said: 'went', letters: 1 },
+        { said: 'did-not-go', letters: 1 },
+        { said: 'cannot-tell', letters: 1 },
+      ]),
+    );
+    expect(entries).toHaveLength(3);
+    for (const { accountId } of entries) expect(accountId).toBe(owner.accountId);
+    expect(JSON.stringify(entries)).not.toMatch(/Broker|example|req-/);
+  });
+
+  it('writes down nothing for an answer that nobody gave', async () => {
+    const { service, approved, audit, cutOff } = await world();
+    const sendId = await approved();
+    await cutOff(sendId);
+    const none = { went: [], 'did-not-go': [FIRST, SECOND, REMINDER], 'cannot-tell': [] };
+    expect(await service.answerList(owner, zoe, { sendId, about: none })).toEqual({ ok: true });
+    expect((await notes(audit)).map(({ details }) => details)).toEqual([
+      { said: 'did-not-go', letters: 3 },
+    ]);
+    // The same press once more.
+    expect(await service.answerList(owner, zoe, { sendId, about: none })).toEqual({
+      ok: false,
+      reason: 'look-again',
+    });
+    expect(await notes(audit)).toHaveLength(1);
+  });
+
+  it('[isolation-rule-2] is only for the owner, also when others answer at the same moment', async () => {
+    const { service, sendings, approved, audit, cutOff } = await world();
+    const sendId = await approved();
+    await cutOff(sendId);
+    const all = { went: [FIRST, SECOND, REMINDER], 'did-not-go': [], 'cannot-tell': [] };
+    const admin = { ...stranger, role: 'admin' } as const;
+    const [byHelper, byOwner, byAdmin, byStranger] = await Promise.all([
+      service.answerList(helper, zoe, { sendId, about: all }),
+      service.answerList(owner, zoe, { sendId, about }),
+      service.answerList(admin, zoe, { sendId, about: all }),
+      service.answerList(stranger, zoe, { sendId, about: all }),
+    ]);
+    expect(byHelper).toEqual({ ok: false, reason: 'only-the-owner' });
+    expect(byAdmin).toEqual({ ok: false, reason: 'no_access' });
+    expect(byStranger).toEqual({ ok: false, reason: 'no_access' });
+    expect(byOwner).toEqual({ ok: true });
+    expect((await sendings.listInDoubt(zoe)).map(({ state }) => state)).toEqual([
+      'to-mark',
+      'cannot-tell',
+    ]);
+    expect(await notes(audit)).toHaveLength(3);
+  });
+});

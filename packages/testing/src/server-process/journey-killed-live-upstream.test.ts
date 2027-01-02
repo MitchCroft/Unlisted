@@ -152,17 +152,30 @@ describe.skipIf(upstreamFolder === undefined)(
       expect((await requests.letters()).whyNotSend).toBe('open-question');
       expect((await requests.approve(await requests.letters())).error.reason).toBe('open-question');
 
-      // She looks into the folder "Sent", and says what is true.
-      for (const said of ['went', 'did-not-go'] as const) {
-        const letters = sending.open
-          .filter((letter) => gone.includes(addressOf(letter)) === (said === 'went'))
-          .map(({ ref }) => ({ ref }));
-        if (letters.length === 0) continue;
-        await zoe.ask(ROUTES.sayWhatWent, {
-          params: requests.params,
-          body: { sendId: sending.id, letters, said },
-        });
+      // The day had room for three.
+      const openGone = open.filter((to) => gone.includes(to));
+      expect(sending.openAtMost).toBe(Math.min(open.length, 3 - went.length));
+      expect(sending.openAtMost).toBeGreaterThanOrEqual(openGone.length);
+      // Each has what helps to find it in a mailbox.
+      for (const { ref, subject, to } of sending.open) {
+        const its = shown.letters.find((letter) => letter.ref === ref);
+        expect([to, subject]).toEqual([its?.to, its?.subject]);
       }
+
+      // She looks into the folder "Sent", ticks those that are there, and presses once.
+      const namesOf = (isGone: boolean) =>
+        sending.open
+          .filter((letter) => gone.includes(addressOf(letter)) === isGone)
+          .map(({ ref }) => ({ ref }));
+      const list = { went: namesOf(true), didNotGo: namesOf(false), cannotTell: [] };
+      const press = () =>
+        zoe.send(ROUTES.sayWhichWent, {
+          params: requests.params,
+          body: { sendId: sending.id, ...list },
+        });
+      expect((await press()).status).toBe(200);
+      // The same press once more changes nothing.
+      expect((await press()).error.reason).toBe('letters-changed');
       await requests.untilIdle();
       if ((await requests.letters()).whyNotSend === 'folder-behind') {
         await zoe.ask(ROUTES.takeOutNotChosen, requests);

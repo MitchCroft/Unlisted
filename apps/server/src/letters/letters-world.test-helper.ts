@@ -1,5 +1,7 @@
 import {
+  NOTHING_KEPT_BACK,
   asRequestRef,
+  mayBeSent,
   storeMailTest,
   type JobFailure,
   type KnownRequest,
@@ -14,6 +16,7 @@ import {
 } from '@unlisted/core';
 import { expect } from 'vitest';
 import { AesGcmSecretBox } from '../infrastructure/aes-gcm-secret-box.js';
+import { NodeTextHash } from '../infrastructure/node-text-hash.js';
 import { ZOE, owner, world, type World } from '../people/people-world.test-helper.js';
 
 /** Zoe, who agreed, with letters that wait, her details in the folder and a mailbox that works. All data is synthetic. */
@@ -185,6 +188,28 @@ export async function finish(
   const how =
     failure === undefined ? ({ state: 'done' } as const) : ({ state: 'failed', failure } as const);
   expect(await jobRepository.finish({ id, mark: 'mark' }, { ...end, ...how })).toBe(true);
+}
+
+/**
+ * The job of the last send begins to send, and the app is stopped. `tries` is how many letters could go then: all
+ * answers and reminders, and as many first letters as the day had room for.
+ */
+export async function cutOffWhileSending(it: World, tries: number): Promise<StoredSending> {
+  const job = await begin(it);
+  const sending = await last(it);
+  const now = {
+    ...({ stage: 'set-aside', access: { allowed: true, via: 'owner' } } as const),
+    ...{ inDoubt: [], remindersWait: false, keptBack: NOTHING_KEPT_BACK },
+    ...{ folderVersion: 1, mailbox: sending.mailbox, listVersion: sending.listVersion },
+    person: await it.people.find(ZOE),
+    waiting: (await it.requests.load(ZOE))?.waiting ?? [],
+  };
+  const answer = mayBeSent(sending, now, new NodeTextHash());
+  if (!answer.ok) throw new Error(`It may not be sent: ${answer.reason}`);
+  const more = { jobId: job.id, at: at(29, 9), yes: answer.yes, isOneMore: false };
+  expect(await it.sendings.begin(ZOE, sending.id, { ...more, tries })).toBe(true);
+  await finish(it, job, 'cut-off');
+  return last(it);
 }
 
 /** The job of the last send runs and ends like this. `states` are those of the letters, by their digit. */

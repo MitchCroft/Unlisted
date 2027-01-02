@@ -156,10 +156,20 @@ export type Sending =
     }
   | SendingEnded;
 
+/** One of which nobody knows whether it went, with what helps to find it in a mailbox. */
+export interface OpenLetter extends NamedLetter {
+  readonly said: 'nothing' | 'cannot-tell';
+  /** Left out, like `subject`, when it cannot be read any more. */
+  readonly to?: string;
+  readonly subject?: string;
+}
+
 export interface SendingEnded {
   readonly state: 'ended';
-  /** Names this send in `sayWhatWent`. */
+  /** Names this send in `sayWhatWent` and `sayWhichWent`. */
   readonly id: string;
+  /** When the first letter could go, to find the letters in a mailbox. Left out when that cannot be read. */
+  readonly beganAt?: IsoTime;
   /** Undefined when that cannot be read. */
   readonly at: IsoTime | undefined;
   /**
@@ -210,9 +220,16 @@ export interface SendingEnded {
     | undefined;
   /**
    * Nobody knows whether these went. Until each has an answer, nothing is written or sent. With
-   * `cannot-tell` it is still open: the person then has to choose what counts.
+   * `cannot-tell` it is still open: the person then has to choose what counts. They are in the order in which the
+   * removal tool sends, so the first ones are the most likely to have gone.
    */
-  readonly open: readonly (NamedLetter & { readonly said: 'nothing' | 'cannot-tell' })[];
+  readonly open: readonly OpenLetter[];
+  /**
+   * So many of those of `open` with `nothing` can have gone at the most (`mostThatWent`). It is never too small as
+   * far as the app knows, but what is stored can be wrong. So take more than that from somebody who has looked,
+   * and ask them once more. Left out when nobody can tell: say so then, and name no number.
+   */
+  readonly openAtMost?: number;
   /**
    * Somebody has said that these went, and the removal tool does not know it yet. Nothing is sent before it
    * does. Try it again with the same `said`.
@@ -318,6 +335,24 @@ export const letterRoutes = {
       sendId: id,
       letters: list(object(letterName), MOST_LETTERS),
       said: oneOf(...ANSWERS),
+    }),
+  }),
+  /**
+   * The same for a whole list of those with `nothing`, each of them in one of the three. All of it is saved in one
+   * step, or none: somebody can have said something about one of them since (`letters-changed`). One that is in
+   * none of them stays open.
+   */
+  sayWhichWent: route<Sending>()({
+    method: 'POST',
+    url: '/api/people/:personId/letters/open/list',
+    access: { person: 'manage' },
+    ownerOnly: true,
+    takesLongLists: true,
+    body: object({
+      sendId: id,
+      went: list(object(letterName), MOST_LETTERS),
+      didNotGo: list(object(letterName), MOST_LETTERS),
+      cannotTell: list(object(letterName), MOST_LETTERS),
     }),
   }),
   /**

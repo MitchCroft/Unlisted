@@ -91,14 +91,28 @@ interface TickProps {
   readonly onChange: (checked: boolean) => void;
 }
 
+/** Several things of which each can be ticked. `label` says what a tick means, for a screen reader. */
+export function CheckboxList(props: {
+  readonly label: string;
+  readonly children: ReactNode;
+}): ReactElement {
+  return (
+    <div className="ui-choices" role="group" aria-label={props.label}>
+      {props.children}
+    </div>
+  );
+}
+
 export function Checkbox(
   props: TickProps & {
     readonly hint?: string;
     /** For a yes that matters. */
     readonly strong?: boolean;
+    /** What belongs to it, such as another answer. */
+    readonly more?: ReactNode;
   },
 ): ReactElement {
-  const { hint, strong = false, ...tick } = props;
+  const { hint, strong = false, more, ...tick } = props;
   const id = useId();
   return (
     <div className={strong ? 'ui-tick-strong' : undefined}>
@@ -108,6 +122,7 @@ export function Checkbox(
         type="checkbox"
         after={hint === undefined ? null : <Hint label="" about={props.label} text={hint} />}
       />
+      {more === undefined ? null : <div className="ui-choice-more">{more}</div>}
     </div>
   );
 }

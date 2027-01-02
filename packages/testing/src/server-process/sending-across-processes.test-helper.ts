@@ -13,6 +13,7 @@ import {
   CredentialStore,
   fingerprintOf,
   letterName,
+  mostThatWent,
   type LastLook,
   NewPersonFolders,
   RecordCheck,
@@ -85,8 +86,13 @@ export interface Across {
   readonly runUntil: (end?: SendingProcess['end']) => Promise<'ended' | 'stopped' | 'done'>;
   /** What an admin and time do after a process was cut off. */
   readonly recover: () => Promise<void>;
-  /** Fails when the database says of a letter what the mail server does not bear out. */
+  /**
+   * Fails when the database says of a letter what the mail server does not bear out, or when more of those in
+   * doubt went than the page would say can have gone.
+   */
   readonly compare: () => Promise<{ readonly gone: number; readonly inDoubt: number }>;
+  /** How many of those in doubt can have gone at most, as the page says it. */
+  readonly atMost: () => Promise<number | undefined>;
   /** The person says the truth about each letter in doubt, and lets the rest go. Then all is compared. */
   readonly finish: () => Promise<void>;
   readonly steps: () => readonly string[];
@@ -181,12 +187,13 @@ export async function across(needs: Needs): Promise<Across> {
 
   const written: string[] = [];
   const running = new Set<StartedProcess>();
-  const startOne = (end?: SendingProcess['end']): StartedProcess => {
+  const startOne = (end?: SendingProcess['end'], more: Needs['settings'] = {}): StartedProcess => {
     const child = start({
       settings: {
         BASE_URL: 'http://localhost:3000',
         ...{ DATA_ROOT: dataRoot, DATABASE_URL: databaseUrl, SECRET_KEY: KEY.toString('base64') },
         ...needs.settings,
+        ...more,
       },
       ...(needs.deliverTo === undefined ? {} : { deliverTo: needs.deliverTo }),
       mailServers: (['sending', 'reading'] as const).map((use) => {
@@ -285,6 +292,8 @@ export async function across(needs: Needs): Promise<Across> {
     }
     // A stop can come before the job has begun. It then still waits.
     if (await openJobs.hasOpenJobs(zoe)) return;
+    // Before anybody has looked at what the tool has noted.
+    if ((await sendings.findLast(zoe)) !== undefined) await compareMost();
     await useWhatIsThere();
   };
 
@@ -332,7 +341,18 @@ export async function across(needs: Needs): Promise<Across> {
   await learn();
   const isGone = (letter: WaitingLetter): boolean =>
     needs.delivered().some(({ text, to }) => to === letter.to && text === letter.text);
+  const atMost: Across['atMost'] = async () => mostThatWent(await last());
+  const compareMost = async (): Promise<void> => {
+    const open = (await last()).letters.filter(({ state }) => state === 'open');
+    const gone = open.filter((letter) => {
+      const its = known.get(letterName(letter));
+      return its !== undefined && isGone(its);
+    });
+    expect(await atMost()).toBeGreaterThanOrEqual(gone.length);
+    expect(await atMost()).toBeLessThanOrEqual(open.length);
+  };
   const compare: Across['compare'] = async () => {
+    await compareMost();
     const inDoubt = await sendings.listInDoubt(zoe);
     const { letters } = await last();
     for (const { state, ...letter } of letters) {
@@ -342,12 +362,20 @@ export async function across(needs: Needs): Promise<Across> {
       if (isGone(its)) expect(['went', 'open'], String(what)).toContain(state);
       else expect(['waits', 'open', 'set-aside'], String(what)).toContain(state);
     }
+    // They went in the order in which the page lists them, so those that can have gone come first there.
+    const places = letters.map((letter) => {
+      const its = known.get(letterName(letter));
+      return needs.delivered().findIndex(({ text, to }) => to === its?.to && text === its.text);
+    });
+    const went = places.filter((place) => place >= 0);
+    expect(went).toEqual([...went].sort((a, b) => a - b));
     return { gone: needs.delivered().length, inDoubt: inDoubt.length };
   };
 
   /** One process does all the jobs that are left. */
   const finish: Across['finish'] = async () => {
-    const child = startOne();
+    // With room for all of them, as on another day.
+    const child = startOne(undefined, { LETTERS_A_DAY: '50' });
     try {
       await finishWith(child);
       if (isOver(child)) throw new Error('It ended by itself');
@@ -360,15 +388,23 @@ export async function across(needs: Needs): Promise<Across> {
     const leftOut = letters.filter(({ part }) => part === 'set-aside').map(letterName);
     const inDoubt = await sendings.listInDoubt(zoe);
     if (inDoubt.length > 0) expect(await approve()).toBe('open-question');
-    for (const letter of inDoubt) {
-      const { followUp, ref, sendId } = letter;
-      const its = known.get(letterName(letter));
-      if (its === undefined) throw new Error('Nobody was shown this letter');
-      const id = { ref, ...(followUp === undefined ? {} : { followUp }) };
-      const said = isGone(its) ? 'went' : 'did-not-go';
-      expect(await service.answer(owner, zoe, { sendId, letters: [id], said })).toEqual({
-        ok: true,
+    const [first] = inDoubt;
+    if (first !== undefined) {
+      const wentAll = inDoubt.filter((letter) => {
+        const its = known.get(letterName(letter));
+        if (its === undefined) throw new Error('Nobody was shown this letter');
+        return isGone(its);
       });
+      const about = {
+        went: wentAll,
+        'did-not-go': inDoubt.filter((letter) => !wentAll.includes(letter)),
+        'cannot-tell': [],
+      };
+      const answer = { sendId: first.sendId, about };
+      // A second window says the same at the same moment.
+      const both = await Promise.all([1, 2].map(() => service.answerList(owner, zoe, answer)));
+      expect(both).toContainEqual({ ok: true });
+      expect(both).toContainEqual({ ok: false, reason: 'look-again' });
     }
     await untilNoJob(child);
     expect(await sendings.listInDoubt(zoe)).toEqual([]);
@@ -403,7 +439,7 @@ export async function across(needs: Needs): Promise<Across> {
 
   return {
     connect,
-    ...{ answers, approve, compare, finish, home, last, look, recover, runUntil, waiting },
+    ...{ answers, approve, atMost, compare, finish, home, last, look, recover, runUntil, waiting },
     steps,
     output: () => written.join(''),
     close: async () => {
