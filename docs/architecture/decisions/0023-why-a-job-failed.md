@@ -7,7 +7,7 @@
 | Word                    | When                                                                                                                                                                  |
 | ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `not-started`           | It is certain that the job never began                                                                                                                                |
-| `not-allowed`           | Whoever asked for it may not manage the person any more                                                                                                               |
+| `not-allowed`           | Whoever asked for it was not allowed to manage the person at that moment. Also every job that waits when the account of whoever asked for it is switched off          |
 | `no-details`            | Nobody has filled in the details of the person. The handler says so before it calls upstream                                                                          |
 | `letters-in-doubt`      | Nobody has said yet whether some letters went ([0024](0024-approvals-and-open-questions.md)). Upstream was not told to do anything                                    |
 | `unknown-place`         | This version does not know the place of the person, so upstream was not started (JOB-09)                                                                              |

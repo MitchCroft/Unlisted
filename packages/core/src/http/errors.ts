@@ -99,7 +99,14 @@ export interface Refusals extends SignInRefusals {
   'work-not-over': NoDetails;
   /** Not so many mailboxes use this server as the page said. Ask again, with this number. */
   'confirm-take-back': { readonly mailboxes: number };
-  /** Nothing in the folder of this person can be used. A copy has to be put back. */
+  /** Nobody else who can sign in is an admin, so this one stays one and active. Load the accounts again. */
+  'last-admin': NoDetails;
+  /** A group of the sign-in service says whether this one is an admin. It is changed there. */
+  'service-decides': NoDetails;
+  /**
+   * The folder of this person cannot be read. For an admin who wants to use what is there: a copy has to be put
+   * back. For an answer about letters: nothing was noted. Ask for `sending` until it has no `folderUnreadable`.
+   */
   'folder-unreadable': NoDetails;
 }
 export type Reason = keyof Refusals;
@@ -157,6 +164,8 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'texts-off': true,
   'work-not-over': true,
   'confirm-take-back': true,
+  'last-admin': true,
+  'service-decides': true,
   'folder-unreadable': true,
 };
 

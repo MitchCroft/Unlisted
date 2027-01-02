@@ -18,6 +18,7 @@ import {
   type WaitingLetter,
 } from '../ports/upstream.js';
 import { storeMailTest } from '../mailbox/mail-test-result.js';
+import type { SaidOfEach } from './changes.js';
 import { fingerprintOf } from './fingerprints.js';
 import { mostThatWent } from './most-that-went.js';
 import { NO_CALL_AFTER_MS } from './send-approved.js';
@@ -1033,7 +1034,8 @@ describe('[failure-contract] an app that is killed while it sends', () => {
   /**
    * At each step: what the mail server got is never said to wait, and no more of those in doubt went than the
    * page says can have gone. Once the person has answered truthfully, in one list, the rest goes with a new
-   * approval, and in the end each company has exactly one letter.
+   * approval, and in the end each company has exactly one letter. The same when they cannot tell of any, and then
+   * choose in the second list what counts, as it was.
    */
   it.each([
     ['', { first: 2, answers: 1 }, 50, 2],
@@ -1043,6 +1045,7 @@ describe('[failure-contract] an app that is killed while it sends', () => {
     expect(count).toBeGreaterThan(40);
     const results = new Set<string>();
     const atMost = new Set<number>();
+    const unsureAtMost = new Set<number>();
     const parts = { daily: { letters: room, timeZone: 'Etc/UTC' } };
     for (let killAt = 0; killAt < count; killAt += 1) {
       const it = await sendJob(letters);
@@ -1084,13 +1087,25 @@ describe('[failure-contract] an app that is killed while it sends', () => {
       if (inDoubt.length > 0) {
         const early = await it.service.approve(owner, zoe, page);
         expect(early).toEqual({ ok: false, reason: 'open-question' });
-        const about = {
-          went: inDoubt.filter(isGoneNow),
-          'did-not-go': inDoubt.filter((each) => !isGoneNow(each)),
-          'cannot-tell': [],
+        const [went, didNotGo] = [
+          inDoubt.filter(isGoneNow),
+          inDoubt.filter((each) => !isGoneNow(each)),
+        ];
+        const answer = async (about: SaidOfEach): Promise<void> => {
+          const said = { sendId: last.id, about };
+          expect(await it.service.answerList(owner, zoe, said)).toEqual({ ok: true });
         };
-        const answer = { sendId: last.id, about };
-        expect(await it.service.answerList(owner, zoe, answer)).toEqual({ ok: true });
+        if (killAt % 2 === 0) {
+          await answer({ went, 'did-not-go': didNotGo, 'cannot-tell': [] });
+        } else {
+          await answer({ went: [], 'did-not-go': [], 'cannot-tell': inDoubt });
+          expect(await it.service.approve(owner, zoe, await it.page())).toEqual(early);
+          const now = await it.last();
+          const most = mostThatWent(now, 'cannot-tell') ?? -1;
+          expect(most).toBeGreaterThanOrEqual(went.length);
+          unsureAtMost.add(most);
+          await answer({ 'send-again': didNotGo, 'count-as-sent': went });
+        }
       }
       const left = await it.waiting();
       const leftOut = left.filter(({ ref }) => setAside.some((each) => each.ref === ref));
@@ -1109,6 +1124,7 @@ describe('[failure-contract] an app that is killed while it sends', () => {
     expect([...results].some((each) => each.startsWith('2 went'))).toBe(true);
     // The answer and one first letter.
     expect(Math.max(...atMost)).toBe(2);
+    expect(Math.max(...unsureAtMost)).toBe(2);
   });
 });
 

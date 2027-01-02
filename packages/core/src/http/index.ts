@@ -1,3 +1,4 @@
+import { accountRoutes } from './accounts.js';
 import { auditRoutes } from './audit.js';
 import { connectingRoutes } from './connecting.js';
 import { letterRoutes } from './letters.js';
@@ -12,6 +13,7 @@ import { requestRoutes } from './requests.js';
 import { sessionRoutes } from './session.js';
 import { startCheckRoutes } from './start-check.js';
 
+export type * from './accounts.js';
 export type * from './audit.js';
 export type * from './connecting.js';
 export * from './errors.js';
@@ -51,6 +53,7 @@ export const ROUTES = {
   ...replyRoutes,
   ...messageRoutes,
   ...onHoldRoutes,
+  ...accountRoutes,
   ...mailServerRoutes,
   ...startCheckRoutes,
   ...auditRoutes,

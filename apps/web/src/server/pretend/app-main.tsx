@@ -32,6 +32,7 @@ import {
   run,
   waitingLetter,
   type PersonWorld,
+  type World,
 } from './world.js';
 
 /*
@@ -50,6 +51,8 @@ import {
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
+ * With `accounts`, one more of them is an admin, and there are some of each kind. `group` lets a group of the
+ * service say who is an admin.
  * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
  * the page with the settings (`/admin/start-check`), and `check=limits` something that could be better, as `check=large` does.
@@ -61,7 +64,8 @@ import {
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
- * only so many more may go today.
+ * only so many more may go today. With `folder=unreadable`, nobody can read which letters went for certain after a
+ * send that was cut off.
  * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
  * With `again`, the fourth letter goes once more, to a new address, and the one that waits for the first company
  * too. To `Quiet Example Lists` such a letter did not go.
@@ -187,6 +191,8 @@ if (reasons !== null) {
     });
   });
 }
+if (asked.has('group')) pretend.world.adminGroup = 'unlisted-admins';
+if (asked.has('accounts')) giveAccounts(pretend.world);
 if (asked.has('servers')) {
   const host = 'mail.example.org';
   pretend.world.allowedServers = {
@@ -206,6 +212,7 @@ if (left !== null && zoe !== undefined) {
 }
 const ends = Object.entries(ENDS).find(([name]) => name === asked.get('ends'))?.[1];
 if (ends !== undefined && zoe !== undefined) zoe.sendEnds = ends;
+if (asked.get('folder') === 'unreadable' && zoe !== undefined) zoe.folderUnreadable = true;
 const why = asked.get('why');
 if (why !== null && zoe !== undefined) {
   zoe.whyNotSend = why as WhyNotSend;
@@ -390,6 +397,21 @@ const draw = (time: number): void => {
   );
 };
 draw(0);
+
+function giveAccounts(world: World): void {
+  const more = (
+    [
+      ['Alexandra Constantinopoulos-Example', 'admin', 'active', ['password', 'service']],
+      ['Mia Example', 'user', 'active', ['service']],
+      ['Omar Example', 'admin', 'disabled', ['service']],
+      ['Paul Example', 'user', 'active', ['another-service']],
+    ] as const
+  ).map(([displayName, role, status, has], at) => ({
+    ...{ id: `00000000-0000-4000-8000-0000000000b${String(at)}`, displayName, role, status, has },
+    email: `${displayName.toLowerCase().replaceAll(' ', '.')}@example.org`,
+  }));
+  world.otherAccounts = [...world.otherAccounts, ...more];
+}
 
 function workLike(work: string, isFirst: boolean): NonNullable<PersonWorld['work']> {
   if (work === 'running') {

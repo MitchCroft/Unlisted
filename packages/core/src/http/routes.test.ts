@@ -139,6 +139,7 @@ describe('[http-messages] the list of routes', () => {
       'removeMailbox',
       'saveMailbox',
       'saveMailboxesToRead',
+      'sayWhatCounts',
       'sayWhatWent',
       'sayWhichWent',
       'sendLetters',
@@ -159,6 +160,7 @@ describe('[http-messages] the list of routes', () => {
     ['markLetterSent', { ref: 'r' }],
     ['sayWhatWent', { letters: [{ ref: 'r' }], said: 'went' }],
     ['sayWhichWent', { went: [{ ref: 'r' }], didNotGo: [], cannotTell: [] }],
+    ['sayWhatCounts', { sendAgain: [{ ref: 'r' }], countAsSent: [] }],
     ['sayFormSubmitted', {}],
     ['reportForm', { problem: 'broken' }],
   ] as const)('[review-approve] %s has to say what was on the screen', (name, body) => {
@@ -197,9 +199,24 @@ describe('[http-messages] the list of routes', () => {
     );
   });
 
+  it('[review-approve] takes no list of letters that go again without those that count as sent', () => {
+    const one = [{ ref: 'r' }];
+    const { body } = ROUTES.sayWhatCounts;
+    expect(checkShape(body, { sendId: 's', sendAgain: one })).toMatchObject({
+      ok: false,
+      problems: [{ field: 'countAsSent' }],
+    });
+    expect(checkShape(body, { sendId: 's', countAsSent: one })).toMatchObject({
+      ok: false,
+      problems: [{ field: 'sendAgain' }],
+    });
+    expect(checkShape(body, { sendId: 's', sendAgain: [], countAsSent: one }).ok).toBe(true);
+  });
+
   it('says of each route with a list of hundreds of letters that it takes more than others', () => {
     const long = routes.filter(([, { takesLongLists }]) => takesLongLists === true);
     expect(long.map(([name]) => name).sort()).toEqual([
+      'sayWhatCounts',
       'sayWhatWent',
       'sayWhichWent',
       'sendLetters',
@@ -245,6 +262,15 @@ type Secretive<Name extends string> =
 type AnswerName = {
   [K in keyof typeof ROUTES]: NamesIn<AnswerOf<(typeof ROUTES)[K]>>;
 }[keyof typeof ROUTES];
+
+describe('[admin-role] the routes for admins', () => {
+  it('are exactly those below /api/admin/, so an address never says something else than the rule', () => {
+    for (const [name, { url, access }] of routes) {
+      expect(access === 'admin', name).toBe(url.startsWith('/api/admin/'));
+    }
+    expect(routes.some(([, { access }]) => access === 'admin')).toBe(true);
+  });
+});
 
 describe('[isolation-rule-6] nothing secret in any answer', () => {
   it('has no field for a password, a token or a key: the type check fails otherwise', () => {

@@ -1450,6 +1450,8 @@ If `reason` says that the record is gone, another program has probably deleted o
 
 The most usual reasons are a backup that was put back, a power cut in the middle of the work, and a disk that is not connected. `personId` in the entry says who it is. `message` says what is different, and also when the admins of the app could not be told.
 
+If a send of this person was cut off and the folder cannot be read, the page **Check and send** says so, and takes no answer about those letters until it can. Some of them may have gone, and only the folder says which.
+
 **How to check.** Sign in as an admin and open **On hold** in the menu. The page has everybody whose work has stopped, with the reason, the folder, and the day of the newest entry in what is there now. Then look whether you have a newer copy of that folder, for example in another backup. If nothing is there at all, look first whether the disk is connected.
 
 **How to fix it.** It depends on the reason that the page gives:

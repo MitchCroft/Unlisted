@@ -2,9 +2,11 @@ import { asAccountId, loginNameOf } from '@unlisted/core';
 import type {
   Account,
   AccountId,
+  AccountWithLogins,
   AddressKnownBy,
   FirstPasswordAdded,
   LocalLogin,
+  Logger,
   NewLocalAccount,
   NewServiceAccount,
   ServiceAddress,
@@ -50,6 +52,22 @@ export const toLogin = ({ accountId, passwordHash }: LoginRow): LocalLogin => ({
   accountId: asAccountId(accountId),
   passwordHash,
 });
+
+/** From the accounts, the ids of those with a password, and who is connected with which service. */
+export function withLogins(
+  accounts: readonly AccountRow[],
+  logins: readonly Pick<LoginRow, 'accountId'>[],
+  identities: readonly Pick<IdentityRow, 'accountId' | 'issuer'>[],
+): readonly AccountWithLogins[] {
+  const withPassword = new Set(logins.map(({ accountId }) => accountId));
+  return accounts.map((row) => ({
+    account: toAccount(row),
+    hasPassword: withPassword.has(row.id),
+    services: identities
+      .filter(({ accountId }) => accountId === row.id)
+      .map(({ issuer }) => issuer),
+  }));
+}
 
 export function addedAccount(account: Omit<Account, 'status'>, now: Date): AccountRow {
   const { id, displayName, email, addressKnownBy, role } = account;
@@ -152,6 +170,12 @@ export const whyNoFirstPassword = (
   logins.some((login) => login.accountId === accountId) ? 'has-password' : 'login-name-taken';
 
 export const isActiveAdmin = sql`account.role = 'admin' and account.status = 'active'`;
+
+/** Call it once the step is saved. People are told by the runner, as of every job that failed. */
+export function sayNotStarted(logger: Logger | undefined, jobs: number): void {
+  if (jobs === 0) return;
+  logger?.warn('Jobs did not start: the account that asked for them was switched off', { jobs });
+}
 
 /** Which accounts are admins who can sign in, in one of these ways. */
 export const isAdminWhoCanSignIn = (ways: WaysToSignIn): SQL =>

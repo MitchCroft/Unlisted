@@ -28,15 +28,10 @@ import {
   fingerprintOf,
   isFingerprint,
 } from './fingerprints.js';
+import { answersIn, type SaidOfEach } from './changes.js';
 import { canBeSetAside } from './goes-again.js';
 import { idOf } from './end-of-send.js';
-import {
-  FIRST_ANSWERS,
-  letterName,
-  type ApprovedLetter,
-  type LetterPart,
-  type Said,
-} from './sending.js';
+import { letterName, type ApprovedLetter, type LetterPart, type Said } from './sending.js';
 import { isAbout, listVersionShown } from './undone-decisions.js';
 
 export interface SendingsParts {
@@ -243,8 +238,8 @@ export class Sendings {
   }
 
   /**
-   * What became of each letter of a list that nobody has said anything about yet: all of it counts, or nothing.
-   * Throws only the errors of the database.
+   * What became of each letter of a list that nobody has said anything about yet, or what counts for each of those
+   * of which somebody cannot tell. All of it counts, or nothing. Throws only the errors of the database.
    */
   async answerList(
     actor: Actor,
@@ -255,19 +250,11 @@ export class Sendings {
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const result = await this.parts.sendings.answerList(
       personId,
-      {
-        sendId,
-        about: {
-          went: about.went.map(idOf),
-          'did-not-go': about['did-not-go'].map(idOf),
-          'cannot-tell': about['cannot-tell'].map(idOf),
-        },
-        at: this.parts.clock.now(),
-      },
+      { sendId, about: namesOnly(about), at: this.parts.clock.now() },
       this.newJob(actor),
-      FIRST_ANSWERS.filter((said) => about[said].length > 0).map((said) =>
-        this.answeredEntry(actor, personId, said, about[said].length),
-      ),
+      answersIn(about)
+        .answers.filter(({ letters }) => letters.length > 0)
+        .map(({ letters, said }) => this.answeredEntry(actor, personId, said, letters.length)),
     );
     return result === 'answered' ? { ok: true } : { ok: false, reason: result };
   }
@@ -352,3 +339,15 @@ export class Sendings {
     }
   }
 }
+
+const namesOnly = (about: SaidOfEach): SaidOfEach =>
+  'send-again' in about
+    ? {
+        'send-again': about['send-again'].map(idOf),
+        'count-as-sent': about['count-as-sent'].map(idOf),
+      }
+    : {
+        went: about.went.map(idOf),
+        'did-not-go': about['did-not-go'].map(idOf),
+        'cannot-tell': about['cannot-tell'].map(idOf),
+      };

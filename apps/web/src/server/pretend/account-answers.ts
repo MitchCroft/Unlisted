@@ -1,8 +1,8 @@
 import { Secret, checkAllowable, passwordProblems } from '@unlisted/core';
-import type { ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
+import type { AccountAnswer, ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
-import { pointsWith, trailPage, type World } from './world.js';
+import { pointsWith, trailPage, type OtherAccount, type World } from './world.js';
 
 const who = (world: World): WhoIsSignedIn => ({
   id: world.accountId,
@@ -12,6 +12,52 @@ const who = (world: World): WhoIsSignedIn => ({
   signedInWith: world.signedInWith,
   canChangePassword: world.takesPasswords && world.canDisconnect,
 });
+
+/** All accounts, with that of whoever is signed in. */
+function accountsOf(world: World): readonly AccountAnswer[] {
+  const { takesPasswords, service, adminGroup, canDisconnect, connectedWith } = world;
+  const own: OtherAccount = {
+    ...{ id: world.accountId, displayName: world.displayName, email: 'zoe@example.org' },
+    ...{ role: world.role, status: 'active' },
+    has: [
+      ...(canDisconnect ? (['password'] as const) : []),
+      ...(connectedWith === undefined ? [] : (['service'] as const)),
+    ],
+  };
+  const all = [...world.otherAccounts, own].map(({ has, ...its }) => {
+    const isOfService = service !== undefined && has.includes('service');
+    const password = has.includes('password');
+    return {
+      ...its,
+      signsInWith: has,
+      canSignIn: its.status === 'active' && ((password && takesPasswords) || isOfService),
+      serviceDecides: isOfService && adminGroup !== undefined,
+    };
+  });
+  const admins = all.filter(({ role, canSignIn }) => role === 'admin' && canSignIn);
+  return all.map((its) => ({ ...its, isLastAdmin: admins.length === 1 && admins[0] === its }));
+}
+
+/** What both sides refuse is refused here as well. */
+function changeAccount(
+  world: World,
+  id: string,
+  to: Partial<Pick<OtherAccount, 'role' | 'status'>>,
+): void {
+  if (world.role !== 'admin') throw new Refused(403);
+  const its = accountsOf(world).find((each) => each.id === id);
+  if (its === undefined) throw new Refused(404);
+  if (to.role !== undefined && its.serviceDecides) throw refuse('service-decides');
+  if (its.isLastAdmin && (to.role === 'user' || to.status === 'disabled')) {
+    throw refuse('last-admin');
+  }
+  if (id !== world.accountId) {
+    world.otherAccounts = world.otherAccounts.map((each) =>
+      each.id === id ? { ...each, ...to } : each,
+    );
+  } else if (to.status === 'disabled') world.signedIn = false;
+  else world.role = to.role ?? world.role;
+}
 
 function changeMessage(world: World, id: string, isRead: boolean): MessageAnswer {
   const found = world.messages.find((message) => message.id === id);
@@ -85,6 +131,10 @@ export const accountAnswers: Answers<
   | 'peopleOnHold'
   | 'startCheck'
   | 'useWhatIsThere'
+  | 'accounts'
+  | 'disableAccount'
+  | 'enableAccount'
+  | 'setRole'
   | 'allowedMailServers'
   | 'allowMailServer'
   | 'takeBackMailServer'
@@ -111,6 +161,28 @@ export const accountAnswers: Answers<
     if (held.fingerprint !== body.fingerprint) throw refuse('changed-since');
     if (body.fingerprint === undefined && body.fromNothing !== true) throw new Refused(400);
     world.onHold = world.onHold.filter((one) => one !== held);
+    return undefined;
+  },
+
+  accounts: ({ world }) => {
+    if (world.role !== 'admin') throw new Refused(403);
+    const { takesPasswords, service, adminGroup } = world;
+    return {
+      accounts: accountsOf(world),
+      takesPasswords,
+      service: service && { name: service.name, adminGroup },
+    };
+  },
+  disableAccount: ({ world, asks: { params } }) => {
+    changeAccount(world, params.account, { status: 'disabled' });
+    return undefined;
+  },
+  enableAccount: ({ world, asks: { params } }) => {
+    changeAccount(world, params.account, { status: 'active' });
+    return undefined;
+  },
+  setRole: ({ world, asks: { params, body } }) => {
+    changeAccount(world, params.account, { role: body.role });
     return undefined;
   },
 

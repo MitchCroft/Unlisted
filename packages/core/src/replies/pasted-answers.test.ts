@@ -295,6 +295,25 @@ describe('[failure-contract] an answer that somebody pasted, when something fail
     expect(it.answers.texts).toEqual([]);
   });
 
+  it('leaves no text of a job that ended while it waited, because its account was switched off', async () => {
+    const it = await world();
+    const jobId = await it.paste(MARKER);
+    if (jobId === undefined) throw new Error('No job');
+    // Not through the queue: whoever switches the account off ends the job in that step.
+    const claimed = { mark: 'm', startedAt: it.clock.now(), except: [] };
+    await it.jobs.claimNext(claimed);
+    const end = { exitCode: undefined, finishedAt: it.clock.now() };
+    await it.jobs.finish(
+      { id: jobId, mark: 'm' },
+      { ...end, state: 'failed', failure: 'not-allowed' },
+    );
+    expect(it.answers.texts).toHaveLength(1);
+    // The runner does this for every failed job, however it ended.
+    await it.service().forgetWith(it.jobs).markTold(jobId, it.clock.now());
+    expect(it.answers.texts).toEqual([]);
+    expect(await it.jobs.listUntold()).toEqual([]);
+  });
+
   it('says in the log that texts could not be deleted, and fails nothing for that', async () => {
     const it = await world();
     const broken = Object.assign(Object.create(it.answers) as typeof it.answers, {

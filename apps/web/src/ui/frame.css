@@ -468,8 +468,8 @@
     background: var(--colour-rail);
   }
   /* Without room for all of it, the word goes to a second line, which is out of sight. The name of the person
-     goes to several lines first, and breaks inside a word only when nothing else is left to give way: 248px are
-     for the sign of the app, and for the four icons of an admin with the space between them. */
+     goes to several lines first, and breaks inside a word only when nothing else is left to give way: 296px are
+     for the sign of the app, and for the five icons of an admin with the space between them. */
   .ui-top > .ui-brand {
     flex-wrap: wrap;
     min-width: 22px;
@@ -480,7 +480,7 @@
     display: inline-flex;
     flex-shrink: 1000;
     min-width: auto;
-    max-width: calc(100vw - 248px);
+    max-width: calc(100vw - 296px);
     align-items: center;
     gap: 4px;
     min-height: 40px;
@@ -698,6 +698,15 @@
     gap: 0;
   }
   .ui-top-person {
-    max-width: calc(100vw - 208px);
+    max-width: calc(100vw - 248px);
+  }
+}
+/* There, a name of one usual word needs a little of what each icon has around it. */
+@media (max-width: 350px) {
+  .ui-top-place {
+    width: 35px;
+  }
+  .ui-top-person {
+    max-width: calc(100vw - 223px);
   }
 }

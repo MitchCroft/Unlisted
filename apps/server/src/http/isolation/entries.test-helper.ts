@@ -10,6 +10,7 @@ import {
   withAFailedLook,
   withAForm,
   withAnOpenQuestion,
+  withAnUnsureAnswer,
   withoutTheText,
 } from './stored.test-helper.js';
 
@@ -51,6 +52,17 @@ export const ENTRIES: Entries = {
     // Everybody has a job that waits. The tests of the route have the rest.
     answer: { statusCode: 409, reason: 'work-not-over' },
   },
+
+  'GET /api/admin/accounts': { who: 'admin' },
+  'POST /api/admin/accounts/:account/disable': {
+    who: 'admin',
+    endsWaitingJobs: 'What the account asked for must not start once it is on again',
+  },
+  'POST /api/admin/accounts/:account/enable': {
+    who: 'admin',
+    changesNothing: 'All accounts here are active. The tests of the route have a disabled one',
+  },
+  'POST /api/admin/accounts/:account/role': { who: 'admin', body: { role: 'admin' } },
 
   'GET /api/admin/mail-servers': { who: 'admin' },
   'POST /api/admin/mail-servers': {
@@ -238,6 +250,13 @@ export const ENTRIES: Entries = {
     before: withAnOpenQuestion,
     body: ({ ref, sendId }) => ({
       ...{ sendId, went: [{ ref, followUp: 'reminder' }], didNotGo: [], cannotTell: [] },
+    }),
+  },
+  'POST /api/people/:personId/letters/open/unsure': {
+    who: 'owner',
+    before: withAnUnsureAnswer,
+    body: ({ ref, sendId }) => ({
+      ...{ sendId, sendAgain: [], countAsSent: [{ ref, followUp: 'reminder' }] },
     }),
   },
   'POST /api/people/:personId/letters/set-aside': {

@@ -90,7 +90,13 @@ function partsOn(database: TestDatabase) {
     ways: PASSWORD_ONLY,
     service: undefined,
   });
-  const accounts = new Accounts({ repository, hasher, ids, ways: PASSWORD_ONLY });
+  const accounts = new Accounts({
+    repository,
+    hasher,
+    ids,
+    ways: PASSWORD_ONLY,
+    deciding: undefined,
+  });
   const limits = new SignInLimits(timers);
   const provider = new PasswordSignIn({
     accounts: repository,
@@ -242,6 +248,15 @@ describe('[local-accounts] a damaged value', () => {
     }).then((failure) => {
       expect(failure).toBeUndefined();
     });
+  });
+
+  it('[admin-role] of the status is repaired when an admin enables the account', async () => {
+    const failure = await damaged(`update account set status = 'marker'`, async (database) => {
+      const accounts = createAccountRepository(database, APP.clock);
+      expect(await accounts.enable(ann, entry())).toBe('changed');
+      expect(await accounts.find(ann)).toMatchObject({ status: 'active' });
+    });
+    expect(failure).toBeUndefined();
   });
 
   it('of the role gives no right', async () => {

@@ -54,7 +54,9 @@ type NotSaid = Known<
   | 'set-up-not-finished'
   // The page "On hold" of the admins
   | 'work-not-over'
-  | 'folder-unreadable'
+  // The page "Accounts" of the admins
+  | 'last-admin'
+  | 'service-decides'
   // The page "Servers" of the admins
   | 'confirm-take-back'
 >;
@@ -215,6 +217,8 @@ export const texts = {
       'Some of what is stored for these letters cannot be read. Ask your admin if it stays like this.',
     'letters-changed':
       'Something changed since this page was opened. What you see now is up to date.',
+    'folder-unreadable':
+      'The folder of this person cannot be read right now, so nobody knows which letters went for certain. Nothing was noted. Try again when it can be read.',
   } satisfies Record<Exclude<Reason, NotSaid>, string>,
   wait: (time: string) => `These were too many tries for now. Try again in ${time}.`,
 

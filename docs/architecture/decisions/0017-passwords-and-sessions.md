@@ -68,7 +68,7 @@ Under "Your account", somebody who has a password changes it with the old one (#
 
 ## There is always an admin
 
-An admin cannot be disabled or lose the right while no other one is left who can really sign in: an active account that has a password while passwords are switched on, or an identity of the sign-in service that is set up. Admins can give up their own right, by the same rule. The first admin is added only while no active admin has a password, and while nobody new has become one through the service ([decision 0031](0031-who-gets-in-through-the-service.md)).
+An admin cannot be disabled or lose the right while no other one is left who can really sign in: an active account that has a password while passwords are switched on, or an identity of the sign-in service that is set up. Admins can give up their own right, by the same rule. The same step looks once more whether whoever asks is an active admin at that moment. The first admin is added only while no active admin has a password, and while nobody new has become one through the service ([decision 0031](0031-who-gets-in-through-the-service.md)).
 
 All these changes take turns: on SQLite one process writes at a time, and on Postgres they lock the table `account` against each other, though not against reading or signing in. So two admins who take the right from each other at the same moment cannot both succeed.
 

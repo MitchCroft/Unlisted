@@ -1,4 +1,6 @@
 import { useState, type ReactElement } from 'react';
+import { Accounts, OneAccount } from './admin/accounts.js';
+import { texts as accountTexts } from './admin/accounts-texts.js';
 import { PeopleOnHold, PersonOnHold } from './admin/on-hold.js';
 import { StartCheck } from './admin/start-check.js';
 import { Servers } from './admin/servers.js';
@@ -22,7 +24,14 @@ import { SentLetters } from './letters/sent.js';
 import { texts as letterTexts } from './letters/texts.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
-import { ON_HOLD, SERVERS, SIGN_IN, START_CHECK, nameOfGroup } from './navigation/places.js';
+import {
+  ACCOUNTS,
+  ON_HOLD,
+  SERVERS,
+  SIGN_IN,
+  START_CHECK,
+  nameOfGroup,
+} from './navigation/places.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
 import { NewSetUp, SetUpOf } from './onboarding/set-up.js';
@@ -62,6 +71,12 @@ const screens: readonly Screen[] = [
     show: ({ person = '' }) => <PersonTrail personId={person} />,
   },
   { address: START_CHECK, title: checkTexts.tab, show: () => <StartCheck /> },
+  { address: ACCOUNTS, title: accountTexts.title, show: () => <Accounts /> },
+  {
+    address: `${ACCOUNTS}/:account`,
+    title: accountTexts.title,
+    show: ({ account = '' }) => <OneAccount key={account} accountId={account} />,
+  },
   { address: SIGN_IN, title: signInTexts.title, show: () => <SignInSettings /> },
   { address: SERVERS, title: serverTexts.title, show: () => <Servers /> },
   { address: ON_HOLD, title: adminTexts.title, show: () => <PeopleOnHold /> },

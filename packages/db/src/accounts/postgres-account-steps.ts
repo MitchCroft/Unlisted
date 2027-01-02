@@ -8,9 +8,18 @@ import type {
 } from '@unlisted/core';
 import { and, eq, sql } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
-import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
+import { notAllowed, waitingFor } from '../jobs/job-row.js';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, accountLink, auditEvent, localLogin, session } from '../schema/postgres.js';
+import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
+import {
+  account,
+  accountLink,
+  auditEvent,
+  identity,
+  job,
+  localLogin,
+  session,
+} from '../schema/postgres.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
@@ -48,6 +57,18 @@ export async function hasAdmin(db: Pick<PostgresDatabase, 'select'>): Promise<bo
   const rows = await db.select({ id: account.id }).from(account).where(isActiveAdmin).limit(1);
   return rows.length > 0;
 }
+
+export const isActiveAdminNow = async (tx: Transaction, accountId: AccountId): Promise<boolean> =>
+  (await tx.$count(account, and(eq(account.id, accountId), isActiveAdmin))) > 0;
+
+/** Whether somebody signs in to this account through the service with this issuer. */
+export const isOfService = async (
+  tx: Transaction,
+  accountId: AccountId,
+  issuer: string,
+): Promise<boolean> =>
+  (await tx.$count(identity, and(eq(identity.accountId, accountId), eq(identity.issuer, issuer)))) >
+  0;
 
 /** Whether nobody could manage the app without this account. */
 export async function isLastAdmin(
@@ -88,6 +109,19 @@ export async function hold(tx: Transaction, accountId: AccountId): Promise<void>
 export async function endSessions(tx: Transaction, accountId: AccountId): Promise<void> {
   await hold(tx, accountId);
   await tx.delete(session).where(eq(session.accountId, accountId));
+}
+
+/**
+ * Ends what this account asked for and what still waits. Gives how many jobs that were. One that another
+ * process is taking up is waited for. It runs then, so it stays as it is.
+ */
+export async function endWaitingJobs(
+  tx: Transaction,
+  accountId: AccountId,
+  now: Date,
+): Promise<number> {
+  const its = waitingFor(accountId, job);
+  return (await tx.update(job).set(notAllowed(now)).where(its).returning({ id: job.id })).length;
 }
 
 /** Ends the links that do not count after this change. Call it in the step of every change of an account. */

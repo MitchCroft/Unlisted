@@ -8,7 +8,8 @@ import {
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import { askToWait } from '../http/ask-to-wait.js';
 import { addRoute, refuse, withStatus } from '../http/shared-route.js';
-import type { LetterAnswers, LettersFromJobs } from './letter-answers.js';
+import type { LettersFromJobs } from './gone-by-folder.js';
+import type { LetterAnswers } from './letter-answers.js';
 import type { DecisionRefusal, LetterDecisions, Started } from './letter-decisions.js';
 
 export interface LettersRoutesDependencies {
@@ -59,7 +60,7 @@ export function installLettersRoutes(
   addRoute(app, ROUTES.sayWhatWent, async ({ actor, personId, body, reply }) => {
     const { letters, said, sendId } = body;
     const about = { sendId, said, letters: letters.map(asLetterId) };
-    const result = await letterDecisions.answer(actor, personId, about);
+    const result = await letterDecisions.answer(actor, personId, about, fromJobs);
     if (!result.ok) return refuseDecision(reply, result);
     return answer(reply, await letterAnswers.sending(actor, personId, fromJobs));
   });
@@ -71,7 +72,18 @@ export function installLettersRoutes(
       'did-not-go': didNotGo.map(asLetterId),
       'cannot-tell': cannotTell.map(asLetterId),
     };
-    const result = await letterDecisions.answerList(actor, personId, { sendId, about });
+    const result = await letterDecisions.answerList(actor, personId, { sendId, about }, fromJobs);
+    if (!result.ok) return refuseDecision(reply, result);
+    return answer(reply, await letterAnswers.sending(actor, personId, fromJobs));
+  });
+
+  addRoute(app, ROUTES.sayWhatCounts, async ({ actor, personId, body, reply }) => {
+    const { countAsSent, sendAgain, sendId } = body;
+    const about = {
+      'send-again': sendAgain.map(asLetterId),
+      'count-as-sent': countAsSent.map(asLetterId),
+    };
+    const result = await letterDecisions.answerList(actor, personId, { sendId, about }, fromJobs);
     if (!result.ok) return refuseDecision(reply, result);
     return answer(reply, await letterAnswers.sending(actor, personId, fromJobs));
   });
@@ -129,6 +141,9 @@ const statusOf = (reason: 'no_such_person' | 'no_access' | 'insufficient_right')
 
 /** The words are for whoever has no page that says it better. None of them names a letter. */
 const MESSAGES = {
+  'folder-unreadable':
+    'The folder of this person cannot be read right now, so nobody knows which of the letters went for ' +
+    'certain. Nothing was noted. Try again in a moment',
   'letters-changed': 'Something has changed since you looked. Load the letters again',
   'letters-on-their-way': 'Letters are being sent. Wait until that has ended',
   'look-failed':
