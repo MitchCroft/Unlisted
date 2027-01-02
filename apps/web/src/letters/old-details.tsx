@@ -1,5 +1,5 @@
 import type { ReactElement } from 'react';
-import type { OldDetails } from '@unlisted/core';
+import type { OldDetails, WaitingLetterAnswer } from '@unlisted/core';
 import { Note } from '../ui/index.js';
 import { oldDetailsTexts } from './old-details-texts.js';
 
@@ -31,4 +31,18 @@ export function OldDetailsNote(props: {
       )}
     </Note>
   );
+}
+
+/**
+ * Beside a follow-up whose subject has an earlier name, also when its text has the one of now. Nothing can be done
+ * about it: with another subject, the company may not see that the letters belong together.
+ */
+export function OldSubject(props: {
+  readonly letter: Pick<WaitingLetterAnswer, 'subjectHasOldName'> | undefined;
+  /** From `useIsOwn`. */
+  readonly isOwn: boolean;
+}): ReactElement | null {
+  const { letter, isOwn } = props;
+  if (letter?.subjectHasOldName !== true) return null;
+  return <Note>{(isOwn ? oldDetailsTexts.you : oldDetailsTexts.them).subject}</Note>;
 }

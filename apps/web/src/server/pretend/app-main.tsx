@@ -77,6 +77,7 @@ import {
  * too. To `Quiet Example Lists` such a letter did not go.
  * With `old`, she has another name and lives elsewhere, and some letters and a form have the old details. An answer
  * was set aside by the removal tool because of that.
+ * With `old-subject`, she has another name, and the subject of each follow-up still has the one before.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -311,6 +312,24 @@ if (asked.has('old') && zoe !== undefined) {
       form: { ...request.form, oldDetails: { ...old, changed: ['name'] as const } },
     }),
     ...(at === 5 ? { setAsideByMove: { kind: 'answer', at: day(28) } as const } : {}),
+  }));
+}
+if (asked.has('old-subject') && zoe !== undefined) {
+  const withOld = (letter: WaitingLetterAnswer): WaitingLetterAnswer =>
+    letter.kind === 'first-letter'
+      ? letter
+      : {
+          ...letter,
+          subject: `Re: UK GDPR erasure and objection from Zoe Before [${letter.ref}]`,
+          subjectHasOldName: true,
+        };
+  const byHand = waitingLetter(1, {
+    ...{ byHandOnly: true, kind: 'reminder', followUp: 'reminder' },
+  });
+  zoe.letters = [...zoe.letters, byHand].map(withOld);
+  zoe.requests = zoe.requests.map((request) => ({
+    ...request,
+    waiting: request.waiting.map(withOld),
   }));
 }
 if (asked.has('undone') && zoe !== undefined) {

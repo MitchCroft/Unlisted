@@ -79,12 +79,14 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
 const storableDetails = ({
   now,
   texts,
+  subject,
 }: NonNullable<UpstreamRequest['details']>): NonNullable<UpstreamRequest['details']> => ({
   now,
   texts: texts.map((text) => ({
     ...text,
     ...(text.followUp === undefined ? {} : { followUp: storable(text.followUp) }),
   })),
+  ...(subject && { subject }),
 });
 
 const storableOf = ({ letter, ...rest }: PerhapsNotSent): PerhapsNotSent => ({
