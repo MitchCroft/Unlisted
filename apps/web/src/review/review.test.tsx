@@ -226,6 +226,52 @@ describe('[review-approve] the letters that wait', () => {
   });
 });
 
+describe('[status-mapping] letters that the removal tool has no checked way for', () => {
+  /** The two first letters that come last. */
+  const without = (count = 12, left = 2) =>
+    withLetters(count, (of) => {
+      of.letters = of.letters.map((letter, at) =>
+        at < count - left ? letter : { ...letter, notCovered: true },
+      );
+    });
+
+  it('stand apart, are counted with none that go, and lead to their company', async () => {
+    const { pretend, of } = without();
+    await openApp(page(), pretend);
+    expect(heading('10 letters to check')).toBeInTheDocument();
+    expect(rows(/^First letters/)).toHaveLength(7);
+    const [one, two] = of.letters.slice(-2);
+    const apart = rows(/^These do not go now/);
+    expect(apart).toEqual([
+      `${one?.company ?? ''} First letter`,
+      `${two?.company ?? ''} First letter`,
+    ]);
+    expect(main()).toHaveTextContent('has no checked way to reach these companies for this place');
+    expect(screen.getByRole('link', { name: /Check and send/ })).toHaveTextContent('10');
+    await follow(new RegExp(`^${one?.company ?? ''}`));
+    expect(window.location.pathname).toBe(`/people/${ZOE}/${one?.ref ?? ''}`);
+    expect(main()).toHaveTextContent('Written. The removal tool does not send it now');
+  });
+
+  it('are approved with the others, and are still there after the send', async () => {
+    const { pretend, of } = without();
+    const app = await openApp(page(), pretend);
+    await press('Send all 10 letters…');
+    await answer(/^Send/);
+    await later(2);
+    // All that wait, because the tool can find a way until then.
+    expect(sentBody(app)?.letters).toHaveLength(12);
+    expect(of.letters.map(({ notCovered }) => notCovered)).toEqual([true, true]);
+  });
+
+  it('leave nothing to send when they are the only ones', async () => {
+    const { pretend } = without(4, 4);
+    await openApp(page(), pretend);
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    expect(rows(/^These do not go now/)).toHaveLength(4);
+  });
+});
+
 describe('[review-approve] a reminder to a company that did answer', () => {
   const answered = (...companies: readonly string[]) =>
     withLetters(12, (of) => {

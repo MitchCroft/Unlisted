@@ -3,6 +3,7 @@ import { EVERY_BROKER, FakeUpstreamGateway, NEVER_STOPS } from '@unlisted/testin
 import { describe, expect, it } from 'vitest';
 import {
   onlyAnswering,
+  onlyAskingCover,
   onlyForServer,
   onlyListing,
   onlyReading,
@@ -18,8 +19,8 @@ describe('[job-cycle] what the server can use of upstream', () => {
     const upstream = new FakeUpstreamGateway();
     const all: object = onlyForServer(upstream);
     expect(Object.keys(all).sort()).toEqual([
-      ...['addReply', 'listForms', 'markSent', 'prepare', 'readRecord', 'readReplies'],
-      ...['reportForm', 'sendQueued', 'setAside', 'setProfile'],
+      ...['addReply', 'listForms', 'listNotCovered', 'markSent', 'prepare', 'readRecord'],
+      ...['readReplies', 'reportForm', 'sendQueued', 'setAside', 'setProfile'],
     ]);
     const reading: object = onlyReading(upstream);
     expect(Object.keys(reading).sort()).toEqual(['readRecord', 'readReplies']);
@@ -52,6 +53,8 @@ describe('[job-cycle] what the server can use of upstream', () => {
     const upstream = new FakeUpstreamGateway();
     expect(Object.keys(onlyAnswering(upstream)).sort()).toEqual(['addReply', 'readRecord']);
     expect(Object.keys(onlyListing(upstream)).sort()).toEqual(['listForms', 'readRecord']);
+    const asking: object = onlyAskingCover(upstream);
+    expect(Object.keys(asking).sort()).toEqual(['listNotCovered', 'readRecord']);
   });
 
   it('passes on the rest as it is', async () => {

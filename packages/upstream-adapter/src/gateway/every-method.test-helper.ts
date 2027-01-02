@@ -34,6 +34,7 @@ const CALLS: Readonly<Record<keyof UpstreamGateway, Call>> = {
   markSent: (gateway, personId, { stop }) =>
     gateway.markSent(personId, { ref, formText: '' }, stop),
   listForms: (gateway, personId, { stop }) => gateway.listForms(personId, stop),
+  listNotCovered: (gateway, personId, { stop }) => gateway.listNotCovered(personId, stop),
   reportForm: (gateway, personId, { stop }) => gateway.reportForm(personId, ref, 'broken', stop),
   addReply: (gateway, personId, { stop }) =>
     gateway.addReply(personId, { ref, text: 'Dear Zoë' }, stop),

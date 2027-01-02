@@ -271,3 +271,23 @@ describe('[review-approve] the status of a request whose letter only counts as s
     expect(early).not.toMatchObject({ note: expect.stringContaining('has gone') as string });
   });
 });
+
+describe('[status-mapping] the status of a request that the removal tool does nothing more for', () => {
+  const form: RequestSummary = { ...reminded, state: 'form', via: 'form', reminder: 'none' };
+
+  it('follows what the record says, and what the removal tool was asked', () => {
+    expect(statusOf(form, context())).toMatchObject({ label: 'Form needed' });
+    expect(statusOf({ ...form, noLongerHandled: 'left-out' }, context())).toMatchObject({
+      label: 'Left out',
+    });
+    expect(statusOf({ ...reminded, notCovered: true }, context())).toMatchObject({
+      label: 'No checked way to reach them',
+    });
+  });
+
+  it('is that there is no checked way when both are so, because then nothing goes at all', () => {
+    const both = { noLongerHandled: 'left-out', notCovered: true } as const;
+    const queued = { ...reminded, state: 'answered', answer: 'queued', ...both } as const;
+    expect(statusOf(queued, context())).toMatchObject({ label: 'No checked way to reach them' });
+  });
+});

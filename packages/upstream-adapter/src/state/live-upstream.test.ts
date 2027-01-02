@@ -93,6 +93,7 @@ describe
           reminder: request.reminder,
           reminderAfterDays: request.reminderAfterDays,
           remindedAt: request.remindedAt,
+          noLongerHandled: request.noLongerHandled,
           dueAt: request.dueAt,
           regulator: 'the Example Privacy Commissioner',
           autopilotSendsIt: false,
@@ -209,6 +210,74 @@ describe
           await person.call('fdb_chase');
         },
       } satisfies Record<string, (person: Person, letter: Letter) => Promise<void>>;
+
+      it('sends nothing of what waits to a broker that is off the list since, and lets it wait', async (test) => {
+        for (const waiting of ['a first letter', 'an answer'] as const) {
+          const [person, letter] = await overdue(test);
+          await waits[waiting](person, letter);
+          expect(status(await read(person))).toMatchObject({ bucket: 'needs_you' });
+          editBroker(person, { left_out: true });
+          const before = await read(person);
+          expect(before).toMatchObject({ noLongerHandled: 'off-the-list', answer: 'not_sent' });
+          expect(status(before)).toMatchObject(
+            waiting === 'an answer'
+              ? { bucket: 'needs_you', label: 'Answer not sent' }
+              : { bucket: 'closed', label: 'No longer on the list of companies' },
+          );
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(person.delivered).toEqual([]);
+          expect((await read(person)).state).toBe(before.state);
+          // Another list can have it again, and then the same one goes.
+          editBroker(person, { left_out: false });
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(person.delivered).toHaveLength(1);
+        }
+      });
+
+      it('takes note of what a broker off the list writes, writes no answer, and keeps a result', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        editBroker(person, { left_out: true });
+        await person.call('fdb_read_reply', { ref, text: ID_DEMAND });
+        expect(await read(person)).toMatchObject({ state: 'sent', answer: 'not_sent' });
+        expect((await readUpstreamRecord(person.home))?.waiting).toEqual([]);
+        await person.call('fdb_read_reply', {
+          ref,
+          text: 'We have deleted all of your personal information from our systems.',
+        });
+        expect(status(await read(person))).toMatchObject({ bucket: 'they_say_resolved' });
+      });
+
+      it('needs no form of a broker that the person skipped, until they undo it', async (test) => {
+        const [person, { ref }] = await overdue(test);
+        const text = 'Please submit your request on our form: https://alpha.example.org/privacy';
+        await person.call('fdb_read_reply', { ref, text });
+        const form = await read(person);
+        expect(status(form)).toMatchObject({ bucket: 'needs_you', label: 'Form needed' });
+
+        await person.call('fdb_skip_brokers', { text: ALPHA.name });
+        const skipped = await read(person);
+        expect(skipped).toMatchObject({ state: form.state, noLongerHandled: 'left-out' });
+        expect(status(skipped)).toMatchObject({ bucket: 'closed', label: 'Left out' });
+        expect(await person.call('fdb_forms', { limit: '1', match: 'nobody' })).toMatchObject({
+          forms: [],
+        });
+        await person.call('fdb_skip_brokers', { text: ALPHA.name, undo: 'yes' });
+        expect(status(await read(person))).toEqual(status(form));
+      });
+
+      it('sends a letter that goes again and an answer to a broker that the person skipped', async (test) => {
+        for (const waiting of ['a first letter', 'an answer'] as const) {
+          const [person, letter] = await overdue(test);
+          // The skip takes out what waits, so the company writes after it.
+          await person.call('fdb_skip_brokers', { text: ALPHA.name });
+          await waits[waiting](person, letter);
+          const request = await read(person);
+          expect(request).toMatchObject({ noLongerHandled: 'left-out' });
+          expect(status(request)).toMatchObject({ bucket: 'needs_you' });
+          await person.call('fdb_send', { accept_warning: 'yes' });
+          expect(person.delivered).toHaveLength(1);
+        }
+      });
 
       // Tests that run side by side have to use their own onTestFinished, not the global one.
       it.for([
