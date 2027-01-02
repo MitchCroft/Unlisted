@@ -307,6 +307,26 @@ describe('[audit-trail] your sign-ins', () => {
     expect(document.body).toHaveTextContent('can take an hour to show up here');
   });
 
+  it('[audit-channels] say when messages began to go somewhere else, and when that changed', async () => {
+    const pretend = new PretendServer();
+    const did = (what: ShownEntry): TrailLine => ({ at: NOW, by: YOU, what });
+    pretend.world.ownTrail = [
+      did({ action: 'channel-removed', details: {} }),
+      did({ action: 'channel-switched', details: { on: false } }),
+      did({ action: 'channel-switched', details: { on: true } }),
+      did({ action: 'channel-changed', details: {} }),
+      did({ action: 'channel-added', details: {} }),
+    ];
+    await openApp(OWN, pretend);
+    expect(items().map((line) => line.replace(/^.*?(?=You )/, ''))).toEqual([
+      'You removed a place outside Unlisted where messages went.',
+      'You switched off the messages to a place outside Unlisted.',
+      'You switched on the messages to a place outside Unlisted.',
+      'You changed a place outside Unlisted where messages go.',
+      'You added a place outside Unlisted where messages go.',
+    ]);
+  });
+
   it('have a typing mistake before the sign-in that came after it, also over two pages', async () => {
     const pretend = new PretendServer();
     // As the server gives them: by when they were written down, which was an hour after the first try.

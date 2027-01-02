@@ -9,6 +9,7 @@ import {
   type ChannelAnswer,
   type ChannelsAnswer,
   type ErrorAnswer,
+  type TrailAnswer,
 } from '@unlisted/core';
 import { FakeNameLookup, FakeNtfyServer, SignInSetup } from '@unlisted/testing';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -292,6 +293,36 @@ describe('[notify-settings] a test message', () => {
     const answer = await test;
     expect([answer.statusCode, answer.json<ErrorAnswer>().reason]).toEqual([409, 'changed-since']);
     expect((await list()).channels[0]?.failure).toBeUndefined();
+  });
+});
+
+describe('[audit-channels] the trail of an account', () => {
+  it('has each change of a channel, and nothing of what was typed', async () => {
+    const { add, ask, auditRepository, logger, ntfy } = await world();
+    const { channel } = await add();
+    const url = `/api/channels/${channel.id}`;
+    const target = { server: ntfy.address, topic: TOPIC, token: TOKEN };
+    expect((await ask('PUT', `${url}/target`, target)).statusCode).toBe(200);
+    expect((await ask('PUT', url, { isEnabled: false })).statusCode).toBe(200);
+    for (const who of [ben, ann]) await ask('DELETE', url, undefined, who);
+
+    const page = await ask('GET', '/api/account/trail');
+    const { lines } = page.json<TrailAnswer>();
+    expect(lines.map(({ by, what }) => [by, what])).toEqual(
+      [
+        { action: 'channel-removed', details: {} },
+        { action: 'channel-switched', details: { on: false } },
+        { action: 'channel-changed', details: {} },
+        { action: 'channel-added', details: {} },
+      ].map((what) => [{ is: 'you' }, what]),
+    );
+    expect((await ask('GET', '/api/account/trail', undefined, ben)).json()).toMatchObject({
+      lines: [],
+    });
+    const stored = await auditRepository.page({ account: ann.accountId }, 10);
+    const written = JSON.stringify([stored, logger.entries]);
+    for (const typed of [...SECRETS, ntfy.address, channel.id])
+      expect(written).not.toContain(typed);
   });
 });
 
