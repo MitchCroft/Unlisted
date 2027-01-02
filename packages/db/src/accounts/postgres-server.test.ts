@@ -13,11 +13,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
+import { PAIRS, oneIsLeft, takeAdminAway, twoAdmins, twoProcesses } from './admins-test-support.js';
 import { processOn, signInAgo, storedAbout } from './asking-test-support.js';
 import { createAccountRepository, createServiceAccountRepository } from './index.js';
 import {
   PASSWORD_ONLY,
   ann,
+  ben,
   entry,
   firstPassword,
   local,
@@ -42,7 +44,7 @@ interface App {
 /** A new database with two processes on it, each with connections of its own. It is gone afterwards. */
 async function withProcesses(
   isolation: string,
-  run: (one: App, two: App) => Promise<void>,
+  run: (one: App, two: App, url: string) => Promise<void>,
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
@@ -72,7 +74,7 @@ async function withProcesses(
   try {
     const [one, two] = [await open(), await open()];
     try {
-      await run(one, two);
+      await run(one, two, url.href);
     } finally {
       await Promise.all([one.database.close(), two.database.close()]);
     }
@@ -129,6 +131,25 @@ describe
           expect(answers.toSorted()).toEqual(['changed', 'last-admin']);
           // The one who is left is no admin in the next round.
           await one.database.db.execute(`update account set role = 'user'`);
+        }
+      });
+    });
+
+    it('[admin-role] leaves one admin when two disable or demote each other, or themselves, at once', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const id of [ann, ben]) {
+          await one.accounts.addLocal(local(id, { role: 'admin' }), entry());
+        }
+        for (const round of rounds.slice(0, 10)) {
+          for (const pair of PAIRS) {
+            await twoAdmins(one.database);
+            const [here, there] = Number(round) % 2 === 0 ? [one, two] : [two, one];
+            const answers = await Promise.all([
+              takeAdminAway(here.accounts, pair[0]),
+              takeAdminAway(there.accounts, pair[1]),
+            ]);
+            await oneIsLeft(one.database, pair, answers);
+          }
         }
       });
     });
@@ -632,6 +653,12 @@ describe
 // Every connection of the app is at this level. At a stricter one, a single statement fails when it had to
 // wait for another one.
 describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_000 }, () => {
+  it('[admin-role] leaves one admin when the other one is in a process of its own', async () => {
+    await withProcesses('read committed', async ({ database }, _two, url) => {
+      await twoProcesses(database, url);
+    });
+  });
+
   it('[sessions] lets people sign in while sessions end in every other way', async () => {
     await withProcesses('read committed', async (one, two) => {
       await one.accounts.addLocal(local(ann), entry());

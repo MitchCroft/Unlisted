@@ -243,6 +243,15 @@ describe('[local-accounts] a damaged value', () => {
     });
   });
 
+  it('[admin-role] of the status is repaired when an admin enables the account', async () => {
+    const failure = await damaged(`update account set status = 'marker'`, async (database) => {
+      const accounts = createAccountRepository(database, APP.clock);
+      expect(await accounts.enable(ann, entry())).toBe('changed');
+      expect(await accounts.find(ann)).toMatchObject({ status: 'active' });
+    });
+    expect(failure).toBeUndefined();
+  });
+
   it('of the role gives no right', async () => {
     const found = await damaged(`update account set role = 'Admin'`, (database) =>
       createAccountRepository(database, APP.clock).find(ann),
