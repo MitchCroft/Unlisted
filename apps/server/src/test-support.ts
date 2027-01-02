@@ -1,6 +1,7 @@
 import { PAGE_HEADER, SESSION_ADDRESS, type Actor } from '@unlisted/core';
 import {
   FakeAllowedMailServers,
+  FakeChannelRepository,
   FakeCredentialRepository,
   FakeEventRepository,
   FakeFolderDetails,
@@ -36,6 +37,7 @@ export function fakeAdapters(
   const { serviceAccountRepository } = setup;
   const people = new FakePersonRepository();
   const [jobRepository, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
+  const channels = new FakeChannelRepository();
   const pastedAnswers = new FakePastedAnswerRepository(jobRepository);
   return {
     clock,
@@ -53,9 +55,10 @@ export function fakeAdapters(
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
     events: new FakeEventRepository(people, []),
+    channels,
     pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
-    credentialRepository: new FakeCredentialRepository(),
+    credentialRepository: new FakeCredentialRepository(channels),
     allowedMailServers: new FakeAllowedMailServers(),
     sendings: new FakeSendingRepository({
       people,

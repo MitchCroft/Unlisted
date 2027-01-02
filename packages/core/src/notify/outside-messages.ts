@@ -14,6 +14,7 @@ import {
   type NotifyMessage,
 } from '../ports/notify-channel.js';
 import type { Timers } from '../ports/timers.js';
+import type { ProblemCode } from '../problems/problems.js';
 import { StopSwitch } from './stop-switch.js';
 import { TEST_TEXT, outsideText } from './words.js';
 
@@ -257,6 +258,7 @@ export class OutsideMessages {
           // From the app itself, because anything can be stored there.
           channel: plugins.find(({ kind }) => kind === channel.kind)?.kind ?? 'unknown',
           problem,
+          problemCode: 'MESSAGES-01' satisfies ProblemCode,
           ...describeError(failure),
         },
       );

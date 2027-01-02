@@ -15,6 +15,8 @@ packages/
   jobs/              Upstream jobs: the folder of each person, the queue and the runner
   auth-local/        Hashing of passwords, random tokens, and marks for known browsers
   auth-oidc/         Signing in through a service that speaks OpenID Connect
+  outbound/          The one checked way to ask a server whose address somebody typed: addresses, certificate, limits
+  notify-ntfy/       Messages through an ntfy server
   testing/           Fakes and test helpers shared by every package (fake clock, fake gateway, recording logger)
   repo-automation/   Repository housekeeping run by GitHub Actions (marks issues ready when their dependencies close, and reads the daily dependency audit), and checks of the whole repository that run as tests; depends on nothing else
 docs/                Design, research, architecture, agent workflow
@@ -23,16 +25,18 @@ tools/reference-lab/ Python scripts from the research, kept as a reference for t
 .github/             Issue and pull request templates, CI
 ```
 
-Planned addition, its own issue: `packages/notify-ntfy`. A new package follows the same rules as the existing ones.
+A new package follows the same rules as the existing ones.
 
 ## Dependency rules (enforced by lint)
 
 ```
 apps/web ──► core
-apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, jobs)
+apps/server ──► core, upstream-adapter, (db, auth-*, notify-*, outbound, jobs)
 upstream-adapter ──► core
 db ──► core
 jobs ──► core
+outbound ──► core
+auth-oidc, notify-ntfy ──► core, outbound
 testing ──► core (types, and the errors that fakes throw)
 core ──► nothing
 ```
@@ -79,7 +83,7 @@ core ──► nothing
 | `AllowedMailServers`   | Mail servers that an admin allowed, by name, port and use   | `SqliteAllowedMailServers`, `PostgresAllowedMailServers` (db)     | `FakeAllowedMailServers`    |
 | `EventRepository`      | Events, and who was told of them                            | `SqliteEventRepository`, `PostgresEventRepository` (db)           | `FakeEventRepository`       |
 | `ChannelRepository`    | Where the messages of an account go outside the app         | `SqliteChannelRepository`, `PostgresChannelRepository` (db)       | `FakeChannelRepository`     |
-| `NotifyChannel`        | One way out of the app: ntfy, later others                  | Planned (#76)                                                     | `FakeNotifyChannel`         |
+| `NotifyChannel`        | One way out of the app: ntfy, later others                  | `NtfyChannel` (notify-ntfy)                                       | `FakeNotifyChannel`         |
 
 Mail transports are not a separate port in version 1: the adapter only assembles the environment variables upstream needs (see `buildJobEnvironment`). A delivery-by-the-app transport is a later extension.
 
@@ -104,7 +108,8 @@ Mail transports are not a separate port in version 1: the adapter only assembles
 - `core/src/audit`: every action that the audit trail can have, with its details (`AUDIT_ACTIONS`, checked by `checkAuditEntry`), and which entries go when there is a limit (`removableBefore`, [decision 0015](decisions/0015-audit-entries-never-change.md)). `showEntry` gives an entry without any id, for a page, and `server/src/audit` decides who gets which (#437). `core/src/auth` and `People` write entries, and so will other features (#178, #183).
 - `core/src/auth`: `Accounts` (who has one, who is an admin, passwords), `PasswordSignIn` with `SignInLimits`, `FailedSignIns`, which counts failures for the audit trail, and `Sessions` ([decision 0017](decisions/0017-passwords-and-sessions.md)). `FirstAdmin` has the one-time code. `ServiceAccounts` in `external` says which account somebody gets who comes through the sign-in service ([decision 0031](decisions/0031-who-gets-in-through-the-service.md)). Its rules are in `decideAccount`, and the port `ServiceAccountRepository` (in `db`, with a fake in `testing`) asks them inside its step. `ServiceConnections` connects an account with a password to somebody from the service, and disconnects it ([decision 0035](decisions/0035-connecting-accounts.md)). `FirstPassword` beside it lets somebody choose one whose account the service made, after a fresh sign-in there that `ServiceSignIn` has looked at. `OwnPassword` lets people change their password. `PasswordCheck` looks at a password for both and for signing in, with the same limits. `SignInSetup` in `testing` puts them together with fakes.
 - `auth-oidc`: `OidcSignIn`, which begins a login at the service and makes an `ExternalIdentity` of what comes back ([decision 0030](decisions/0030-signing-in-with-a-service.md)). `ServiceSignIn` in `core/src/auth/external` is between it and the accounts: it counts tries, gives what went wrong a code for the log, and has the session begin in the step of the account ([decision 0032](decisions/0032-the-way-through-the-service.md)). `ServiceSessions` beside it asks the service again about open sessions, for `Sessions.find`, and `RefreshTokens` seals what it asks with ([decision 0033](decisions/0033-sessions-follow-the-service.md)). `ServiceSessions.stop` has to be called before the database is closed. The settings are read in `server/src/config-sign-in.ts`, and the routes are in `server/src/auth`. Tests of a login use `FakeOidcService` in `testing`, and tests of what comes after it `FakeServiceAuthProvider`.
-- `core/src/events` and `core/src/notify`: `Events`, with which a job says what happened to a person; `Messages`, which every request about the message centre goes through and which asks `AccessService` first; and `OutsideMessages`, which sends to all channels alike ([decision 0019](decisions/0019-events-and-messages.md)). `messagesSetup` in `testing` puts them together with fakes. The job runner raises `job_failed`. `AfterJobs` and `UpToDate` raise the other events, #76 adds ntfy, and #22 the routes. Until #76 the server uses no `OutsideMessages`, because there is no channel. `OutsideMessages.stop` has to be called before the database is closed.
+- `outbound` and `notify-ntfy`: `askOutside` is the only way to ask a server whose address somebody typed or another server named ([decision 0036](decisions/0036-messages-through-ntfy.md)). Upstream connects to mail servers itself, so for these there is `MailServerCheck`. `NtfyChannel` sends with it, and the settings are read in `server/src/config-messages.ts`. Tests use `FakeNtfyServer` in `testing`.
+- `core/src/events` and `core/src/notify`: `Events`, with which a job says what happened to a person; `Messages`, which every request about the message centre goes through and which asks `AccessService` first; and `OutsideMessages`, which sends to all channels alike ([decision 0019](decisions/0019-events-and-messages.md)). `messagesSetup` in `testing` puts them together with fakes. The job runner raises `job_failed`. `AfterJobs` and `UpToDate` raise the other events, and #22 adds the routes. `Channels` checks and seals what somebody enters for a channel, and replaces all of it at once. There is one `OutsideMessages` for the whole server, from `composeWorker`. Its `stop` has to be called before the database is closed.
 - `core/src/record-check`: `RecordCheck`, which goes around the handlers of the jobs and the queue, and lets no job start on another copy of a person's folder. The gateway tells its `RunRecords` what each call of upstream left there ([decision 0012](decisions/0012-no-job-on-another-copy.md)). `composeWorker` in the server puts it around the handlers. `core/src/on-hold` has the two parts for admins: `HoldMessages`, which tells them once for each stop, and `PeopleOnHold`, which the page "On hold" goes through (`apps/server/src/on-hold`, `apps/web/src/admin`). They have to use the `RecordCheck` that guards the jobs, so `composeWorker` makes them.
 - `core/src/record-size`: `LargeRecords`, which says long before it happens that the app will not read somebody's record because of its size (RECORD-03). It looks around each job and with the daily look, and keeps what it saw in memory for the overview and for `StartCheck`.
 - `core/src/http`: what the server and the screens say to each other: `ROUTES`, `checkShape` and `readError`. See [below](#what-the-server-and-the-screens-say-to-each-other). The routes themselves come with their features.

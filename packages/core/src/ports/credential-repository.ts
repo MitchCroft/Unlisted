@@ -24,6 +24,13 @@ export interface StoredMailConnection extends MailConnectionDetails {
   readonly sealedSecret: string | undefined;
 }
 
+/** What somebody has entered for a channel outside the app. */
+export interface StoredChannelDetails {
+  /** Nothing secret: these are stored and returned in plaintext. */
+  readonly settings: Readonly<Record<string, unknown>>;
+  readonly sealedSecret: string | undefined;
+}
+
 /**
  * Sealed credentials and the mailboxes they belong to. Every method names the owner, and a record of
  * another owner is treated as one that does not exist. Implementations never see plaintext, and their
@@ -76,4 +83,13 @@ export interface CredentialRepository {
     channelId: string,
     sealedSecret: string | undefined,
   ): Promise<void>;
+  /**
+   * Replaces the settings and the secret of a channel together, and forgets how the last message went. Leaves
+   * what the person chose. False, with nothing changed, when the account has no such channel.
+   */
+  replaceChannel(
+    accountId: AccountId,
+    channelId: string,
+    channel: StoredChannelDetails,
+  ): Promise<boolean>;
 }

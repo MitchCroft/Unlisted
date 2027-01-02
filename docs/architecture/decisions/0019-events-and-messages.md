@@ -14,7 +14,7 @@
 
 **Why the message centre is no channel.** The plan had it as a plug-in like ntfy. It has nothing in common with one: it has no settings, it cannot fail on its own, nobody may switch it off, and it needs the event itself, which a channel must not get. As part of the same step in the database, no message can be missing from it.
 
-**What a channel gets.** One of a few fixed sentences with a number at most, how important it is, and a link with the random id of the message. The part that all channels share (`OutsideMessages`) decides who gets what, tries three times within a minute, stops a try after 10 seconds, and notes on the channel in one of seven fixed words what is wrong. A new channel is one class with a name, its fields and `send`. The same tests run for each of them (`describeNotifyChannelContract`).
+**What a channel gets.** One of a few fixed sentences with a number at most, how important it is, and a link with the random id of the message. The part that all channels share (`OutsideMessages`) decides who gets what, tries three times within a minute, stops a try after 10 seconds, and notes on the channel in one of seven fixed words what is wrong. A new channel is one class with a name, its fields, `prepare` and `send`. ntfy is the first one ([0036](0036-messages-through-ntfy.md)). The same tests run for each of them (`describeNotifyChannelContract`).
 
 By default the kinds that are a warning or critical go outside, and the person can choose others for each channel. A reminder that is ready and a company that did not answer in time are warnings, as in the mock-ups that the owner approved.
 

@@ -1819,6 +1819,46 @@ To spare others that: **if the address in the service is another one, sign in wi
 - `another-person`: they sign in at the service with the account that is shown under "Your account".
 - `address-taken`: find out whose the other account is. If both are the same person's, they go on with the one that has the password.
 
+## Messages outside Unlisted
+
+### MESSAGES-01: Messages do not get through to a channel outside the app
+
+**What it means.** Unlisted tried three times to send a message to the ntfy server of somebody, and it did not arrive. No message is lost: all of them are in the message centre of Unlisted. The entry comes once, and again only after the channel has worked in between or when something else is wrong. `channelId` says which channel it is. `problem` and `code` say more:
+
+| `problem`         | What it means                                                                                                                                                                                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not-reached`     | Nobody answers at the address, or Unlisted may not connect to it. With `ADDRESS_NOT_ALLOWED`, it is in your own network and you have not allowed it. With `ENOTFOUND`, nobody knows the name. With a code that speaks of a certificate, such as `DEPTH_ZERO_SELF_SIGNED_CERT`, the certificate of the server is not valid |
+| `no-answer`       | The server did not answer within 10 seconds                                                                                                                                                                                                                                                                               |
+| `sign-in-refused` | The server wants a token or a password, or the one that was entered may not write to this topic                                                                                                                                                                                                                           |
+| `refused`         | The server did not take the message. `HTTP_429` means that it had too many, and a code from `HTTP_500` on that the server has a fault                                                                                                                                                                                     |
+| `settings`        | The address is not the right one. With `REDIRECTED`, the server sends Unlisted on to another address, which it does not follow. With `HTTP_NOT_ALLOWED`, the address begins with `http` and you have not allowed that                                                                                                     |
+| `secret`          | The saved topic and token do not open with this `SECRET_KEY`. See KEY-01                                                                                                                                                                                                                                                  |
+| `other`           | Something else. With `ANSWER_UNUSABLE`, what answered is no ntfy server                                                                                                                                                                                                                                                   |
+
+**How to check.** Open the address of the server in a browser on the computer that Unlisted runs on. The page of ntfy should come, without a warning about the certificate and without another address in the address bar.
+
+**How to fix it.** That depends on the `problem`:
+
+- The server is in your own network: write its address into `OUTBOUND_ALLOW`, with `http` or `https`, the name and the port, and start Unlisted again. For example: `OUTBOUND_ALLOW=https://ntfy.home.example`. Separate several with commas.
+- The certificate is one of your own: name the file with your certificate authority in `NODE_EXTRA_CA_CERTS`, which Node reads at the start.
+- The topic, the token or the address is wrong: the person enters the channel again, with all three.
+
+### MESSAGES-02: NTFY_SERVER or OUTBOUND_ALLOW cannot be used as it is
+
+**What it means.** Unlisted did not start, because one of these two settings has something that it cannot use. The entry says which one, and for `OUTBOUND_ALLOW` also which entry of the list. `NTFY_SERVER` is the ntfy server for everybody who enters no other one. `OUTBOUND_ALLOW` names servers in your own network that Unlisted may send messages to. It does not count for mail servers, which an admin allows in the app.
+
+**How to check.** Each address is `http://` or `https://`, a name, and a port if it needs one. Nothing comes after that: no topic, no password and no quotes. A `*` or a whole range of addresses does not work. If `NTFY_SERVER` begins with `http://`, exactly the same address has to be in `OUTBOUND_ALLOW` too.
+
+**How to fix it.** Correct the setting and start Unlisted again. You can also take both out: then people enter their own server, and it has to be on the internet and have `https`.
+
+### MESSAGES-03: Messages may go out without encryption
+
+**What it means.** `OUTBOUND_ALLOW` has an address that begins with `http://`. Everything works. But whoever can read what goes through the network between Unlisted and that server can read the messages, and the topic and the token that go with them. With these they can read the later messages too, and send some themselves. The messages hold no names and no text of a letter. This warning comes with each start, whatever `LOG_LEVEL` says.
+
+**How to check.** There is nothing to check. The app does what the setting says. Between two containers on one computer, nobody else can listen.
+
+**How to fix it.** Give the ntfy server an `https://` address, and write that one into `OUTBOUND_ALLOW`. Then everybody who used the old address enters their channel again, with a new topic and a new token.
+
 ## The pages in the browser
 
 ### WEB-01: The pages of Unlisted are missing or cannot be read

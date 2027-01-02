@@ -37,6 +37,18 @@ export class FakeChannelRepository implements ChannelRepository {
     return Promise.resolve();
   }
 
+  /** For `FakeCredentialRepository`, which changes the same row in a real database. */
+  enter(accountId: AccountId, id: string, settings: Channel['settings']): boolean {
+    const channel = this.own(accountId, id);
+    if (channel === undefined) return false;
+    this.channels.set(id, structuredClone({ ...channel, settings, failure: undefined }));
+    return true;
+  }
+
+  has(accountId: AccountId, id: string): boolean {
+    return this.own(accountId, id) !== undefined;
+  }
+
   choose(accountId: AccountId, id: string, choice: Partial<ChannelChoice>): Promise<boolean> {
     const channel = this.own(accountId, id);
     if (channel === undefined) return Promise.resolve(false);
