@@ -1,6 +1,6 @@
 import { ROUTES, type AccountId, type AccountsAnswer } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { serviceWorld, signInAtService } from '../auth/service-world.test-helper.js';
 import { FakeBrowser, as, fakeApp, signedInByHeader } from '../test-support.js';
 
@@ -129,7 +129,10 @@ describe('[admin-role] the routes of the accounts', () => {
   });
 
   it('know no account with another id, whatever it looks like', async () => {
-    const { ann, ids, changes } = await world();
+    const { ann, ids, changes, setup } = await world();
+    const asked = (['disable', 'enable', 'setRole'] as const).map((what) =>
+      vi.spyOn(setup.accountRepository, what),
+    );
     for (const id of [
       ...['ffffffff-0000-4000-8000-000000000001', 'x', '%00', `${ids.ben}%00`],
       ...[ids.ben.replaceAll('-', ''), `${ids.ben}%0A`, 'a'.repeat(99)],
@@ -139,6 +142,8 @@ describe('[admin-role] the routes of the accounts', () => {
         expect(answer.statusCode, id).toBe(404);
       }
     }
+    // Postgres fails on some texts, so it is asked only about the one that looks like an id.
+    expect(asked.map(({ mock }) => mock.calls.length)).toEqual([1, 1, 1]);
     expect(changes()).toEqual([]);
   });
 

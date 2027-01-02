@@ -75,7 +75,7 @@ export const texts = {
       ? 'You are signed out at once, in every browser, and cannot sign in any more.'
       : `${name} is signed out at once, in every browser, and cannot sign in any more.`,
     'Nothing is deleted. The people in this account stay, with their requests and consents.',
-    'Unlisted starts nothing in the name of this account any more: it sends no letters, looks for no replies and sends no messages. Only letters that are being sent right now still go.',
+    'Unlisted starts nothing in the name of this account any more: it sends no letters, looks for no replies and sends no messages. Only work that has begun can still go on for a moment, also letters that are being sent right now.',
     'It can be switched on again. What was stopped until then does not begin again by itself.',
     ...(isAdmin ? [`${isYou ? 'You are' : `${name} is`} an admin again then.`] : []),
   ],

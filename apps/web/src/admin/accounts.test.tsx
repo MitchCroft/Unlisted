@@ -110,7 +110,10 @@ describe('[admin-role] the page of an account', () => {
       says: [
         ...['signed out at once, in every browser', 'Nothing is deleted'],
         ...['The people in this account stay, with their requests and consents'],
-        ...['starts nothing in the name of this account any more', 'being sent right now still go'],
+        ...[
+          'starts nothing in the name of this account any more',
+          'also letters that are being sent right now',
+        ],
         ...['switched on again'],
       ],
       then: 'The account of Nadia Example is switched off.',
