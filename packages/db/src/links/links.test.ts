@@ -303,6 +303,23 @@ describe.each(accountHarnesses())('[links] links that work once: %s', (_name, cr
     }
   });
 
+  it('stay when somebody withdraws them who is no active admin any more', async () => {
+    const { id, token } = await on.make(samples['new-password']);
+    // What the page knew of them is from before.
+    const before = (accountId: Account['id']) => ({ accountId, role: 'admin' }) as const;
+    const refused = { ok: false, reason: 'not-allowed' };
+    expect(await on.links.withdraw(before(nobodyYet), id)).toEqual(refused);
+    await harness.accounts.setRole(cas, 'user', BOTH, entry());
+    expect(await on.links.withdraw(before(cas), id)).toEqual(refused);
+    await harness.accounts.setRole(cas, 'admin', BOTH, entry());
+    await harness.accounts.disable(cas, BOTH, entry());
+    expect(await on.links.withdraw(before(cas), id)).toEqual(refused);
+    expect((await on.look(token)).ok).toBe(true);
+    expect(await details('link-withdrawn-from-account')).toEqual([]);
+    await harness.accounts.enable(cas, entry());
+    expect(await on.links.withdraw(before(cas), id)).toEqual({ ok: true });
+  });
+
   const details = async (action: string): Promise<readonly AuditDetails[]> =>
     (await harness.entries()).filter((each) => each.action === action).map((each) => each.details);
 

@@ -47,7 +47,7 @@ The first person of the group for admins who signs in becomes the first admin. W
 
 **Limits that we know of**
 
-- **Somebody whose address has an account that has no password cannot connect it.** That is an account from another service. If they only forgot the password, nobody can give them a new one yet (#439).
+- **Somebody whose address has an account that has no password cannot connect it.** That is an account from another service. If they only forgot the password, an admin can give them a link for a new one ([decision 0037](0037-links-that-work-once.md#new-passwords)).
 - **An address that the service does not vouch for keeps others out too.** If somebody has an account with it, the real owner of the address gets none. Both come from the same service, so whoever runs it can put that right.
 - **If the address of the service changes in the settings, everybody is somebody new to the app,** because the issuer is part of who they are. Nobody gets in by the same email address ([decision 0035](0035-connecting-accounts.md#when-the-service-is-another-one)).
 

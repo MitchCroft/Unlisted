@@ -20,6 +20,7 @@ import {
   migrationsFolderFor,
   planMigrations,
   namesTaken,
+  refuseUnlessUpToDate,
   versionRows,
   type Column,
   type Holder,
@@ -319,15 +320,40 @@ export async function preparePostgres(
   } finally {
     wait.end();
   }
-  const { db } = connection;
+  return onConnection(connection);
+}
+
+function onConnection({ db, close }: PostgresConnection): PostgresAppDatabase {
   keepValuesOutOfErrors(db);
   return {
     dialect: 'postgres',
     db,
     schema,
     accessRepository: new PostgresAccessRepository(db),
-    close: connection.close,
+    close,
   };
+}
+
+/**
+ * For another program of Unlisted that runs beside the app, or while it is stopped. It changes nothing by
+ * opening, and takes no lock of a start. On failure the connection is left for the caller.
+ */
+export async function openExistingPostgres(
+  connection: PostgresConnection,
+  migrationsFolder = migrationsFolderFor('postgres'),
+): Promise<PostgresAppDatabase> {
+  const database = onConnection(connection);
+  // One view of both tables, in case the app is upgrading them at this moment.
+  const recorded = await database.db
+    .transaction((tx) => recordedMigrations(tx), {
+      isolationLevel: 'repeatable read',
+      accessMode: 'read only',
+    })
+    .catch((error: unknown) => {
+      throw explainNotReached(error);
+    });
+  refuseUnlessUpToDate(planMigrations(migrationsFolder, recorded));
+  return database;
 }
 
 /** The data, the history and the version number change together or not at all. */

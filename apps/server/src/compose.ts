@@ -133,9 +133,10 @@ import {
   createWaitingFormRepository,
   databasePort,
   openDatabase,
+  openExistingDatabase,
   type DatabaseOptions,
 } from '@unlisted/db';
-import { DiskPersonFolders, JobQueue, JobRunner } from '@unlisted/jobs';
+import { DiskPersonFolders, JobQueue, JobRunner, NodeTimers } from '@unlisted/jobs';
 import { NtfyChannel } from '@unlisted/notify-ntfy';
 import {
   JURISDICTION_EXPORT,
@@ -180,6 +181,7 @@ import { CountedLetters } from './requests/counted-letters.js';
 import { RequestAnswers, type HoldOf } from './requests/request-answers.js';
 import { lookAtService } from './start-check/sign-in-service.js';
 import { StartCheck } from './start-check/start-check.js';
+import type { WayBack } from './way-back/command.js';
 import type { WebApp } from './web/read-web-app.js';
 import { createWritingHandlers } from './worker/job-handlers.js';
 import { JobStarts } from './worker/job-starts.js';
@@ -692,6 +694,27 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     channels: createChannelRepository(database),
     pastedAnswers: createPastedAnswerRepository(database),
     waitingForms: createWaitingFormRepository(database),
+    close: () => database.close(),
+  };
+}
+
+/**
+ * What the command needs that lets an admin in again. It opens the database that is there, beside an app that
+ * runs or is stopped, and never makes or migrates one.
+ */
+export async function openWayBack(
+  { databaseUrl: url, waysToSignIn: ways, baseUrl }: AppConfig,
+  logger: Logger,
+): Promise<WayBack> {
+  const clock = new SystemClock();
+  const database = await openExistingDatabase({ url, logger, userId: process.geteuid?.() });
+  return {
+    accounts: createAccountRepository(database, clock, logger),
+    links: new Links({
+      repository: createLinkRepository(database, clock),
+      ...{ tokens: new RandomTokenGenerator(), ids: new RandomUuidGenerator() },
+      ...{ clock, timers: new NodeTimers(), logger, ways, baseUrl },
+    }),
     close: () => database.close(),
   };
 }
