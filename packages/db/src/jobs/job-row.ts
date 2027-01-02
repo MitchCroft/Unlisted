@@ -41,13 +41,14 @@ const nextSequence = sql<number>`(
  * The id of the job whose turn it is, as `JobRepository.claimNext` describes. Two conditions, not one
  * with `or`: SQLite would then read everything the person ever did, once for each waiting job.
  *
- * None has a turn while there is a row in `practice_mode`, whatever is in it: then somebody practises on
- * a copy of this database, or this is the copy. It is part of the claim, so nobody uses an old answer.
+ * None has a turn while there is any row in `practice_mode`, whatever its number and whatever is in it:
+ * then somebody practises on a copy of this database, or this is the copy, or nobody can tell. It is part of
+ * the claim, so nobody uses an old answer.
  */
 export const nextInTurn = (except: readonly string[], lock?: SQL): SQL => sql`(
   select waiting.id from job as waiting
   where waiting.state = 'queued'
-  and not exists (select 1 from practice_mode where practice_mode.id = 1)
+  and not exists (select 1 from practice_mode)
   ${except.length === 0 ? undefined : sql`and waiting.person_id not in ${except}`}
   and not exists (
     select 1 from job as current

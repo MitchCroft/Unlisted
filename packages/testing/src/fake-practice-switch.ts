@@ -1,6 +1,7 @@
 import {
   isPracticeSignIn,
   type AuditEntry,
+  type NewAuditEntry,
   type PracticeEntry,
   type PracticeRound,
   type PracticeState,
@@ -24,6 +25,12 @@ export class FakePracticeSwitch implements PracticeSwitch {
     jobs.isPractising = () => this.state.is !== 'off';
   }
 
+  /** With its time, which the fake notes for no entry of anything else. */
+  private record(entry: NewAuditEntry, occurredAt: Date): void {
+    const noted = { ...entry, occurredAt };
+    this.data.record(noted);
+  }
+
   read(): Promise<PracticeState> {
     return Promise.resolve(structuredClone(this.state));
   }
@@ -36,8 +43,9 @@ export class FakePracticeSwitch implements PracticeSwitch {
     await Promise.resolve();
     if (this.state.is !== 'off') return 'on-already';
     if (this.jobs.hasAnyOpenJob()) return 'jobs-open';
-    this.data.record(entry);
-    this.state = { is: 'on', round, since: this.data.clock.now() };
+    const now = this.data.clock.now();
+    this.record(entry, now);
+    this.state = { is: 'on', round, since: now };
     this.data.sessions.clear();
     return 'switched-on';
   }
@@ -49,12 +57,13 @@ export class FakePracticeSwitch implements PracticeSwitch {
   ): ReturnType<PracticeSwitch['switchOff']> {
     await Promise.resolve();
     if (this.state.is !== 'on' || this.state.round !== round) return undefined;
-    this.data.record(entry);
-    const good = signIns.filter(isPracticeSignIn);
+    const now = this.data.clock.now();
+    this.record(entry, now);
+    const { since } = this.state;
+    const good = signIns.filter((each) => isPracticeSignIn(each, { since, now }));
     for (const signIn of good) {
       if (this.data.entries.some(({ id }) => id === signIn.id)) continue;
-      // With its own time, which the fake notes for no other entry.
-      this.data.record(signIn);
+      this.record(signIn, signIn.occurredAt);
     }
     this.state = { is: 'off' };
     this.data.sessions.clear();

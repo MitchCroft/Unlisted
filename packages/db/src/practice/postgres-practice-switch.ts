@@ -63,17 +63,19 @@ export class PostgresPracticeSwitch implements PracticeSwitch {
       const ended = await tx
         .delete(practiceMode)
         .where(and(eq(practiceMode.round, round), eq(practiceMode.side, 'real')))
-        .returning({ id: practiceMode.id });
-      if (ended.length === 0) return undefined;
+        .returning({ since: practiceMode.since });
+      const [row] = ended;
+      if (row === undefined) return undefined;
       await endEverySession(tx);
-      const { rows, leftOut } = signInRows(signIns);
+      const now = this.clock.now();
+      const { rows, leftOut } = signInRows(signIns, { since: row.since, now });
       for (const group of inGroups(rows)) {
         await tx
           .insert(auditEvent)
           .values([...group])
           .onConflictDoNothing();
       }
-      await record(tx, entry, this.clock.now());
+      await record(tx, entry, now);
       return { leftOut };
     });
   }

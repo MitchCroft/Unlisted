@@ -47,8 +47,8 @@ export interface PracticeSwitch extends PracticeLook {
   /**
    * Undefined, with nothing changed, unless this round is on. Ends every session. Writes down who signed in to
    * the copy and who was refused, each with its own id and time, so an entry that is there already is not
-   * added again. Whatever is no such entry (`isPracticeSignIn`) is left out and counted: a damaged copy must
-   * not keep anybody from switching it off.
+   * added again. Whatever is no such entry of this round (`isPracticeSignIn`) is left out and counted: no entry
+   * of a damaged copy may keep anybody from switching it off.
    */
   switchOff(
     round: PracticeRound,
@@ -64,13 +64,27 @@ const SIGN_INS: readonly string[] = [
   'login-refused-to-account',
 ] satisfies AuditAction[];
 
+/** The time of a round, both ends included. */
+export interface PracticeTime {
+  readonly since: Date;
+  readonly now: Date;
+}
+
 /**
  * Whether this entry of the copy goes over into the real audit trail when practice mode ends. Only sign-ins do,
  * also refused ones, and only as the app writes them, because whoever has the files can change a copy.
+ *
+ * Only from the time of the round: an entry of the real trail can never be corrected, and Postgres cannot
+ * store every time. So nothing counts when `since` is no time.
  */
-export function isPracticeSignIn(entry: AuditEntry): entry is AuditEntry & NewAuditEntry {
+export function isPracticeSignIn(
+  entry: AuditEntry,
+  { since, now }: PracticeTime,
+): entry is AuditEntry & NewAuditEntry {
   if (!SIGN_INS.includes(entry.action) || entry.personId !== undefined) return false;
-  if (Number.isNaN(entry.occurredAt.getTime())) return false;
+  // Whatever its type says. No comparison is true for a time that is none.
+  const at: unknown = entry.occurredAt;
+  if (!(at instanceof Date && at >= since && at <= now)) return false;
   try {
     checkAuditEntry(entry as AuditEntry & NewAuditEntry);
     return true;

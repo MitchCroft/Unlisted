@@ -1,6 +1,7 @@
 import { fork } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { RecordingLogger } from '@unlisted/testing';
+import { sql } from 'drizzle-orm';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { createAccountRepository } from '../accounts/index.js';
@@ -11,7 +12,7 @@ import { seedPeople } from '../requests/test-support.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { APP } from '../test-support.js';
 import { createPracticeSwitch } from './index.js';
-import { OTHER_ROUND, ROUND, practiceEntry } from './practice-switch-contract.js';
+import { OTHER_ROUND, ROUND, practiceEntry, signedIn } from './practice-switch-contract.js';
 import { aJob, addJob, ann, claimNow, endJob, jobWith, owner } from './test-support.js';
 import { switchedOnWhileClaimed } from './two-processes-test-support.js';
 
@@ -118,6 +119,28 @@ describe.skipIf(serverUrl === undefined)('[practice-mode] real Postgres server',
           stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
         }),
       );
+    });
+  });
+
+  it('starts nothing while there is a row that the app did not write, and goes off with odd times', async () => {
+    await withProcesses('read committed', async (one, two) => {
+      await seedPeople(one, [[ann, owner]]);
+      const jobs = createJobRepository(two);
+      const practice = createPracticeSwitch(one, APP.clock);
+      expect(await turnOn(one)).toBe('switched-on');
+      await addJob(jobs);
+      await one.db.execute(
+        sql`alter table practice_mode drop constraint practice_mode_one_row_check`,
+      );
+      await one.db.execute(sql`update practice_mode set id = 2`);
+      expect(await claimNow(jobs)).toBeUndefined();
+      const signIns = [
+        signedIn('in time', { occurredAt: APP.clock.now() }),
+        signedIn('the year 10001', { occurredAt: new Date(Date.UTC(10_001, 0, 1)) }),
+      ];
+      const off = practiceEntry('practice-mode-off');
+      expect(await practice.switchOff(ROUND, off, signIns)).toEqual({ leftOut: 1 });
+      expect(await claimNow(jobs)).toBe(aJob.id);
     });
   });
 

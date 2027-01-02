@@ -34,12 +34,7 @@ export class SqlitePracticeSwitch implements PracticeSwitch {
       })
       .from(practiceMode)
       .limit(2);
-    return toState(
-      rows.map((row) => ({
-        ...row,
-        since: typeof row.since === 'number' ? new Date(row.since) : undefined,
-      })),
-    );
+    return toState(rows.map((row) => ({ ...row, since: timeIn(row.since) })));
   }
 
   switchOn(
@@ -75,23 +70,29 @@ export class SqlitePracticeSwitch implements PracticeSwitch {
     signIns: readonly AuditEntry[],
   ): ReturnType<PracticeSwitch['switchOff']> {
     return alone(this.db, (tx) => {
-      const { changes } = tx
+      const [row] = tx
         .delete(practiceMode)
         .where(and(eq(practiceMode.round, round), eq(practiceMode.side, 'real')))
-        .run();
-      if (changes === 0) return undefined;
+        .returning({ since: sql<unknown>`${practiceMode.since}` })
+        .all();
+      if (row === undefined) return undefined;
       tx.delete(session).run();
-      const { rows, leftOut } = signInRows(signIns);
+      const now = this.clock.now();
+      const { rows, leftOut } = signInRows(signIns, { since: timeIn(row.since), now });
       for (const group of inGroups(rows)) {
         const known = knownIn(tx, group);
         const added = group.filter(({ id }) => !known.has(id));
         if (added.length > 0) tx.insert(auditEvent).values(added).run();
       }
-      record(tx, entry, this.clock.now());
+      record(tx, entry, now);
       return { leftOut };
     });
   }
 }
+
+/** No time at all when the database has something else there. */
+const timeIn = (stored: unknown): Date =>
+  new Date(typeof stored === 'number' ? stored : Number.NaN);
 
 /** Asked first, because a trigger refuses every entry whose id is taken, also with `on conflict do nothing`. */
 const knownIn = (

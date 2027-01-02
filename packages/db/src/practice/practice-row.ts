@@ -5,6 +5,7 @@ import {
   type AuditEntry,
   type PracticeRound,
   type PracticeState,
+  type PracticeTime,
 } from '@unlisted/core';
 import { toRow } from '../audit/audit-row.js';
 import type * as schema from '../schema/sqlite.js';
@@ -47,11 +48,14 @@ const damaged = (what: string): ProblemError =>
   );
 
 /** The entries that go over into the real audit trail, each once, and how many do not. */
-export function signInRows(entries: readonly AuditEntry[]): {
+export function signInRows(
+  entries: readonly AuditEntry[],
+  time: PracticeTime,
+): {
   readonly rows: readonly ReturnType<typeof toRow>[];
   readonly leftOut: number;
 } {
-  const good = entries.filter(isPracticeSignIn);
+  const good = entries.filter((entry) => isPracticeSignIn(entry, time));
   const byId = new Map(good.map((entry) => [entry.id, toRow(entry, entry.occurredAt)]));
   return { rows: [...byId.values()], leftOut: entries.length - good.length };
 }
