@@ -189,13 +189,61 @@ describe('[notify-settings] the button "Send a test message"', () => {
     await openApp(PAGE, pretend);
     pretend.behave({ kind: 'slow', ms: 100 }, 'testChannel');
     await press(/^Send a test message/);
-    expect(page()).toHaveTextContent('it takes ten seconds until that stands here');
+    expect(page()).toHaveTextContent('If it does not arrive, you will see that after ten seconds.');
     await waitFor(() => {
       expect(page()).toHaveTextContent('The last message did not arrive');
     });
     expect(page()).toHaveTextContent('If the server is in your home network');
     expect(page()).toHaveTextContent('OUTBOUND_ALLOW=https://ntfy.home.example');
-    expect(page()).not.toHaveTextContent('it takes ten seconds');
+    expect(page()).not.toHaveTextContent('after ten seconds');
+  });
+
+  it('lets nobody change or remove the channel while it is on its way, and says why', async () => {
+    const pretend = withChannels(1);
+    await openApp(PAGE, pretend);
+    pretend.behave({ kind: 'slow', ms: 100 }, 'testChannel');
+    await press(/^Send a test message/);
+    for (const name of [/^Change/, /^Remove/]) {
+      const button = within(page()).getByRole('button', { name });
+      expect(button).toHaveAttribute('aria-disabled', 'true');
+      expect(button).toHaveAccessibleDescription(/Until then, you cannot change anything here\.$/);
+      await press(name);
+    }
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(page()).not.toHaveTextContent('Enter the topic again');
+    await waitFor(() => {
+      expect(page()).toHaveTextContent('The ntfy server took the test message.');
+    });
+    await press(/^Change/);
+    expect(page()).toHaveTextContent('Enter the topic again');
+  });
+
+  it('takes the failure before away until it is over, so that the same one is news', async () => {
+    const pretend = withChannels(1);
+    pretend.world.testFails = 'refused';
+    await openApp(PAGE, pretend);
+    await press(/^Send a test message/);
+    const before = within(page()).getByRole('alert');
+    expect(before).toHaveTextContent('The last message did not arrive');
+    pretend.behave({ kind: 'slow', ms: 100 }, 'testChannel');
+    await press(/^Send a test message/);
+    expect(page()).not.toHaveTextContent('The last message did not arrive');
+    const after = await within(page()).findByRole('alert');
+    expect(after).toHaveTextContent('The last message did not arrive');
+    // Another one, which a screen reader reads out again.
+    expect(after).not.toBe(before);
+  });
+
+  it('says so when the channel was changed meanwhile, in another tab', async () => {
+    const pretend = withChannels(1);
+    await openApp(PAGE, pretend);
+    const refusal = { reason: 'changed-since', details: {} } as const;
+    pretend.behave({ kind: 'refuses', refusal }, 'testChannel');
+    await press(/^Send a test message/);
+    expect(page()).toHaveTextContent('This was changed while the test message was on its way.');
+    expect(within(page()).getByRole('button', { name: /^Change/ })).not.toHaveAttribute(
+      'aria-disabled',
+    );
   });
 
   it('says when the next one may go', async () => {

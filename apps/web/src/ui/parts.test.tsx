@@ -348,6 +348,10 @@ describe('[ui-parts] what a stranger can make long', () => {
   it('breaks in the small words of an event, such as a mail address', () => {
     expect(timeline).toMatch(/\.ui-event small \{[^}]*overflow-wrap: anywhere;/);
   });
+
+  it('breaks in a note, such as a setting with an address in it', () => {
+    expect(parts).toMatch(/\.ui-note \{[^}]*overflow-wrap: anywhere;/);
+  });
 });
 
 describe('[ui-parts] the way back to where a page belongs', () => {

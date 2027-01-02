@@ -101,7 +101,7 @@ async function world(settings: Readonly<Record<string, string>> = {}) {
     }
     return asked;
   };
-  return { ...adapters, timers, add, answers, ask, list, ntfy, test };
+  return { ...adapters, clock: setup.clock, timers, add, answers, ask, list, ntfy, test };
 }
 
 describe('[notify-settings] the channels of an account over HTTP', () => {
@@ -231,7 +231,9 @@ describe('[notify-settings] a test message', () => {
   });
 
   it('[outbound-urls] says the same of a name that nobody knows as of one in the home network', async () => {
-    const { add, channels, list, test } = await world();
+    const { add, channels, clock, list, test } = await world();
+    const begun = clock.now();
+    clock.advanceMs(34_567);
     const said: unknown[] = [];
     for (const name of ['inside', 'nobody']) {
       const { channel } = await add({ server: `https://${name}.example.org` });
@@ -239,7 +241,7 @@ describe('[notify-settings] a test message', () => {
       const shown = (await list()).channels.find(({ id }) => id === channel.id);
       said.push([problem, shown?.failure?.problem]);
       // No second, which could say how long a try took.
-      expect(shown?.failure?.at).toMatch(/:00\.000Z$/);
+      expect(shown?.failure?.at).toBe(begun.toISOString());
     }
     expect(said).toEqual([
       ['not-reached', 'not-reached'],
@@ -262,6 +264,34 @@ describe('[notify-settings] a test message', () => {
     expect((await test(other.channel.id, ben)).statusCode).toBe(200);
     await timers.advance(TESTS_IN_MS);
     expect((await test(channel.id)).statusCode).toBe(200);
+  });
+
+  it('has the same limit when many are asked for at the same moment', async () => {
+    const { add, ask, ntfy } = await world();
+    const { channel } = await add();
+    const answers = await Promise.all(
+      Array.from({ length: MOST_TESTS + 3 }, () => ask('POST', `/api/channels/${channel.id}/test`)),
+    );
+    const count = (status: number) =>
+      answers.filter(({ statusCode }) => statusCode === status).length;
+    expect([count(200), count(429)]).toEqual([MOST_TESTS, 3]);
+    expect(ntfy.messages).toHaveLength(MOST_TESTS);
+  });
+
+  it('says nothing of a channel that was changed while it was on its way', async () => {
+    const { add, ask, list, ntfy, timers } = await world();
+    const { channel } = await add();
+    const url = `/api/channels/${channel.id}`;
+    ntfy.hangs();
+    const isAsked = ntfy.isAsked();
+    const test = ask('POST', `${url}/test`);
+    await isAsked;
+    const entered = { server: ntfy.address, topic: 'another' };
+    expect((await ask('PUT', `${url}/target`, entered)).statusCode).toBe(200);
+    await timers.advance(FAILED_TEST_MS);
+    const answer = await test;
+    expect([answer.statusCode, answer.json<ErrorAnswer>().reason]).toEqual([409, 'changed-since']);
+    expect((await list()).channels[0]?.failure).toBeUndefined();
   });
 });
 
