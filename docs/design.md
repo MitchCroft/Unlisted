@@ -190,6 +190,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `person_permission` | person id, account id, permission (`take-back-consent`) | What the owner allowed a delegate besides the rights, one row for each. Goes with the sharing. |
 | `mail_connection` | person id, kind, preset, non-secret settings, encrypted secret, last test time and result (a fixed word for each part, and how often the password was refused) | How that person's letters are sent and replies read |
 | `allowed_mail_server` | number, name, port, use (`sending`, `reading`) | The mail servers on a private network, or at an unusual port, that an admin allowed. A number is never used twice, because the audit trail has only that |
+| `practice_mode` | round (random), since when, whether this is the real database or a copy | One row at most, and none while practice mode is off. See [practice mode](#practice-mode) |
 | `notification_channel` | account id, kind, settings, encrypted secret, enabled, event filters, when the last message failed and why (a fixed word) | Where alerts go outside the app |
 | `job` | person id, kind, state (`queued`, `running`, `done`, `failed`), arguments (references, fingerprints, counts and fixed words only), requested by, timestamps, exit code, log reference, attempt, place in the order, mark of the start, signs of life, why it failed (a fixed word), when people were told of that | A single upstream run |
 | `event` | person id, kind, severity, payload (references of requests, and for a failed job the fixed word that says why), timestamp, job id | Something worth showing or notifying. One for each person, kind and job. |
@@ -218,7 +219,7 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 
 ### Audit trail
 
-The app keeps an append-only **audit event** record per person: who (account), what, and when. Events cover logins and failed logins, mailbox connected, changed or removed, the choice to send every letter by hand made or taken back, people added, profile edits, consent given or taken back, a yes to more companies, batch approved, what somebody said about letters of which nobody knows whether they went, for how long the texts of replies are kept, "use what is there" for a folder (who, for whom, and what was wrong), a mail server allowed or taken back (its number on the list, and never its name), a place for messages outside the app added, changed, switched on or off, or removed (and never which one), letter skipped, autopilot switched, sharing granted or revoked, export, delete, a link that works once made, withdrawn or used, and admin actions. Entries never contain letter text, reply text or secrets. The owner sees their people's trail. The admin sees only aggregate counts. Each account sees its own sign-ins, those that were refused, and what was done to the account (#437).
+The app keeps an append-only **audit event** record per person: who (account), what, and when. Events cover logins and failed logins, mailbox connected, changed or removed, the choice to send every letter by hand made or taken back, people added, profile edits, consent given or taken back, a yes to more companies, batch approved, what somebody said about letters of which nobody knows whether they went, for how long the texts of replies are kept, "use what is there" for a folder (who, for whom, and what was wrong), a mail server allowed or taken back (its number on the list, and never its name), practice mode switched on or off, a place for messages outside the app added, changed, switched on or off, or removed (and never which one), letter skipped, autopilot switched, sharing granted or revoked, export, delete, a link that works once made, withdrawn or used, and admin actions. Entries never contain letter text, reply text or secrets. The owner sees their people's trail. The admin sees only aggregate counts. Each account sees its own sign-ins, those that were refused, and what was done to the account (#437).
 
 - **An entry never changes.** The app can only add entries, read them, and remove old ones, and the database itself refuses every change, whatever part of the app asks. Entries can be deleted, for a limit, and the database cannot tell a mistake there from the limit. Of the ways to delete all at once, it refuses only one, `TRUNCATE` on Postgres.
 - **This protects against mistakes in the app, and not against whoever has the database file.** Whoever has the file, or the login to the database, can take that rule away, or delete and add entries. So the trail proves nothing against the operator, and the app never says that it does.
@@ -650,6 +651,20 @@ Newer upstream states need cards too. `suppressed` means the broker says the per
 - Brokers that said "done" are asked again after upstream's re-ask interval, because they buy the same data again. The dashboard shows this as a recheck, not a failure.
 - A person can export their data as a zip of their upstream folder, or delete themselves, which removes the folder and rows. The zip leaves out the files that a killed job left (`tmp` and 8 more characters, and `.unlisted-room-1` and `-2`). The next job removes them.
 - If a user loses access to their mailbox, the person is paused and must reconnect.
+
+### Practice mode
+
+Being built in five parts ([#371](https://github.com/MitchCroft/Unlisted/issues/371), plan and both choices approved by the owner on 2 January 2027). **Only the first part is there: the switch in the database. Nobody can switch it on yet,** by any page, setting or command.
+
+While it is on, the whole app will work on a copy of the database and of everybody's folders, with a mail server inside the app that passes no letter on. Everybody can then see the whole way, up to a reminder, without a letter to a real company.
+
+What holds already, and for every later part ([decision 0041](architecture/decisions/0041-the-switch-of-practice-mode.md)):
+
+- **Safe by what is missing.** The copy has no real mailbox, and the app has no open connection to the real database and no path to the real folders. They are never written in practice mode, except by the switch itself.
+- **No job starts on the real database while it is on,** in any process. Each claim of a job asks for that in the same statement. It can only be switched on while no job waits or runs.
+- **When nobody can tell whether it is on, nothing is sent.** Each start reads it before anything else. If it is damaged or cannot be read, the app does not start, and says why with a code. The same goes for an app that is pointed at the copy as its real database.
+- **Each switch signs everybody out,** and is in the audit trail. Who signed in meanwhile, and who was refused, goes over into the real trail. Nothing else of the copy does.
+- **What people must be able to rely on will be refused while it is on,** and not thrown away with the copy: accounts, passwords, links, mailboxes, places for messages, taking back a consent, and what is kept of the texts of replies.
 
 ## Status model and dashboard
 

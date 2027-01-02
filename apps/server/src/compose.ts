@@ -90,6 +90,7 @@ import {
   type PastedAnswerRepository,
   type PersonFolders,
   type PersonRepository,
+  type PracticeLook,
   type MailboxLookRepository,
   type RecordSizes,
   type ReplyRepository,
@@ -124,6 +125,7 @@ import {
   createOpenJobs,
   createPastedAnswerRepository,
   createPersonRepository,
+  createPracticeLook,
   createMailboxLookRepository,
   createReplyRepository,
   createRequestRepository,
@@ -686,6 +688,8 @@ export type UsedByRequests =
   | 'waitingForms';
 
 export interface OpenRepositories extends Repositories {
+  /** For the start alone, which asks it before anything else. It cannot switch practice mode on or off. */
+  readonly practice: PracticeLook;
   readonly close: () => Promise<void>;
 }
 
@@ -715,6 +719,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
     channels: createChannelRepository(database),
     pastedAnswers: createPastedAnswerRepository(database),
     waitingForms: createWaitingFormRepository(database),
+    practice: createPracticeLook(database),
     close: () => database.close(),
   };
 }

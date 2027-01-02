@@ -30,6 +30,7 @@ import type {
   MailUse,
   NoContentBecause,
   PersonRight,
+  PracticeRound,
   ReminderProgress,
   ReplyOrigin,
   ReplyTexts,
@@ -702,6 +703,20 @@ export const auditEvent = pgTable(
 );
 
 /** See the SQLite schema. */
+export const practiceMode = pgTable(
+  'practice_mode',
+  {
+    id: integer('id').primaryKey(),
+    round: text('round').$type<PracticeRound>().notNull(),
+    since: time('since').notNull(),
+    side: text('side').$type<'real' | 'copy'>().notNull(),
+  },
+  (table) => [
+    check('practice_mode_one_row_check', sql`${table.id} = 1`),
+    check('practice_mode_side_check', sql`${table.side} in ('real', 'copy')`),
+  ],
+);
+
 export const databaseVersion = pgTable('database_version', {
   version: integer('version').primaryKey(),
   appVersion: text('app_version'),

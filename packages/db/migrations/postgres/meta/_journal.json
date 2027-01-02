@@ -197,6 +197,13 @@
       "when": 1798876657804,
       "tag": "0027_what_an_answer_means",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "7",
+      "when": 1798899523938,
+      "tag": "0030_practice_mode",
+      "breakpoints": true
     }
   ]
 }

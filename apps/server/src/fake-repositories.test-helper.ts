@@ -7,6 +7,7 @@ import {
   FakeJobRepository,
   FakePastedAnswerRepository,
   FakePersonRepository,
+  FakePracticeSwitch,
   FakeMailboxLookRepository,
   FakeReplyRepository,
   FakeRequestRepository,
@@ -52,6 +53,7 @@ export function fakeRepositories(
     channels,
     pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
+    practice: new FakePracticeSwitch(setup.data, jobs),
     close,
   };
 }

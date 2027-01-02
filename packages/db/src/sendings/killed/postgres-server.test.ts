@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import pg from 'pg';
 import { afterEach, describe, expect, it } from 'vitest';
+import { SEVERAL_DATABASES } from '../../test-support.js';
 // By path, not by name: this package does not depend on the other ones, only these tests do.
 import { lookingAtEachStep } from '../../../../testing/src/server-process/looking-at-each-step.test-helper.js';
 import {
@@ -27,7 +28,8 @@ const ENTRY = fileURLToPath(
 const undo: (() => unknown)[] = [];
 afterEach(async () => {
   for (const step of undo.splice(0).reverse()) await step();
-});
+  // It removes up to 20 databases.
+}, SEVERAL_DATABASES.timeout);
 
 let made = 0;
 /** A database of its own for each app. */

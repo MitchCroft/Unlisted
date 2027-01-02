@@ -49,6 +49,7 @@ const ENTITIES = [
   'person',
   'person_access',
   'person_permission',
+  'practice_mode',
   'read_model',
   'reminder_kept_back',
   'reply',

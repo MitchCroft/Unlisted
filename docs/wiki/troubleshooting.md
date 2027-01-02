@@ -1420,6 +1420,39 @@ If you want more time for it, also take `PASSWORD_SIGN_IN` out and start again: 
 
 With a limit, Unlisted looks for old entries at each start and once a day, and the log says how many it removed. An entry goes about a week after its time, and later if Unlisted is hardly used. The texts of replies have a time of their own, and this setting does not change it.
 
+## Practice mode
+
+In practice mode Unlisted works on a copy of everything, and no letter goes to a real company. This version cannot do that yet, and has no way to switch it on. It only looks in the database whether another version did.
+
+### PRACTICE-01: Practice mode is on, and this version of Unlisted cannot practise
+
+**What it means.** The database says that practice mode is on. This version would do for real what somebody only means as practice, so it does not start. This start sent nothing. `reason` gives the day since when it is on, in UTC.
+
+**How to check.** Ask whoever else looks after this Unlisted whether they switched it on. Look at which version ran before: in a compose file, it is at the end of the line `image:`. It can also come from a backup that was made while practice mode was on.
+
+**How to fix it.** Start the version that ran before, and switch practice mode off there. What was done for practice is then gone, and everything else is as it was. If that version is not there any more, [go back to a backup](#before-you-go-back-to-a-backup) from before the day in `reason`.
+
+### PRACTICE-02: Unlisted cannot tell whether practice mode is on
+
+**What it means.** Each start asks the database whether practice mode is on. The answer was damaged, or the database gave none. Unlisted does not guess, because a letter could go that somebody only meant as practice. So it does not start, and this start sent nothing.
+
+**How to check.** Look at the log entry:
+
+- It has `error` or `code`: the database did not answer as it should. Look for that code in the table of [START-09](#start-09-the-database-cannot-be-opened). For Postgres, its own log says more. `SQLITE_ERROR` and `42P01` are not in the table: here they mostly mean that the place for this answer is gone, which is damage too.
+- `reason` names a place such as `practice_mode.round`: the database answered, but what is there did not come from Unlisted. The disk may be damaged, or another program has changed the database.
+
+**How to fix it.** If the database did not answer, put that right, and start Unlisted again. Nothing else is needed.
+
+If the entry is damaged, [go back to a backup](#before-you-go-back-to-a-backup) from before. Look at the disk first, because other things in the database can be damaged too. Do not take the entry out by hand. If practice mode was on, Unlisted would send real letters again, while others still believe that they practise.
+
+### PRACTICE-03: DATABASE_URL names the copy that practice mode works on
+
+**What it means.** `DATABASE_URL` has to name the real database. It names the copy that Unlisted made for practice mode. What is in there is not real, and it is thrown away when practice mode ends. So Unlisted does not start, and has changed nothing that is real.
+
+**How to check.** Look at `DATABASE_URL` in the output of `docker compose config`, and compare it with what it was before. With `DATABASE_URL_FILE`, look into that file. The output can have a password in it, so send it to nobody.
+
+**How to fix it.** Put the address of the real database there, and run `docker compose up -d`. If you took the copy from a backup, take the real database from it instead.
+
 ## The record of a person's requests
 
 ### RECORD-01: Mail in the mailbox made the record of the requests unusable

@@ -27,6 +27,7 @@ import { checkKeyIsClosed } from './job-isolation/check-key-is-closed.js';
 import { describeJobLimits } from './job-isolation/describe-job-limits.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { OpenConnections, everythingThatIsHere } from './open-connections.js';
+import { checkPracticeIsOff } from './practice/check-practice-is-off.js';
 import { inBrackets, whatWentWrong, whyUnavailable } from './what-went-wrong.js';
 
 export interface ServerParts extends Omit<Adapters, UsedByRequests | 'folders'>, JobAdapters {
@@ -120,8 +121,8 @@ export interface RunningServer {
 }
 
 /**
- * Opens the database, sets up what the jobs need, answers requests, and then starts the jobs. If any step
- * fails, nothing is left open and no job has started.
+ * Opens the database, asks it whether practice mode is off, sets up what the jobs need, answers requests, and
+ * then starts the jobs. If any step fails, nothing is left open and no job has started.
  */
 export async function startServer(config: AppConfig, parts: ServerParts): Promise<RunningServer> {
   const {
@@ -155,6 +156,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     throw whyUnavailable(error);
   });
   try {
+    await checkPracticeIsOff(database.practice);
     const jobLimits = await findJobLimits(config);
     checkKeyIsClosed(jobLimits, config);
     // Without limits the server starts all the same, so that everybody can still read what is there.

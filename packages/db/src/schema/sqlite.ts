@@ -27,6 +27,7 @@ import type {
   MailUse,
   NoContentBecause,
   PersonRight,
+  PracticeRound,
   ReminderProgress,
   ReplyOrigin,
   ReplyTexts,
@@ -899,6 +900,27 @@ export const auditEvent = sqliteTable(
   (table) => [
     index('audit_event_person_idx').on(table.personId, table.occurredAt),
     index('audit_event_occurred_idx').on(table.occurredAt),
+  ],
+);
+
+/**
+ * No row while practice mode is off (#371), and never more than one. Every start reads it first, and every claim
+ * of a job asks whether it is there (`nextInTurn`). Only `practice/` writes it.
+ */
+export const practiceMode = sqliteTable(
+  'practice_mode',
+  {
+    /** Always 1, so that there cannot be a second row. */
+    id: integer('id').primaryKey(),
+    /** Random, and the same in the real database and in the copy of this time. */
+    round: text('round').$type<PracticeRound>().notNull(),
+    since: time('since').notNull(),
+    /** Whether this is the real database, or the copy that people practise on. */
+    side: text('side').$type<'real' | 'copy'>().notNull(),
+  },
+  (table) => [
+    check('practice_mode_one_row_check', sql`${table.id} = 1`),
+    check('practice_mode_side_check', sql`${table.side} in ('real', 'copy')`),
   ],
 );
 
