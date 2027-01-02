@@ -140,6 +140,7 @@ describe('[http-messages] the list of routes', () => {
       'saveMailbox',
       'saveMailboxesToRead',
       'sayWhatWent',
+      'sayWhichWent',
       'sendLetters',
       'setAsideLetters',
       'testMailbox',
@@ -157,6 +158,7 @@ describe('[http-messages] the list of routes', () => {
     ['setAsideLetters', { letters: [{ ref: 'r' }] }],
     ['markLetterSent', { ref: 'r' }],
     ['sayWhatWent', { letters: [{ ref: 'r' }], said: 'went' }],
+    ['sayWhichWent', { went: [{ ref: 'r' }], didNotGo: [], cannotTell: [] }],
     ['sayFormSubmitted', {}],
     ['reportForm', { problem: 'broken' }],
   ] as const)('[review-approve] %s has to say what was on the screen', (name, body) => {
@@ -183,10 +185,23 @@ describe('[http-messages] the list of routes', () => {
     expect([check([letter], []), check([], [letter])]).toEqual([true, false]);
   });
 
+  it('[review-approve] takes no list of letters that went without those that did not', () => {
+    const one = [{ ref: 'r' }];
+    const { body } = ROUTES.sayWhichWent;
+    expect(checkShape(body, { sendId: 's', went: one })).toMatchObject({
+      ok: false,
+      problems: [{ field: 'didNotGo' }, { field: 'cannotTell' }],
+    });
+    expect(checkShape(body, { sendId: 's', went: one, didNotGo: [], cannotTell: [] }).ok).toBe(
+      true,
+    );
+  });
+
   it('says of each route with a list of hundreds of letters that it takes more than others', () => {
     const long = routes.filter(([, { takesLongLists }]) => takesLongLists === true);
     expect(long.map(([name]) => name).sort()).toEqual([
       'sayWhatWent',
+      'sayWhichWent',
       'sendLetters',
       'setAsideLetters',
     ]);

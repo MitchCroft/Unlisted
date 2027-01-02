@@ -8,11 +8,14 @@ import {
   type Route,
   type RouteName,
 } from '@unlisted/core';
+import { nameOnly } from '../../letters/letters.js';
 import { Problem } from '../../ui/index.js';
 import { Server, type Sent } from '../send.js';
+import { ENDS } from './made-up-sends.js';
+import { giveLetters } from './many-requests.js';
 import { PretendPage } from './page.js';
 import { PretendServer } from './pretend-server.js';
-import { BEN, NOW, ZOE } from './world.js';
+import { BEN, NOW, ZOE, nameOf } from './world.js';
 
 function setup() {
   const onWhoChanged = vi.fn();
@@ -360,6 +363,62 @@ describe('[pretend-server] what it answers', () => {
         error: { reason: 'may-arrive-twice', details: { letters: [{ company: first.company }] } },
       });
       expect(await pressSend(server, [first.ref])).toMatchObject({ answer: { state: 'running' } });
+    });
+
+    it('notes what became of a whole list of letters at once, or of none', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      giveLetters(of, 6);
+      const letters = of.letters.map(nameOf);
+      of.sendEnds = ENDS['cut-off-at-once'];
+      expect(await pressSend(server)).toMatchObject({ ok: true });
+      const shown = await answered(server.send(ROUTES.sending, { params }));
+      if (shown.state !== 'ended') throw new Error('It has not ended');
+      // What helps to find them, and how many of them can have gone.
+      expect(shown.open.map(({ to, subject }) => ({ to, subject }))).toEqual(
+        of.letters.map(({ to, subject }) => ({ to, subject })),
+      );
+      expect(shown).toMatchObject({ openAtMost: 6, beganAt: NOW });
+      const say = (went: readonly number[], didNotGo: readonly number[], cannotTell = [5]) => {
+        const named = (those: readonly number[]) =>
+          letters.filter((_, at) => those.includes(at)).map(nameOnly);
+        const about = { went: named(went), didNotGo: named(didNotGo) };
+        return server.send(ROUTES.sayWhichWent, {
+          params,
+          body: { sendId: shown.id, ...about, cannotTell: named(cannotTell) },
+        });
+      };
+      const changed = { error: { reason: 'letters-changed' } };
+      expect(await say([0, 1], [1, 2])).toMatchObject(changed);
+      expect(await say([], [], [])).toMatchObject(changed);
+      const now = await answered(server.send(ROUTES.sending, { params }));
+      expect(now).toMatchObject({ open: { length: 6 }, toTell: [] });
+      // The fifth is not named, and stays as it is.
+      expect(await say([0, 1], [2, 3])).toMatchObject({
+        answer: {
+          open: [
+            { company: letters[4]?.company, said: 'nothing' },
+            { company: letters[5]?.company, said: 'cannot-tell' },
+          ],
+          toTell: [{ said: 'went' }, { said: 'went' }],
+          stillWait: [{ company: letters[2]?.company }, { company: letters[3]?.company }],
+          openAtMost: 1,
+        },
+      });
+      expect(await say([0, 1], [2, 3])).toMatchObject(changed);
+      expect(await say([4], [2])).toMatchObject(changed);
+    });
+
+    it('says of letters that were cut off only as many as the day had room for', async () => {
+      const { server, pretend } = await signedIn();
+      const of = pretend.world.of(ZOE);
+      giveLetters(of, 12);
+      of.today = { limit: 50, left: 4, isOneMoreUsed: false };
+      of.sendEnds = ENDS['cut-off'];
+      expect(await pressSend(server)).toMatchObject({ ok: true });
+      const shown = await answered(server.send(ROUTES.sending, { params }));
+      // Two of the three answers and reminders went. Of the first letters, four could go.
+      expect(shown).toMatchObject({ open: { length: 10 }, openAtMost: 5 });
     });
 
     it('keeps letters that could not be set aside or marked, and says so', async () => {

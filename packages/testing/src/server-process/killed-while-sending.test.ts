@@ -65,7 +65,17 @@ describe('[failure-contract] a send whose process ends', () => {
       if (how === 'SIGKILL') expect(inDoubt.sort()).toEqual([...IN_THE_MIDDLE].sort());
       // It saved what became of each, so there is nothing to ask.
       else expect(inDoubt).toEqual([]);
+      // The day has room for all three. `compare` holds each number against what the mail server got.
+      if (how === 'SIGKILL') expect([...seen.atMost].sort()).toEqual([1, 2, 3]);
     },
     300_000,
   );
+
+  it('by SIGKILL never has more letters gone than the page says, when the day has room for few', async () => {
+    const settings = { LETTERS_A_DAY: '2' };
+    const seen = await sendingAtEachStep('SIGKILL', { ...place, every: 2, settings });
+    // The answer and one first letter could go, and another first letter waits for another day.
+    expect([...seen.atMost].sort()).toEqual([0, 1, 2]);
+    expect([...seen.results].filter((each) => each.startsWith('3 went'))).toEqual([]);
+  }, 300_000);
 });

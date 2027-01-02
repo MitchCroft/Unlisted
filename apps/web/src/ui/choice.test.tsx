@@ -1,6 +1,6 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
-import { Checkbox, Choices, Segments, Switch } from './choice.js';
+import { Checkbox, CheckboxList, Choices, Segments, Switch } from './choice.js';
 
 describe('[ui-parts] choices and switches', () => {
   it('ask one question, with an explanation for each answer', () => {
@@ -25,6 +25,21 @@ describe('[ui-parts] choices and switches', () => {
     expect(last).toHaveAccessibleDescription('They go when you say so.');
     fireEvent.click(last);
     expect(chosen).toHaveBeenCalledWith('mine');
+  });
+
+  it('have a list of which each can be ticked, with what belongs to one of them', () => {
+    const ticked = vi.fn();
+    render(
+      <CheckboxList label="Which of these">
+        <Checkbox label="First" checked={false} more={<p>About the first</p>} onChange={ticked} />
+        <Checkbox label="Second" checked onChange={vi.fn()} />
+      </CheckboxList>,
+    );
+    const list = within(screen.getByRole('group', { name: 'Which of these' }));
+    expect(list.getAllByRole('checkbox')).toHaveLength(2);
+    expect(list.getByText('About the first')).toBeVisible();
+    fireEvent.click(list.getByRole('checkbox', { name: 'First' }));
+    expect(ticked).toHaveBeenCalledWith(true);
   });
 
   it('can have an answer that cannot be chosen now', () => {

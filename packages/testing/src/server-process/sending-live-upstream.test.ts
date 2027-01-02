@@ -232,6 +232,28 @@ describe.skipIf(upstreamFolder === undefined)(
     );
 
     it.for([
+      // The answer is noted or not, and one first letter of two can go.
+      [1, 3, 2],
+      [2, 2, 1],
+    ] as const)(
+      '[failure-contract] and no more can have gone than the page says, when it is killed at letter %i of a day with room for two',
+      async ([number, inDoubt, atMost], test) => {
+        const all = await world(test, { LETTERS_A_DAY: '2' });
+        const { atLetter, sender, stop } = all;
+        await sender.approve(1);
+        atLetter(number, () => {
+          stop('SIGKILL');
+          return 'hangs up';
+        });
+        expect(await sender.runUntil()).toBe('stopped');
+        await sender.recover();
+        expect(await sender.compare()).toEqual({ gone: number, inDoubt });
+        expect(await sender.atMost()).toBe(atMost);
+        await sender.finish();
+      },
+    );
+
+    it.for([
       ['when a letter was left out', 'after gateway.setAside', 0, 0],
       ['when letters may be on their way', 'after sendings.begin', 0, 3],
       ['before what came of them is saved', 'before sendings.end', 3, 0],
