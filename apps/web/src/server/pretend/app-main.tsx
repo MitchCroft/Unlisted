@@ -49,7 +49,8 @@ import {
  * `cut-off`, or several with commas between, each of another person.
  * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
- * the page with the settings (`/admin/start-check`), and `check=limits` something that could be safer.
+ * the page with the settings (`/admin/start-check`), and `check=limits` something that could be better, as `check=large` does.
+ * `large` shows an overview whose record gets too large.
  * With `damaged`, the reply to one of her requests cannot be read, no answer went to another one, and jobs say
  * what they brought. With `unfinished`, her set-up is not finished.
  * `mailbox=none` shows Zoe's set-up before there is one, and `mailbox=wrong-password`, or another problem,
@@ -70,7 +71,8 @@ import {
  * `kept=90` says that they go after so many days.
  * `look=failed` has a look for replies that did not work, so reminders wait, and with `look=on` a look that
  * goes on until the page is loaded again. `link` has a reply that wants a link opened, and `damaged-choice`
- * what is stored of the choice about the texts cannot be read.
+ * what is stored of the choice about the texts cannot be read. With `old-texts`, her replies came in November,
+ * and the first one in May, so a time for the texts asks first when it is not long enough.
  * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
  * any more whether she did, and with `left-out=over` the time after it is over too.
  * Loading the page again leads to the real app, because the address is that of a page then.
@@ -130,6 +132,8 @@ if (written !== null && zoe?.work?.running !== undefined) {
 }
 const check = asked.get('check');
 if (check === 'data') pretend.world.checks = [{ data: ['wrong', 'DISK-02'] }];
+if (check === 'large') pretend.world.checks = [{ data: ['weaker', 'RECORD-03'] }];
+if (asked.has('large') && zoe !== undefined) zoe.work = { ...zoe.work, isHistoryLarge: true };
 if (check === 'limits') pretend.world.checks = [{ limits: ['weaker', 'JOB-03'] }];
 if (asked.has('unfinished') && zoe !== undefined) zoe.person.setUp = 'reply-texts';
 if (asked.has('damaged') && zoe !== undefined) {
@@ -317,6 +321,12 @@ if (asked.has('link') && zoe !== undefined) {
         ? { ...entry, reply: { ...entry.reply, ...wantsLink } }
         : entry,
     ),
+  }));
+}
+if (asked.has('old-texts') && zoe !== undefined) {
+  zoe.replies = zoe.replies.map((reply, at) => ({
+    ...reply,
+    receivedAt: at === 0 ? '2026-05-20T08:00:00.000Z' : '2026-11-20T08:00:00.000Z',
   }));
 }
 if (asked.has('damaged-choice') && zoe !== undefined) {

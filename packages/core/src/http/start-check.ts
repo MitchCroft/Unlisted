@@ -21,7 +21,7 @@ export type StartCheckPoint = {
   readonly what: 'address' | 'service' | 'data' | 'key' | 'limits' | 'tool';
 } & (
   | { readonly state: 'right' }
-  /** `weaker`: it works, with less protection than there could be. */
+  /** `weaker`: it works, with less protection than there could be, or not for ever. */
   | { readonly state: 'weaker' | 'wrong'; readonly problem: StartProblem }
   /** The look itself failed or took too long, so nobody knows. */
   | { readonly state: 'not-known'; readonly code: ProblemCode }

@@ -1,0 +1,1 @@
+ALTER TABLE "person" ADD COLUMN "reply_texts_kept_for" integer DEFAULT 365;

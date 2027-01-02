@@ -90,6 +90,17 @@ export function SetUpNotFinished(props: {
   );
 }
 
+/** Long before the app cannot read it any more. It is for everybody who can see the person: one of them may tell. */
+export function HistoryLarge({ overview }: { readonly overview: Overview }): ReactElement | null {
+  // When the work is on hold, that comes first, and the admins were told.
+  if (!overview.isHistoryLarge || overview.stuck === 'on-hold') return null;
+  return (
+    <Note kind="stopped" title={<WithCode sentence={texts.historyLarge} code="RECORD-03" />}>
+      <p>{texts.historyLargeText}</p>
+    </Note>
+  );
+}
+
 /** That something is going on right now. */
 export function Running(props: {
   readonly running: RunAnswer | undefined;

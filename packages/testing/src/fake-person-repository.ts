@@ -32,11 +32,13 @@ interface FakePerson {
 /**
  * In-memory people for tests, with what the database knows about their folders and about who may do what
  * with them, so that `People` and `AccessService` see the same people. It passes the same contract suites
- * as the real databases (`packages/db/src/people`), but does not check that an account exists.
+ * as the real databases (`packages/db/src/people`), but does not check that an account exists: every one
+ * counts as active until `setActive` says something else.
  */
 export class FakePersonRepository implements PersonRepository, KnownPeople, AccessRepository {
   private readonly people = new Map<PersonId, FakePerson>();
   private readonly grants = new Map<string, PersonGrant>();
+  private readonly notActive = new Set<AccountId>();
 
   grant(
     personId: PersonId,
@@ -45,6 +47,13 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     permissions: readonly string[] = [],
   ): this {
     this.grants.set(`${personId}|${accountId}`, { right, permissions });
+    return this;
+  }
+
+  /** An admin disables the account, or enables it again. */
+  setActive(accountId: AccountId, isActive: boolean): this {
+    if (isActive) this.notActive.delete(accountId);
+    else this.notActive.add(accountId);
     return this;
   }
 
@@ -252,6 +261,10 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
 
   findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined> {
     return Promise.resolve(this.grants.get(`${personId}|${accountId}`));
+  }
+
+  isActive(accountId: AccountId): Promise<boolean> {
+    return Promise.resolve(!this.notActive.has(accountId));
   }
 
   /** Another person of this account whom these details make the same as this one. */

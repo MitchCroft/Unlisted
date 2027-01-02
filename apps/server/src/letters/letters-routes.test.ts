@@ -1019,6 +1019,20 @@ describe('[review-approve] what became of a send', () => {
     },
   );
 
+  it('says that whoever approved may not send any more when the job did not start for that', async () => {
+    const it = await ready();
+    await approve(it);
+    await finish(it, await begin(it), 'not-allowed');
+    expect(await ended(it)).toMatchObject({
+      stopped: { why: 'not-allowed' },
+      went: [],
+      open: [],
+      mayHaveGone: 'none',
+    });
+    // The letters wait as before, and go when somebody sends them as always.
+    expect((await send(it, approval(await page(it)))).statusCode).toBe(200);
+  });
+
   it('is the question for each letter when the app was cut off', async () => {
     const it = await ready();
     const { id } = await approve(it);

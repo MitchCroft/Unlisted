@@ -127,7 +127,7 @@ export function ReplyTextsChoice(props: {
           }}
         >
           {asking.isNew ? <p>{texts.moreNow}</p> : null}
-          <p>{texts.takeOutText}</p>
+          <p>{texts.takeOutText(asking.texts)}</p>
         </Question>
       )}
     </Section>

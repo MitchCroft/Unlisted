@@ -209,6 +209,23 @@ describe('[audit-trail] the sentence for each action', () => {
     expect(new Set(texts).size).toBe(all.length);
   });
 
+  it('says for how long the texts of replies are kept, and how many were older', async () => {
+    const chosen = (days: number, older: number): TrailLine => ({
+      ...{ at: NOW, by: YOU },
+      what: {
+        action: 'reply-texts-time-chosen',
+        details: { keep: days === 0 ? 'until-deleted' : 'for-days', days, texts: older },
+      },
+    });
+    await openApp(AT, withTrail(chosen(365, 0), chosen(30, 1), chosen(45, 1200), chosen(0, 0)));
+    expect(items()).toEqual([
+      expect.stringMatching(/You chose to keep the texts of replies for 12 months\.$/),
+      expect.stringMatching(/for 30 days\. 1 text was older than that\.$/),
+      expect.stringMatching(/for 45 days\. 1,200 texts were older than that\.$/),
+      expect.stringMatching(/You chose to keep the texts of replies without a limit\.$/),
+    ]);
+  });
+
   it('never has a name for a company or an account that is gone', async () => {
     await openApp(
       AT,

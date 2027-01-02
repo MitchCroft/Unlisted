@@ -212,6 +212,8 @@ export const person = sqliteTable(
     workContacts: flag('work_contacts').notNull().default(false),
     /** How the text of replies gets into the app. Only `ReplyRepository` reads and changes it. */
     replyTexts: text('reply_texts').$type<ReplyTexts>().notNull().default('read-by-the-app'),
+    /** For how many days they are kept (`KeptFor`). Empty: until somebody deletes them. As `replyTexts`. */
+    replyTextsKeptFor: integer('reply_texts_kept_for').default(365),
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),

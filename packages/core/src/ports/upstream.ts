@@ -551,9 +551,10 @@ export interface SendResult {
    */
   readonly doubtfulBounces: readonly LetterId[];
   /**
-   * With `addresses-refused`: the letters whose address the mail server refused when
-   * it was asked, before anything went. They still wait, and so does everything else. Left out when it
-   * refused none at that time, or none for a reason that is about the address.
+   * The letters whose address the mail server refused when it was asked, before anything went, and that
+   * still wait. When it then took another address, the send began, so one that the send came to is not
+   * here but in one of the lists above, and neither is one that may have gone. Left out when that leaves
+   * none, or when it refused none for a reason that is about the address.
    */
   readonly refusedWhenAsked?: readonly LetterId[];
   /**

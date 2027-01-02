@@ -7,7 +7,7 @@ import type {
   ReplySummary,
   ReplyTexts,
 } from '../replies/reply.js';
-import type { RetentionLook } from '../replies/retention.js';
+import type { KeptFor } from '../replies/retention.js';
 import { DatabaseError, UNREADABLE_VALUE } from './database-error.js';
 
 /** A mail that was looked at. */
@@ -146,6 +146,29 @@ export type ChosenReplyTexts =
   /** Nothing was changed: so many replies have content, and that are more than somebody agreed to. */
   | { readonly chosen: false; readonly replies: number };
 
+/** What came of a choice how long the texts are kept. */
+export type ChosenKeptFor =
+  | {
+      readonly chosen: true;
+      /** What it was before. Undefined when that was damaged. */
+      readonly before: KeptFor | undefined;
+      /** So many texts are older than that now, and go with one of the next looks. Also when it was so before. */
+      readonly old: number;
+    }
+  /** Nothing was changed: so many texts are older than that, and that are more than somebody agreed to. */
+  | { readonly chosen: false; readonly replies: number };
+
+/** What a look for texts that are too old has done. */
+export interface RemovedOld {
+  /** So many replies lost their content. */
+  readonly replies: number;
+  /** People of whom nobody can tell how long their texts are kept. None of those was deleted. */
+  readonly damaged: readonly PersonId[];
+}
+
+/** Where it is stored how long the texts are kept. */
+export const KEPT_FOR_PLACE = 'person.reply_texts_kept_for';
+
 /**
  * The replies of companies, and which mails were looked at.
  *
@@ -232,8 +255,27 @@ export interface ReplyRepository {
     atMost: number,
   ): Promise<ChosenReplyTexts | undefined>;
   /**
-   * Deletes the content that is too old, of all people, as `retentionStep` says for each. Answers with
-   * how many replies lost theirs.
+   * For how long the content of replies is kept. Undefined when there is no such person. Fails with an
+   * `UnreadableReplyError` when that is damaged. Choosing again repairs it.
    */
-  removeOld(look: RetentionLook): Promise<number>;
+  keptFor(personId: PersonId): Promise<KeptFor | undefined>;
+  /**
+   * It counts for all content that is there, and brings nothing back. Some can be older than that (`olderThan`),
+   * also when it is longer than the time before: then it changes nothing when those are more than `atMost`. When
+   * it is as before, there is nothing to change and nothing to agree to.
+   *
+   * It deletes nothing itself, because the clock can be wrong. What is too old by now counts as noted at `now`,
+   * and every earlier note is gone, so nothing goes before `stayUntil`. Undefined when there is no such person.
+   */
+  chooseKeptFor(
+    personId: PersonId,
+    keptFor: KeptFor,
+    now: Date,
+    atMost: number,
+  ): Promise<ChosenKeptFor | undefined>;
+  /**
+   * Deletes the content that is too old at `now`, of all people, as `retentionStep` says for each with what the
+   * person chose at this moment. If nobody can tell what that is, nothing of theirs is deleted.
+   */
+  removeOld(now: Date): Promise<RemovedOld>;
 }

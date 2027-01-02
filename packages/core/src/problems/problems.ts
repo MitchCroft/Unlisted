@@ -47,6 +47,7 @@ export const PROBLEM_CODES = {
   'JOB-08': 'Unlisted cannot tell whether it may keep the text of replies',
   'JOB-09': 'This version of Unlisted does not know the place that somebody chose',
   'JOB-10': 'Unlisted cannot tell which reminders somebody set aside',
+  'JOB-11': 'Unlisted cannot tell for how long it keeps the texts of replies',
 
   // The mailbox that a person has connected, and its two servers. See mail-problems.ts.
   'MAILBOX-01': 'The port of a mail server is one that Unlisted or its database uses',
@@ -103,6 +104,7 @@ export const PROBLEM_CODES = {
   // What the app keeps about the requests of a person, in their folder.
   'RECORD-01': 'Mail in the mailbox made the record of the requests unusable',
   'RECORD-02': 'The work for a person is on hold, because their folder is not as Unlisted left it',
+  'RECORD-03': 'The record of the requests of somebody is very large, or grew a lot at once',
 
   // The saved passwords and tokens, and the key that protects them.
   'KEY-01': 'A saved password or token does not open with this SECRET_KEY',

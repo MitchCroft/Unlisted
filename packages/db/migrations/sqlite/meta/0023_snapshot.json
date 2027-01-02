@@ -1,8 +1,8 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a717bca7-1a26-4f13-8428-6a4285c3f506",
-  "prevId": "a45b06aa-ce20-46b3-9f55-a5c72fba870f",
+  "id": "35bfafe5-28e4-45fd-bc0a-c8a869223cf7",
+  "prevId": "0386ff09-b505-4b5f-8869-56b394c6a7a4",
   "tables": {
     "account": {
       "name": "account",
@@ -1524,6 +1524,14 @@
           "autoincrement": false,
           "default": "'read-by-the-app'"
         },
+        "reply_texts_kept_for": {
+          "name": "reply_texts_kept_for",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": 365
+        },
         "review_mode": {
           "name": "review_mode",
           "type": "text",
@@ -2168,13 +2176,6 @@
         },
         "not_sent": {
           "name": "not_sent",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "details": {
-          "name": "details",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
