@@ -135,6 +135,11 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
       'with odd details of a text',
       { now: PRINTS, texts: [{ what: 'form', text: 'b', with: { name: 5 } }] },
     ],
+    ['with a subject that is none', { now: PRINTS, texts: [], subject: 5 }],
+    [
+      'with odd details of the subject',
+      { now: PRINTS, texts: [], subject: { text: 'b', with: { name: 5 } } },
+    ],
     [
       'with something odd that was set aside',
       { now: PRINTS, texts: [], setAside: { line: 1, what: 'made-up', at: '2026-12-20' } },

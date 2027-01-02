@@ -1,6 +1,7 @@
 import {
   fingerprintOf,
   goneBefore,
+  hasOldNameInSubject,
   isAbout,
   isNotClear,
   oldDetailsOf,
@@ -83,6 +84,9 @@ export function waitingLetterAnswer(
           },
         }),
     ...(oldDetails === undefined ? {} : { oldDetails }),
+    ...(hasOldNameInSubject(request, textOfLetter(letter), isBehind)
+      ? { subjectHasOldName: true }
+      : {}),
     ...(didNotWork === undefined ? {} : { didNotWork }),
     ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
   };

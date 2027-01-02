@@ -46,6 +46,12 @@ export interface WaitingLetterAnswer
    */
   readonly oldDetails?: OldDetails;
   /**
+   * Only for a follow-up: its subject has an earlier name, because it continues that of the first letter. That can
+   * be so although the text has the name of now. Say it, and offer nothing for it: the next one would have the same
+   * subject, and with another one the company may not see that the letters belong together.
+   */
+  readonly subjectHasOldName?: true;
+  /**
    * Somebody set it aside, or said "I sent this myself" (`mark-sent`), and that did not get done, so it still
    * waits. Say so, and offer the same again. "Send" takes it along. After `mark-sent`, it goes only with
    * `mayArriveTwice`, and the server asks for that (`may-arrive-twice`).

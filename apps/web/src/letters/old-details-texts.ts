@@ -21,6 +21,7 @@ export const oldDetailsTexts = {
     unsureTitle: 'Perhaps written with your old details',
     unsure: 'Unlisted cannot tell. Read it, and check what it says about you.',
     behind: behind('you'),
+    subject: 'The subject still has your old name, because it continues the earlier letters.',
     changed: changed({
       name: 'your name',
       addresses: 'your email addresses',
@@ -34,6 +35,7 @@ export const oldDetailsTexts = {
     unsureTitle: 'Perhaps written with the old details',
     unsure: 'Unlisted cannot tell. Read it, and check what it says about the person.',
     behind: behind('the person'),
+    subject: 'The subject still has the old name, because it continues the earlier letters.',
     changed: changed({
       name: 'the name',
       addresses: 'the email addresses',

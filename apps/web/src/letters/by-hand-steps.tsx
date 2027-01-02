@@ -4,7 +4,7 @@ import { useIsOwn } from '../navigation/account.js';
 import { Button, MailLink, Note, Steps, ToCopy } from '../ui/index.js';
 import { DidAnswer } from './did-answer.js';
 import { GoesAgain } from './goes-again.js';
-import { OldDetailsNote } from './old-details.js';
+import { OldDetailsNote, OldSubject } from './old-details.js';
 import { didNotWorkText } from './letters.js';
 import { texts } from './texts.js';
 import { wentBeforeText } from './went-before.js';
@@ -45,6 +45,7 @@ export function ByHandSteps(props: {
       <DidAnswer personId={personId} letter={letter} isAnswerHere={isAnswerHere} />
       <GoesAgain letter={letter} />
       <OldDetailsNote oldDetails={letter.oldDetails} isOwn={isOwn} advice="by-hand" />
+      <OldSubject letter={letter} isOwn={isOwn} />
       <Steps
         steps={[
           ...(byHandOnly ? [{ title: texts.look, children: <p>{texts.lookText}</p> }] : []),
