@@ -23,6 +23,6 @@
     "@types/pg": "^8.23.1",
     "@unlisted/testing": "*",
     "drizzle-kit": "^0.31.11",
-    "tsx": "^4.19.0"
+    "tsx": "^4.23.18"
   }
 }
