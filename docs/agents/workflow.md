@@ -131,7 +131,7 @@ Dependabot opens routine and security update pull requests (`.github/dependabot.
 **What comes by itself:** once a week, newer npm packages, newer GitHub actions, and a newer image of Node for the `Dockerfile`, with the same main version and the same Debian. **What does not, and is changed by hand:** a new main version of Node or another Debian, which the owner decides, Postgres (in `docker-compose.postgres.yml` and `ci.yml` together), and nginx in `docker/smoke-test.sh`. For the image, wait for the workflow `Image` too, because `check` does not build it.
 
 - **Anyone may merge** a patch or minor update once `check` is green, provided the lock file is the only thing that changed besides the version numbers.
-- **The owner decides** on a major version bump, on any update to code that handles cryptography, authentication, sessions or the web server, and on any pull request labelled `security`.
+- **The owner decides** on a major version bump, on any update to code that handles cryptography, authentication, sessions or the web server, on every new image of Node for the `Dockerfile`, and on any pull request labelled `security`.
 - If an update fails `check`, an agent may fix the breakage in the same pull request branch, but must not weaken a test, a lint rule or a type setting to do it. A fix that needs more than a small change becomes an issue.
 - A vulnerability alert with no fixed version yet gets an issue labelled `security` and `needs-owner`, naming the package, the severity and whether it is used at run time or only in development.
 
