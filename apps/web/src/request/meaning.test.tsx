@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReplyAnswer, RequestAnswer, WaitingLetterAnswer } from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
+import { withSaid } from '../server/pretend/meaning-answers.js';
 import { NOW, ZOE, day, mapped, refOf, waitingLetter } from '../server/pretend/world.js';
 import { setNarrow } from '../ui/narrow.test-helper.js';
 
@@ -88,6 +89,17 @@ const openInTimeline = async () => {
   fireEvent(details, new Event('toggle'));
   await settled();
 };
+
+/** Somebody else says it while the page is open. */
+const annaSays = (pretend: PretendServer, meaning: 'refused' | 'deleted' = 'refused') => {
+  const of = pretend.world.of(ZOE);
+  const said = { meaning, by: { is: 'somebody', name: 'Anna' }, at: NOW } as const;
+  of.replies = of.replies.map((one) => (one.id === 'reply-1' ? { ...one, ...READ, said } : one));
+  of.requests = of.requests.map((one) =>
+    one.ref === refOf(COMPANY) ? withSaid(one, 'reply-1', said) : one,
+  );
+};
+const ANNA = 'Anna said on 31 December: they refuse';
 
 describe('[reply-classes] what an unclear answer means', () => {
   it('is asked beside the words, with one button for each, and nothing is suggested', async () => {
@@ -211,6 +223,63 @@ describe('[reply-classes] what an unclear answer means', () => {
     expect(
       inPane().getByRole('heading', { name: 'You said on 31 December: they say it is deleted' }),
     ).toBeVisible();
+  });
+
+  it('shows what somebody else said since the page was loaded, and asks nobody over it', async () => {
+    const { changes, pretend } = await openApp(PAGE, readBefore());
+    annaSays(pretend);
+    await openInTimeline();
+    expect(title()).toBeNull();
+    expect(inPane().getByRole('heading', { name: ANNA })).toBeVisible();
+    await press('Change that');
+    expect(does(NOT_SURE)).toContain('What Anna said is taken back.');
+    expect(changes()).toEqual([]);
+  });
+
+  it('has no button in the timeline until it knows how the request stands now', async () => {
+    const { pretend } = await openApp(PAGE, readBefore());
+    annaSays(pretend);
+    pretend.behave({ kind: 'no-connection' }, 'request');
+    await openInTimeline();
+    expect(pane()).toHaveTextContent('Unlisted is looking whether somebody has said what it means');
+    for (const name of WORDS) expect(inPane().queryByRole('button', { name })).toBeNull();
+  });
+
+  it('has none either when nobody said anything, because what comes of reminders can be another thing', async () => {
+    const { pretend } = await openApp(PAGE, readBefore());
+    pretend.behave({ kind: 'no-connection' }, 'request');
+    await openInTimeline();
+    expect(pane()).toHaveTextContent('Unlisted is looking whether somebody has said what it means');
+    for (const name of WORDS) expect(inPane().queryByRole('button', { name })).toBeNull();
+  });
+
+  it('says of reminders in the timeline what is so now', async () => {
+    const { pretend } = await openApp(PAGE, readBefore());
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((one) =>
+      one.ref === refOf(COMPANY) ? { ...one, remindedAt: day(25) } : one,
+    );
+    await openInTimeline();
+    expect(does(DETAILS)).toContain('No other reminder comes, because there was one.');
+  });
+
+  it('has no button while the answer and the request do not say the same, and looks again', async () => {
+    const { pretend } = await openApp(PAGE, readBefore());
+    const old = pretend.world.of(ZOE).requests.find(({ ref }) => ref === refOf(COMPANY));
+    annaSays(pretend);
+    // An answer from before.
+    pretend.behave({ kind: 'answers', status: 200, body: old }, 'request');
+    await openInTimeline();
+    expect(pane()).toHaveTextContent('Unlisted is looking whether somebody has said what it means');
+    for (const name of WORDS) expect(inPane().queryByRole('button', { name })).toBeNull();
+    pretend.behave({ kind: 'works' }, 'request');
+    await waitFor(
+      () => {
+        expect(inPane().getByRole('heading', { name: ANNA })).toBeVisible();
+        expect(button('Change that')).toBeVisible();
+      },
+      { timeout: 4000 },
+    );
   });
 
   it('shows the answer that came of it, also when it was said in the timeline and took a while', async () => {
@@ -341,7 +410,9 @@ describe('[review-approve] letters that wait while somebody says what an answer 
     expect(does(DELETED)).toBe(
       'The reminder that waits is taken out, and does not come back by itself. No reminder and no other letter goes to them, unless they write again.',
     );
-    expect(does(DETAILS)).toContain('The reminder that waits is taken out for it');
+    expect(does(DETAILS)).toContain(
+      'The reminder that waits is taken out for it. Another one can come later, and waits for your check too.',
+    );
     expect(does('Mark as read')).toContain(
       'The reminder that waits stays here, and goes only after your check.',
     );
@@ -387,6 +458,9 @@ describe('[review-approve] letters that wait while somebody says what an answer 
     }
     expect(pane()).toHaveTextContent(
       'The reminder to this company waits. While it does, only whoever added Zoe Example can say what this answer means.',
+    );
+    expect(does('Mark as read')).toBe(
+      'For anything else, such as a receipt. The request stays open. If they want something, answer them from the mailbox. The reminder that waits stays here, and goes only after the check of whoever added Zoe Example.',
     );
   });
 
@@ -537,6 +611,90 @@ describe('[failure-contract] a choice that is not noted, or not done in full', (
     expect(note).toHaveTextContent('goes only if you approve it');
   });
 
+  it.each([{}, { kind: 'nobody-knows' }])(
+    'says that no reminder goes when only that could not be taken out, and asks nobody to do it: %o',
+    async ({ kind }) => {
+      const pretend = withReminder();
+      const of = pretend.world.of(ZOE);
+      of.cannotAct = true;
+      of.actEnds = { outcome: 'This was cut off. Start it again.' };
+      of.takesLong = kind !== undefined;
+      await openApp(PAGE, pretend);
+      await press(DELETED);
+      if (kind !== undefined) of.runs = [];
+      const says =
+        'A reminder that could not be taken out does not go: Unlisted takes it out before it sends anything.';
+      await waitFor(
+        () => {
+          expect(pane()).toHaveTextContent(says);
+        },
+        { timeout: 4000 },
+      );
+      expect(pane()).toHaveTextContent('No reminder and no other letter goes to them');
+      expect(pane()).not.toHaveTextContent(/still waits|set it aside|approve|Start it again/);
+      expect(inPane().queryByRole('alert')).toBeNull();
+    },
+  );
+
+  it('says that the answer that declines still waits when "not sure" could not take it out', async () => {
+    const { pretend } = await openApp(PAGE);
+    await press(DETAILS);
+    pretend.world.of(ZOE).cannotAct = true;
+    await press('Change that');
+    await press(NOT_SURE);
+    expect(inPane().getByRole('alert')).toHaveTextContent('a letter still waits');
+  });
+
+  it('sends another choice at once while the letter for the first one is still being taken out', async () => {
+    const pretend = withReminder();
+    const of = pretend.world.of(ZOE);
+    of.takesLong = true;
+    const { changes } = await openApp(PAGE, pretend);
+    await press(DELETED);
+    expect(pane()).toHaveTextContent('Unlisted is seeing to the letter.');
+    await press('Change that');
+    await press(NOT_SURE);
+    expect(changes().map(({ body }) => (body as { meaning: string }).meaning)).toEqual([
+      'deleted',
+      'not-sure',
+    ]);
+    expect(title()).toBeVisible();
+    // The end of the first work is not the end of the second choice, and changes nothing about it.
+    of.cannotAct = true;
+    of.finishWork?.();
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    await settled();
+    expect(title()).toBeVisible();
+    expect(inPane().queryByRole('alert')).toBeNull();
+    expect(pane()).not.toHaveTextContent(
+      /Unlisted is seeing to the letter|A reminder that could not be taken out/,
+    );
+  });
+
+  it('says that a press did not count which came before the first one was noted', async () => {
+    const { changes } = await openApp(PAGE);
+    fireEvent.click(button(DELETED));
+    fireEvent.click(button(REFUSED));
+    await settled();
+    expect(changes()).toHaveLength(1);
+    expect(pane()).toHaveTextContent('You said on 31 December: they say it is deleted');
+    expect(pane()).toHaveTextContent('Your second press came too early, and was not sent.');
+    // Until the next one.
+    await press('Change that');
+    await press(REFUSED);
+    expect(pane()).toHaveTextContent('You said on 31 December: they refuse');
+    expect(pane()).not.toHaveTextContent('came too early');
+  });
+
+  it('takes a double press of one button for one', async () => {
+    const { changes } = await openApp(PAGE);
+    fireEvent.click(button(DELETED));
+    fireEvent.click(button(/Noting it|deleted/));
+    await settled();
+    expect(changes()).toHaveLength(1);
+    expect(pane()).not.toHaveTextContent('came too early');
+  });
+
   it('shows that the letter is being taken out, and takes one press only', async () => {
     const pretend = withReminder();
     const of = pretend.world.of(ZOE);
@@ -571,6 +729,65 @@ describe('[dashboard] what somebody said, among the numbers and lists', () => {
     await openApp(`/people/${ZOE}`, pretend);
     expect(overview()).toHaveTextContent('You said that they refuse.');
     expect(overview()).not.toHaveTextContent('They had their time, and gave no result.');
+  });
+
+  /** Somebody said that they want more, the answer and the reminder went, and the time ran out. */
+  const timeIsOver = (meaning: 'details' | 'refused', ...more: readonly RequestAnswer[]) => {
+    const said = { meaning, by: { is: 'you' }, at: day(21), replyId: 'reply-1' } as const;
+    const pretend = readBefore({
+      reply: { said },
+      request: {
+        ...{ said, remindedAt: day(25), toDo: 'complain' },
+        status: mapped('needs_escalation', 'No answer in time'),
+      },
+    });
+    const of = pretend.world.of(ZOE);
+    of.requests = [...of.requests.filter(({ ref }) => ref === refOf(COMPANY)), ...more];
+    return pretend;
+  };
+
+  it('is no refusal when they want more details and then the time runs out', async () => {
+    const { unmount, pretend } = await openApp(`/people/${ZOE}`, timeIsOver('details'));
+    expect(overview()).toHaveTextContent('They had their time, and gave no result.');
+    expect(overview()).not.toHaveTextContent('they refuse');
+    unmount();
+    const list = await openApp(`/people/${ZOE}/companies`, pretend);
+    expect(document.body).toHaveTextContent(
+      'The company refused twice, or gave no result in time.',
+    );
+    expect(document.body).not.toHaveTextContent('somebody here said that its answer means no');
+    list.unmount();
+    await openApp(PAGE, pretend);
+    expect(pane()).toHaveTextContent('You said on 21 December: they want an ID or more details');
+    expect(pane()).not.toHaveTextContent(/that they refuse|The removal tool does not know/);
+  });
+
+  it('is no refusal beside several complaints either', async () => {
+    const other = (pretend: PretendServer): RequestAnswer => {
+      const [one] = pretend.world.of(ZOE).requests;
+      if (one === undefined) throw new Error('No request');
+      const { said: _, ...rest } = one;
+      return { ...rest, ref: refOf(91), company: 'Second Example' };
+    };
+    const first = timeIsOver('details', other(timeIsOver('details')));
+    const { unmount } = await openApp(`/people/${ZOE}`, first);
+    expect(overview()).toHaveTextContent('Complain about 2 companies');
+    expect(overview()).not.toHaveTextContent('somebody here said');
+    unmount();
+    await openApp(`/people/${ZOE}`, timeIsOver('refused', other(timeIsOver('details'))));
+    expect(overview()).toHaveTextContent('or somebody here said that they refuse.');
+  });
+
+  it('does not take the place of a refusal in the sentence about the others', async () => {
+    const pretend = timeIsOver('details');
+    const of = pretend.world.of(ZOE);
+    const [one] = of.requests;
+    if (one?.said === undefined) throw new Error('No request');
+    const said = { ...one.said, meaning: 'refused' } as const;
+    const putAway = { toDo: undefined, complaintPutAway: true } as const;
+    of.requests = [one, { ...one, ...putAway, said, ref: refOf(92), company: 'Third Example' }];
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(overview()).toHaveTextContent('Somebody here said that the answer means it.');
   });
 
   it('has a part of its own in the list of the companies', async () => {

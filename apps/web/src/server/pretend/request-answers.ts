@@ -298,7 +298,11 @@ export const requestAnswers: Answers<
     const count = (bucket: Bucket | 'unknown') =>
       of.requests.filter((request) => bucketOf(request) === bucket).length;
     const saidIn = (bucket: Bucket) =>
-      of.requests.filter((one) => one.said !== undefined && bucketOf(one) === bucket).length;
+      of.requests.filter(
+        // With `details` the company is asked on, as on the real server.
+        ({ said, ...one }) =>
+          said !== undefined && said.meaning !== 'details' && bucketOf(one) === bucket,
+      ).length;
     const lines = of.requests.map(lineOf);
     const counted = of.requests.filter(
       (request) => request.countedAsSent === true && bucketOf(request) === 'waiting_on_broker',
