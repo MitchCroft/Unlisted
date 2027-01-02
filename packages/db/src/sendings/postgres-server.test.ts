@@ -212,6 +212,7 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
       }));
       if (!first || !second || !third) throw new Error('No database');
       const [now, seen] = [APP.clock.now(), new Set<string>()];
+      const orders = ['approved on-their-way', 'still-telling queued'];
       const cutOff = { state: 'failed', failure: 'cut-off', exitCode: undefined } as const;
       const claim = async () => {
         const job = await first.jobs.claimNext({ mark: 'mark', startedAt: now, except: [] });
@@ -227,12 +228,15 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
           second.sendings.approve(approvalOf(at, lettersVersion), jobOf(at), approvedEntry(), {
             ...{ mayArriveTwice, undoneShown },
           });
+        // On some machines the same one always comes first. So in half of the rounds one of them starts later.
+        const later = (isLate: boolean) =>
+          new Promise((resolve) => setTimeout(resolve, isLate ? 50 : 0));
         const [pressed, acted] = await Promise.all([
-          press(number),
-          third.sendings.act(ann, about, jobOf(number + 1)),
+          later(round % 4 === 1).then(() => press(number)),
+          later(round % 4 === 3).then(() => third.sendings.act(ann, about, jobOf(number + 1))),
         ]);
         const both = `${pressed.result} ${typeof acted === 'string' ? acted : acted.result}`;
-        expect(['approved on-their-way', 'still-telling queued']).toContain(both);
+        expect(orders).toContain(both);
         seen.add(both);
         const start = await claim();
         if (acted !== 'queued') {
@@ -249,7 +253,7 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         seen.add(late.result);
         undoneShown = [...undoneShown, start.id];
       }
-      expect(seen.size).toBeGreaterThan(1);
+      expect([...seen]).toEqual(expect.arrayContaining(orders));
     });
   });
 

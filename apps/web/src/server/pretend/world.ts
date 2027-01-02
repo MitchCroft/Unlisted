@@ -4,6 +4,7 @@ import type {
   AllowedServersAnswer,
   ChannelAnswer,
   ConsentAnswer,
+  DeliveryProblemAnswer,
   InvitationsAnswer,
   LetterName,
   LettersToCheck,
@@ -574,6 +575,7 @@ const messages = (): readonly MessageAnswer[] =>
     at: day(20 - index),
     isRead,
     requests: [{ ref: refOf(at), company: company(at), about, isOpen: !isRead }],
+    unnamed: 0,
     why: undefined,
   }));
 
@@ -584,8 +586,6 @@ const channels = (): readonly ChannelAnswer[] => [
     isEnabled: true,
     kinds: ['action_needed'],
     server: 'https://ntfy.example.org',
-    topic: 'made-up-topic',
-    signsIn: true,
     failure: { at: day(19), problem: 'not-reached' },
   },
 ];
@@ -712,7 +712,13 @@ export class World {
     [BEN, ben()],
   ]);
   messages = messages();
+  /** So many more cannot be read. */
+  damagedMessages = 0;
   channels = channels();
+  damagedChannels = 0;
+  /** What is wrong with every test message. Undefined when they arrive. */
+  testFails: DeliveryProblemAnswer | undefined;
+  testMessages = 0;
   private count = 0;
 
   /** The ntfy server of the app. */

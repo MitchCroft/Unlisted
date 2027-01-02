@@ -38,6 +38,11 @@ import {
 } from './navigation/places.js';
 import { SignedIn } from './navigation/signed-in.js';
 import { texts as frameTexts } from './navigation/texts.js';
+import { MESSAGES, MESSAGES_OUTSIDE, messagePage } from './notifications/address.js';
+import { MessagesPage } from './notifications/messages.js';
+import { texts as messageTexts } from './notifications/messages-texts.js';
+import { MessagesOutside } from './notifications/outside.js';
+import { texts as outsideTexts } from './notifications/outside-texts.js';
 import { NewSetUp, SetUpOf } from './onboarding/set-up.js';
 import { texts as setUpTexts } from './onboarding/texts.js';
 import { Pages, type Screen } from './pages/pages.js';
@@ -53,6 +58,14 @@ const screens: readonly Screen[] = [
   { address: '/', title: frameTexts.start, show: () => <Start /> },
   { address: ACCOUNT, title: authTexts.account, show: () => <AccountPage /> },
   { address: OWN_SIGN_INS, title: auditTexts.ownTitle, show: () => <OwnTrail /> },
+  { address: MESSAGES, title: messageTexts.title, show: () => <MessagesPage /> },
+  {
+    address: messagePage(':message'),
+    title: messageTexts.title,
+    beside: true,
+    show: ({ message = '' }) => <MessagesPage open={message} />,
+  },
+  { address: MESSAGES_OUTSIDE, title: outsideTexts.title, show: () => <MessagesOutside /> },
   { address: '/people/new', title: setUpTexts.titleOther, show: () => <NewSetUp /> },
   {
     address: '/people/:person',

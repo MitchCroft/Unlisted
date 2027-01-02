@@ -27,6 +27,7 @@ function signal(): { readonly given: Promise<void>; readonly give: () => void } 
   });
   return { given, give };
 }
+const FAILED_TEST_MS = 10_000;
 /** The longest that the tries for one message take. */
 const ALL_TRIES_MS = 60_000;
 
@@ -360,7 +361,9 @@ describe('[notify-contract] a test message', () => {
     await it.connect(olive, 'one', { isEnabled: false, kinds: [] });
     it.channel.fail('sign-in-refused', 1);
     const test = () => it.outside.sendTest(olive.accountId, 'one');
-    expect(await test()).toEqual({ ok: false, reason: 'failed', problem: 'sign-in-refused' });
+    const failed = test();
+    await it.timers.advance(FAILED_TEST_MS);
+    expect(await failed).toEqual({ ok: false, reason: 'failed', problem: 'sign-in-refused' });
     expect(await failureOf(it)).toMatchObject({ problem: 'sign-in-refused' });
     expect(await test()).toEqual({ ok: true });
     expect(it.channel.sent[0]?.message).toEqual({
@@ -378,6 +381,120 @@ describe('[notify-contract] a test message', () => {
     expect(await it.outside.sendTest(manager.accountId, 'one')).toEqual(none);
     expect(await it.outside.sendTest(olive.accountId, 'never-was')).toEqual(none);
     expect(it.channel.tries).toBe(0);
+  });
+});
+
+describe('[outbound-urls] a test message that fails', () => {
+  it.each(['not-reached', 'refused', 'no-answer'] as const)(
+    'takes the same time whatever is wrong, and shows nothing before: %s',
+    async (problem) => {
+      const it = world();
+      await it.connect(olive, 'one');
+      if (problem === 'no-answer') it.channel.hang();
+      else it.channel.fail(problem);
+      let isOver = false;
+      const test = it.outside.sendTest(olive.accountId, 'one').finally(() => (isOver = true));
+      await it.timers.advance(FAILED_TEST_MS - 1);
+      expect(it.channel.tries).toBe(1);
+      expect([isOver, await failureOf(it)]).toEqual([false, undefined]);
+      it.clock.advanceMs(FAILED_TEST_MS);
+      await it.timers.advance(1);
+      expect(await test).toEqual({ ok: false, reason: 'failed', problem });
+      const at = new Date(START.getTime() + FAILED_TEST_MS);
+      expect(await failureOf(it)).toEqual({ problem, at });
+    },
+  );
+
+  it('does not keep the app from stopping, which waits for it', async () => {
+    const it = world();
+    await it.connect(olive, 'one');
+    it.channel.fail('refused');
+    let isOver = false;
+    const test = it.outside.sendTest(olive.accountId, 'one').finally(() => (isOver = true));
+    await it.timers.advance(1);
+    await it.outside.stop();
+    expect(isOver).toBe(true);
+    expect(await test).toEqual({ ok: false, reason: 'stopped' });
+    expect(await failureOf(it)).toBeUndefined();
+  });
+});
+
+describe('[notify-failure] a channel that is entered again while a message is on its way', () => {
+  /** As with "Change" in the settings, maybe in another tab. */
+  const enter = async (it: World, address: string, token: string) => {
+    it.channels.enter(olive.accountId, 'one', { address });
+    await it.credentials.saveChannelSecret(olive.accountId, 'one', `sealed:${token}`);
+  };
+  const connected = async () => {
+    const it = world();
+    await it.connect(olive, 'one');
+    it.credentials.addChannel(olive.accountId, 'one');
+    await enter(it, 'https://one.example.org', 'token-1');
+    return it;
+  };
+
+  it.each([
+    ['another address', 'https://other.example.org', 'token-1'],
+    ['another secret', 'https://one.example.org', 'token-2'],
+  ])('shows nothing of a test that failed before: %s', async (_what, address, token) => {
+    const it = await connected();
+    it.channel.fail('sign-in-refused', 1);
+    const test = it.outside.sendTest(olive.accountId, 'one');
+    await it.timers.advance(1);
+    await enter(it, address, token);
+    await it.timers.advance(FAILED_TEST_MS);
+    expect(await test).toEqual({ ok: false, reason: 'changed' });
+    expect(await failureOf(it)).toBeUndefined();
+    expect(it.logger.entries).toEqual([]);
+  });
+
+  it('shows the failure when the same was entered again', async () => {
+    const it = await connected();
+    it.channel.fail('sign-in-refused', 1);
+    const test = it.outside.sendTest(olive.accountId, 'one');
+    await it.timers.advance(1);
+    await enter(it, 'https://one.example.org', 'token-1');
+    await it.timers.advance(FAILED_TEST_MS);
+    expect(await test).toMatchObject({ reason: 'failed' });
+    expect(await failureOf(it)).toMatchObject({ problem: 'sign-in-refused' });
+  });
+
+  it('says that the channel is gone when it was removed during its test', async () => {
+    const it = await connected();
+    it.channel.fail('refused');
+    const test = it.outside.sendTest(olive.accountId, 'one');
+    await it.timers.advance(1);
+    await it.channels.remove(olive.accountId, 'one');
+    await it.timers.advance(FAILED_TEST_MS);
+    expect(await test).toEqual({ ok: false, reason: 'no-such-channel' });
+    expect(it.logger.entries).toEqual([]);
+  });
+
+  it('shows nothing of a message whose last try was with what was there before', async () => {
+    const it = await connected();
+    it.channel.fail('refused', 2);
+    await raise(it, 'job_failed');
+    // The third try hangs, and the channel is entered again meanwhile.
+    await it.timers.advance(5_000);
+    it.channel.hang();
+    await it.timers.advance(15_000);
+    expect(it.channel.tries).toBe(3);
+    await enter(it, 'https://other.example.org', 'token-2');
+    await it.timers.advance(ALL_TRIES_MS);
+    await it.outside.settled();
+    expect(await failureOf(it)).toBeUndefined();
+    expect(it.logger.entries).toEqual([]);
+  });
+
+  it('shows the failure of a message whose last try was with what is there now', async () => {
+    const it = await connected();
+    it.channel.fail('refused');
+    await raise(it, 'job_failed');
+    await it.timers.advance(0);
+    await enter(it, 'https://other.example.org', 'token-2');
+    await it.timers.advance(ALL_TRIES_MS);
+    await it.outside.settled();
+    expect(await failureOf(it)).toMatchObject({ problem: 'refused' });
   });
 });
 

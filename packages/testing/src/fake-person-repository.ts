@@ -50,6 +50,11 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return this;
   }
 
+  revoke(personId: PersonId, accountId: AccountId): this {
+    this.grants.delete(`${personId}|${accountId}`);
+    return this;
+  }
+
   /** An admin disables the account, or enables it again. */
   setActive(accountId: AccountId, isActive: boolean): this {
     if (isActive) this.notActive.delete(accountId);

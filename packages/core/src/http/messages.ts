@@ -15,13 +15,16 @@ export interface MessageRequest {
 export interface MessageAnswer {
   readonly id: string;
   readonly personId: string;
-  readonly personName: string;
+  /** Undefined when it cannot be read. */
+  readonly personName: string | undefined;
   readonly kind: EventKind;
   readonly severity: EventSeverity;
   readonly at: IsoTime;
   /** Of this account alone. It says nothing about whether the thing is done. */
   readonly isRead: boolean;
   readonly requests: readonly MessageRequest[];
+  /** So many more that nobody can name now, because what is stored of them is gone or cannot be read. */
+  readonly unnamed: number;
   /** Why the work failed, and what to do next (`whyJobFailed`). Undefined for every other kind. */
   readonly why: string | undefined;
 }
@@ -49,16 +52,18 @@ export interface MessagesAnswer {
 export type DeliveryProblemAnswer =
   'settings' | 'secret' | 'not-reached' | 'no-answer' | 'sign-in-refused' | 'refused' | 'other';
 
-/** A place outside the app that gets messages. */
+/**
+ * A place outside the app that gets messages. The topic, and what signs in there, only ever go in: nothing
+ * says what they are, or whether there is something to sign in with.
+ */
 export interface ChannelAnswer {
   readonly id: string;
   readonly kind: 'ntfy';
   readonly isEnabled: boolean;
   readonly kinds: readonly EventKind[];
-  readonly server: string;
-  readonly topic: string;
-  /** Something to sign in with is stored. It is never shown again. */
-  readonly signsIn: boolean;
+  /** Undefined when it cannot be read. */
+  readonly server: string | undefined;
+  /** To the minute. Undefined when the last message arrived, or when there was none. */
   readonly failure: { readonly at: IsoTime; readonly problem: DeliveryProblemAnswer } | undefined;
 }
 
@@ -66,7 +71,14 @@ export interface ChannelsAnswer {
   readonly channels: readonly ChannelAnswer[];
   /** The ntfy server that whoever runs the app has set. Without one, a new channel has to name its own. */
   readonly appServer: string | undefined;
+  /** So many more cannot be read, or belong to another version of the app. Nothing goes there. */
   readonly damaged: number;
+}
+
+export interface AddedChannelAnswer {
+  readonly channel: ChannelAnswer;
+  /** The topic, if the app made it up. This is the only time that it is shown. */
+  readonly madeTopic: string | undefined;
 }
 
 const time = text(40);
@@ -76,6 +88,13 @@ const kinds: Shape<readonly EventKind[]> = list(
   oneOf(...(Object.keys(EVENT_SEVERITY) as EventKind[])),
   50,
 );
+
+/** What only ever goes in, besides the topic. Either a token, or a username and a password. */
+const signIn = {
+  token: optional(text(1000)),
+  username: optional(text(1000)),
+  password: optional(text(1000)),
+};
 
 export const messageRoutes = {
   messages: route<MessagesAnswer>()({
@@ -88,6 +107,12 @@ export const messageRoutes = {
       after: optional(id),
       afterTime: optional(time),
     }),
+  }),
+  /** For the frame of each page, so it says only how many. */
+  unreadMessages: route<{ readonly unread: number }>()({
+    method: 'GET',
+    url: '/api/messages/unread',
+    access: 'signed-in',
   }),
   /** Marks it as read. */
   openMessage: route<MessageAnswer>()({
@@ -113,7 +138,7 @@ export const messageRoutes = {
     access: 'signed-in',
   }),
   /** Without a server it is `appServer`, and without a topic the app makes one up. */
-  addChannel: route<ChannelAnswer>()({
+  addChannel: route<AddedChannelAnswer>()({
     method: 'POST',
     url: '/api/channels',
     access: 'signed-in',
@@ -121,9 +146,18 @@ export const messageRoutes = {
       kind: oneOf('ntfy'),
       server: optional(text(1000)),
       topic: optional(text(100)),
-      /** Only ever goes in. */
-      token: optional(text(1000)),
+      ...signIn,
     }),
+  }),
+  /**
+   * Replaces all of it. The topic and what signs in have to be typed again, so that none of them ever goes to an
+   * address that it was not entered for. What the person chose for the channel stays.
+   */
+  changeChannel: route<ChannelAnswer>()({
+    method: 'PUT',
+    url: '/api/channels/:channelId/target',
+    access: 'signed-in',
+    body: object({ server: optional(text(1000)), topic: optional(text(100)), ...signIn }),
   }),
   chooseForChannel: route<ChannelAnswer>()({
     method: 'PUT',
@@ -136,6 +170,7 @@ export const messageRoutes = {
     url: '/api/channels/:channelId',
     access: 'signed-in',
   }),
+  /** One message, also to one that is off. An answer that it did not arrive always takes ten seconds. */
   testChannel: route<{ readonly problem: DeliveryProblemAnswer | undefined }>()({
     method: 'POST',
     url: '/api/channels/:channelId/test',

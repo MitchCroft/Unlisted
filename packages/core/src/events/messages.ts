@@ -90,6 +90,16 @@ export class Messages {
     return page;
   }
 
+  /** How many it has not read, for the frame of each page. */
+  async unread(actor: Actor): Promise<number> {
+    const page = await this.parts.repository.list(
+      actor.accountId,
+      await this.peopleWhomItSees(actor),
+      { onlyUnread: true, after: undefined, atMost: 1, forAdmins: isAdmin(actor) },
+    );
+    return page?.unread ?? 0;
+  }
+
   /** Opening a message marks it as read. */
   async open(actor: Actor, id: EventId): Promise<MessageResult> {
     const { repository, clock } = this.parts;

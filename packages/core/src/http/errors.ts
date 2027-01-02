@@ -46,8 +46,8 @@ export interface Refusals extends SignInRefusals {
   'confirm-delete-replies': { readonly texts: number };
   /** The app does not work with this email address, for the reason that its preset has. */
   'mail-provider-unsupported': NoDetails;
-  /** The app has no ntfy server of its own, so a channel needs one. */
-  'no-channel-server': NoDetails;
+  /** An account has as many channels outside the app as it can have. One has to go first. */
+  'too-many-channels': { readonly most: number };
   /** Not found, or not allowed. Which of them is not said, because that would tell what is in a network. */
   'mail-server-unusable': { readonly server: 'sending' | 'reading' };
   /** A good test of the mailbox, or the choice to send by hand, is missing. */
@@ -144,7 +144,7 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'account-not-active': true,
   'own-account': true,
   'page-out-of-date': true,
-  'no-channel-server': true,
+  'too-many-channels': true,
   'changed-since': true,
   'only-the-owner': true,
   unreadable: true,

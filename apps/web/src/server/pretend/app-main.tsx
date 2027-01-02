@@ -2,6 +2,7 @@ import {
   REPLY_DAMAGED,
   SIGNED_OUT_ADDRESS,
   mailProblemCode,
+  type DeliveryProblemAnswer,
   type MailProblem,
   type OnHoldAnswer,
   type Stuck,
@@ -90,6 +91,8 @@ import {
  * With `meaning=reminder`, a reminder waits for `Test Address Book`, which did answer, and nobody can tell what that
  * means. With `meaning=helper` whoever is there only helps her, so they cannot say it while the reminder waits.
  * `meaning=fails` has the removal tool write no answer.
+ * `messages=45` gives so many messages, and with `channels=none` they go nowhere outside. Each test message fails
+ * with `test=not-reached`, or another problem.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -106,6 +109,19 @@ if (waits !== null) {
   const isVerified = waits !== 'unconfirmed';
   pretend.world.waits = { email: 'zoe@example.org', isVerified, displayName: 'Zoe Example' };
 }
+const messages = asked.get('messages');
+if (messages !== null) {
+  const some = pretend.world.messages;
+  const numbers = Array.from({ length: Number(messages) }, (_, at) => at);
+  pretend.world.messages = numbers.flatMap((at) => {
+    const message = some[at % some.length];
+    const its = { id: `message-${String(at + 1)}`, at: day(20 - Math.floor(at / 4)) };
+    return message === undefined ? [] : [{ ...message, ...its }];
+  });
+}
+if (asked.get('channels') === 'none') pretend.world.channels = [];
+const testFails = asked.get('test');
+if (testFails !== null) pretend.world.testFails = testFails as DeliveryProblemAnswer;
 if (asked.has('loses')) pretend.world.losesAdminRight = true;
 const connected = asked.get('connected');
 if (connected !== null) {
