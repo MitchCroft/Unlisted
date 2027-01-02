@@ -6,10 +6,11 @@ import type {
   PersonRight,
 } from '@unlisted/core';
 
-/** In-memory access data for tests. */
+/** In-memory access data for tests. Every account is active until `setActive` says something else. */
 export class FakeAccessRepository implements AccessRepository {
   private readonly owners = new Map<PersonId, AccountId>();
   private readonly grants = new Map<string, PersonGrant>();
+  private readonly notActive = new Set<AccountId>();
 
   addPerson(personId: PersonId, owner: AccountId): this {
     this.owners.set(personId, owner);
@@ -39,11 +40,22 @@ export class FakeAccessRepository implements AccessRepository {
     return this.grant(personId, accountId, grant.right, [...grant.permissions, permission]);
   }
 
+  /** An admin disables the account, or enables it again. One that is gone is not active either. */
+  setActive(accountId: AccountId, isActive: boolean): this {
+    if (isActive) this.notActive.delete(accountId);
+    else this.notActive.add(accountId);
+    return this;
+  }
+
   findOwner(personId: PersonId): Promise<AccountId | undefined> {
     return Promise.resolve(this.owners.get(personId));
   }
 
   findGrant(personId: PersonId, accountId: AccountId): Promise<PersonGrant | undefined> {
     return Promise.resolve(this.grants.get(`${personId}|${accountId}`));
+  }
+
+  isActive(accountId: AccountId): Promise<boolean> {
+    return Promise.resolve(!this.notActive.has(accountId));
   }
 }

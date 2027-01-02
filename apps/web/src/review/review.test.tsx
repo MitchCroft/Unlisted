@@ -1830,6 +1830,27 @@ describe('[send-result] what came of them', () => {
     expect(main()).toHaveTextContent('They are set aside.');
   });
 
+  it('offers it also when the mail server took another company, and does not blame the address of the person', async () => {
+    const { app, of } = await ended(ENDS['some-addresses']);
+    const before = of.letters.length;
+    expect(main()).toHaveTextContent('The mail server refuses 3 companies');
+    expect(main()).toHaveTextContent('Unlisted leaves these companies out then.');
+    expect(main()).toHaveTextContent('It took another company when it was asked');
+    await press('Set all 3 aside…');
+    // Nothing happens without the answer to that.
+    expect(app.changes().at(-1)?.url).not.toContain('/letters/set-aside');
+    await answer('Set aside 3 letters');
+    await later();
+    expect(of.letters).toHaveLength(before - 3);
+    expect(main()).toHaveTextContent('They are set aside.');
+    expect(main()).not.toHaveTextContent('it does not accept your own address');
+  });
+
+  it('still says that it may be the address of the person when the mail server took nobody', async () => {
+    await ended(ENDS.addresses);
+    expect(main()).toHaveTextContent('it does not accept your own address');
+  });
+
   it('shows the letters as they are when they could not be set aside', async () => {
     const { of } = await ended(refusedLast(3));
     of.cannotAct = true;

@@ -227,7 +227,14 @@ class RecordingAccessRepository implements AccessRepository {
     this.lookups.push('findGrant');
     return this.inner.findGrant(personId, accountId);
   }
+
+  isActive(accountId: AccountId): Promise<boolean> {
+    this.lookups.push('isActive');
+    return this.inner.isActive(accountId);
+  }
 }
+
+const ALL_LOOKUPS = ['findOwner', 'findGrant', 'isActive'];
 
 describe('[isolation-rule-2] AccessService.authorise lookups', () => {
   async function lookupsFor(
@@ -237,6 +244,7 @@ describe('[isolation-rule-2] AccessService.authorise lookups', () => {
   ): Promise<readonly string[]> {
     const { repo } = service();
     repo.grant(person, asAccountId('carol'), 'view');
+    for (const who of ['disabled', 'gone']) repo.setActive(asAccountId(who), false);
     const recording = new RecordingAccessRepository(repo);
     await new AccessService(recording).authorise(actor, personId, required);
     return recording.lookups;
@@ -254,11 +262,16 @@ describe('[isolation-rule-2] AccessService.authorise lookups', () => {
     ['a stranger', bob, person],
     ['an admin', admin, person],
     ['anyone asking for a missing person', bob, asPersonId('missing')],
-  ])('makes both lookups once for %s', async (_who, actor, personId) => {
-    for (const required of ['manage', 'take-back-consent'] as const) {
-      expect(await lookupsFor(actor, personId, required)).toEqual(['findOwner', 'findGrant']);
-    }
-  });
+    ['a disabled account', { accountId: asAccountId('disabled'), role: 'user' }, person],
+    ['an account that is gone', { accountId: asAccountId('gone'), role: 'user' }, person],
+  ] satisfies [string, Actor, PersonId][])(
+    'makes all lookups once for %s',
+    async (_who, actor, personId) => {
+      for (const required of ['manage', 'take-back-consent'] as const) {
+        expect(await lookupsFor(actor, personId, required)).toEqual(ALL_LOOKUPS);
+      }
+    },
+  );
 });
 
 type Lookup = keyof AccessRepository;
@@ -280,12 +293,17 @@ class FailingAccessRepository implements AccessRepository {
     if (this.failing === 'findGrant') throw this.error;
     return this.inner.findGrant(personId, accountId);
   }
+
+  async isActive(accountId: AccountId): Promise<boolean> {
+    if (this.failing === 'isActive') throw this.error;
+    return this.inner.isActive(accountId);
+  }
 }
 
 describe('[isolation-rule-2] AccessService.authorise when a lookup fails', () => {
   const carol: Actor = { accountId: asAccountId('carol'), role: 'user' };
 
-  describe.each<Lookup>(['findOwner', 'findGrant'])('%s', (failing) => {
+  describe.each<Lookup>(['findOwner', 'findGrant', 'isActive'])('%s', (failing) => {
     // Rejecting, rather than deciding, is the refusal: the caller never gets an `allowed` answer,
     // and a broken database is not mistaken for a missing person or a missing grant.
     it.each([
@@ -347,7 +365,7 @@ describe('[isolation-rule-2] AccessService.authorise when a stored value is dama
         column,
       });
       // The same as for a person who does not exist.
-      expect(lookups).toEqual(['findOwner', 'findGrant']);
+      expect(lookups).toEqual(ALL_LOOKUPS);
     }
   });
 
@@ -359,7 +377,7 @@ describe('[isolation-rule-2] AccessService.authorise when a stored value is dama
     const { ask, lookups } = damagedService(failing, error);
     for (const required of ['view', 'manage'] as const) {
       expect(await ask(actor, required)).toBe(error);
-      expect(lookups).toEqual(['findOwner', 'findGrant']);
+      expect(lookups).toEqual(ALL_LOOKUPS);
     }
   });
 
@@ -377,7 +395,7 @@ describe('[isolation-rule-2] AccessService.authorise when a stored value is dama
       readonly place = owners;
       readonly code = 'SQLITE_BUSY';
     }
-    for (const failing of ['findOwner', 'findGrant'] as const) {
+    for (const failing of ['findOwner', 'findGrant', 'isActive'] as const) {
       const error = new OtherDatabaseError('made up');
       const { ask } = damagedService(failing, error);
       for (const actor of [alice, bob, carol, admin]) expect(await ask(actor)).toBe(error);
@@ -389,10 +407,75 @@ describe('[isolation-rule-2] AccessService.authorise when a stored value is dama
     const repository: AccessRepository = {
       findOwner: () => Promise.reject(damaged(owners)),
       findGrant: () => Promise.reject(error),
+      isActive: () => Promise.resolve(true),
     };
     const access = new AccessService(repository);
     for (const actor of [alice, bob, carol, admin]) {
       await expect(access.authorise(actor, person, 'view')).rejects.toBe(error);
     }
   });
+});
+
+describe('[isolation-rule-2] AccessService.authorise for an account that is not active', () => {
+  const ACTIONS = ['view', 'manage', 'take-back-consent'] as const;
+  const refused = { allowed: false, reason: 'no_access' };
+
+  /** Alice owns the person, and Bob may do everything that a helper can. */
+  function shared() {
+    const { access, repo } = service();
+    repo.grant(person, bob.accountId, 'manage', ['take-back-consent']);
+    return { access, repo };
+  }
+
+  it.each([
+    ['the owner', alice, 'owner'],
+    ['a helper', bob, 'grant'],
+  ] as const)('refuses everything to %s, until it is enabled again', async (_who, actor, via) => {
+    const { access, repo } = shared();
+    for (const required of ACTIONS) {
+      repo.setActive(actor.accountId, false);
+      expect(await access.authorise(actor, person, required)).toEqual(refused);
+      repo.setActive(actor.accountId, true);
+      expect(await access.authorise(actor, person, required)).toEqual({ allowed: true, via });
+    }
+  });
+
+  it('says the same as to a stranger, also about a person who does not exist', async () => {
+    const { access, repo } = shared();
+    const answers = async (actor: Actor): Promise<readonly unknown[]> =>
+      Promise.all(
+        [person, asPersonId('missing')].flatMap((id) =>
+          ACTIONS.map((required) => access.authorise(actor, id, required)),
+        ),
+      );
+    const strangers = await answers({ accountId: asAccountId('carol'), role: 'user' });
+    for (const who of [alice, bob, admin]) repo.setActive(who.accountId, false);
+    for (const who of [alice, bob, admin]) expect(await answers(who)).toEqual(strangers);
+  });
+
+  it('[isolation-rule-3] takes nothing from the helpers of a disabled owner', async () => {
+    const { access, repo } = shared();
+    repo.setActive(alice.accountId, false);
+    for (const required of ACTIONS) {
+      expect(await access.authorise(bob, person, required)).toEqual({
+        allowed: true,
+        via: 'grant',
+      });
+    }
+  });
+
+  it.each(['findOwner', 'findGrant'] as const)(
+    'says no more than to a stranger when something is damaged in %s',
+    async (failing) => {
+      const { repo } = shared();
+      const error = new UnreadablePersonError(person, 'made.up');
+      const access = new AccessService(new FailingAccessRepository(repo, failing, error));
+      for (const who of [alice, bob]) repo.setActive(who.accountId, false);
+      for (const who of [alice, bob]) {
+        await expect(access.authorise(who, person, 'view')).rejects.toBeInstanceOf(
+          UnreadableAccessError,
+        );
+      }
+    },
+  );
 });
