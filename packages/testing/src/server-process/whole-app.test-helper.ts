@@ -18,6 +18,7 @@ import { FakePasswordHasher } from '../auth/index.js';
 import { FakeAllowedMailServers } from '../fake-allowed-mail-servers.js';
 import { FakeNameLookup } from '../fake-name-lookup.js';
 import { RecordingLogger } from '../recording-logger.js';
+import { LooksOften } from './looks-often.test-helper.js';
 
 export interface WholeApp {
   readonly allowed: FakeAllowedMailServers;
@@ -35,7 +36,7 @@ export interface WholeApp {
 /**
  * The app as `main.ts` puts it together, in this process, with its real queue and worker, and somebody who is
  * signed in as its first admin. The mail servers in `allowed` are the only ones on this machine that it uses, or
- * with `listInDatabase` those that the admin allows on the page.
+ * with `listInDatabase` those that the admin allows on the page. One thing differs: it looks for jobs more often.
  */
 export async function wholeApp(
   config: AppConfig,
@@ -62,22 +63,30 @@ export async function wholeApp(
   });
   const { access, largeRecords, lettersSoFar, mailServers, secretBox, unclearMail } = container;
   const { notifyChannels } = container;
-  const newWorker = () =>
-    composeWorker({
+  const newWorker = () => {
+    const looksOften = new LooksOften(timers);
+    const { worker, ...others } = composeWorker({
       ...parts,
+      timers: looksOften,
       ...forWorker,
       ...{ access, mailServers, secretBox, repositories, unclearMail },
       ...{ daily: config.daily, largeRecords, lettersSoFar },
       ...{ notifyChannels, baseUrl: config.baseUrl },
     });
-  const { worker: first, outside: _outside, ...fromJobs } = newWorker();
-  let worker = first;
+    const stop = () => {
+      looksOften.appStops();
+      return worker.stop();
+    };
+    return { ...others, worker, stop };
+  };
+  const { worker, stop, outside: _outside, ...fromJobs } = newWorker();
+  let stopWorker = stop;
   await worker.setUp();
   const app = buildApp(container, fromJobs);
   await app.ready();
   worker.start();
   undo(async () => {
-    await Promise.all([app.close(), worker.stop()]);
+    await Promise.all([app.close(), stopWorker()]);
   });
 
   const answers: string[] = [];
@@ -95,11 +104,12 @@ export async function wholeApp(
   expect((await browser.signIn(email, password)).statusCode).toBe(200);
   return {
     ...{ allowed, answers, ask, logger, repositories },
-    stopWorker: () => worker.stop(),
+    stopWorker: () => stopWorker(),
     startWorker: async () => {
-      ({ worker } = newWorker());
-      await worker.setUp();
-      worker.start();
+      const next = newWorker();
+      stopWorker = next.stop;
+      await next.worker.setUp();
+      next.worker.start();
     },
   };
 }
