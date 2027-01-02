@@ -30,6 +30,8 @@ import {
   isSameMark,
   letterRows,
   markText,
+  marked,
+  markedIn,
   numbersAfter,
   readKept,
   readNote,
@@ -55,6 +57,7 @@ const {
   readModel,
   reminderKeptBack,
   reply,
+  requestNotCovered,
   requestView,
   untoldNews,
 } = schema;
@@ -108,7 +111,8 @@ export class PostgresRequestRepository implements RequestRepository {
         .from(letter)
         .where(and(eq(letter.personId, personId), eq(letter.status, 'waiting')))
         .orderBy(letter.number);
-      return toList(model, rows.map(readSummary), waiting.map(readNote));
+      const list = toList(model, rows.map(readSummary), waiting.map(readNote));
+      return markedIn(list, await notCoveredOf(tx, personId));
     }, AT_ONCE);
   }
 
@@ -118,12 +122,13 @@ export class PostgresRequestRepository implements RequestRepository {
       if (request === undefined) return undefined;
       const waiting = await lettersOf(tx, personId, 'waiting', ref);
       const sent = await lettersOf(tx, personId, 'sent', ref);
-      return toRequestWithLetters(
+      const found = toRequestWithLetters(
         personId,
         readRequest(request),
         waiting.map(readWaiting),
         sent.map(readKept),
       );
+      return { ...found, request: marked(found.request, await notCoveredOf(tx, personId)) };
     }, AT_ONCE);
   }
 
@@ -143,8 +148,26 @@ export class PostgresRequestRepository implements RequestRepository {
       const requests = await requestsOf(tx, personId);
       const waiting = await lettersOf(tx, personId, 'waiting');
       const sent = await lettersOf(tx, personId, 'sent');
-      return toStored(model, requests.map(readSaved), waiting.map(readWaiting), sent.map(readKept));
+      return toStored(
+        model,
+        requests.map(readSaved),
+        waiting.map(readWaiting),
+        sent.map(readKept),
+        await notCoveredOf(tx, personId),
+      );
     }, AT_ONCE);
+  }
+
+  async saveNotCovered(personId: PersonId, refs: readonly RequestRef[]): Promise<boolean> {
+    return this.db.transaction(async (tx) => {
+      if (!(await lock(tx, personId))) return false;
+      await tx.delete(requestNotCovered).where(eq(requestNotCovered.personId, personId));
+      for (const those of inPortions([...new Set(refs)])) {
+        const rows = those.map((requestRef) => ({ personId, requestRef }));
+        await tx.insert(requestNotCovered).values(rows);
+      }
+      return true;
+    }, COMMITTED);
   }
 
   async save(
@@ -334,6 +357,12 @@ export class PostgresRequestRepository implements RequestRepository {
     }, COMMITTED);
   }
 }
+
+const notCoveredOf = async (db: Reader, personId: PersonId): Promise<ReadonlySet<RequestRef>> => {
+  const { personId: of, requestRef } = requestNotCovered;
+  const rows = await db.select({ requestRef }).from(requestNotCovered).where(eq(of, personId));
+  return new Set(rows.map((row) => asRequestRef(row.requestRef)));
+};
 
 const keptBackOf = (db: Reader, personId: PersonId) =>
   db.select().from(reminderKeptBack).where(eq(reminderKeptBack.personId, personId));

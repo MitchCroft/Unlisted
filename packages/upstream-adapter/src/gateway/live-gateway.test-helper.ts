@@ -68,6 +68,9 @@ export interface LiveGateway {
     folders?: { open(personId: PersonId): Promise<unknown> },
     installation?: Installation,
     whenStarted?: () => void,
+    mailCertificates?: string,
+    people?: GatewayParts['people'],
+    commands?: GatewayParts['commands'],
   ) => SubprocessUpstreamGateway;
   readonly createHarness: CreateGatewayHarness;
 }

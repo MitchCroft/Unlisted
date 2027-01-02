@@ -21,6 +21,7 @@ import {
 import type { JobEnvironmentInput, MailEnvironment } from '../job-environment.js';
 import { UpstreamMcpError, type UpstreamMcpClient } from '../mcp/index.js';
 import { isKnownLaw, isKnownPlace } from '../jurisdictions/jurisdictions.js';
+import type { UpstreamCommands } from '../not-covered/upstream-commands.js';
 import { readPlace, readUpstreamRecord } from '../state/index.js';
 import { codeOf } from '../state/state-file.js';
 import { MailStop } from './failures.js';
@@ -33,6 +34,8 @@ import { WatchedCalls, type FolderSession } from './watched-calls.js';
 export interface GatewayParts {
   readonly folders: Pick<PersonFolders, 'open'>;
   readonly client: Pick<UpstreamMcpClient, 'withSession'>;
+  /** For what the tools of upstream do not tell. */
+  readonly commands: UpstreamCommands;
   /** The app's own environment. `buildJobEnvironment` picks what a job gets of it. */
   readonly inherited: JobEnvironmentInput['inherited'];
   /** Is told of each call of upstream, and can refuse it. */
@@ -90,6 +93,9 @@ interface RunOptions {
   /** The place that the person gets by this work, in place of the one in their folder. */
   readonly newPlace?: string;
 }
+
+/** What of it decides whether upstream starts. */
+type ForStart = { readonly [Key in 'needsLawsOf' | 'newPlace']?: RunOptions[Key] | undefined };
 
 /** One piece of work that starts upstream in one person's folder, and can be told to stop. */
 export class PersonJob {
@@ -177,9 +183,56 @@ export class PersonJob {
     work: (upstream: FolderSession) => Promise<T>,
     { mail = {}, mailAddresses, needsLawsOf, newPlace }: RunOptions = {},
   ): Promise<T> {
-    const { client, inherited, runs } = this.parts;
+    const { client, inherited } = this.parts;
     const { home } = this.folder;
-    const calls = new WatchedCalls(this.folder, runs);
+    return this.watched(
+      (calls) =>
+        client
+          .withSession(
+            { home, mail, inherited, ...(mailAddresses === undefined ? {} : { mailAddresses }) },
+            (session) => {
+              const watched = calls.around(session);
+              return work({
+                listTools: (options) => watched.listTools(options),
+                callTool: async (...call) => {
+                  await refuseOtherMailSettings(home);
+                  return watched.callTool(...call);
+                },
+                interrupt: (why) => watched.interrupt(why),
+              });
+            },
+            this.stop,
+          )
+          .finally(() => calls.sessionEnded()),
+      { needsLawsOf, newPlace },
+    );
+  }
+
+  /**
+   * Runs one command of upstream that only prints something, and gives that. It gets no mailbox. Everything that
+   * `run` says about when upstream does not start holds here too. A stop is heeded before it starts: one that is
+   * under way ends by itself in a moment.
+   */
+  async runCommand(args: readonly string[]): Promise<string> {
+    const { commands, inherited } = this.parts;
+    return this.watched((calls) => {
+      if (this.stop.aborted) {
+        throw new UpstreamError(
+          'not-finished',
+          'Upstream was not started: the job was told to stop',
+        );
+      }
+      const job = { home: this.folder.home, mail: {}, inherited };
+      return calls.whole(() => commands.output(job, args));
+    });
+  }
+
+  private async watched<T>(
+    work: (calls: WatchedCalls) => Promise<T>,
+    { needsLawsOf, newPlace }: ForStart = {},
+  ): Promise<T> {
+    const { home } = this.folder;
+    const calls = new WatchedCalls(this.folder, this.parts.runs);
     this.calls = calls;
     try {
       if (!this.stop.aborted) {
@@ -190,23 +243,7 @@ export class PersonJob {
         if (record !== undefined) refuseUnknownLaws(needsLawsOf?.(record) ?? []);
         await refuseOtherMailSettings(home);
       }
-      return await client
-        .withSession(
-          { home, mail, inherited, ...(mailAddresses === undefined ? {} : { mailAddresses }) },
-          (session) => {
-            const watched = calls.around(session);
-            return work({
-              listTools: (options) => watched.listTools(options),
-              callTool: async (...call) => {
-                await refuseOtherMailSettings(home);
-                return watched.callTool(...call);
-              },
-              interrupt: (why) => watched.interrupt(why),
-            });
-          },
-          this.stop,
-        )
-        .finally(() => calls.sessionEnded());
+      return await work(calls);
     } catch (error) {
       if (!(error instanceof UpstreamMcpError) && !(error instanceof UpstreamError)) throw error;
       await this.folder.checkAgain();

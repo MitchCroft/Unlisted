@@ -276,6 +276,8 @@ const MAY_GO_PAST_THE_LAUNCHER = [
   'mcp/client.test.ts',
   'mcp/scripted-server.test-helper.ts',
   'mcp/stand-in-upstream.test-helper.ts',
+  // A made-up command in the place of one of upstream.
+  'not-covered/upstream-commands.test.ts',
 ];
 
 describe('[subprocess-only-in-adapter] the files of the upstream adapter that may start a process', () => {

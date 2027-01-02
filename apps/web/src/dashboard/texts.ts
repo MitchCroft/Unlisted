@@ -88,8 +88,8 @@ export const texts = {
   cannotCheck: 'Unlisted cannot check that.',
   closed: (count: number) =>
     count === 1
-      ? '1 is closed: the letter could not be delivered.'
-      : `${String(count)} are closed: the letters could not be delivered.`,
+      ? '1 is closed: nothing more goes to it from here.'
+      : `${String(count)} are closed: nothing more goes to them from here.`,
   unknown: (count: number) =>
     count === 1
       ? '1 is in a state that Unlisted does not know yet.'
@@ -281,7 +281,8 @@ export const texts = {
     waitingWithCounted:
       'The letter has gone, or counts as sent where nobody knows whether it went. Companies often take weeks to answer. There is nothing for you to do.',
     settled: 'The company says so. Unlisted cannot look into its records.',
-    closed: 'The letter could not be delivered, and there is no form to use in its place.',
+    closed:
+      'Nothing more goes to these from here. The letter could not be delivered, the company was left out, or the removal tool does not write to it any more.',
     unknown: 'A newer version of Unlisted may know what these mean. Ask your admin.',
   },
   due: {

@@ -6,6 +6,7 @@ import type { LetterId, WaitingLetter } from '../ports/upstream.js';
 import { whatReplyNeeds } from '../replies/reply.js';
 import type { ReadRequests, WhatWent } from '../requests/from-record.js';
 import { NOTHING_KEPT_BACK, withoutKeptBack, type KeptBack } from '../requests/kept-back.js';
+import { whyNoLongerHandled, whyNothingToDo } from '../requests/no-longer-handled.js';
 import type { KnownRequest } from '../requests/request.js';
 import { keptBackFor } from '../requests/status-of.js';
 
@@ -24,7 +25,8 @@ import { keptBackFor } from '../requests/status-of.js';
  * else is told already, such as a letter that answers the company, there is no `reply_received`: that one says
  * that nothing has to be done.
  *
- * A reminder that is kept back is no news: nobody sees it, and it does not go.
+ * A reminder that is kept back is no news: nobody sees it, and it does not go. Nor is what is written for a
+ * company that the removal tool sends nothing to any more, or a form that nobody has to fill in.
  */
 export function whatHappened(
   before: StoredRequests | undefined,
@@ -37,15 +39,18 @@ export function whatHappened(
   const isNews = newsAfterDamage(before, known);
   const waited = new Set(before.waiting.map(nameOf));
   const waits = new Set(after.waiting.map(nameOf));
+  // The job itself has asked for them at its end (`ListNotCovered`), so these are the ones of now.
+  const isNotCovered = (ref: RequestRef): boolean => before.notCovered?.has(ref) === true;
   const lettersMayBeNew = before.damaged.waiting.every(({ ref }) => ref !== undefined);
   const newLetters = lettersMayBeNew
     ? withoutKeptBack(after.waiting, keptBack).filter(
-        (letter) => isNews(letter.ref) && !waited.has(nameOf(letter)),
+        (letter) => isNews(letter.ref) && !waited.has(nameOf(letter)) && !isNotCovered(letter.ref),
       )
     : [];
   for (const letter of newLetters) tellOfLetter(news, letter);
   for (const now of after.requests) {
-    if (isNews(now.ref)) tellOfRequest(news, known.get(now.ref), now, keptBack);
+    if (!isNews(now.ref)) continue;
+    tellOfRequest(news, known.get(now.ref), now, keptBack, isNotCovered(now.ref));
   }
   for (const { ref } of after.requests) {
     if (!isNews(ref)) continue;
@@ -141,23 +146,29 @@ function tellOfRequest(
   was: KnownRequest | undefined,
   now: KnownRequest,
   keptBack: KeptBack,
+  isNotCovered: boolean,
 ): void {
   const { ref } = now;
   const isNew = (test: (request: KnownRequest) => boolean): boolean =>
     test(now) && !(was !== undefined && test(was));
   // A reminder that was written and sent in one job is told as well.
   const isHidden = (request: KnownRequest): boolean =>
-    keptBackFor(request, { keptBack }) !== undefined;
+    isNotCovered || keptBackFor(request, { keptBack }) !== undefined;
+  const isToDo = (request: KnownRequest): boolean =>
+    whyNothingToDo(request, isNotCovered ? 'not-covered' : whyNoLongerHandled(request)) ===
+    undefined;
   const isOverdue = isNew(
     (request) =>
       request.reminder === 'sent' || (request.reminder === 'queued' && !isHidden(request)),
   );
   if (isOverdue) news.add('request_overdue', 'requests', ref);
   if (isNew(({ state }) => state === 'refused')) news.add('final_notice_due', 'requests', ref);
-  if (isNew(needsForm) && !isOverdue) news.add('action_needed', 'forms', ref);
+  if (isNew((request) => needsForm(request) && isToDo(request)) && !isOverdue)
+    news.add('action_needed', 'forms', ref);
   if (isNew(({ state }) => state === 'id_wall')) news.add('action_needed', 'identity', ref);
   if (isNew(({ state }) => state === 'bounced')) news.add('action_needed', 'notDelivered', ref);
-  if (isNew(lacksAnswer)) news.add('action_needed', 'unclear', ref);
+  if (isNew((request) => lacksAnswer(request) && isToDo(request)))
+    news.add('action_needed', 'unclear', ref);
 }
 
 const needsForm = ({ state, via }: KnownRequest): boolean =>

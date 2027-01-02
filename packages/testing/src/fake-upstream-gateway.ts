@@ -116,6 +116,8 @@ export class FakeUpstreamGateway implements UpstreamGateway {
    * waits, and nothing is read while one is open that went.
    */
   readonly unknownLaws = new Set<RequestRef>();
+  /** Whether there is a checked way to this broker for its people. Without one, nothing is sent to it. */
+  isCovered: (brokerKey: string) => boolean = () => true;
   /** What the next look for replies says about mail that changed nothing. */
   readonly unconfirmed: UnconfirmedMail[] = [];
   /** Called by every job once it has begun, before it changes anything. */
@@ -258,6 +260,13 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     }));
   }
 
+  async listNotCovered(personId: PersonId, stop: StopSignal): Promise<readonly RequestRef[]> {
+    const person = await this.begin('listNotCovered', personId, stop);
+    return person.requests
+      .filter(({ broker, state }) => !this.isCovered(broker.key) && !SAYS_NO_COVER.includes(state))
+      .map(({ ref }) => ref);
+  }
+
   async reportForm(
     personId: PersonId,
     ref: RequestRef,
@@ -379,14 +388,16 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       const mayHaveGone = this.mailProblem === 'interrupted' ? 'one' : 'none';
       return { ...nothing, stopped: this.mailProblem, mayHaveGone };
     }
+    const isReached = ({ ref }: LetterId): boolean =>
+      this.isCovered(requestOf(person, ref).broker.key);
     const going = [
-      ...waiting.filter(({ followUp }) => followUp !== undefined),
-      ...first.slice(0, limit),
+      ...waiting.filter((letter) => letter.followUp !== undefined && isReached(letter)),
+      ...first.filter(isReached).slice(0, limit),
     ];
     if (going.length > 0 && this.refusesSender) {
       return { ...nothing, stopped: 'sender-refused', mayHaveGone: 'none' };
     }
-    const sendable = waiting.filter(({ byHandOnly }) => !byHandOnly);
+    const sendable = waiting.filter((letter) => !letter.byHandOnly && isReached(letter));
     const asked =
       going.length > 0 && !sendAllTheSame
         ? [...new Set(sendable.map(({ to }) => to))].slice(0, 5)
@@ -424,7 +435,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       // It went off the queue with the one that bounced.
       if (bounced.some(({ ref }) => ref === letter.ref)) continue;
       // One alone ends nothing until all follow-ups and the first of the first letters had their turn.
-      if (letter.followUp === undefined && letter !== first[0] && isInDoubt()) break;
+      if (letter.followUp === undefined && letter !== first.find(isReached) && isInDoubt()) break;
       hasConsent = (await this.consentOf(personId)) === consent;
       if (!hasConsent) break;
       if (this.refusesAddress(letter.to)) {
@@ -578,6 +589,9 @@ export class FakeUpstreamGateway implements UpstreamGateway {
     return person;
   }
 }
+
+/** Upstream says another thing of a request with one of these. */
+const SAYS_NO_COVER = ['done', 'no_record', 'suppressed', 'bounced'];
 
 interface FakePerson {
   profile?: PersonProfile;
@@ -958,6 +972,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ref,
     brokerKey: broker.key,
     brokerName: broker.name,
+    ...(person.leftOut.has(broker.key) ? { noLongerHandled: 'left-out' as const } : {}),
     ownPhoneCompany: broker.key.startsWith('tel-'),
     state,
     via,

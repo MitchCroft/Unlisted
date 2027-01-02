@@ -29,6 +29,7 @@ import { installUpstream, Person, type Installation } from '../person.test-helpe
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { placeInUse } from '../jurisdictions/jurisdictions.js';
 import { fixtureText } from './fixtures.test-helper.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // Somebody chose "Another US state" and lives in Oklahoma, and wrote to companies with the release before.
 // The pinned one puts them in a place of their own by itself (docs/research/upstream-findings.md, section 14).
@@ -73,6 +74,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       const gateway = new SubprocessUpstreamGateway({
         folders: { open: () => Promise.resolve(zoe.home) },
         client: new UpstreamMcpClient({ command: upstream.mcp, logger }),
+        commands: NO_COMMANDS,
         inherited: { PATH: '/usr/bin:/bin' },
         runs: new RecordingRuns(),
         logger,

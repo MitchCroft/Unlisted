@@ -7,6 +7,7 @@ import {
   isFormOnHold,
   keptBackFor,
   whyKeptBack,
+  whyNoLongerHandled,
   withoutKeptBack,
   type AccessService,
   type Accounts,
@@ -217,9 +218,13 @@ export class RequestAnswers {
       .map(this.parts.readHistoryLine)
       .filter(({ hasTheirNumber }) => showsNumber || !hasTheirNumber);
     const line = lineOf(request, waiting, replies, context, received.damaged, putAway, isBehind);
-    // Some settle a request with an opt-out, and nobody is reminded of that.
-    const isSettled = line.status.kind === 'mapped' && line.status.bucket === 'they_say_resolved';
-    const keptBack = isSettled ? undefined : keptBackFor(request, context);
+    // Some settle a request with an opt-out, and nobody is reminded of that. Nor does anything go to a company
+    // that the removal tool writes nothing more to.
+    const isOver =
+      line.status.kind === 'mapped' &&
+      (line.status.bucket === 'they_say_resolved' || line.status.bucket === 'closed');
+    const keptBack = isOver ? undefined : keptBackFor(request, context);
+    const hasForm = whyNoLongerHandled(request) === undefined;
     return {
       ok: true,
       answer: {
@@ -255,15 +260,21 @@ export class RequestAnswers {
         damagedToRead: received.damaged.flatMap(({ id, isRead }) =>
           id === undefined || isRead === true ? [] : [id],
         ),
-        form: formAnswer(
-          this.parts,
-          request,
-          await this.parts.forms.find(personId, request.ref),
-          isBehind,
-        ),
-        formOnHold: isFormOnHold(request)
-          ? formFingerprint({ ref: request.ref, formText: request.formText ?? '' }, this.parts.hash)
+        form: hasForm
+          ? formAnswer(
+              this.parts,
+              request,
+              await this.parts.forms.find(personId, request.ref),
+              isBehind,
+            )
           : undefined,
+        formOnHold:
+          hasForm && isFormOnHold(request)
+            ? formFingerprint(
+                { ref: request.ref, formText: request.formText ?? '' },
+                this.parts.hash,
+              )
+            : undefined,
         expert: { state, law, theirRef, bouncedTo },
       },
     };

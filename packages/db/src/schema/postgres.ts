@@ -445,9 +445,26 @@ export const requestView = pgTable(
     notSent: json('not_sent').$type<StoredNotSent>(),
     /** `KnownDetails`: with which details of the person its texts were written. Nothing else says so. */
     details: json('details').$type<StoredDetails>(),
+    /** Why the removal tool writes nothing more to the company, where its record says so. */
+    noLongerHandled:
+      text('no_longer_handled').$type<NonNullable<UpstreamRequest['noLongerHandled']>>(),
     checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],
+);
+
+/** The requests that the removal tool has no checked way for, from the last job that asked it. */
+export const requestNotCovered = pgTable(
+  'request_not_covered',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    requestRef: text('request_ref').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'request_not_covered_pk', columns: [table.personId, table.requestRef] }),
+  ],
 );
 
 export const complaintPutAway = pgTable(

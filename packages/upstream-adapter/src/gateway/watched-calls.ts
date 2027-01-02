@@ -47,11 +47,7 @@ export class WatchedCalls {
     return {
       listTools: (options) => session.listTools(options),
       callTool: async (name, args, options) => {
-        // What is in the folder counts here, and never a copy. Upstream would go by what is there.
-        const { fingerprint: before } = await this.look(readOwnRecord);
-        this.runs.starts(this.folder.personId, before);
-        const underway: Underway = { before, mayCopyCount: options?.hasCopy === true };
-        this.underway = underway;
+        const underway = await this.callStarts(options?.hasCopy === true);
         options?.onStart?.();
         const result = await session.callTool(name, args, options);
         // Then whatever is in the folder now is not from this call.
@@ -61,6 +57,21 @@ export class WatchedCalls {
       },
       interrupt: (why) => session.interrupt(why),
     };
+  }
+
+  /** For upstream that runs for one thing only, which `run` starts and waits for. */
+  async whole<T>(run: () => Promise<T>): Promise<T> {
+    const underway = await this.callStarts(false);
+    return run().finally(() => this.callEnded(underway));
+  }
+
+  private async callStarts(mayCopyCount: boolean): Promise<Underway> {
+    // What is in the folder counts here, and never a copy. Upstream would go by what is there.
+    const { fingerprint: before } = await this.look(readOwnRecord);
+    this.runs.starts(this.folder.personId, before);
+    const underway = { before, mayCopyCount };
+    this.underway = underway;
+    return underway;
   }
 
   /** Call it when the process has ended. Never fails. */

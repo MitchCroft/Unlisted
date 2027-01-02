@@ -26,6 +26,7 @@ import { onAFreePort } from '../sandbox/free-port.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import type { GatewayParts } from './job.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 const upstreamDirectory = liveUpstreamDirectory('The mail servers that upstream connects to', {
   environment: process.env,
@@ -75,6 +76,7 @@ describe
         new SubprocessUpstreamGateway({
           folders: { open: () => Promise.resolve(zoe.home) },
           client: new UpstreamMcpClient({ command: upstream.mcp, logger }),
+          commands: NO_COMMANDS,
           inherited: { PATH: '/usr/bin:/bin' },
           runs: new RecordingRuns(),
           logger,

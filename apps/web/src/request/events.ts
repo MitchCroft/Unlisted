@@ -47,7 +47,7 @@ export function happenedIn(
       key: `waits ${String(at)}`,
       at: undefined,
       title: letter.goesAgain === undefined ? texts.letterWaits[letter.kind] : texts.againWaits,
-      small: texts.waits,
+      small: letter.notCovered === true ? texts.waitsInVain : texts.waits,
       sign: 'waits' as const,
       text: letter.text,
       reply: undefined,

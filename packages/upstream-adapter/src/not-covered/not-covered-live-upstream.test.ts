@@ -16,8 +16,6 @@ import { SubprocessCommands } from './upstream-commands.js';
 
 // Which requests upstream reports as outside its coverage, on the pinned release
 // (docs/research/upstream-findings.md, section 7).
-const MOVED = 'Please send your request to dpo@moved.example.org instead.';
-
 describe
   .skipIf(upstreamDirectory === undefined)
   .concurrent(
@@ -58,25 +56,29 @@ describe
       });
 
       it('finds a company that upstream ties to some places, once it names another address', async (test) => {
-        const file = join(upstreamDirectory ?? '', 'fuck_data_brokers/data/more_brokers.json');
-        const text = readFileSync(file, 'utf8');
-        // The first one of its own list for the United Kingdom. Nothing is sent to it.
-        const { brokers } = JSON.parse(text) as {
-          brokers: Record<string, { name: string; email?: string; only?: string[] }>;
+        // Those that it writes to only where it has looked into them, and at no other address than that one.
+        const data = join(upstreamDirectory ?? '', 'fuck_data_brokers/data/batch_markets.json');
+        const { providers } = JSON.parse(readFileSync(data, 'utf8')) as {
+          providers: Record<string, { enforce_market?: boolean }>;
         };
-        const tied = Object.values(brokers).find(
-          ({ email, only }) => email !== undefined && email !== '' && only?.join() === 'uk',
-        );
-        if (tied === undefined) throw new Error('Expected a company for the United Kingdom');
         const zoe = await create(test, { profile: { place: 'uk' } });
         await zoe.call('fdb_import_brokers');
+        const { brokers } = JSON.parse(zoe.savedState) as {
+          brokers: Record<string, { name: string; email?: string; only?: string[] }>;
+        };
+        const tied = Object.entries(brokers).find(
+          ([key, { only }]) => providers[key]?.enforce_market === true && only?.includes('uk'),
+        )?.[1];
+        if (tied?.email === undefined) throw new Error('Expected one for the United Kingdom');
         const letters = await zoe.writeLetters({ match: tied.name, limit: '1' });
         const [{ ref }] = letters as [Letter];
         await zoe.call('fdb_mark_sent', { refs: ref });
         const { ask, commands } = asked(zoe);
         expect(await ask()).toEqual([]);
 
-        await zoe.call('fdb_read_reply', { ref, text: MOVED });
+        // It believes only an address where the company has its mail. Nothing is sent to it.
+        const text = `Please send your request to dpo@${tied.email.split('@')[1] ?? ''} instead.`;
+        await zoe.call('fdb_read_reply', { ref, text });
         // The letter is written again, and never goes.
         expect(await zoe.states(letters)).toEqual(['draft']);
         expect(await ask()).toEqual(refsOf(letters));

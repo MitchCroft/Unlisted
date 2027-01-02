@@ -155,7 +155,7 @@ describe('[review-approve] the letters that wait', () => {
     await it.requests.saveNotCovered(ZOE, [ref('1')]);
     expect(await notCovered()).toEqual([undefined, true, undefined, undefined]);
     // All that wait are approved together, because the tool can find a way until then.
-    expect((await send(it, await approval(it))).statusCode).toBe(200);
+    expect((await send(it, approval(await page(it)))).statusCode).toBe(200);
   });
 
   it('are counted and stop everything when one cannot be read', async () => {
@@ -728,6 +728,18 @@ describe('[review-approve] what became of a send', () => {
     }
     await finish(it, job, 'sending-stopped');
     expect(await sending(it)).toMatchObject({ state: 'ended', mayHaveGone: 'any' });
+  });
+
+  it('[status-mapping] has none that the removal tool left there, for want of a checked way', async () => {
+    const it = await ready();
+    await it.requests.saveNotCovered(ZOE, [ref('1')]);
+    const { id } = await approve(it);
+    expect(await sending(it)).toMatchObject({ state: 'waiting', id, of: 2 });
+    await over(it, { '2': 'went', '3': 'went' });
+    const its = await ended(it);
+    expect([its.went.length, its.of]).toEqual([2, 2]);
+    expect(its.stillWait).toEqual([]);
+    expect(its).not.toHaveProperty('hadNoTurn');
   });
 
   describe('when more wait than may go in one day', () => {

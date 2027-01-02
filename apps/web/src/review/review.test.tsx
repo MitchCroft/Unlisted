@@ -247,9 +247,21 @@ describe('[status-mapping] letters that the removal tool has no checked way for'
       `${two?.company ?? ''} First letter`,
     ]);
     expect(main()).toHaveTextContent('has no checked way to reach these companies for this place');
-    expect(screen.getByRole('link', { name: /Check and send/ })).toHaveTextContent('10');
+    expect(
+      screen.getAllByRole('link', { name: 'Check and send 10 letters' })[0],
+    ).toBeInTheDocument();
     await follow(new RegExp(`^${one?.company ?? ''}`));
     expect(window.location.pathname).toBe(`/people/${ZOE}/${one?.ref ?? ''}`);
+  });
+
+  it('say on the page of their company that they do not go', async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((request) => ({
+      ...request,
+      waiting: request.waiting.map((letter) => ({ ...letter, notCovered: true })),
+    }));
+    await openApp(`/people/${ZOE}/${of.letters[0]?.ref ?? ''}`, pretend);
     expect(main()).toHaveTextContent('Written. The removal tool does not send it now');
   });
 

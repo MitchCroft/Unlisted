@@ -13,6 +13,7 @@ import type {
   RecordMark,
   ReminderProgress,
   RequestList,
+  RequestRef,
   RequestSummary,
   RequestWithLetters,
   StoredMark,
@@ -181,6 +182,10 @@ const REMINDERS: Readonly<Record<ReminderProgress, true>> = {
   no_further: true,
   unknown: true,
 };
+const NO_LONGER_HANDLED: Readonly<Record<NonNullable<UpstreamRequest['noLongerHandled']>, true>> = {
+  'left-out': true,
+  'off-the-list': true,
+};
 const KINDS: Readonly<Record<WaitingLetter['kind'], true>> = {
   'first-letter': true,
   answer: true,
@@ -208,6 +213,7 @@ function time(value: Date | null, place: string): Date | null {
 }
 
 function toSummary(row: SummaryRow): RequestSummary {
+  const { noLongerHandled: why } = row;
   return {
     ref: asRequestRef(row.requestRef),
     brokerKey: row.brokerKey,
@@ -228,6 +234,7 @@ function toSummary(row: SummaryRow): RequestSummary {
       noticeDueAt: time(row.noticeDueAt, 'request_view.notice_due_at'),
       lastEvent: row.lastEvent,
       details: toDetails(row.details),
+      noLongerHandled: why && oneOf(NO_LONGER_HANDLED, why, 'request_view.no_longer_handled'),
     }),
   };
 }
@@ -360,6 +367,16 @@ function present<Fields extends object>(
   return Object.fromEntries(entries) as ReturnType<typeof present<Fields>>;
 }
 
+/** Notes beside the requests which of them the removal tool has no checked way for. */
+export const markedIn = (list: RequestList, notCovered: ReadonlySet<RequestRef>): RequestList => ({
+  ...list,
+  requests: list.requests.map((request) => marked(request, notCovered)),
+});
+export const marked = <Request extends RequestSummary>(
+  request: Request,
+  notCovered: ReadonlySet<RequestRef>,
+): Request => (notCovered.has(request.ref) ? { ...request, notCovered: true } : request);
+
 export const toList = (
   model: ModelRow,
   requests: readonly Read<RequestSummary>[],
@@ -401,6 +418,7 @@ export const toStored = (
   requests: readonly Read<KnownRequest>[],
   waiting: readonly Read<WaitingLetter>[],
   sent: readonly Read<KeptLetter>[],
+  notCovered: ReadonlySet<RequestRef>,
 ): StoredRequests => ({
   version: model.version,
   lettersVersion: model.lettersVersion,
@@ -410,6 +428,7 @@ export const toStored = (
   requests: itemsOf(requests),
   waiting: itemsOf(waiting),
   sent: itemsOf(sent),
+  ...(notCovered.size === 0 ? {} : { notCovered }),
   damaged: {
     record: damageOf(model),
     requests: requests.flatMap((row) => {
@@ -465,6 +484,7 @@ export const requestRow = (
   byHandOnly: request.byHandOnly,
   lastEvent: request.lastEvent ?? null,
   details: toStoredDetails(request.details),
+  noLongerHandled: request.noLongerHandled ?? null,
   theirRef: request.theirRef ?? null,
   bouncedTo: request.bouncedTo ?? null,
   formText: request.formText ?? null,

@@ -109,7 +109,8 @@ export async function runMailProgram(
   }
 }
 
-function refuseIfNotSafe({ code, problem }: Ended): void {
+/** Throws why the launcher did not start a program, if that is how it ended. */
+export function refuseIfNotSafe({ code, problem }: Ended): void {
   const refusal = sandboxRefusal(code, problem);
   if (refusal === undefined) return;
   throw new UpstreamError(

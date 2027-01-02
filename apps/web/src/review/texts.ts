@@ -82,6 +82,9 @@ export const texts = {
   notTaken: 'Not taken last time',
   byHand: 'You send these yourself',
   byHandHint: 'They are not part of what you send here. Each has its own steps.',
+  notCovered: 'These do not go now',
+  notCoveredHint:
+    'The removal tool has no checked way to reach these companies for this place. If it gets one, they go with the next letters that you send.',
   lastTime: 'What came of the last letters',
   damaged: (count: number) =>
     count === 1

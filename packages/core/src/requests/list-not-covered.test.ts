@@ -73,7 +73,7 @@ describe('[status-mapping] the requests that the removal tool has no checked way
 
   it('are asked for after a job that failed, which can have changed the record before that', async () => {
     const it = await world();
-    const failed = { outcome: 'failed', failure: 'not-finished' } as const;
+    const failed = { outcome: 'failed', failure: 'upstream' } as const;
     expect(await it.run('act', { work: () => Promise.resolve(failed) })).toEqual(failed);
     expect(await it.known()).toEqual([it.first.ref]);
 

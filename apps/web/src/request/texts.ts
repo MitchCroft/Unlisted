@@ -223,6 +223,7 @@ export const texts = {
   againWaits: 'The letter to their new address is written',
   againNotSent: 'The letter to their new address did not go',
   waits: 'It has not gone yet.',
+  waitsInVain: 'Written. The removal tool does not send it now',
   nothingYet: 'Nothing has gone to this company yet.',
   to: (address: string) => `To ${address}`,
   formSent: 'Their form was filled in',

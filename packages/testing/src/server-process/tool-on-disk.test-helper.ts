@@ -12,6 +12,7 @@ import {
   type PersonId,
   type ReadRepliesResult,
   type ReplyTextReader,
+  type RequestRef,
   type SendOptions,
   type SendResult,
   type ShownLetter,
@@ -222,6 +223,11 @@ export class ToolOnDisk implements ServerGateway {
 
   /** No company of this one has a form. */
   listForms(): Promise<readonly WaitingForm[]> {
+    return Promise.resolve([]);
+  }
+
+  /** There is a checked way to every company of this one. */
+  listNotCovered(): Promise<readonly RequestRef[]> {
     return Promise.resolve([]);
   }
 

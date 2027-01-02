@@ -2,6 +2,7 @@ import {
   REPLY_DAMAGED,
   SIGNED_OUT_ADDRESS,
   mailProblemCode,
+  mapStatus,
   type DeliveryProblemAnswer,
   type MailProblem,
   type OnHoldAnswer,
@@ -72,6 +73,7 @@ import {
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
  * only so many more may go today. With `folder=unreadable`, nobody can read which letters went for certain after a
  * send that was cut off.
+ * With `not-covered`, the removal tool has no checked way for the first of her letters.
  * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
  * With `again`, the fourth letter goes once more, to a new address, and the one that waits for the first company
  * too. To `Quiet Example Lists` such a letter did not go.
@@ -339,6 +341,26 @@ if (asked.has('undone') && zoe !== undefined) {
         : letter,
   );
   zoe.mayArriveTwice = sent === undefined ? [] : [nameOf(sent)];
+}
+if (asked.has('not-covered') && zoe !== undefined) {
+  const ref = refOf(0);
+  const withMark = (letter: WaitingLetterAnswer): WaitingLetterAnswer =>
+    letter.ref === ref ? { ...letter, notCovered: true } : letter;
+  zoe.letters = zoe.letters.map(withMark);
+  zoe.requests = zoe.requests.map((request) =>
+    request.ref === ref
+      ? {
+          ...request,
+          status: mapStatus({
+            ...{ upstreamState: 'draft', hasFormSheet: false, ownPhoneCompany: false },
+            ...{ byHandOnly: false, answer: 'not_sent', reminderAfterDays: 30, regulator: null },
+            ...{ reminder: 'none', noLongerHandled: 'not-covered' },
+          }),
+          toDo: undefined,
+          waiting: request.waiting.map(withMark),
+        }
+      : request,
+  );
 }
 if (asked.has('acting') && zoe !== undefined) {
   zoe.runs = [{ ...run('run-9', 'act'), state: 'running' }];

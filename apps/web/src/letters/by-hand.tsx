@@ -34,7 +34,7 @@ export function LettersByHand(props: {
   const loaded = useAnswer(ROUTES.letters, useAskAbout(personId));
   const [said, say] = useSaid();
   const list = loaded.state === 'there' ? loaded.answer : undefined;
-  const letters = list?.letters ?? [];
+  const letters = (list?.letters ?? []).filter(({ notCovered }) => notCovered !== true);
   const count = letters.length;
   const letter = letters.find((one) => partOf(one) === open);
   const again = () => {

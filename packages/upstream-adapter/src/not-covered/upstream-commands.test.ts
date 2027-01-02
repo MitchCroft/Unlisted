@@ -22,9 +22,9 @@ const output = (script: string, args: readonly string[] = [], timeoutMs?: number
 
 describe('[upstream-as-dependency] one of the commands of upstream', () => {
   it('gives what it printed, and knows the folder and no mailbox', async () => {
-    expect(await output('echo "$1 $2"; echo "$FDB_HOME"; env | grep -c SMTP', ['a', 'b'])).toBe(
-      `a b\n${home}\n0\n`,
-    );
+    expect(
+      await output('echo "$1 $2"; echo "$FDB_HOME"; env | grep -c SMTP || true', ['a', 'b']),
+    ).toBe(`a b\n${home}\n0\n`);
   });
 
   it.each([

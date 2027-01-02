@@ -29,6 +29,7 @@ import {
 import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { REAL_TIMERS } from './real-timers.test-helper.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // Sending and reading mail on the real pinned release, with mail servers on this machine only: what
 // goes wrong there, and what the app then says (docs/research/upstream-findings.md, sections 5 and 7).
@@ -126,6 +127,7 @@ export function useLiveMail(): LiveMail {
     const gateway = new SubprocessUpstreamGateway({
       folders: { open: () => Promise.resolve(zoe.home) },
       client: new UpstreamMcpClient({ command: installation.mcp, logger }),
+      commands: NO_COMMANDS,
       inherited: { PATH: '/usr/bin:/bin' },
       runs: new RecordingRuns(),
       logger,

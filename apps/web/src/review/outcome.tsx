@@ -40,6 +40,7 @@ import {
   onlyCounted,
   planOf,
   stillThere,
+  toCheck,
 } from './plan.js';
 import { InDoubt, NotNotedNote, type NotNoted } from './in-doubt.js';
 import { texts, whyNot } from './texts.js';
@@ -164,7 +165,7 @@ export function OutcomePane(props: {
   const ending = endingOf(ended, tookAnother === ended.id);
   const owner = isOwner(person);
   const code = stopped?.problemCode;
-  const waiting = list.letters.filter(({ byHandOnly }) => !byHandOnly).length;
+  const waiting = toCheck(list.letters).length;
   const canAsk = owner && open.length === 0 && toTell.length === 0;
   const noAnswer = stopped?.why === 'server-unreachable';
   const isRest = ended.stillWait.length > 0 && ended.stillWait.length < ending.all;

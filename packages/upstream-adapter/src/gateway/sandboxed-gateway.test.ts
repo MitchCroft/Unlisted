@@ -21,6 +21,7 @@ import { fixtureText } from '../state/fixtures.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { EVERY_JOB, MAILBOX, MARKER_PASSWORD } from './every-method.test-helper.js';
 import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // The gateway with the real launcher, and a made-up package in the place of upstream. What a job can
 // reach is in ../mcp/sandboxed-jobs.test.ts. This is about what the app says when a job does not start,
@@ -61,6 +62,7 @@ function gatewayWith(command: JobCommand = sandboxed): SubprocessUpstreamGateway
   return new SubprocessUpstreamGateway({
     folders: { open: () => Promise.resolve(home) },
     client: new UpstreamMcpClient({ command, logger, stopGraceMs: 1_000 }),
+    commands: NO_COMMANDS,
     inherited: {},
     logger,
     mailCertificates: '/etc/ssl/certs/ca-certificates.crt',

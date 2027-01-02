@@ -21,9 +21,15 @@ export interface RequestSummary extends Pick<
   | 'remindedAt'
   | 'noticeDueAt'
   | 'sendRefused'
+  | 'noLongerHandled'
 > {
   /** A letter of this request waits that approving does not send, so the person sends it. */
   readonly byHandOnly: boolean;
+  /**
+   * Upstream has no checked way to reach the broker, and sends it nothing. Its record does not say so, so this is
+   * from the last time that the app asked (`ListNotCovered`), and `list` and `find` put it beside the rest.
+   */
+  readonly notCovered?: true;
   /** Left out while the app has not noted it. `oldDetailsOf` tells what it says of a text. */
   readonly details?: KnownDetails;
   /** The newest line of `log`. */

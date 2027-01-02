@@ -254,14 +254,19 @@ describe
         const form = await read(person);
         expect(status(form)).toMatchObject({ bucket: 'needs_you', label: 'Form needed' });
 
+        const forms = async () => {
+          const answer = (await person.call('fdb_forms')) as { forms: readonly object[] };
+          return answer.forms.length;
+        };
+        expect(await forms()).toBe(1);
+
         await person.call('fdb_skip_brokers', { text: ALPHA.name });
         const skipped = await read(person);
         expect(skipped).toMatchObject({ state: form.state, noLongerHandled: 'left-out' });
         expect(status(skipped)).toMatchObject({ bucket: 'closed', label: 'Left out' });
-        expect(await person.call('fdb_forms', { limit: '1', match: 'nobody' })).toMatchObject({
-          forms: [],
-        });
+        expect(await forms()).toBe(0);
         await person.call('fdb_skip_brokers', { text: ALPHA.name, undo: 'yes' });
+        expect(await forms()).toBe(1);
         expect(status(await read(person))).toEqual(status(form));
       });
 

@@ -38,6 +38,8 @@ import {
   isSameMark,
   letterRows,
   markText,
+  marked,
+  markedIn,
   numbersAfter,
   readKept,
   readNote,
@@ -64,6 +66,7 @@ const {
   readModel,
   reminderKeptBack,
   reply,
+  requestNotCovered,
   requestView,
   untoldNews,
 } = schema;
@@ -108,7 +111,7 @@ export class SqliteRequestRepository implements RequestRepository {
       const its = eq(requestView.personId, personId);
       const from = (which: SQL | undefined) =>
         tx.select(SUMMARY).from(requestView).where(which).orderBy(requestView.requestRef);
-      return toList(
+      const list = toList(
         modelOf(tx, personId),
         eachRow(() => from(its).all(), readSummary, {
           rows: () => requestIds(tx, its),
@@ -116,20 +119,21 @@ export class SqliteRequestRepository implements RequestRepository {
         }),
         notesOf(tx, personId),
       );
+      return markedIn(list, notCoveredOf(tx, personId));
     });
   }
 
   find(personId: PersonId, ref: RequestRef): Promise<RequestWithLetters | undefined> {
     return this.atOnce((tx) => {
       const [request] = requestsOf(tx, personId, readRequest, ref);
-      return request === undefined
-        ? undefined
-        : toRequestWithLetters(
-            personId,
-            request,
-            lettersOf(tx, personId, 'waiting', readWaiting, ref),
-            lettersOf(tx, personId, 'sent', readKept, ref),
-          );
+      if (request === undefined) return undefined;
+      const found = toRequestWithLetters(
+        personId,
+        request,
+        lettersOf(tx, personId, 'waiting', readWaiting, ref),
+        lettersOf(tx, personId, 'sent', readKept, ref),
+      );
+      return { ...found, request: marked(found.request, notCoveredOf(tx, personId)) };
     });
   }
 
@@ -147,7 +151,20 @@ export class SqliteRequestRepository implements RequestRepository {
         requestsOf(tx, personId, readSaved),
         lettersOf(tx, personId, 'waiting', readWaiting),
         lettersOf(tx, personId, 'sent', readKept),
+        notCoveredOf(tx, personId),
       );
+    });
+  }
+
+  saveNotCovered(personId: PersonId, refs: readonly RequestRef[]): Promise<boolean> {
+    return this.alone((tx) => {
+      if (!isThere(tx, personId)) return false;
+      tx.delete(requestNotCovered).where(eq(requestNotCovered.personId, personId)).run();
+      for (const those of inPortions([...new Set(refs)])) {
+        const rows = those.map((requestRef) => ({ personId, requestRef }));
+        tx.insert(requestNotCovered).values(rows).run();
+      }
+      return true;
     });
   }
 
@@ -400,6 +417,16 @@ export const answered = <Result>(work: () => Result): Promise<Result> =>
 
 const isThere = (tx: Transaction, personId: PersonId): boolean =>
   tx.select({ id: person.id }).from(person).where(eq(person.id, personId)).get() !== undefined;
+
+const notCoveredOf = (tx: Transaction, personId: PersonId): ReadonlySet<RequestRef> =>
+  new Set(
+    tx
+      .select({ ref: sql<unknown>`${requestNotCovered.requestRef}` })
+      .from(requestNotCovered)
+      .where(eq(requestNotCovered.personId, personId))
+      .all()
+      .flatMap(({ ref }) => (typeof ref === 'string' ? [asRequestRef(ref)] : [])),
+  );
 
 /** As they are stored: Drizzle fails for the whole query when one of them is damaged. */
 const keptBackOf = (db: Pick<Database, 'select'>, personId: PersonId): readonly RawKeptBackRow[] =>

@@ -39,6 +39,7 @@ import {
   type Replies,
   type RequestRef,
   type RequestRepository,
+  type RequestSummary,
   type SaidToHaveGone,
   type Sending,
   type SendingEnded,
@@ -142,7 +143,14 @@ export class LetterAnswers {
     const mayApprove = decision.via === 'owner';
     const maySeeMailbox = (await access.authorise(actor, personId, 'manage')).allowed;
     const { consent } = person;
-    const requestOf = new Map(stored.requests.map((request) => [request.ref, request]));
+    const requestOf = new Map(
+      stored.requests.map((request) => [
+        request.ref,
+        stored.notCovered?.has(request.ref) === true
+          ? { ...request, notCovered: true as const }
+          : request,
+      ]),
+    );
     const unclear = await this.unclearAnswers(actor, personId, stored.waiting);
     const look = await this.parts.remindersWait.lookOf(personId);
     const isOn = look !== undefined && (await isLookOn(this.parts.jobs, personId, look));
@@ -186,7 +194,9 @@ export class LetterAnswers {
     const decision = await this.parts.access.authorise(actor, personId, 'view');
     if (!decision.allowed) return { ok: false, reason: decision.reason };
     const last = await lastSend(this.parts, personId);
-    const { inDoubt, isAtWork, job, sending } = last;
+    const { requests, waiting } = await this.parts.requests.list(personId);
+    const { inDoubt, isAtWork, job } = last;
+    const sending = withoutNotCovered(last, requests);
     if (sending === undefined) return { ok: true, answer: { state: 'none' } };
     const sendId = sending === 'unreadable' ? inDoubt[0]?.sendId : sending.id;
     const its = inDoubt.filter((letter) => letter.sendId === sendId);
@@ -209,7 +219,6 @@ export class LetterAnswers {
       };
       return { ok: true, answer: { state, id, went: went.map(named), ...counts } };
     }
-    const { waiting } = await this.parts.requests.list(personId);
     const keptBack = await this.parts.keptBackReminders.of(personId);
     const stillWaits = new Set(withoutKeptBack(waiting, keptBack).map(letterName));
     const answer = {
@@ -513,6 +522,24 @@ const withoutTurn = ({ ended, letters }: StoredSending): readonly SendingLetter[
           // Of one with an answer, somebody was asked, and said that it did not go.
           part === 'send' && state === 'waits' && followUp === undefined && said === undefined,
       );
+
+/**
+ * A send without the letters that the removal tool has no checked way for. They are approved with the others,
+ * and nobody expected them to go.
+ */
+function withoutNotCovered(
+  { isAtWork, sending }: LastSend,
+  requests: readonly RequestSummary[],
+): LastSend['sending'] {
+  if (sending === undefined || sending === 'unreadable') return sending;
+  const notCovered = new Set(requests.flatMap((one) => (one.notCovered === true ? [one.ref] : [])));
+  const didNotGo = ({ said, state }: SendingLetter): boolean =>
+    said === undefined && (state === 'waits' || (isAtWork && state === 'open'));
+  return {
+    ...sending,
+    letters: sending.letters.filter((one) => !(notCovered.has(one.ref) && didNotGo(one))),
+  };
+}
 
 function endedAnswer(
   sending: StoredSending,
