@@ -335,6 +335,43 @@ said=$(docker compose run --rm --no-deps unlisted "$job_check" 2> /dev/null) || 
 expect_in 'jobs can run with these settings' 'Yes, jobs can run on this system.' "$said"
 expect 'nothing in the log is a warning or an error' '' "$(problems)"
 
+step 'The way back in for the only admin'
+
+# ask_app <path> <what is sent, as JSON>: prints the status of the answer.
+ask_app() {
+  curl --silent --output /dev/null --write-out '%{http_code}' --max-time 20 \
+    --header 'Origin: http://localhost:3000' --json "$2" "http://localhost:3000$1"
+}
+readonly cli=apps/server/src/way-back/cli.ts
+way_back=$(from_guide "$cli")
+readonly way_back
+said=$(must_fail 'without an admin' bash -c "$way_back")
+expect_in 'without an admin, it says what helps' 'No active admin has a password' "$said"
+code=$(docker compose logs --no-log-prefix unlisted | grep '"setupCode"' | tail -n 1 | jq --raw-output .setupCode)
+expect 'the first admin is there' 204 "$(ask_app /api/first-admin "$(jq --null-input --arg code "$code" \
+  '{code: $code, displayName: "Ann Example", email: "ann@example.org", password: "the old made-up password"}')")"
+said=$(bash -c "$way_back" 2>&1) || fail "The command for a new password says no: $said"
+expect_in 'the command of the guide shows a link' 'http://localhost:3000/link#' "$said"
+first=$(sed -n 's/^http.*#//p' <<< "$said" | tr -d '\r')
+# As somebody sees it, with a terminal.
+said=$(timeout 60 script --quiet --return --command "$way_back" /dev/null 2>&1) ||
+  fail "With a terminal it says no: $said"
+token=$(sed -n 's/^http.*#//p' <<< "$said" | tr -d '\r')
+expect 'also in a terminal, and this ends the one before' 409 "$(ask_app /api/links/look "{\"token\":\"$first\"}")"
+expect 'the link opens' 200 "$(ask_app /api/links/look "{\"token\":\"$token\"}")"
+expect 'and gives a new password' 204 \
+  "$(ask_app /api/links/password "{\"token\":\"$token\",\"password\":\"the new made-up password\"}")"
+expect 'with which the admin signs in' 200 \
+  "$(ask_app /api/session '{"email":"ann@example.org","password":"the new made-up password"}')"
+expect_not_in 'no link is in the log' "$first" "$(docker compose logs)"
+expect_not_in 'nor the other one' "$token" "$(docker compose logs)"
+said=$(must_fail 'the command in a container of its own' docker compose run --rm --no-deps unlisted "$cli")
+expect_in 'where the log would have the link, there is none' 'It would be in the log of this container' "$said"
+must_fail 'the command as root' docker compose exec --user 0 -T unlisted node --import tsx "$cli" > /dev/null
+expect 'all files of the database still belong to the app, and to nobody else' '600 1000:1000' \
+  "$(service sh -c 'stat -c "%a %u:%g" /data/unlisted.db*' | sort --unique)"
+expect 'nothing in the log is a warning or an error' '' "$(problems)"
+
 # ---------------------------------------------------------------------------------------------------
 step 'A job that writes letters, without a network'
 
@@ -414,6 +451,8 @@ export COMPOSE_FILE=docker-compose.yml:docker-compose.postgres.yml:no-way-out.ym
 up
 ok 'both become healthy'
 ask() { docker compose exec -T postgres psql --username unlisted --no-align --tuples-only --command "$1"; }
+said=$(must_fail 'the command for a new password' bash -c "$way_back")
+expect_in 'the command for a new password reads Postgres too' 'No active admin has a password' "$said"
 person=$(helper add-person)
 expect 'the data is in Postgres' 1 "$(ask 'select count(*) from person')"
 expect 'and there is no SQLite file' '' "$(service find /data -name '*.db')"

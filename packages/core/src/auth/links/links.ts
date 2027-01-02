@@ -38,7 +38,10 @@ export type LinkToMake =
   | {
       readonly purpose: 'new-password';
       readonly accountId: AccountId;
-      /** Whoever asks for one by mail, or for the command, has to choose which account that is. */
+      /**
+       * Whoever asks for one by mail, or for the command, has to choose which account that is. The command makes
+       * one only for an admin: an admin helps everybody else.
+       */
       readonly by: ByAdmin | 'visitor' | 'command';
     }
   | {
@@ -67,6 +70,8 @@ export type NoLinkMade =
   | 'account-not-active'
   /** The account signs in only with the service, so there is nothing to replace. Only for an admin to know. */
   | 'no-password'
+  /** The command is only for admins, and that account is none. */
+  | 'no-admin'
   /** Nobody vouches for the address of the account, so a mail there could let in somebody else. */
   | 'address-not-known';
 
@@ -211,7 +216,7 @@ export class Links<
     const reason = await repository.add(
       { ...link, tokenHash: tokens.hashOf(token) },
       this.entryForMade(asked, link),
-      (found) => whyNotMade(link, found),
+      (found) => whyNotMade(link, by, found),
     );
     if (reason !== undefined) return { ok: false, reason };
     // What stands after # is not sent to a server, so it gets into no log of one.
@@ -409,12 +414,14 @@ function entryForWithdrawn(
 
 function whyNotMade(
   { purpose, accountId, email, isSentByMail, madeBy }: StoredLink,
+  by: LinkToMake['by'],
   { account, hasPassword, isMakerAdmin, isAddressTaken }: FoundForNewLink,
 ): NoLinkMade | undefined {
   if (madeBy !== undefined && !isMakerAdmin) return 'not-allowed';
   if (accountId !== undefined) {
     if (account === undefined) return 'no-such-account';
     if (account.status !== 'active') return 'account-not-active';
+    if (by === 'command' && account.role !== 'admin') return 'no-admin';
     if (ruleOf(purpose).replacesPassword === true && !hasPassword) return 'no-password';
     // One for a new address goes there, and not to the one that the account has.
     const goesToAccount = isSentByMail && email === undefined;

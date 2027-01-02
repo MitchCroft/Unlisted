@@ -1,10 +1,9 @@
-import { ProblemError, type ProblemCode } from '@unlisted/core';
+import { ProblemError } from '@unlisted/core';
 import type { JobSettings } from '../config.js';
+import { inParts } from '../in-parts.js';
 import { checkKeyIsClosed } from './check-key-is-closed.js';
 import { describeJobLimits } from './describe-job-limits.js';
 import type { JobLimits } from './find-job-limits.js';
-
-const PAGE = 'https://github.com/MitchCroft/Unlisted/blob/main/docs/wiki/troubleshooting.md';
 
 export interface CheckAnswer {
   readonly text: string;
@@ -49,10 +48,4 @@ const ANSWERS: Readonly<Record<JobLimits['kind'], string>> = {
 function no(answer: string, error: unknown): CheckAnswer {
   if (!(error instanceof ProblemError)) throw error;
   return { text: inParts([answer, `${error.message}.`], error.problemCode), canJobsRun: false };
-}
-
-function inParts(parts: readonly string[], problemCode: ProblemCode | undefined): string {
-  const page =
-    problemCode === undefined ? [] : [`More under ${problemCode} on this page:\n${PAGE}`];
-  return [...parts, ...page].join('\n\n');
 }
