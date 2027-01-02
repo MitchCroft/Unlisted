@@ -1,5 +1,6 @@
 import {
   UnreadableSendingError,
+  calledOff,
   changesAtEnd,
   changesByAnswer,
   changesByList,
@@ -7,13 +8,18 @@ import {
   cutOff,
   decideAct,
   decideApproval,
+  decideMeaning,
   inDoubt,
   keepOnce,
   keptOf,
   letterName,
+  isLastSaid,
+  isTellingAbout,
+  isFor,
   isYesFor,
   remindersLeftOut,
   remindersLeftOutBy,
+  standingOf,
   undoneDecisions,
 } from '@unlisted/core';
 import type {
@@ -31,9 +37,14 @@ import type {
   JobToQueue,
   KeptLetter,
   LetterInDoubt,
+  MeaningResult,
+  MeaningToSave,
+  MeaningWord,
   NewAuditEntry,
   PastedAnswer,
   PersonId,
+  ReplyId,
+  RequestRef,
   Said,
   SaidOnPage,
   SameTextBefore,
@@ -63,10 +74,13 @@ import {
 import { toRow } from '../audit/audit-row.js';
 import { counted, queued } from '../jobs/job-row.js';
 import { fromJson } from '../notifications/stored-json.js';
+import { meaningColumns, saidIn, toAnswer } from '../replies/meaning-row.js';
 import { addPastedInSqlite } from '../replies/pasted-answers.js';
 import { inPortions } from '../requests/request-row.js';
 import {
+  answerRowsOf,
   answered,
+  giveOtherVersion,
   giveOtherVersions,
   keep,
   keepRemindersBack,
@@ -94,7 +108,7 @@ import {
   type LetterOfRow,
 } from './sending-row.js';
 
-const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
+const { auditEvent, job, letter, person, reply, sending, sendingLetter } = schema;
 
 const APPROVAL = { id: sending.id, fingerprint: sending.fingerprint };
 const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
@@ -200,6 +214,95 @@ export class SqliteSendingRepository implements SendingRepository {
       }
       return result;
     });
+  }
+
+  sayMeaning(
+    personId: PersonId,
+    said: MeaningToSave,
+    entry: NewAuditEntry,
+  ): Promise<MeaningResult> {
+    const { act, at, ref, replyId } = said;
+    return this.alone(personId, (tx) => {
+      const { id } = person;
+      const rows = answerRowsOf(tx, personId, ref);
+      const row = rows.find((each) => each.id === replyId);
+      const its = and(eq(reply.personId, personId), eq(reply.id, replyId));
+      const words = tx
+        .select({ text: sql<unknown>`${reply.text}` })
+        .from(reply)
+        .where(its)
+        .get();
+      const unfinished = tx
+        .select({ id: sending.id, jobId: sending.jobId, beganAt: sending.beganAt })
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNull(sending.endedAt)))
+        .get();
+      const jobState = unfinished && stateOf(tx, unfinished.jobId);
+      const send = isOpen(jobState) ? unfinished : undefined;
+      const isAnyWaiting = isLetterWaiting(tx, personId, ref);
+      const { endsSend, result } = decideMeaning(
+        {
+          isPersonThere: tx.select({ id }).from(person).where(eq(id, personId)).get() !== undefined,
+          reply: row && {
+            said: saidIn(personId, row),
+            text: typeof words?.text === 'string' ? words.text : undefined,
+          },
+          last: standingOf(rows.map((each) => toAnswer(personId, each))).last,
+          listVersion: modelOf(tx, personId).lettersVersion,
+          send: send && {
+            isAtWork: jobState === 'running' || send.beganAt !== null,
+            hasItsLetter: isAnyWaiting || lettersOf(tx, send.id as SendId).some(isFor(ref)),
+          },
+          inDoubt: doubtsOf(tx, personId).map(({ state }) => state),
+          isActing: isTellingAbout(
+            tx
+              .select({ about: sql<unknown>`${job.arguments}` })
+              .from(job)
+              .where(and(eq(job.personId, personId), eq(job.kind, 'act'), eq(job.state, 'running')))
+              .all()
+              .map(({ about }) => fromJson(about)),
+            ref,
+          ),
+        },
+        said,
+      );
+      if (result !== 'said' && result !== 'same') return result;
+      if (endsSend && send !== undefined) {
+        tx.update(sending)
+          .set(endedColumns(calledOff(at)))
+          .where(eq(sending.id, send.id))
+          .run();
+      }
+      if (result === 'said') {
+        tx.update(reply)
+          .set({
+            ...meaningColumns(personId, said),
+            readAt: sql`coalesce(${reply.readAt}, ${sql.param(at, reply.readAt)})`,
+          })
+          .where(its)
+          .run();
+        tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
+        // The list of letters is another one only when one of them is to this company.
+        (isAnyWaiting ? giveOtherVersions : giveOtherVersion)(tx, personId);
+      }
+      if (act !== undefined) {
+        const { about, job: added } = act;
+        tx.insert(job)
+          .values(queued({ ...added, personId, kind: 'act', arguments: about }))
+          .run();
+      }
+      return result;
+    });
+  }
+
+  isStillSaid(personId: PersonId, replyId: ReplyId, meaning: MeaningWord): Promise<boolean> {
+    return this.alone(personId, (tx) =>
+      isLastSaid(
+        answerRowsOf(tx, personId).map((row) => toAnswer(personId, row)),
+        replyId,
+        meaning,
+      ),
+    );
   }
 
   listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {
@@ -467,10 +570,20 @@ function doubtsOf(tx: Transaction, personId: PersonId): LetterInDoubt[] {
   return toDoubts(rows, first);
 }
 
-function isJobOpen(tx: Transaction, jobId: string): boolean {
-  const row = tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get();
-  return row?.state === 'queued' || row?.state === 'running';
-}
+const stateOf = (tx: Transaction, jobId: string): string | undefined =>
+  tx.select({ state: job.state }).from(job).where(eq(job.id, jobId)).get()?.state;
+const isOpen = (state: string | undefined): boolean => state === 'queued' || state === 'running';
+const isJobOpen = (tx: Transaction, jobId: string): boolean => isOpen(stateOf(tx, jobId));
+
+const isLetterWaiting = (tx: Transaction, personId: PersonId, ref: RequestRef): boolean =>
+  tx
+    .select({ number: letter.number })
+    .from(letter)
+    .where(
+      and(eq(letter.personId, personId), eq(letter.status, 'waiting'), eq(letter.requestRef, ref)),
+    )
+    .limit(1)
+    .get() !== undefined;
 
 /** Whether a job is open that may tell upstream something, and what those before it have left undone. */
 function actsOf(

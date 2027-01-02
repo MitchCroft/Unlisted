@@ -4,10 +4,13 @@ import {
   type KeptLetter,
   type KnownRequest,
   type ReplyLine,
+  type SaidAnswer,
+  type SaidMeaning,
   type ShownSummary,
   type TimelineEntry,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
+import type { WhoSaid } from '../audit/shown-accounts.js';
 
 export interface Happened {
   readonly request: KnownRequest;
@@ -20,6 +23,7 @@ export interface Happened {
   readonly counted?: CountedAsSent;
   /** When the person set the reminder aside, if none goes because of that. */
   readonly reminderLeftOut?: { readonly since: Date | undefined } | undefined;
+  readonly who: WhoSaid;
 }
 
 /**
@@ -27,7 +31,7 @@ export interface Happened {
  * no time at all: each of those stays behind what came before it in its own list.
  */
 export function timelineOf(happened: Happened): TimelineEntry[] {
-  const { request, replies, history } = happened;
+  const { request, replies, history, who } = happened;
   const said = new Set([...linesForOwnWords(history), ...linesOfMoreReminders(history)]);
   const shown = history.filter((line) => !said.has(line));
   const alsoStored = linesOfReplies(shown, replies);
@@ -43,7 +47,7 @@ export function timelineOf(happened: Happened): TimelineEntry[] {
     ...inOrder(notSentOf(happened)),
     ...inOrder(
       replies.map((reply) => {
-        const line = replyLine(reply, request.brokerName);
+        const line = replyLine(reply, request.brokerName, who);
         return { kind: 'reply', at: line.receivedAt, reply: line } as const;
       }),
     ),
@@ -53,7 +57,7 @@ export function timelineOf(happened: Happened): TimelineEntry[] {
 }
 
 /** That a reply is there, and nothing of what it says. */
-export const replyLine = (reply: ShownSummary, company: string): ReplyLine => ({
+export const replyLine = (reply: ShownSummary, company: string, who: WhoSaid): ReplyLine => ({
   id: reply.id,
   ref: reply.ref,
   company,
@@ -63,7 +67,14 @@ export const replyLine = (reply: ShownSummary, company: string): ReplyLine => ({
   waitsToBeRead: waitsToBeRead(reply),
   text: reply.origin === 'pasted' && reply.content === 'kept' ? 'pasted' : reply.content,
   ...(reply.mayBeTwice === true ? { mayBeTwice: true } : {}),
+  // When that is damaged, nobody has said anything that can be shown, and somebody can say it again.
+  ...(typeof reply.said === 'object' ? { said: saidAnswer(reply.said, who) } : {}),
 });
+
+export const saidAnswer = <Said extends SaidMeaning>(
+  { at, by, meaning }: Said,
+  who: WhoSaid,
+): SaidAnswer<Said['meaning']> => ({ meaning, by: who(by), at: at?.toISOString() });
 
 interface Placed {
   readonly entry: TimelineEntry;

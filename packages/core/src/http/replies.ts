@@ -1,13 +1,33 @@
+import type { ShownAccount } from '../audit/shown-entry.js';
 import type { FormProblem } from '../ports/upstream.js';
+import { MEANING_WORDS, type Meaning, type MeaningWord } from '../replies/meaning.js';
 import type {
   ForOwnerOnly,
   NoContentBecause,
   ReplyContent,
   ReplySummary,
 } from '../replies/reply.js';
+import type { WhyNoAnswer } from '../replies/say-meaning.js';
+import type { NamedLetter } from './letters.js';
 import type { RunAnswer } from './requests.js';
 import { route, type IsoTime } from './route.js';
-import { id, longText, object, oneOf, optional, type Meant, type Shape } from './shape.js';
+import { id, longText, object, oneOf, optional, type Shape } from './shape.js';
+
+/**
+ * What somebody here said that an answer means (#523). It is never the word of the company, so show it with who
+ * it was: "You said: ...", "Anna said: ...". What the app itself could tell stays in `ReplyLine.kind`.
+ */
+export interface SaidAnswer<Word extends MeaningWord = MeaningWord> {
+  readonly meaning: Word;
+  /** Only the owner of the person gets the names of others. */
+  readonly by: ShownAccount;
+  /** Undefined when nobody knows. */
+  readonly at: IsoTime | undefined;
+}
+/** What counts for a request now: no answer with a meaning of its own has come since. */
+export interface SaidOfRequest extends SaidAnswer<Meaning> {
+  readonly replyId: string;
+}
 
 export interface ReplyLine {
   readonly id: string;
@@ -29,6 +49,8 @@ export interface ReplyLine {
    * can be one reply of the company.
    */
   readonly mayBeTwice?: true;
+  /** What somebody said that it means. It stays here when a later answer has ended what it does. */
+  readonly said?: SaidAnswer;
 }
 
 /** A stranger wrote it: show it as plain text, and follow no link in it. */
@@ -43,6 +65,38 @@ export interface ReplyAnswer extends ReplyLine {
   readonly textMark?: string;
   /** The removal tool wrote an answer, and knows no address for it. The person can send it. Not told yet. */
   readonly answerToSendByHand: { readonly subject: string; readonly text: string } | undefined;
+  /**
+   * Whoever asks may say what it means (`sayWhatReplyMeans`). Left out, show no buttons: the app can tell by
+   * itself, the company has written again since or has settled the request, or they may not read the answer.
+   */
+  readonly canSayMeaning?: CanSayMeaning;
+}
+
+export interface CanSayMeaning {
+  /** Of all that is shown here. Send it back as `seen`, so that nobody speaks about what they did not see. */
+  readonly mark: string;
+  /**
+   * Letters to this company that wait. Show them: with `deleted`, `nothing` or `refused` all of them are taken out,
+   * and with `not-sure` the answer that declines to give more details. They do not come back by themselves. While
+   * there are some, only the owner can say something.
+   */
+  readonly takesOut: readonly NamedLetter[];
+  /**
+   * With `details`, no answer is written, for this reason. Left out when the removal tool is asked for one.
+   */
+  readonly noAnswerBecause?: WhyNoAnswer;
+}
+
+/** What came of it. What somebody said is saved in any case. */
+export interface MeaningAnswer {
+  readonly said: SaidAnswer;
+  /**
+   * The job that takes letters out, or that has the answer that declines written. Left out when there is nothing to
+   * do. It can still fail with a reason (`RunAnswer.outcome`), and what was said stays.
+   */
+  readonly run?: RunAnswer;
+  /** Only with `details`: none is written, so the person has to answer from their own mailbox. */
+  readonly noAnswerBecause?: WhyNoAnswer;
 }
 
 export interface RepliesAnswer {
@@ -65,9 +119,8 @@ export interface RepliesAnswer {
   readonly choiceIsDamaged: boolean;
 }
 
-const meaning = oneOf('done', 'no-record', 'identity', 'details', 'refused', 'form', 'nothing');
-/** What the person says a reply means, when the app could not tell. */
-export type ReplyMeaning = Meant<typeof meaning>;
+/** What the person says a reply means, when the app could not tell. `not-sure` takes back what was said before. */
+const meaning = oneOf(...MEANING_WORDS);
 
 /** As long as the longest text that is kept of a mail. */
 const pasted = longText(100_000);
@@ -107,11 +160,17 @@ export const replyRoutes = {
     url: '/api/people/:personId/replies/:replyId/read',
     access: { person: 'manage' },
   }),
-  sayWhatReplyMeans: route<RunAnswer>()({
+  /**
+   * It counts for this one answer, and only while it is the newest one that is more than a receipt. Refused with
+   * `changed-since` when something is not as it was on the screen, also when somebody else has said something
+   * meanwhile: load it again. With `only-the-owner` for somebody who may not read the answer, or while a letter
+   * waits. With `still-telling`, the removal tool is at work for this request: ask again soon.
+   */
+  sayWhatReplyMeans: route<MeaningAnswer>()({
     method: 'POST',
     url: '/api/people/:personId/replies/:replyId/meaning',
     access: { person: 'manage' },
-    body: object({ meaning }),
+    body: object({ meaning, seen: id }),
   }),
   /**
    * Words for the history only. The removal tool never gets them. They take the place of words that were

@@ -18,9 +18,10 @@ export interface JobArguments {
   /**
    * `act`: what the person decided. `add-reply` is an answer that they pasted: the text is stored in a place
    * of its own, by the id of the job (`PastedAnswerRepository`). With `letters`, the person said that they
-   * sent this one letter themselves, and that is marked first.
+   * sent this one letter themselves, and that is marked first. `decline-details` has the removal tool write its
+   * answer to a company that wants an ID or more details, because somebody said so of `reply` (#523).
    */
-  readonly action?: 'set-aside' | 'mark-sent' | 'report-form' | 'add-reply';
+  readonly action?: 'set-aside' | 'mark-sent' | 'report-form' | 'add-reply' | 'decline-details';
   /**
    * `act`: the letters or forms that it is about. Each is upstream's reference of the request, with
    * upstream's name for a follow-up behind it: `req-549c0580` or `req-549c0580:final-notice`.
@@ -33,6 +34,8 @@ export interface JobArguments {
   readonly shown?: readonly string[];
   /** `act`: what is wrong with a form. */
   readonly problem?: 'demands-id' | 'broken' | 'asks-for-more' | 'try-again';
+  /** `act`: the id that the app gave a reply of a company. Nothing else about it is here. */
+  readonly reply?: string;
   /** `test_mailbox`: the id that the app gave the mailbox. Nothing else about it is here. */
   readonly mailbox?: string;
 }
@@ -92,10 +95,11 @@ const CHECKS = new Map<string, (value: unknown) => boolean>(
     atMostLetters: isCount,
     atMostForms: isCount,
     approved: matches(SHA_256),
-    action: oneOf('set-aside', 'mark-sent', 'report-form', 'add-reply'),
+    action: oneOf('set-aside', 'mark-sent', 'report-form', 'add-reply', 'decline-details'),
     letters: (value) => Array.isArray(value) && value.every(isLetter),
     shown: (value) => Array.isArray(value) && value.every(matches(SHA_256)),
     problem: oneOf('demands-id', 'broken', 'asks-for-more', 'try-again'),
+    reply: matches(APP_ID),
     mailbox: matches(APP_ID),
   } satisfies Record<keyof JobArguments, (value: unknown) => boolean>),
 );

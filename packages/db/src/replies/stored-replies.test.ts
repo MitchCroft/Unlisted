@@ -5,8 +5,10 @@ import { inspect } from 'node:util';
 import {
   ReplyKeeper,
   asAccountId,
+  asAuditEntryId,
   asPersonId,
   asReplyId,
+  asRequestRef,
   type PersonId,
   type ReplyRepository,
 } from '@unlisted/core';
@@ -20,6 +22,7 @@ import { preparePostgres, type PostgresDatabase } from '../postgres.js';
 import { createRequestRepository } from '../requests/index.js';
 import { keptBackRow } from '../requests/kept-back-row.js';
 import { seedPeople, testDatabases } from '../requests/test-support.js';
+import { createSendingRepository } from '../sendings/index.js';
 import { openSqlite } from '../sqlite.js';
 import {
   APP,
@@ -590,11 +593,12 @@ describe('[reply-text] an older backup of a SQLite database that is put back', (
 });
 
 /** The columns that a reply had until version 7 of the database. No app ever wrote one. */
-const OLD_REPLY = (dialect: Dialect): SQL => {
+const OLD_REPLY = (dialect: Dialect, kind = 'wants_id', hasStoredAt = false): SQL => {
   const time = dialect === 'sqlite' ? String(START.getTime()) : `'${START.toISOString()}'`;
+  const [column, value] = hasStoredAt ? [', stored_at', `, ${time}`] : ['', ''];
   return sql.raw(`insert into reply
-    (id, person_id, request_ref, received_at, class, sender, subject, text) values
-    ('r1', '${ann}', 'alpha', ${time}, 'wants_id', 'privacy@broker.example.org', 'Re: Request', 'Text')`);
+    (id, person_id, request_ref, received_at, class, sender, subject, text${column}) values
+    ('r1', '${ann}', 'alpha', ${time}, '${kind}', 'privacy@broker.example.org', 'Re: Request', 'Text'${value})`);
 };
 /** Ann, with the columns that there were in version 1. */
 async function seedOldPeople(database: SqliteAppDatabase, dialect: Dialect): Promise<void> {
@@ -711,9 +715,9 @@ describe.each([
       const open = await databaseIn(folder);
       const first = await open(older);
       await seedOldPeople(first, dialect);
-      const { reminderKeptBack, reply: replies } = first.schema;
+      const { reminderKeptBack } = first.schema;
       await first.db.insert(reminderKeptBack).values(keptBackRow(ann, 'alpha', 'left-out', START));
-      await first.db.insert(replies).values(oldText('r1', ann));
+      await run(first, OLD_REPLY(dialect, 'unclear', true));
       await first.close();
 
       const database = await open();
@@ -722,6 +726,7 @@ describe.each([
         expect(await createRequestRepository(database).listKeptBack(ann)).toEqual({
           requests: new Map([['alpha', { reason: 'left-out', since: START }]]),
           damaged: [],
+          answers: new Map([['alpha', { id: 'r1', isClear: false }]]),
         });
         expect((await repository.find(ann, id('r1')))?.content).toMatchObject({ text: 'Text' });
         expect(await repository.keptFor(ann)).toBe(365);
@@ -733,6 +738,59 @@ describe.each([
       }
     });
   });
+
+  const storedAtSince = all.findIndex((file) => file.includes('stored_replies')) + 1;
+  const withoutMeaning = all
+    .slice(
+      0,
+      all.findIndex((file) => file.includes('what_an_answer_means')),
+    )
+    .map((_file, at) => at + 1);
+  it.each(withoutMeaning)(
+    'has nobody who said what it means after version %d, and somebody can say it',
+    async (version) => {
+      await withTempFolder(async (folder) => {
+        const older = join(folder, 'older-migrations');
+        await cp(migrationsFolderFor(dialect), older, { recursive: true });
+        await keepFirstMigrations(older, version);
+        const open = await databaseIn(folder);
+        const first = await open(older);
+        await seedOldPeople(first, dialect);
+        await run(first, OLD_REPLY(dialect, 'unclear', version >= storedAtSince));
+        await first.close();
+
+        const database = await open();
+        try {
+          const replies = createReplyRepository(database);
+          const requests = createRequestRepository(database);
+          expect(await replies.find(ann, id('r1'))).not.toHaveProperty('said');
+          const nothingSaid = new Map([['alpha', { id: 'r1', isClear: false }]]);
+          const before = await requests.listKeptBack(ann);
+          expect(before).toEqual({ requests: new Map(), damaged: [], answers: nothingSaid });
+
+          const [ref, by] = [asRequestRef('alpha'), asAccountId('owner')];
+          const listVersion = (await requests.load(ann))?.lettersVersion ?? '';
+          const said = await createSendingRepository(database, APP.clock).sayMeaning(
+            ann,
+            {
+              ...{ replyId: id('r1'), ref, meaning: 'deleted', by, at: START },
+              seen: { meaning: undefined, text: 'Text', listVersion },
+            },
+            {
+              id: asAuditEntryId('00000007-0000-4000-8000-000000000001'),
+              ...{ personId: ann, accountId: undefined, action: 'answer-meaning-said' },
+              details: { request: 'req-00000001', before: 'nobody-said', now: 'deleted' },
+            },
+          );
+          expect(said).toBe('said');
+          const { requests: keptBack } = await requests.listKeptBack(ann);
+          expect(keptBack).toEqual(new Map([['alpha', { reason: 'said', since: START }]]));
+        } finally {
+          await database.close();
+        }
+      });
+    },
+  );
 
   // Until version 15 there was only a switch.
   it.each([8, 9, 10, 11, 12, 13, 14, 15])(

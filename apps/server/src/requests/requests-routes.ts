@@ -37,7 +37,9 @@ export function installRequestsRoutes(
   addRoute(app, ROUTES.letReminderGo, async ({ actor, personId, params, reply }) => {
     const ref = asRequestRef(params.ref ?? '');
     const result = await requestAnswers.letReminderGo(actor, personId, ref);
-    return result.ok ? reply.code(204).send() : no(reply, result.reason);
+    if (!result.ok) return no(reply, result.reason);
+    const { stillKeptBack } = result;
+    return stillKeptBack === undefined ? {} : { stillKeptBack };
   });
 
   addRoute(app, ROUTES.runs, async ({ actor, personId, reply }) =>

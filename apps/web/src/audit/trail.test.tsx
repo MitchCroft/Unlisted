@@ -235,6 +235,32 @@ describe('[audit-trail] the sentence for each action', () => {
     ]);
   });
 
+  it('[reply-classes] says what somebody said that an answer means, and what it was before', async () => {
+    const said = (
+      before: 'nobody-said' | 'deleted',
+      now: 'deleted' | 'not-sure',
+      company?: string,
+    ): TrailLine => ({
+      ...{ at: NOW, by: YOU },
+      what: {
+        action: 'answer-meaning-said',
+        details: { request: company === undefined ? {} : { company }, before, now },
+      },
+    });
+    await openApp(
+      AT,
+      withTrail(said('nobody-said', 'deleted', 'Made-up Data'), said('deleted', 'not-sure')),
+    );
+    expect(items()).toEqual([
+      expect.stringMatching(
+        /You said what an answer of Made-up Data means: they say they have removed it\.$/,
+      ),
+      expect.stringMatching(
+        /You said what an answer means: not sure\. Before, it was: they say they have removed it\.$/,
+      ),
+    ]);
+  });
+
   it('never has a name for a company or an account that is gone', async () => {
     await openApp(
       AT,

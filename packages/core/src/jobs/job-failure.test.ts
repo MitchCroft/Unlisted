@@ -61,6 +61,9 @@ describe('[job-cycle] why a job failed', () => {
         'again.',
       'letters-changed':
         'Something had changed since you looked, so some of it stayed as it was. Look at it again.',
+      'no-answer-written':
+        'The removal tool wrote no answer to this company, so none waits here. What you said about their answer is ' +
+        'noted. If you want to answer them, do it from your own mailbox.',
       'which-request':
         'The text names another request than the one it was added to, so nothing was noted. Add it to ' +
         'the request that it answers.',
@@ -109,6 +112,8 @@ describe('[job-cycle] why a job failed', () => {
             'which-request',
             'still-waits',
             'same-answer',
+            // An answer that the removal tool was to write, and did not.
+            'no-answer-written',
             // The page with the letters says it of each one.
             'nothing-sent',
             'sending-stopped',
