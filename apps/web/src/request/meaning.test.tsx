@@ -718,6 +718,8 @@ describe('[dashboard] what somebody said, among the numbers and lists', () => {
     expect(overview()).toHaveTextContent(
       'For 1 of them, somebody here said that the answer means it. Unlisted cannot check that.',
     );
+    expect(overview()).toHaveTextContent(/\d count as settled\./);
+    expect(overview()).not.toHaveTextContent('say it is settled');
   });
 
   it('is the reason beside a complaint', async () => {

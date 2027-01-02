@@ -88,6 +88,9 @@ export const texts = {
         : `The letters to ${String(counted)} of them only count as sent. Nobody knows whether they went.`,
   settled: (count: number) =>
     count === 1 ? '1 says it is settled.' : `${String(count)} say it is settled.`,
+  /** Where somebody here said it of some of them, so not every company did. */
+  countsAsSettled: (count: number) =>
+    count === 1 ? '1 counts as settled.' : `${String(count)} count as settled.`,
   cannotCheck: 'Unlisted cannot check that.',
   /** So many of them are there because of what somebody said that an answer means. */
   saidHere: (said: number, all: number) =>

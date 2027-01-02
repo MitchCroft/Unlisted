@@ -53,7 +53,8 @@ export function TheRest(props: {
     return count <= 0 ? [] : [texts.saidHere(count, left(group))];
   };
   const [canComplain] = saidIn('needs_escalation');
-  const settled = [...saidIn('they_say_resolved'), texts.cannotCheck].join(' ');
+  const settledHere = saidIn('they_say_resolved');
+  const settled = [...settledHere, texts.cannotCheck].join(' ');
   if (total === 0) return null;
   const { waitingForCounted: counted } = overview;
   return (
@@ -70,7 +71,12 @@ export function TheRest(props: {
               texts.countedOf(counted, left('waiting_on_broker')),
             )}
         <NextDates personId={person.id} next={overview.next} now={now} />
-        {row('they_say_resolved', texts.settled, BUCKET_ICONS.they_say_resolved, settled)}
+        {row(
+          'they_say_resolved',
+          settledHere.length === 0 ? texts.settled : texts.countsAsSettled,
+          BUCKET_ICONS.they_say_resolved,
+          settled,
+        )}
         {row('closed', texts.closed, BUCKET_ICONS.closed)}
         {row('unknown', texts.unknown, 'warning')}
       </Rows>
