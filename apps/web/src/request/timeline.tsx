@@ -1,8 +1,8 @@
-import { useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import type { PersonLine, ReplyAnswer, ReplyLine, RequestAnswer } from '@unlisted/core';
 import { isOwner } from '../navigation/people.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
-import type { Loaded } from '../server/use-server.js';
+import type { Again, Loaded } from '../server/use-server.js';
 import {
   capital,
   daysBetween,
@@ -52,12 +52,15 @@ export function Timeline(props: {
     reply: ReplyLine,
     from: Loaded<ReplyAnswer>,
     readIn: 'app' | 'mailbox' | undefined,
+    isRequestOld: boolean,
   ) => ReactElement;
+  /** Asks for the request once more, until an answer has come. */
+  readonly again: Again;
   /** Somebody has read a reply. */
   readonly onRead: (says?: string) => void;
 }): ReactElement {
   const { person, request, above, now, addText, changeText, timesChanged, onRead } = props;
-  const { meaning } = props;
+  const { again, meaning } = props;
   const unclear = unclearIn(request)?.id;
   const { damagedToRead } = request;
   /** `rest` is the same as `complete`, asked for with the button that leads to the events before. */
@@ -85,6 +88,8 @@ export function Timeline(props: {
             <OpenReply
               key={timesChanged}
               person={person}
+              request={request}
+              again={again}
               reply={reply}
               changeText={changeText}
               meaning={meaning}
@@ -212,18 +217,32 @@ export function Timeline(props: {
 /** What a reply says, and the button that says that somebody has read it. */
 function OpenReply(props: {
   readonly person: PersonLine;
+  readonly request: RequestAnswer;
+  readonly again: Again;
   readonly reply: ReplyLine;
   readonly changeText: (reply: ReplyLine, from: Loaded<ReplyAnswer>) => ReactElement | null;
   readonly meaning: (
     reply: ReplyLine,
     from: Loaded<ReplyAnswer>,
     readIn: 'app' | 'mailbox' | undefined,
+    isRequestOld: boolean,
   ) => ReactElement;
   readonly onRead: (says?: string) => void;
 }): ReactElement {
-  const { person, reply, changeText, meaning, onRead } = props;
+  const { person, request, again, reply, changeText, meaning, onRead } = props;
   const words = useWords(person.id, reply, canAskWithoutText(person, reply));
   const readIn = readInOf(reply, words);
+  // It can be opened long after the page was loaded. Whoever says what it means has to see first what somebody
+  // else has said since, and what comes of reminders now. So the request is asked for after the answer.
+  const isAsked = words.state === 'there' && words.answer.canSayMeaning !== undefined;
+  const [requestBefore] = useState(request);
+  const askAgain = useRef(again);
+  useEffect(() => {
+    askAgain.current = again;
+  }, [again]);
+  useEffect(() => {
+    if (isAsked) void askAgain.current();
+  }, [isAsked]);
   return (
     <>
       {/* The line above says why there is none. */}
@@ -231,7 +250,7 @@ function OpenReply(props: {
         <ShownWords reply={reply} from={words} />
       ) : null}
       {changeText(reply, words)}
-      {meaning(reply, words, readIn)}
+      {meaning(reply, words, readIn, request === requestBefore)}
       {mayBeAsked(person, reply, words) ||
       readIn === undefined ||
       !canMarkRead(person, reply) ? null : (

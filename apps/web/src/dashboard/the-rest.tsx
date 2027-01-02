@@ -5,7 +5,7 @@ import { pageOf, type Group } from '../navigation/people.js';
 import { longDay, startOfDay, until } from '../time/dates.js';
 import { BUCKET_ICONS, DateRow, ListPart, Row, Rows, ShowAll, type IconName } from '../ui/index.js';
 import { texts } from './texts.js';
-import { groupOf } from './things.js';
+import { groupOf, saidForGroup } from './things.js';
 import { spanOf, together, trackOf } from './tracks.js';
 
 /** More dates than this are not shown at first. */
@@ -49,7 +49,7 @@ export function TheRest(props: {
   const saidIn = (group: 'they_say_resolved' | 'needs_escalation'): string[] => {
     const count =
       overview.saidHere[group] -
-      busy.filter((line) => line.said !== undefined && groupOf(line) === group).length;
+      busy.filter((line) => saidForGroup(line) !== undefined && groupOf(line) === group).length;
     return count <= 0 ? [] : [texts.saidHere(count, left(group))];
   };
   const [canComplain] = saidIn('needs_escalation');

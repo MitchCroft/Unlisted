@@ -206,6 +206,7 @@ function Whole(props: {
     reply: ReplyLine,
     from: Loaded<ReplyAnswer>,
     where: 'app' | 'mailbox' | undefined,
+    isRequestOld = false,
   ): ReactElement => (
     <Meaning
       person={person}
@@ -213,6 +214,7 @@ function Whole(props: {
       reply={reply}
       words={from}
       readIn={where}
+      isRequestOld={isRequestOld}
       says={{
         ...says,
         say: (replyId, word, mark) => {
@@ -314,6 +316,7 @@ function Whole(props: {
         changeText={changeText}
         timesChanged={timesChanged}
         meaning={meaning}
+        again={again}
         onRead={changed}
       />
       <ForExperts request={request} />
@@ -347,7 +350,10 @@ function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElem
   return (
     <Details summary={texts.details}>
       <Facts facts={facts.filter(({ value }) => value !== undefined)} />
-      {request.said === undefined ? null : <SmallText>{meaningTexts.stillWaits}</SmallText>}
+      {/* With `details` it was asked to answer, and the request goes on. */}
+      {request.said === undefined || request.said.meaning === 'details' ? null : (
+        <SmallText>{meaningTexts.stillWaits}</SmallText>
+      )}
       {notes.length === 0 ? null : (
         <Section title={texts.notes}>
           {isAnyCounted ? <SmallText>{texts.notesCounted}</SmallText> : null}

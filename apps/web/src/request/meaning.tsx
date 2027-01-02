@@ -16,7 +16,7 @@ import { useIsOwn } from '../navigation/account.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { MarkRead, canMarkRead } from '../replies/mark-read.js';
-import { useLookAgain } from '../server/use-look-again.js';
+import { EACH_SECOND, useLookAgain } from '../server/use-look-again.js';
 import type { Again, Loaded } from '../server/use-server.js';
 import { longDay } from '../time/dates.js';
 import { Button, Buttons, Card, Note, Outcome, Press, Presses, Problem } from '../ui/index.js';
@@ -79,19 +79,28 @@ export function Meaning(props: {
   /** Where somebody can read it. */
   readonly readIn: 'app' | 'mailbox' | undefined;
   readonly says: SaysMeaning;
+  /** The request can be from before the answer, and is asked for once more. */
+  readonly isRequestOld?: boolean;
   /** Asks for the request and the answer once more. */
   readonly again: Again;
   readonly onRead: (says?: string) => void;
 }): ReactElement | null {
   const { person, request, reply, words, readIn, says, again, onRead } = props;
+  const { isRequestOld = false } = props;
   const isOwn = useIsOwn(person.id);
   const [isChanging, setIsChanging] = useState(false);
   const pressed = says.pressed?.replyId === reply.id ? says.pressed : undefined;
   const isNotKnown = pressed?.end?.kind === 'lost' && !isShown(pressed, request);
   useLookAgain(isNotKnown, again);
-  const can = words.state === 'there' ? words.answer.canSayMeaning : undefined;
+  const loaded = words.state === 'there' ? words.answer : undefined;
+  // The answer and the request come one after the other, and somebody else can say something in between. The mark
+  // is of the answer, so a press would count although the page shows what the request had before.
+  const isOneOlder = loaded !== undefined && !isSameSaid(loaded.said, reply.said);
+  useLookAgain(isOneOlder, again, EACH_SECOND);
+  const isLooking = (isOneOlder || isRequestOld) && loaded?.canSayMeaning !== undefined;
+  const can = isLooking ? undefined : loaded?.canSayMeaning;
   const said = request.said?.replyId === reply.id ? request.said : undefined;
-  if (said === undefined && can === undefined) return null;
+  if (said === undefined && can === undefined && !isLooking) return null;
 
   const name = person.displayName;
   const about = (facts: CanSayMeaning): About => ({
@@ -116,10 +125,16 @@ export function Meaning(props: {
     ) : null;
   const came = (
     <>
+      {isLooking ? <p>{texts.looking}</p> : null}
       <Outcome>{pressed?.step === 'at-work' ? texts.seeingTo : undefined}</Outcome>
       {pressed?.end === undefined || (pressed.end.kind === 'lost' && !isNotKnown) ? null : (
-        <NotAllDone person={person} meaning={pressed.meaning} end={pressed.end} />
+        <NotAllDone person={person} request={request} meaning={pressed.meaning} end={pressed.end} />
       )}
+      {pressed?.isOtherTooEarly === true ? (
+        <Note kind="warning" title={texts.tooEarly}>
+          <p>{texts.tooEarlyText}</p>
+        </Note>
+      ) : null}
     </>
   );
   const choices = (words: readonly MeaningWord[], facts: CanSayMeaning) =>
@@ -135,14 +150,20 @@ export function Meaning(props: {
     ));
 
   if (said === undefined) {
-    if (can === undefined) return null;
+    if (can === undefined) {
+      return (
+        <Card look="soft" title={texts.title}>
+          {came}
+        </Card>
+      );
+    }
     const read = canMarkRead(person, reply) && readIn !== undefined && (
       <MarkRead
         personId={person.id}
         replies={[reply.id]}
         readIn={readIn}
         onRead={onRead}
-        {...(isForOwner ? {} : { does: whatReadingDoes(about(can)) })}
+        does={whatReadingDoes(about(can))}
       />
     );
     return (
@@ -164,7 +185,7 @@ export function Meaning(props: {
           <>
             {onlyOwner}
             {came}
-            {read}
+            {read === false ? null : <Presses name={texts.title}>{read}</Presses>}
           </>
         )}
       </Card>
@@ -224,6 +245,10 @@ export function Meaning(props: {
   );
 }
 
+/** Whether two answers of the server have the same about what somebody said. */
+const isSameSaid = (one: ReplyLine['said'], other: ReplyLine['said']): boolean =>
+  one?.meaning === other?.meaning && one?.at === other?.at;
+
 /** Whether the page shows by now what somebody said. Then a lost answer is no question any more. */
 const isShown = ({ meaning, replyId }: Pressed, { said }: RequestAnswer): boolean =>
   meaning === 'not-sure'
@@ -233,10 +258,11 @@ const isShown = ({ meaning, replyId }: Pressed, { said }: RequestAnswer): boolea
 /** Why it is not noted, or what is left of it, and what to do now. */
 function NotAllDone(props: {
   readonly person: PersonLine;
+  readonly request: RequestAnswer;
   readonly meaning: MeaningWord;
   readonly end: NotAll;
-}): ReactElement {
-  const { person, meaning, end } = props;
+}): ReactElement | null {
+  const { person, request, meaning, end } = props;
   const name = person.displayName;
   const owns = isOwner(person);
   if (end.kind === 'lost') {
@@ -248,6 +274,16 @@ function NotAllDone(props: {
   }
   if (end.kind === 'not-done') {
     const { run } = end;
+    if (meaning === 'not-sure' && !request.waiting.some(isDecline)) return null;
+    // Only a reminder can be left, which is shown to nobody and never goes (decision 0038). So there is nothing
+    // to do about it, whatever is known of the work.
+    if (meaning !== 'not-sure' && meaning !== 'details' && request.waiting.length === 0) {
+      return (
+        <Note kind="done" title={texts.noted}>
+          <p>{texts.reminderStays}</p>
+        </Note>
+      );
+    }
     if (run === undefined) {
       return (
         <Note kind="error" title={texts.workNotKnown}>

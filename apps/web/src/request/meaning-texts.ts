@@ -52,7 +52,8 @@ export const texts = {
   canComplain: 'You can complain, if you like.',
   writes: (check: string) =>
     `Unlisted writes one answer that declines. It waits for ${check} before it goes.`,
-  insteadOfReminder: 'The reminder that waits is taken out for it.',
+  insteadOfReminder: (check: string) =>
+    `The reminder that waits is taken out for it. Another one can come later, and waits for ${check} too.`,
   isWritten: (check: string) =>
     `An answer that declines is written. It waits for ${check} before it goes.`,
   notWritten: 'No answer that declines is written.',
@@ -100,6 +101,10 @@ export const texts = {
   noting: 'Noting it…',
   noted: 'Your word is noted',
   seeingTo: 'It is noted. Unlisted is seeing to the letter.',
+  tooEarly: 'Your second press came too early, and was not sent.',
+  tooEarlyText: 'If you want to say something else than the first time, press again.',
+  looking:
+    'Unlisted is looking whether somebody has said what it means since you opened this page. Until it knows, nobody can say it here.',
 
   // Who can
   onlyOwner: (letters: string, count: number, name: string) =>
@@ -127,6 +132,8 @@ export const texts = {
   letterStays: 'What you said is noted, and a letter still waits',
   letterStaysText: (isOwner: boolean, name: string) =>
     `It goes only if ${isOwner ? 'you approve it. You can set it aside yourself' : `whoever added ${name} approves it. They can set it aside`}.`,
+  reminderStays:
+    'A reminder that could not be taken out does not go: Unlisted takes it out before it sends anything.',
   workNotKnown: 'What you said is noted. Nobody knows yet whether the letter was seen to',
   workNotKnownText: 'Load this page again after a while, and look which letters wait.',
   stillWaits:
@@ -185,7 +192,7 @@ export function whatItDoes(meaning: MeaningWord, about: About): string {
         return `${answerOf(about)} ${reminderAfter(about)}`;
       }
       return takesOut.some(({ kind }) => kind === 'reminder')
-        ? `${texts.writes(check)} ${texts.insteadOfReminder}`
+        ? `${texts.writes(check)} ${texts.insteadOfReminder(check)}`
         : `${texts.writes(check)} ${reminderAfter(about)}`;
     case 'not-sure': {
       const { said } = request;

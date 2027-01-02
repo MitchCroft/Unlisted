@@ -5,6 +5,7 @@ import { nameOfGroup } from '../navigation/places.js';
 import { longDay, shortDay, startOfDay } from '../time/dates.js';
 import { BUCKET_ICONS, Row, RowGroup, RowPart, Rows, ShowAll, type IconName } from '../ui/index.js';
 import { texts } from './texts.js';
+import { saidForGroup } from './things.js';
 import { together } from './tracks.js';
 
 export interface GroupsProps {
@@ -44,7 +45,7 @@ export function hintOf(group: Group, lines: readonly RequestLine[]): string {
       ? groupHint.waitingWithCounted
       : groupHint.waiting;
   }
-  const isAnySaid = lines.some(({ said }) => said !== undefined);
+  const isAnySaid = lines.some((line) => saidForGroup(line) !== undefined);
   if (isAnySaid && group === 'they_say_resolved') return groupHint.settledSaid;
   if (isAnySaid && group === 'needs_escalation') return groupHint.canComplainSaid;
   return HINTS[group];

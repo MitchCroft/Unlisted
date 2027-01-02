@@ -4,7 +4,7 @@ import { pageOf } from '../navigation/people.js';
 import { Row, Rows, ShowAll, type IconName } from '../ui/index.js';
 import { whoSaid } from '../request/meaning-texts.js';
 import { texts } from './texts.js';
-import type { Thing } from './things.js';
+import { saidForGroup, type Thing } from './things.js';
 
 const ICONS: Readonly<Record<WhatToDo, IconName>> = {
   'check-letter': 'letter',
@@ -29,7 +29,7 @@ export function titleOf({ what, lines }: Thing): string {
 
 /** Why it is to do. That a company refuses can be what somebody here said, and then it is not said as their word. */
 function whyOf({ what, lines }: Thing): string {
-  const said = lines.flatMap((line) => line.said ?? []);
+  const said = lines.flatMap((line) => saidForGroup(line) ?? []);
   const [first] = said;
   if (what !== 'complain' || first === undefined) return texts.why[what];
   return lines.length === 1 ? texts.whySaid(whoSaid(first)) : texts.whySomeSaid;

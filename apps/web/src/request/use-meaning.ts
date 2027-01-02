@@ -1,9 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { ROUTES, type MeaningWord, type PersonLine, type RunAnswer } from '@unlisted/core';
 import type { No } from '../letters/refused.js';
 import { isLost } from '../replies/look.js';
 import { useFollow } from '../server/use-follow.js';
-import { useSaving, useServer } from '../server/use-server.js';
+import { useServer } from '../server/use-server.js';
 import { texts } from './meaning-texts.js';
 
 /** Why a press did not do all that it says. */
@@ -20,6 +20,8 @@ export interface Pressed {
   readonly meaning: MeaningWord;
   readonly step: 'saying' | 'at-work' | 'over';
   readonly end?: NotAll;
+  /** Somebody pressed another one before this one was noted. That one was not sent. */
+  readonly isOtherTooEarly?: true;
 }
 
 export interface SaysMeaning {
@@ -30,7 +32,8 @@ export interface SaysMeaning {
 
 /**
  * Says what an answer means, and follows what the removal tool has to do for it. What somebody said is noted
- * before that, so the page shows it at once.
+ * before that, so the page shows it at once. From then on the next choice is sent too, whatever is still at work:
+ * the server has both done in turn.
  */
 export function useMeaning(
   person: PersonLine,
@@ -39,36 +42,56 @@ export function useMeaning(
 ): SaysMeaning {
   const server = useServer();
   const follow = useFollow(person.id);
-  const { save } = useSaving();
+  /** One is on its way to the server. What comes back from it says what the next one is about. */
+  const isSaying = useRef(false);
+  const newest = useRef(0);
   const [pressed, setPressed] = useState<Pressed>();
   const say = (replyId: string, meaning: MeaningWord, mark: string) => {
-    save(async () => {
-      const about = { replyId, meaning };
-      const over = (end?: NotAll) => {
-        setPressed({ ...about, step: 'over', ...(end === undefined ? {} : { end }) });
-      };
-      setPressed({ ...about, step: 'saying' });
+    if (isSaying.current) {
+      setPressed((first) =>
+        first === undefined || (first.replyId === replyId && first.meaning === meaning)
+          ? first
+          : { ...first, isOtherTooEarly: true },
+      );
+      return;
+    }
+    isSaying.current = true;
+    newest.current += 1;
+    const turn = newest.current;
+    setPressed({ replyId, meaning, step: 'saying' });
+    const now = (step: Pressed['step'], end?: NotAll) => {
+      setPressed((before) => ({
+        ...{ replyId, meaning, step },
+        ...(end === undefined ? {} : { end }),
+        ...(before?.isOtherTooEarly === true ? { isOtherTooEarly: true } : {}),
+      }));
+    };
+    const send = async () => {
       const sent = await server.send(ROUTES.sayWhatReplyMeans, {
         params: { personId: person.id, replyId },
         body: { meaning, seen: mark },
       });
+      isSaying.current = false;
       if (!sent.ok) {
-        over(isLost(sent) ? { kind: 'lost' } : { kind: 'refused', no: sent });
+        now('over', isLost(sent) ? { kind: 'lost' } : { kind: 'refused', no: sent });
         onChanged();
-        return undefined;
+        return;
       }
+      const { run: begun } = sent.answer;
+      now(begun === undefined ? 'over' : 'at-work');
       onChanged(texts.noted);
-      if (sent.answer.run !== undefined) {
-        setPressed({ ...about, step: 'at-work' });
-        const run = await follow(sent.answer.run);
-        const isDone = run?.state === 'done' && run.needs === undefined;
-        over(isDone ? undefined : { kind: 'not-done', run });
-        onChanged(texts.noted);
-        return undefined;
+      if (begun === undefined) return;
+      const run = await follow(begun);
+      // Somebody has said something else since. Then the page tells how that one went.
+      if (turn !== newest.current) {
+        onChanged();
+        return;
       }
-      over();
-      return undefined;
-    });
+      const isDone = run?.state === 'done' && run.needs === undefined;
+      now('over', isDone ? undefined : { kind: 'not-done', run });
+      onChanged(texts.noted);
+    };
+    void send();
   };
   return { pressed, say };
 }
