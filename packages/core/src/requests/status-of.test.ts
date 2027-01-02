@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { NOTHING_KEPT_BACK, type KeptBack } from './kept-back.js';
+import type { CountedRequest } from './counted-as-sent.js';
 import type { RequestSummary } from './request.js';
 import { statusOf, type StatusContext } from './status-of.js';
 import { ref } from './test-support.js';
 
 const DAY = 86_400_000;
+const LEFT_OUT = { reason: 'left-out', since: undefined } as const;
 const REMINDED_AT = new Date('2026-12-01T09:30:00Z');
 
 const reminded: RequestSummary = {
@@ -30,6 +32,7 @@ const context = (more: Partial<StatusContext> = {}): StatusContext => ({
   autopilotSendsIt: false,
   keptBack: NOTHING_KEPT_BACK,
   isOwner: true,
+  counted: new Map(),
   ...more,
 });
 
@@ -167,5 +170,86 @@ describe('[status-mapping] the status of a request whose reminder the app keeps 
       bucket: 'needs_escalation',
       label: 'Refused twice',
     });
+  });
+});
+
+describe('[review-approve] the status of a request whose letter only counts as sent', () => {
+  const { remindedAt: _, ...base } = reminded;
+  const waiting: RequestSummary = { ...base, reminder: 'not_written' };
+  const counts = (more: CountedRequest, days = 0) =>
+    context({
+      now: new Date(REMINDED_AT.getTime() + days * DAY + 1),
+      counted: new Map([[waiting.ref, more]]),
+    });
+  const ONLY = { isFirst: true, isOnly: true } as const;
+  const WHY =
+    'Unlisted offers no complaint yet, because nobody knows whether anything went to this company.';
+
+  it('does not say that it was sent, and keeps the time limit and the reminder', () => {
+    const before = context({ now: new Date('2026-11-10T09:30:00Z') });
+    const about = { ...counts(ONLY), now: before.now };
+    expect(statusOf(waiting, about)).toEqual({
+      ...statusOf(waiting, before),
+      label: 'Counted as sent, and waiting',
+    });
+    expect(statusOf({ ...waiting, reminder: 'queued' }, about)).toEqual(
+      statusOf({ ...waiting, reminder: 'queued' }, before),
+    );
+  });
+
+  it('names no regulator without a reminder that went for certain, and says why', () => {
+    const notes = {
+      not_written: `The time before a reminder is over. A reminder is written the next time Unlisted looks for what is due. ${WHY}`,
+      queued: `A reminder is written and waits to be sent. You have to approve it first. ${WHY}`,
+    } as const;
+    for (const reminder of ['not_written', 'queued'] as const) {
+      expect(statusOf({ ...waiting, reminder }, counts(ONLY, 15))).toMatchObject({
+        bucket: reminder === 'queued' ? 'needs_you' : 'waiting_on_broker',
+        note: notes[reminder],
+      });
+    }
+    const keptBack = { requests: new Map([[waiting.ref, LEFT_OUT]]), damaged: [] };
+    expect(statusOf(waiting, { ...counts(ONLY, 15), keptBack })).toMatchObject({
+      bucket: 'waiting_on_broker',
+      note: `You set the reminder aside. None goes to this company until you undo that. ${WHY}`,
+    });
+  });
+
+  it('names none either when the reminder only counts as sent as well', () => {
+    const both = { ...ONLY, isReminder: true } as const;
+    const says = 'The reminder counts as sent, and nobody knows whether it went.';
+    expect(statusOf(reminded, counts(both, 13))).toMatchObject({ note: says });
+    expect(statusOf(reminded, counts(both, 15))).toEqual({
+      kind: 'mapped',
+      bucket: 'waiting_on_broker',
+      label: 'Counted as sent, and waiting',
+      note: `${says} ${WHY}`,
+    });
+  });
+
+  it('gives no reason where no complaint would be offered in any case', () => {
+    const { law: _law, ...nowhere } = waiting;
+    const status = statusOf(nowhere, counts(ONLY, 15));
+    expect(status).toMatchObject({ bucket: 'waiting_on_broker' });
+    expect(status).not.toMatchObject({ note: expect.stringContaining(WHY) as string });
+  });
+
+  it('names the regulator again once a reminder went for certain', () => {
+    expect(statusOf(reminded, counts({ isFirst: true }, 15))).toEqual(
+      statusOf(reminded, context({ now: counts({}, 15).now })),
+    );
+  });
+
+  it('never says of a reminder that only counts as sent that it went', () => {
+    const only = { isReminder: true } as const;
+    expect(statusOf(reminded, counts(only, 15))).toEqual({
+      kind: 'mapped',
+      bucket: 'needs_escalation',
+      label: 'No result so far',
+      note: 'The reminder counts as sent, and nobody knows whether it went. That was more than 14 days ago. You can complain to the Example Commissioner.',
+    });
+    const early = statusOf(reminded, counts(only, 3));
+    expect(early).toMatchObject({ label: 'Sent and waiting' });
+    expect(early).not.toMatchObject({ note: expect.stringContaining('has gone') as string });
   });
 });
