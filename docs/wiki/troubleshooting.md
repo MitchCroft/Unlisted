@@ -50,6 +50,8 @@ Some of the fixes below end with a backup. Before you restore one:
 
 **Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.
 
+A version from before the removal tool of 1 January 2027 does not know Oklahoma. It does nothing for people who live there, and shows [JOB-09](#job-09-this-version-of-unlisted-does-not-know-the-place-that-somebody-chose). Nothing goes twice. They cannot choose "Another US state" while the newer version runs, because it puts them back. So let them choose it once the older one runs, and agree again.
+
 Never delete the database to make a message go away.
 
 ## Any part of the app
