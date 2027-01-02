@@ -96,11 +96,13 @@ export function describeUnknownPlaceContract(create: CreateGatewayHarness): void
       const harness = await create(test.onTestFinished);
       const { gateway, newPerson } = harness;
       for (const [method, call] of EVERY_JOB) {
-        if (method === 'setProfile') continue;
+        if (method === 'setProfile' || method === 'listNotCovered') continue;
         await expect(call(gateway, newPerson), method).rejects.toMatchObject({
           problem: 'refused',
         });
       }
+      // Upstream has no request to say it of, and needs no details for that.
+      expect(await gateway.listNotCovered(newPerson, NEVER_STOPS)).toEqual([]);
     });
 
     it('holds up nobody else', async (test) => {

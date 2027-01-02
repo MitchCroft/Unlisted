@@ -8,6 +8,8 @@ import {
   statusOf,
   textOfLetter,
   waitsToBeRead,
+  whyNoLongerHandled,
+  whyNothingToDo,
   type AnswerOf,
   type Bucket,
   type ReplyDamage,
@@ -101,7 +103,9 @@ export function lineOf(
   const counted = context.counted.get(ref);
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
-  const toDo = first?.toDo ?? toDoOf(request, facts, waiting);
+  // Nobody has to check a letter that does not go.
+  const toCheck = request.notCovered === true ? [] : waiting;
+  const toDo = first?.toDo ?? toDoOf(request, facts, toCheck);
   const before = toDo === 'complain' ? putAway.get(ref) : undefined;
   const isPutAway =
     before !== undefined && !hasNews(before, complaintOf(request, replies, damagedReplies));
@@ -117,13 +121,18 @@ export function lineOf(
     answeredAt: answered.length === 0 ? undefined : new Date(Math.max(...answered)).toISOString(),
     remindedAt: hasReminded ? remindedAt?.toISOString() : undefined,
     next: first === undefined ? nextOf(request, facts, context) : undefined,
-    ...oldDetailsIn(request, waiting, isBehind),
+    // What does not go needs no word about the details in it.
+    ...(isGivenUp(request) ? {} : oldDetailsIn(request, waiting, isBehind)),
     ...setAsideByMove(request, facts),
     ...saidOf(request, context),
     ...(counted?.isFirst === true && sentAt !== undefined ? { countedAsSent: true } : {}),
     ...(counted?.isReminder === true ? { reminderCountedAsSent: true } : {}),
   };
 }
+
+/** Nobody has to do anything about it, although the company settled nothing. */
+const isGivenUp = (request: RequestSummary): boolean =>
+  whyNothingToDo(request, whyNoLongerHandled(request)) !== undefined;
 
 /** What the company has settled since is no matter of what somebody said any more. */
 function saidOf(

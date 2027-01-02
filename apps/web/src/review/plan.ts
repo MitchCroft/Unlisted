@@ -17,9 +17,22 @@ export const identityOf = (
   letter: Pick<WaitingLetterAnswer, 'ref' | 'followUp' | 'fingerprint'>,
 ): string => `${partOf(letter)} ${letter.fingerprint}`;
 
-/** Those that "Send" is about, in the order of the list. The others go only by hand. */
+/**
+ * Those that "Send" is about, in the order of the list. The others go only by hand, or the removal tool has no
+ * checked way to their company.
+ */
 export const toCheck = (letters: LettersToCheck['letters']): readonly WaitingLetterAnswer[] =>
-  KINDS.flatMap((kind) => letters.filter((letter) => letter.kind === kind && !letter.byHandOnly));
+  KINDS.flatMap((kind) => letters.filter((letter) => letter.kind === kind && goesFromHere(letter)));
+
+const goesFromHere = ({ byHandOnly, notCovered }: WaitingLetterAnswer): boolean =>
+  !byHandOnly && notCovered !== true;
+
+/**
+ * Those that the removal tool leaves where they are. It can find a way at any time, and then they go with the
+ * others. So the server wants them named too, although nobody is asked about them.
+ */
+export const notCoveredIn = (letters: LettersToCheck['letters']): readonly WaitingLetterAnswer[] =>
+  letters.filter(({ byHandOnly, notCovered }) => !byHandOnly && notCovered === true);
 
 /** What somebody set aside on this page: the name of each letter, and the words that it had then. */
 export type Aside = ReadonlyMap<string, string>;

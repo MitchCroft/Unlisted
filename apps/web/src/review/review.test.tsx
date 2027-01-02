@@ -226,6 +226,83 @@ describe('[review-approve] the letters that wait', () => {
   });
 });
 
+describe('[status-mapping] letters that the removal tool has no checked way for', () => {
+  /** The two first letters that come last. */
+  const without = (count = 12, left = 2) =>
+    withLetters(count, (of) => {
+      of.letters = of.letters.map((letter, at) =>
+        at < count - left ? letter : { ...letter, notCovered: true },
+      );
+    });
+
+  it('stand apart, are counted with none that go, and lead to their company', async () => {
+    const { pretend, of } = without();
+    await openApp(page(), pretend);
+    expect(heading('10 letters to check')).toBeInTheDocument();
+    expect(rows(/^First letters/)).toHaveLength(7);
+    const [one, two] = of.letters.slice(-2);
+    const apart = rows(/^These do not go now/);
+    expect(apart).toEqual([
+      `${one?.company ?? ''} First letter`,
+      `${two?.company ?? ''} First letter`,
+    ]);
+    expect(main()).toHaveTextContent(
+      'has no checked way to reach these companies for this place, or at the address that they gave',
+    );
+    expect(
+      screen.getAllByRole('link', { name: 'Check and send 10 letters' })[0],
+    ).toBeInTheDocument();
+    await follow(new RegExp(`^${one?.company ?? ''}`));
+    expect(window.location.pathname).toBe(`/people/${ZOE}/${one?.ref ?? ''}`);
+  });
+
+  it('say on the page of their company that they do not go', async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.requests = of.requests.map((request) => ({
+      ...request,
+      waiting: request.waiting.map((letter) => ({ ...letter, notCovered: true })),
+    }));
+    await openApp(`/people/${ZOE}/${of.letters[0]?.ref ?? ''}`, pretend);
+    expect(main()).toHaveTextContent('Written. The removal tool does not send it now');
+  });
+
+  it('are approved with the others, and are still there after the send', async () => {
+    const { pretend, of } = without();
+    const app = await openApp(page(), pretend);
+    await press('Send all 10 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '2 more letters wait for companies that the removal tool has no checked way to reach. You approve them too, for this send only: they go if it gets a way before then. If not, they stay here, and none goes later without another approval.',
+    );
+    await answer(/^Send/);
+    await later(2);
+    // All that wait, because the tool can find a way until then.
+    expect(sentBody(app)?.letters).toHaveLength(12);
+    expect(of.letters.map(({ notCovered }) => notCovered)).toEqual([true, true]);
+  });
+
+  it('are not approved when they go only by hand', async () => {
+    const { pretend, of } = without();
+    of.letters = of.letters.map((letter) =>
+      letter.ref === of.letters.at(-1)?.ref ? { ...letter, byHandOnly: true } : letter,
+    );
+    const app = await openApp(page(), pretend);
+    expect(rows(/^These do not go now/)).toHaveLength(1);
+    await press('Send all 10 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 more letter waits for a company');
+    await answer(/^Send/);
+    await later(2);
+    expect(sentBody(app)?.letters).toHaveLength(11);
+  });
+
+  it('leave nothing to send when they are the only ones', async () => {
+    const { pretend } = without(4, 4);
+    await openApp(page(), pretend);
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    expect(rows(/^These do not go now/)).toHaveLength(4);
+  });
+});
+
 describe('[review-approve] a reminder to a company that did answer', () => {
   const answered = (...companies: readonly string[]) =>
     withLetters(12, (of) => {

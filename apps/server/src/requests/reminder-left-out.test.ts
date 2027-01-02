@@ -109,6 +109,18 @@ describe('[review-approve] a reminder that somebody left out', () => {
     expect(await one(it, OTHER)).not.toHaveProperty('reminderKeptBack');
   });
 
+  it('[status-mapping] has nothing to undo while nothing goes to the company', async () => {
+    const it = await withReminders();
+    it.requests.keepBack(ZOE, [COMPANY], at(21));
+    await it.requests.saveNotCovered(ZOE, [COMPANY]);
+    // Before and after it is time to complain.
+    expect(await one(it)).not.toHaveProperty('reminderKeptBack');
+    it.clock.advanceMs(30 * 86_400_000);
+    const late = await one(it);
+    expect(late.toDo).toBe('complain');
+    expect(late).not.toHaveProperty('reminderKeptBack');
+  });
+
   it('does not make a job that could not take it out need anybody', async () => {
     const it = await withReminders();
     const letters = [{ ref: COMPANY, followUp: 'reminder', fingerprint: 'a'.repeat(64) }];

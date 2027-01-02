@@ -76,6 +76,7 @@ export class FakeRequestRepository implements RequestRepository {
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
   private news: readonly UntoldNews[] = [];
+  private readonly notCovered = new Map<PersonId, ReadonlySet<RequestRef>>();
   private readonly putAways = new Map<PersonId, ReadonlyMap<RequestRef, string>>();
   private readonly keptBack = new Map<PersonId, readonly Stored<FakeKeptBack>[]>();
   private numbers = 0;
@@ -99,6 +100,7 @@ export class FakeRequestRepository implements RequestRepository {
   deletePerson(personId: PersonId): this {
     this.deleted.add(personId);
     this.stored.delete(personId);
+    this.notCovered.delete(personId);
     this.putAways.delete(personId);
     this.keptBack.delete(personId);
     this.news = this.news.filter((each) => each.personId !== personId);
@@ -141,7 +143,7 @@ export class FakeRequestRepository implements RequestRepository {
     const { readAt, requests, waiting } = this.person(personId);
     return answer({
       readAt,
-      requests: whole(requests).map(toSummary),
+      requests: whole(requests).map((request) => this.marked(personId, toSummary(request))),
       waiting: whole(waiting).map(({ ref, followUp, kind, byHandOnly }) => ({
         ref,
         ...(followUp === undefined ? {} : { followUp }),
@@ -159,7 +161,7 @@ export class FakeRequestRepository implements RequestRepository {
     if (found === undefined) return Promise.resolve(undefined);
     if (found.isDamaged === true) return unreadable(personId, { ref, place: REQUEST });
     return answer({
-      request: found.item,
+      request: this.marked(personId, found.item),
       waiting: whole(waiting),
       sent: sent.map(({ item, isDamaged }) => (isDamaged === true ? 'unreadable' : item)),
       damaged: [...damagedIn(waiting, LETTER), ...damagedIn(sent, LETTER)],
@@ -176,6 +178,7 @@ export class FakeRequestRepository implements RequestRepository {
     if (!this.isThere(personId)) return Promise.resolve(undefined);
     const person = this.person(personId);
     const { lettersVersion, readAt, readFrom, mark, requests, waiting, sent } = person;
+    const notCovered = this.notCovered.get(personId);
     return answer({
       version: versionOf(person),
       lettersVersion,
@@ -185,6 +188,7 @@ export class FakeRequestRepository implements RequestRepository {
       requests: whole(requests),
       waiting: whole(waiting),
       sent: whole(sent),
+      ...(notCovered === undefined ? {} : { notCovered }),
       damaged: {
         record: [],
         requests: requests
@@ -225,6 +229,18 @@ export class FakeRequestRepository implements RequestRepository {
         ? {}
         : { lettersVersion: this.nextList() }),
     }));
+  }
+
+  saveNotCovered(personId: PersonId, refs: readonly RequestRef[]): Promise<boolean> {
+    if (!this.isThere(personId)) return Promise.resolve(false);
+    if (refs.length === 0) this.notCovered.delete(personId);
+    else this.notCovered.set(personId, new Set(refs));
+    return Promise.resolve(true);
+  }
+
+  private marked<Request extends RequestSummary>(personId: PersonId, request: Request): Request {
+    const isNotCovered = this.notCovered.get(personId)?.has(request.ref) === true;
+    return isNotCovered ? { ...request, notCovered: true } : request;
   }
 
   /** What `replaceMark` wrote down. */

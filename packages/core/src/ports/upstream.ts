@@ -79,6 +79,12 @@ export interface UpstreamGateway {
   /** The forms that wait for the person, with the page of each. Writes no new ones. */
   listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]>;
   /**
+   * The open requests to brokers that upstream has no checked way for, for this place or for the address that they
+   * gave: it sends them nothing, whatever waits. Its record does not tell them, so it has to be asked. Without
+   * those that only opted the person out, for which it does not say so. Writes nothing new.
+   */
+  listNotCovered(personId: PersonId, stop: StopSignal): Promise<readonly RequestRef[]>;
+  /**
    * What went wrong with a broker's form. This can write a follow-up, or a letter in its place.
    * `refused` if upstream's new broker list changed what waits for the request in the same moment.
    */
@@ -327,6 +333,11 @@ export interface UpstreamRequest {
    * still be `not_written` then, although no reminder comes.
    */
   readonly reminder: ReminderProgress;
+  /**
+   * Why upstream writes nothing more to the broker, as far as the record says: the person skipped it, or
+   * upstream took it off its list, which counts when both are so. Left out while it does write.
+   */
+  readonly noLongerHandled?: 'left-out' | 'off-the-list';
   /** When a reminder was written, or when it went. Only `reminder` says which. */
   readonly remindedAt?: Date;
   readonly noticeDueAt?: Date;

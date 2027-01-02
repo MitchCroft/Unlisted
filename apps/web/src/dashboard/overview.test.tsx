@@ -160,7 +160,7 @@ describe('[dashboard] where the rest stands', () => {
     expect(heading('Nothing to do for 5 companies', 2)).toBeInTheDocument();
     expect(page).toHaveTextContent('2 have the letter and have time to answer.');
     expect(page).toHaveTextContent('2 say it is settled. Unlisted cannot check that.');
-    expect(page).toHaveTextContent('1 is closed: the letter could not be delivered.');
+    expect(page).toHaveTextContent('1 is closed: nothing more goes to it from here.');
     expect(page.textContent).not.toMatch(/broker|(?<!say )deleted/i);
     const next = screen.getAllByRole('link', { name: /January/ }).map((link) => link.textContent);
     expect(next).toEqual([

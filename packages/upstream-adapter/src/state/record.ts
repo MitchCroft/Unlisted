@@ -4,7 +4,15 @@ import { DamagedStateError } from './errors.js';
 import { answersFromReader } from './answers-from.js';
 import { followUpReader, replyLines, wentLines, type FollowUps } from './follow-ups.js';
 import { readHistoryLine } from './history-line.js';
-import { decode, isRecord, isStrings, own, parseJsonRecord, type JsonRecord } from './json.js';
+import {
+  decode,
+  flag,
+  isRecord,
+  isStrings,
+  own,
+  parseJsonRecord,
+  type JsonRecord,
+} from './json.js';
 import { waitingLetters } from './letters.js';
 import { viewState } from './parse-state.js';
 import { perhapsNotSent, sentLetter } from './sent-letter.js';
@@ -60,6 +68,7 @@ export function parseUpstreamRecord(text: string): Omit<UpstreamRecord, 'fingerp
     requests: view.requests.map((request) => ({
       ...toUpstreamRequest(request, followUpsOf(request), addressOf(brokers, request)),
       ...given(answersFrom(request.brokerKey)),
+      ...noLongerHandled(state, request),
       ...detailsOf(request),
     })),
     waiting,
@@ -69,6 +78,20 @@ export function parseUpstreamRecord(text: string): Omit<UpstreamRecord, 'fingerp
 
 const given = (answersFrom: AnswersFrom | undefined): Pick<UpstreamRequest, 'answersFrom'> =>
   answersFrom === undefined ? {} : { answersFrom };
+
+/** Off its list, upstream sends a broker nothing, and a skipped one still gets what waits. So that one counts. */
+function noLongerHandled(
+  state: JsonRecord,
+  { brokerKey }: RequestView,
+): Pick<UpstreamRequest, 'noLongerHandled'> {
+  const broker = own(own(state, 'brokers') as JsonRecord, brokerKey);
+  if (isRecord(broker) && flag(broker, 'left_out', 'a broker')) {
+    return { noLongerHandled: 'off-the-list' };
+  }
+  const skipped = own(state, 'skip');
+  const isSkipped = Array.isArray(skipped) && skipped.includes(brokerKey);
+  return isSkipped ? { noLongerHandled: 'left-out' } : {};
+}
 
 /** Upstream always writes a number, 0 for "not yet". An odd one must not make a letter look unsent. */
 function checkSentAt(state: JsonRecord, { ref, sentAt }: RequestView): void {

@@ -311,6 +311,30 @@ describe('[action-cards] the form of a company, over HTTP', () => {
     expect((await shown(it, '4')).form).toBeUndefined();
   });
 
+  it('[status-mapping] is not there for a company to which nothing goes any more', async () => {
+    const it = await world();
+    await it.waitingForms.save(ZOE, [listed('4'), listed('5')]);
+    const isThere = async () => {
+      const [waits, onHold] = [await shown(it, '4'), await shown(it, '5')];
+      return [waits.form !== undefined, onHold.formOnHold !== undefined];
+    };
+    expect(await isThere()).toEqual([true, true]);
+    await it.requests.saveNotCovered(ZOE, [ref('4'), ref('5')]);
+    expect(await isThere()).toEqual([false, false]);
+    await it.requests.saveNotCovered(ZOE, []);
+    expect(await isThere()).toEqual([true, true]);
+
+    const stored = await it.requests.load(ZOE);
+    if (stored === undefined) throw new Error('No requests');
+    const changes = { readAt: at(28), readFrom: undefined, removed: [], sent: [] };
+    const changed = stored.requests.map((each) => ({
+      ...each,
+      noLongerHandled: 'left-out' as const,
+    }));
+    await it.requests.save(ZOE, stored.version, { ...changes, changed, waiting: undefined });
+    expect(await isThere()).toEqual([false, false]);
+  });
+
   it('[review-approve] says that its text has the old name, and nothing when nothing went before', async () => {
     const it = await world();
     await it.waitingForms.save(ZOE, [listed('4')]);

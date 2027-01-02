@@ -36,6 +36,7 @@ import { installUpstream, Person, type Broker, type Installation } from '../pers
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { readUpstreamRecord } from './index.js';
 import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // The app takes a record for an older copy when a request that a letter went for is not in it, went at
 // another time, or has lost a line of its history. That is only right if the pinned release never does
@@ -167,6 +168,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       const gateway = new SubprocessUpstreamGateway({
         folders: { open: () => Promise.resolve(zoe.home) },
         client: new UpstreamMcpClient({ command, logger }),
+        commands: NO_COMMANDS,
         inherited: { PATH: '/usr/bin:/bin' },
         runs,
         logger,

@@ -63,6 +63,11 @@ const ADDED: readonly (readonly [string, string, Partial<KnownRequest>])[] = [
       },
     },
   ],
+  [
+    'it was noted that the removal tool writes nothing more',
+    '_no_longer_handled',
+    { noLongerHandled: 'left-out' },
+  ],
 ];
 const BOTH = [
   ['sqlite', sqliteIn],

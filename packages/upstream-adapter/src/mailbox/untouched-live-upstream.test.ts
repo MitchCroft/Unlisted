@@ -15,6 +15,7 @@ import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import { installUpstream, Person, type Broker, type Installation } from '../person.test-helper.js';
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // Upstream can file mail into folders of its own. The app promises people that it only reads, so a job never
 // does (docs/research/upstream-findings.md, section 7), on the real pinned release: see
@@ -93,6 +94,7 @@ describe.skipIf(upstreamDirectory === undefined)(
         folders: { open: () => Promise.resolve(zoe.home) },
         client: new UpstreamMcpClient({ command: upstream.mcp, logger: new RecordingLogger() }),
         // As if an admin had set it for the app.
+        commands: NO_COMMANDS,
         inherited: { PATH: '/usr/bin:/bin', FDB_SORT: 'on', FDB_SORT_FOLDER: 'Filed' } as object,
         runs: new RecordingRuns(),
         logger: new RecordingLogger(),

@@ -83,6 +83,11 @@ export class VersionCheckedGateway implements UpstreamGateway {
     return this.inner.listForms(personId, stop);
   }
 
+  async listNotCovered(personId: PersonId, stop: StopSignal): Promise<readonly RequestRef[]> {
+    await this.requireSupportedVersion(stop);
+    return this.inner.listNotCovered(personId, stop);
+  }
+
   async reportForm(
     personId: PersonId,
     ref: RequestRef,

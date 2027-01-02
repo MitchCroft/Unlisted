@@ -55,6 +55,10 @@ export class ScriptedUpstream {
   readonly calls: [tool: string, args: ToolArguments][] = [];
   /** How long each call may take, by the name of the tool. */
   readonly timeouts = new Map<string, number | undefined>();
+  /** What each command of upstream was told that is no call of a tool. */
+  readonly commands: (readonly string[])[] = [];
+  /** What those commands print, in their order. */
+  pages: readonly string[] = [];
   jobs = 0;
   /** What the last job was started with. */
   job: JobEnvironmentInput | undefined;
@@ -145,6 +149,12 @@ export class ScriptedUpstream {
           } finally {
             await ended;
           }
+        },
+      },
+      commands: {
+        output: (_job, args) => {
+          this.commands.push(args);
+          return Promise.resolve(this.pages[this.commands.length - 1] ?? '');
         },
       },
       inherited: {},

@@ -21,6 +21,7 @@ import {
   FirstAdmin,
   FirstPassword,
   HoldMessages,
+  ListNotCovered,
   ListWaitingForms,
   MailServerCheck,
   MailServersForAdmins,
@@ -142,9 +143,11 @@ import { NtfyChannel } from '@unlisted/notify-ntfy';
 import {
   JURISDICTION_EXPORT,
   checkSandbox,
+  commandsOf,
   readHistoryLine,
   PackageFolderVersionReader,
   StateFileSizes,
+  SubprocessCommands,
   SubprocessMailCheck,
   SubprocessReplyTextReader,
   SubprocessUpstreamGateway,
@@ -193,6 +196,7 @@ import { LettersSoFar } from './worker/letters-so-far.js';
 import { Worker } from './worker/worker.js';
 import {
   onlyAnswering,
+  onlyAskingCover,
   onlyForServer,
   onlyListing,
   onlyReading,
@@ -815,6 +819,7 @@ export function jobAdaptersFor(config: AppConfig): JobAdapters {
       const gateway = new SubprocessUpstreamGateway({
         folders,
         client: new UpstreamMcpClient({ command: upstreamMcpCommand(upstream), logger }),
+        commands: new SubprocessCommands(commandsOf(upstream)),
         inherited,
         runs,
         logger,
@@ -958,7 +963,11 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
   });
   // What became of an older pasted answer is noted before anything can add another reply, and the forms are
   // listed at the end, when nothing changes them any more.
-  const listing = (own: JobHandlers) => waitingForms.around(pastedAnswers.around(own));
+  const notCovered = new ListNotCovered({
+    ...{ gateway: onlyAskingCover(gateway), requests: repositories.requests, logger },
+  });
+  const listing = (own: JobHandlers) =>
+    notCovered.around(waitingForms.around(pastedAnswers.around(own)));
   const handlers = afterJobs.around(
     questions.guard(
       listing({

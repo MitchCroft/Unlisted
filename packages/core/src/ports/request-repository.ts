@@ -108,6 +108,11 @@ export interface StoredRequests {
   /** What went, oldest first. */
   readonly sent: readonly KeptLetter[];
   /**
+   * The requests that upstream has no checked way for, as they were saved last. They are beside the requests,
+   * because what is read of upstream's record does not change them. Left out when there are none.
+   */
+  readonly notCovered?: ReadonlySet<RequestRef>;
+  /**
    * What is left out above because it cannot be read. Among the requests are also those whose reference,
    * sending time or history can be read but is not what was saved: an older copy is told by these three.
    */
@@ -192,6 +197,11 @@ export interface RequestRepository {
    * Throws an `EventError` for news that could hold something personal. Then nothing was changed.
    */
   save(personId: PersonId, basedOn: string, changes: RequestChanges): Promise<boolean>;
+  /**
+   * Keeps which requests upstream has no checked way for, in place of those that were saved before. Nothing else
+   * changes, and no version does. False when there is no such person.
+   */
+  saveNotCovered(personId: PersonId, refs: readonly RequestRef[]): Promise<boolean>;
   /**
    * Puts `now` in the place of `was`. False, with nothing changed, when another mark is there by now or
    * there is no such person. Only `RecordCheck` calls this, and nothing else changes a mark.

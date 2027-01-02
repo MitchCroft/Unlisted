@@ -16,6 +16,7 @@ import { installUpstream, Person, type Installation } from '../person.test-helpe
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { sandboxOnThisMachine } from '../sandbox/sandbox-for-tests.test-helper.js';
 import { SubprocessReplyTextReader } from './subprocess-reply-text-reader.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // The program looks mail up by the ids that the pinned release writes down, and has the same rule for which
 // request a mail names. When a test here fails for a new release, see docs/upstream/versioning.md.
@@ -108,6 +109,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       const gateway = new SubprocessUpstreamGateway({
         folders: { open: () => Promise.resolve(zoe.home) },
         client: new UpstreamMcpClient({ command: upstream.mcp, logger }),
+        commands: NO_COMMANDS,
         inherited: { PATH: '/usr/bin:/bin' },
         runs: new RecordingRuns(),
         logger,

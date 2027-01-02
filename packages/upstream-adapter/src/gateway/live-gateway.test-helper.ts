@@ -11,6 +11,7 @@ import {
 } from '@unlisted/testing';
 import { afterAll, beforeAll } from 'vitest';
 import { liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { SubprocessCommands } from '../not-covered/upstream-commands.js';
 import { UpstreamMcpClient } from '../mcp/index.js';
 import {
   installUpstream,
@@ -67,6 +68,9 @@ export interface LiveGateway {
     folders?: { open(personId: PersonId): Promise<unknown> },
     installation?: Installation,
     whenStarted?: () => void,
+    mailCertificates?: string,
+    people?: GatewayParts['people'],
+    commands?: GatewayParts['commands'],
   ) => SubprocessUpstreamGateway;
   readonly createHarness: CreateGatewayHarness;
 }
@@ -100,6 +104,7 @@ export function useLiveGateway(): LiveGateway {
     whenStarted: () => void = () => undefined,
     mailCertificates = '/etc/ssl/certs/ca-certificates.crt',
     people: GatewayParts['people'] = peopleWhoAgreed(person, newPerson),
+    commands: GatewayParts['commands'] = new SubprocessCommands(installation.run),
   ): SubprocessUpstreamGateway {
     const client = new UpstreamMcpClient({
       command: installation.mcp,
@@ -123,6 +128,7 @@ export function useLiveGateway(): LiveGateway {
             stop,
           ),
       },
+      commands,
       inherited: { PATH: '/usr/bin:/bin' },
       runs: new RecordingRuns(),
       logger: new RecordingLogger(),

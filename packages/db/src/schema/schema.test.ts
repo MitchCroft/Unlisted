@@ -52,6 +52,7 @@ const ENTITIES = [
   'read_model',
   'reminder_kept_back',
   'reply',
+  'request_not_covered',
   'request_view',
   'seen_mail',
   'sending',

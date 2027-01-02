@@ -476,3 +476,21 @@ describe('[events] the lines that say that something went', () => {
     expect(read({ request: { log: ['2026-12-29  Letter written.'] } }).wentLines).toBeUndefined();
   });
 });
+
+describe('[read-state-defensively] [status-mapping] whether upstream writes more to a company', () => {
+  it.each<[string, UpstreamRequest['noLongerHandled'], Given]>([
+    ['nothing is said of it', undefined, {}],
+    ['the person skipped another one', undefined, { state: { skip: ['bravo'] } }],
+    ['the person skipped it', 'left-out', { state: { skip: ['alpha'] } }],
+    ['it is off the list', 'off-the-list', { broker: { left_out: true } }],
+    [
+      // Nothing goes to it at all then, and after a skip alone an answer does.
+      'both are so',
+      'off-the-list',
+      { broker: { left_out: true }, state: { skip: ['alpha'] } },
+    ],
+    ['it is on the list again', undefined, { broker: { left_out: false } }],
+  ])('is read when %s', (_what, expected, given) => {
+    expect(read(given).noLongerHandled).toBe(expected);
+  });
+});

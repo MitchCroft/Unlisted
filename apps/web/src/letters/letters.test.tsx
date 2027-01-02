@@ -253,6 +253,14 @@ describe('[manual-send] sending a letter yourself', () => {
     ]);
   });
 
+  it('[status-mapping] has none that the removal tool has no checked way for', async () => {
+    const pretend = new PretendServer();
+    const of = pretend.world.of(ZOE);
+    of.letters = of.letters.map((letter) => ({ ...letter, notCovered: true }));
+    await openApp(one, pretend);
+    expect(heading('No letter to send yourself')).toBeInTheDocument();
+  });
+
   it('says so when there is none, or the letter has gone', async () => {
     const pretend = new PretendServer();
     pretend.world.of(ZOE).letters = [];

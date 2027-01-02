@@ -30,6 +30,7 @@ import {
 import { SubprocessUpstreamGateway } from '../subprocess-upstream-gateway.js';
 import { BROKER_WRITES } from './gateway-contract.js';
 import { mailServersOnLoopback } from '../mail-servers.test-helper.js';
+import { NO_COMMANDS } from '../no-commands.test-helper.js';
 
 // What the shared suite cannot show about writing letters and deciding about them: which servers
 // upstream asks, that its record is the one its own commands write, and what happens when its list
@@ -202,6 +203,7 @@ describe
                 stop,
               ),
           },
+          commands: NO_COMMANDS,
           inherited: { PATH: '/usr/bin:/bin' },
           runs: new RecordingRuns(),
           logger,

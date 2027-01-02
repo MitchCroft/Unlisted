@@ -126,6 +126,7 @@ function knownRequest(request: UpstreamRequest, byHandOnly: boolean): KnownReque
       bouncedTo: storable(request.bouncedTo),
       formText: storable(request.formText),
       lastLetterId: storable(request.letterIds?.at(-1)),
+      noLongerHandled: request.noLongerHandled,
     }),
   };
 }

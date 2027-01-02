@@ -43,7 +43,7 @@ import {
   useSaid,
 } from '../ui/index.js';
 import { GoingList, GoingPane } from './going.js';
-import { ByHandRows, DamagedLetters, LetterRows, SendFoot } from './letter-list.js';
+import { ByHandRows, DamagedLetters, LetterRows, NotCoveredRows, SendFoot } from './letter-list.js';
 import { LetterPane } from './letter-pane.js';
 import { OutcomeList, OutcomePane } from './outcome.js';
 import {
@@ -52,6 +52,7 @@ import {
   identityOf,
   planOf,
   rewordedIn,
+  notCoveredIn,
   toCheck,
   within,
   type Aside,
@@ -433,10 +434,13 @@ function Whole(props: {
         params: { personId },
         body: {
           ...{ listVersion, basedOn: version, consent, mailbox },
-          letters: stay.map((letter) => ({
-            ...asShown(letter),
-            ...(isTwice.has(partOf(letter)) ? { mayArriveTwice: true } : {}),
-          })),
+          letters: [
+            ...stay.map((letter) => ({
+              ...asShown(letter),
+              ...(isTwice.has(partOf(letter)) ? { mayArriveTwice: true } : {}),
+            })),
+            ...notCoveredIn(shown.letters).map(asShown),
+          ],
           setAside: every.filter((letter) => isOut.has(identityOf(letter))).map(asShown),
           ...(allTheSame ? { sendAllTheSame: true } : {}),
         },
@@ -645,7 +649,12 @@ function Whole(props: {
   const isGone = found < 0 && open !== undefined && open !== WHAT_HAPPENED;
   const at = Math.max(0, found);
   const letter = isGone ? undefined : letters[at];
-  const byHand = <ByHandRows personId={personId} letters={list.letters} />;
+  const byHand = (
+    <>
+      <ByHandRows personId={personId} letters={list.letters} />
+      <NotCoveredRows personId={personId} letters={list.letters} />
+    </>
+  );
   const lastTime =
     ended === undefined ? null : (
       <SmallText>
@@ -813,6 +822,7 @@ function Whole(props: {
           plan={planOf(asking.list, asideIn(aside, asking.list.letters))}
           reworded={rewordedIn(aside, asking.list.letters).size}
           today={asking.list.today}
+          notCovered={notCoveredIn(asking.list.letters).length}
           person={person}
           allTheSame={asking.allTheSame}
           busy={saving}

@@ -451,7 +451,10 @@ export const requestAnswers: Answers<
     }
     const isIn = (names: readonly LetterName[]) =>
       list.filter((letter) => names.some((one) => sameLetter(one, letter))).map(nameOf);
-    const [approved, setAside] = [isIn(body.letters), isIn(body.setAside)];
+    // The removal tool leaves those without a checked way where they are.
+    const stays = list.filter(({ notCovered }) => notCovered === true);
+    const approved = isIn(body.letters).filter((one) => !isAmong(stays, one));
+    const setAside = isIn(body.setAside);
     // The day has a limit. Answers and reminders go first, as the real server has it.
     const { firstLetters, followUpsHeldBack } = mayGoToday(
       todayOf(of),
@@ -507,7 +510,9 @@ export const requestAnswers: Answers<
         doubtful: [],
         refused: [],
         refusedWhenAsked: [],
-        stillWait: of.letters.filter(({ byHandOnly }) => !byHandOnly).map(nameOf),
+        stillWait: of.letters
+          .filter(({ byHandOnly, notCovered }) => !byHandOnly && notCovered !== true)
+          .map(nameOf),
         open: [],
         toTell: [],
         canCloseAnyway: false,

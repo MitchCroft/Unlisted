@@ -130,6 +130,17 @@ describe('[reply-classes] whether the removal tool is asked for its answer that 
     const bouncedTo = 'privacy@broker.example.org';
     expect(whyNoAnswer({ ...request, bouncedTo }, [])).toBe('no-address');
   });
+
+  it('is not for a company that the tool writes nothing more to, whatever else is so', () => {
+    for (const more of [
+      { noLongerHandled: 'left-out' },
+      { noLongerHandled: 'off-the-list' },
+      { notCovered: true },
+    ] as const) {
+      expect(whyNoAnswer({ ...request, ...more }, [])).toBe('nothing-goes');
+      expect(whyNoAnswer({ ...request, ...more }, [{ kind: 'answer' }])).toBe('nothing-goes');
+    }
+  });
 });
 
 describe('[reply-classes] what is asked around it', () => {

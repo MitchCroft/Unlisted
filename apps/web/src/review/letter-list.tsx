@@ -13,7 +13,7 @@ import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { AppLink, Button, Buttons, Note, Row, RowGroup } from '../ui/index.js';
 import { HeldBack } from './send-question.js';
-import { identityOf, kindTexts, type Plan } from './plan.js';
+import { identityOf, kindTexts, notCoveredIn, type Plan } from './plan.js';
 import { texts, whyNot } from './texts.js';
 
 /** Every letter that waits, by kind. A list of 700 is drawn whole, because all of them go together. */
@@ -98,6 +98,28 @@ export function ByHandRows(props: {
           href={pageOf.letterByHand(props.personId, partOf(letter))}
           title={letter.company}
           end={endByHand(letter)}
+        />
+      ))}
+    </RowGroup>
+  );
+}
+
+/** Those that wait and do not go. Each leads to its company, where its text is. */
+export function NotCoveredRows(props: {
+  readonly personId: string;
+  readonly letters: LettersToCheck['letters'];
+}): ReactElement | null {
+  const those = notCoveredIn(props.letters);
+  if (those.length === 0) return null;
+  return (
+    <RowGroup title={texts.notCovered} hint={texts.notCoveredHint} count={those.length}>
+      {those.map((letter) => (
+        <Row
+          key={partOf(letter)}
+          compact
+          href={pageOf.open(props.personId, letter.ref)}
+          title={letter.company}
+          end={kindTexts(letter.kind).one}
         />
       ))}
     </RowGroup>

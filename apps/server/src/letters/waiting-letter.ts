@@ -44,7 +44,7 @@ export function waitingLetterAnswer(
   { hash, places }: WaitingLetterParts,
   letter: WaitingLetter,
   /** Undefined when it is not known. */
-  request: Pick<KnownRequest, 'ref' | 'law' | 'sentAt' | 'details'> | undefined,
+  request: Pick<KnownRequest, 'ref' | 'law' | 'sentAt' | 'details' | 'notCovered'> | undefined,
   /** What went for its request, oldest first. */
   sent: readonly (KeptLetter | 'unreadable')[],
   /** From `SendingRepository.listUndone`. */
@@ -97,6 +97,7 @@ export function waitingLetterAnswer(
       ? { subjectHasOldName: true }
       : {}),
     ...(didNotWork === undefined ? {} : { didNotWork }),
+    ...(request?.notCovered === true ? { notCovered: true } : {}),
     ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
   };
 }

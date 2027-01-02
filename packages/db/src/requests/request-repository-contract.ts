@@ -109,6 +109,7 @@ const whole = (name: string): KnownRequest =>
     noticeDueAt: at(4),
     sendRefused: true,
     byHandOnly: true,
+    noLongerHandled: 'off-the-list',
     lastEvent: 'the newest line\nwith "quotes", ünïcode 😀',
     log: ['the oldest line', 'the newest line\nwith "quotes", ünïcode 😀'],
     lastLetterId: '<10@example.org>',
@@ -382,6 +383,68 @@ export function describeRequestRepositoryContract(
         await save(ann, { removed: names.slice(1).map(ref), waiting: [] });
         expect((await repository.list(ann)).requests).toHaveLength(1);
       }, 60_000);
+    });
+
+    describe('[status-mapping] requests that the removal tool has no checked way for', () => {
+      const [alpha, bravo] = [ref('alpha'), ref('bravo')];
+      const flagged = async (personId = ann) =>
+        (await repository.list(personId)).requests.flatMap((each) =>
+          each.notCovered === true ? [each.ref] : [],
+        );
+
+      it('are marked wherever requests are read, until others are saved in their place', async () => {
+        await save(ann, { changed: [request('alpha'), request('bravo')], waiting: [] });
+        expect(await flagged()).toEqual([]);
+        expect(await storedOf(repository, ann)).not.toHaveProperty('notCovered');
+
+        expect(await repository.saveNotCovered(ann, [bravo])).toBe(true);
+        expect(await flagged()).toEqual([bravo]);
+        expect((await repository.find(ann, bravo))?.request).toStrictEqual({
+          ...request('bravo'),
+          notCovered: true,
+        });
+        expect((await repository.find(ann, alpha))?.request).toStrictEqual(request('alpha'));
+        // Beside the requests, so that a rebuild sees no change in them.
+        const stored = await storedOf(repository, ann);
+        expect(stored.notCovered).toEqual(new Set([bravo]));
+        expect(stored.requests).toStrictEqual([request('alpha'), request('bravo')]);
+
+        await repository.saveNotCovered(ann, [alpha]);
+        expect(await flagged()).toEqual([alpha]);
+        await repository.saveNotCovered(ann, []);
+        expect(await flagged()).toEqual([]);
+      });
+
+      it('stay so when the list is read again, and change no version of it', async () => {
+        await save(ann, { changed: [request('alpha')], waiting: [letter('alpha')] });
+        const before = await storedOf(repository, ann);
+        await repository.saveNotCovered(ann, [alpha]);
+        const { lettersVersion, version } = await storedOf(repository, ann);
+        expect({ lettersVersion, version }).toEqual({
+          lettersVersion: before.lettersVersion,
+          version: before.version,
+        });
+        await save(ann, { removed: 'all', changed: [request('alpha'), request('bravo')] });
+        expect(await flagged()).toEqual([alpha]);
+      });
+
+      it('are those of one person, and go with them', async () => {
+        for (const person of [ann, ben]) {
+          await save(person, { changed: [request('alpha')] });
+          await repository.saveNotCovered(person, [alpha]);
+        }
+        await repository.saveNotCovered(ann, []);
+        expect(await flagged(ben)).toEqual([alpha]);
+        await harness.removePerson(ben);
+        expect(await flagged(ben)).toEqual([]);
+        expect(await repository.saveNotCovered(nobody, [alpha])).toBe(false);
+      });
+
+      it('can be as many as anybody has', async () => {
+        const names = Array.from({ length: 1_200 }, (_, index) => ref(`r${String(index)}`));
+        expect(await repository.saveNotCovered(ann, names)).toBe(true);
+        expect((await storedOf(repository, ann)).notCovered?.size).toBe(1_200);
+      });
     });
 
     describe('[read-model] stored requests that are damaged', () => {

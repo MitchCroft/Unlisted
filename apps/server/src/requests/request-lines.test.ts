@@ -31,6 +31,7 @@ const context: LineContext = {
   counted: new Map(),
 };
 const ref = asRequestRef('req-0000000a');
+const PRINTS = { name: 'a', addresses: 'b', where: 'c', place: 'd', law: 'e' };
 
 const request = (more: Partial<RequestSummary> = {}): RequestSummary => ({
   ref,
@@ -131,6 +132,74 @@ describe('[dashboard] what a request asks somebody to do', () => {
       expect(read).toEqual({ ...line({ state }, [note()]), answeredAt: read.answeredAt });
     },
   );
+});
+
+describe('[status-mapping] a request for which the removal tool writes nothing more', () => {
+  const waitsFor = { details: { now: PRINTS, texts: [] } };
+  it.each<[string, Partial<RequestSummary>, readonly WaitingNote[]]>([
+    [
+      'the form of a company that the person left out',
+      { state: 'form', via: 'form', noLongerHandled: 'left-out' },
+      [],
+    ],
+    [
+      'a letter to one that is off the list',
+      { noLongerHandled: 'off-the-list', state: 'draft' },
+      [],
+    ],
+    [
+      'a letter without a checked way',
+      { state: 'draft', notCovered: true },
+      [note({ kind: 'first-letter' })],
+    ],
+    [
+      'an answer without a checked way',
+      { state: 'answered', answer: 'queued', notCovered: true },
+      [note({ followUp: 'answer-wants_id' })],
+    ],
+    [
+      'a reminder without a checked way',
+      { reminder: 'queued', notCovered: true },
+      [note({ kind: 'reminder', followUp: 'reminder' })],
+    ],
+  ])('is closed and asks nobody for anything: %s', (_case, more, waiting) => {
+    const its = lineOf(
+      request({ ...waitsFor, ...more }),
+      waiting,
+      [],
+      context,
+      [],
+      new Map(),
+      true,
+    );
+    expect(its).toMatchObject({ status: { kind: 'mapped', bucket: 'closed' } });
+    expect(its.toDo).toBeUndefined();
+    expect(its.next).toBeUndefined();
+    // What does not go needs no word about the details in it.
+    expect(its).not.toHaveProperty('oldDetails');
+  });
+
+  it('offers the complaint, and not a letter to check that does not go', () => {
+    const late = { reminder: 'queued', dueAt: new Date(0), notCovered: true } as const;
+    const waits = [note({ kind: 'reminder', followUp: 'reminder' })];
+    for (const more of [late, { ...late, state: 'refused' } as const]) {
+      expect(line(more, waits)).toMatchObject({
+        ...{ status: { bucket: 'needs_escalation' }, toDo: 'complain' },
+      });
+    }
+  });
+
+  it('still has a reply that somebody has to read', () => {
+    const its = line({ state: 'sent', notCovered: true }, [], [reply()]);
+    expect(its.toDo).toBe('read-reply');
+  });
+
+  it('asks somebody to check an answer that goes to a company that the person left out', () => {
+    const its = line({ state: 'answered', answer: 'queued', noLongerHandled: 'left-out' }, [
+      note({ followUp: 'answer-wants_id' }),
+    ]);
+    expect(its).toMatchObject({ toDo: 'check-letter', status: { bucket: 'needs_you' } });
+  });
 });
 
 describe('[dashboard] a reply that cannot be read', () => {

@@ -399,3 +399,67 @@ describe('[events] [replies] what is told of the replies of companies', () => {
     expect(told(stored([sent(B)], [], { requests: damaged }), after)).toEqual([]);
   });
 });
+
+describe('[events] a request that the removal tool does nothing more for', () => {
+  const notCovered = new Set([ref(A)]);
+  const from = (before: Known, after: Known) =>
+    said(whatHappened({ ...before, notCovered }, after));
+
+  it('is no news when something is written that does not go, and every other one is', () => {
+    const queued = { state: 'answered', answer: 'queued' } as const;
+    expect(from(waiting, stored([sent(A, queued)], [answer('answer-refused')]))).toEqual([]);
+    const moved = [sent(A, { state: 'draft' }), sent(B, { state: 'draft' })];
+    expect(from(stored([sent(A), sent(B)]), stored(moved, [waits(A), waits(B)]))).toEqual([
+      `letters_ready.firstLetters: req-${B}`,
+    ]);
+    const overdue = stored([sent(A, { reminder: 'queued' })], [reminder]);
+    expect(from(waiting, overdue)).toEqual([]);
+  });
+
+  it('asks nobody to fill in a form', () => {
+    const form = { state: 'form', via: 'form' } as const;
+    expect(from(waiting, stored([sent(A, form)]))).toEqual([]);
+    for (const noLongerHandled of ['left-out', 'off-the-list'] as const) {
+      expect(told(waiting, stored([sent(A, { ...form, noLongerHandled })]))).toEqual([]);
+    }
+    const leftOut = stored([sent(A, { ...form, noLongerHandled: 'left-out' })]);
+    // Somebody undid it, so there is something to do once more.
+    expect(told(leftOut, stored([sent(A, form)]))).toEqual([`action_needed.forms: req-${A}`]);
+  });
+
+  it('still tells of what the company answered', () => {
+    const gone = { state: 'bounced' } as const;
+    expect(from(waiting, stored([sent(A, gone)]))).toEqual([
+      `action_needed.notDelivered: req-${A}`,
+    ]);
+    const answered = stored(
+      [replied(sent(A), ['refused'], { state: 'answered', answer: 'queued' })],
+      [answer('answer-refused')],
+    );
+    expect(from(waiting, answered)).toEqual([`action_needed.unclear: req-${A}`]);
+  });
+
+  it.each([
+    ['refused', 'unclear'],
+    ['wants_id', 'identity'],
+    ['wants_details', 'details'],
+  ])('never says that a reply needs nothing when it is %s, as no answer goes', (kind, name) => {
+    for (const reply of [[kind], ['received', kind]]) {
+      // The removal tool leaves the request as it was.
+      const now = stored([replied(sent(A), reply)]);
+      expect(from(waiting, now)).toEqual([`action_needed.${name}: req-${A}`]);
+      const off = { noLongerHandled: 'off-the-list' } as const;
+      expect(told(waiting, stored([replied(sent(A, off), reply)]))).toEqual([
+        `action_needed.${name}: req-${A}`,
+      ]);
+      // With a way, the answer that waits is the news.
+      expect(told(waiting, stored([replied(sent(A), reply)]))).toEqual([
+        `reply_received.requests: req-${A}`,
+      ]);
+    }
+    const twice = stored([replied(sent(A), [kind], { state: 'refused' })]);
+    expect(from(waiting, twice)).toEqual([`final_notice_due.requests: req-${A}`]);
+    const done = stored([replied(sent(A), ['done'], { state: 'done' })]);
+    expect(from(waiting, done)).toEqual([`reply_received.requests: req-${A}`]);
+  });
+});

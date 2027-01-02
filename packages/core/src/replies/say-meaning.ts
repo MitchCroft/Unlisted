@@ -2,6 +2,8 @@ import type { AccountId, RequestRef } from '../ids.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
 import type { JobToQueue } from '../ports/sending-repository.js';
 import type { LetterId, UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
+import { whyNoLongerHandled } from '../requests/no-longer-handled.js';
+import type { RequestSummary } from '../requests/request.js';
 import type { ApprovedLetter, InDoubt, SendEnded } from '../sending/sending.js';
 import {
   standingOf,
@@ -120,6 +122,8 @@ export const isDecline = ({ followUp }: Pick<LetterId, 'followUp'>): boolean =>
 
 /** Why the removal tool is not asked for its answer that declines to give more details. */
 export type WhyNoAnswer =
+  /** It writes nothing more to this company (`NoLongerHandled`). */
+  | 'nothing-goes'
   /** Its answer went already, or counts as sent after a crash. It writes each one once for a request. */
   | 'went-before'
   /** Another letter to this company waits. */
@@ -129,7 +133,10 @@ export type WhyNoAnswer =
   /** It knows no address of the company that works. Asking would put the request on hold. */
   | 'no-address';
 
-interface RequestFacts extends Pick<UpstreamRequest, 'via' | 'state'> {
+interface RequestFacts
+  extends
+    Pick<UpstreamRequest, 'via' | 'state'>,
+    Pick<RequestSummary, 'noLongerHandled' | 'notCovered'> {
   readonly sentAt?: Date | undefined;
   /** The address whose mail came back. */
   readonly bouncedTo?: string | undefined;
@@ -139,12 +146,13 @@ const ANSWERED_BY_MAIL: ReadonlySet<string> = new Set(['sent', 'acknowledged', '
 
 /**
  * Whether the removal tool can write its answer that declines. Everything that would make it put the request on
- * hold is asked here. What it refuses by itself, such as for a company that is left out, changes nothing there.
+ * hold is asked here. What it refuses by itself changes nothing there.
  */
 export function whyNoAnswer(
   request: RequestFacts,
   waiting: readonly Pick<WaitingLetter, 'kind'>[],
 ): WhyNoAnswer | undefined {
+  if (whyNoLongerHandled(request) !== undefined) return 'nothing-goes';
   // It takes a reminder that waits out by itself, and writes the answer in its place.
   if (waiting.some(({ kind }) => kind !== 'reminder')) return 'another-waits';
   const { bouncedTo, sentAt, state, via } = request;

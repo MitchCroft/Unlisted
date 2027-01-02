@@ -63,6 +63,12 @@ export interface WaitingLetterAnswer
    * the letter, also where somebody sends it by hand, and in the last question. It can be sent all the same.
    */
   readonly answeredUnclearly?: { readonly at: IsoTime };
+  /**
+   * The removal tool has no checked way to reach this company for this place, so "Send" leaves it here. Do not
+   * count it among those that go, and do not ask for it. It can find a way before the next send, and then it goes
+   * with the others: so name it among `letters` all the same, and tell of that.
+   */
+  readonly notCovered?: true;
 }
 
 /** Why "Send" is off, the first thing to do something about first. */

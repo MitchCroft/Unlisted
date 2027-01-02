@@ -11,12 +11,16 @@ export type ServerGateway = Pick<
   | 'sendQueued'
   | 'readReplies'
   | 'listForms'
+  | 'listNotCovered'
   | 'reportForm'
   | 'addReply'
 >;
 
 /** What the jobs `send_approved` and `act` get. It has no way to look into a mailbox. */
-export type SendingGateway = Omit<ServerGateway, 'readReplies' | 'addReply' | 'listForms'>;
+export type SendingGateway = Omit<
+  ServerGateway,
+  'readReplies' | 'addReply' | 'listForms' | 'listNotCovered'
+>;
 
 /** What gives a pasted answer to the removal tool, and nobody else. */
 export type AnsweringGateway = Pick<ServerGateway, 'addReply' | 'readRecord'>;
@@ -26,6 +30,9 @@ export type ReadingGateway = Pick<ServerGateway, 'readReplies' | 'readRecord'>;
 
 /** What lists the forms for the pages, after a job. It changes nothing. */
 export type ListingGateway = Pick<ServerGateway, 'listForms' | 'readRecord'>;
+
+/** What asks after a job which requests have no checked way. It changes nothing. */
+export type CoverGateway = Pick<ServerGateway, 'listNotCovered' | 'readRecord'>;
 
 /** What writes letters and reads the record of a person. It has no way to send one. */
 export type WritingGateway = Pick<ServerGateway, 'setProfile' | 'prepare' | 'readRecord'>;
@@ -50,6 +57,12 @@ export const onlyListing = (gateway: ListingGateway): ListingGateway => ({
 });
 
 /** As `onlyWriting`. */
+export const onlyAskingCover = (gateway: CoverGateway): CoverGateway => ({
+  listNotCovered: (...given) => gateway.listNotCovered(...given),
+  readRecord: (...given) => gateway.readRecord(...given),
+});
+
+/** As `onlyWriting`. */
 export const onlyAnswering = (gateway: AnsweringGateway): AnsweringGateway => ({
   addReply: (...given) => gateway.addReply(...given),
   readRecord: (...given) => gateway.readRecord(...given),
@@ -60,6 +73,7 @@ export const onlyForServer = (gateway: ServerGateway): ServerGateway => ({
   ...withoutReadingMail(gateway),
   ...onlyReading(gateway),
   ...onlyListing(gateway),
+  ...onlyAskingCover(gateway),
   ...onlyAnswering(gateway),
 });
 

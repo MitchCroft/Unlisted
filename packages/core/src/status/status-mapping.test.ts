@@ -1,6 +1,7 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { Meaning } from '../replies/meaning.js';
 import type { KeptBackReason } from '../requests/kept-back.js';
+import type { NoLongerHandled } from '../requests/no-longer-handled.js';
 import {
   BUCKET_NAMES,
   DAYS_AFTER_REMINDER,
@@ -890,5 +891,221 @@ describe('[reply-classes] [status-mapping] what somebody here said that an answe
     expect(mapStatus({ ...went, said: { meaning: 'details', who: 'You' } })).toMatchObject({
       bucket: 'waiting_on_broker',
     });
+  });
+});
+
+describe('[status-mapping] requests for which the removal tool writes nothing more', () => {
+  const given = (why: NoLongerHandled | undefined, more: Partial<Facts> = {}) =>
+    mapStatus({ ...base, ...more, noLongerHandled: why });
+  const LEFT_OUT = {
+    ...{ kind: 'mapped', bucket: 'closed', label: 'Left out' },
+    note: 'This company is left out, so nobody has to fill in its form.',
+  };
+  const OFF_THE_LIST = {
+    ...{ kind: 'mapped', bucket: 'closed', label: 'No longer on the list of companies' },
+    note: 'The removal tool took this company off its list and sends it nothing more. You can still write to them yourself.',
+  };
+  const NOT_COVERED = {
+    ...{ kind: 'mapped', bucket: 'closed', label: 'No checked way to reach them' },
+    note: 'The removal tool has no checked way to reach this company for this place or at the address that it gave, and sends it nothing more. You can still write to them yourself.',
+  };
+  const FORMS: readonly Partial<Facts>[] = [
+    { upstreamState: 'draft', hasFormSheet: true },
+    { upstreamState: 'form' },
+    // A reminder that is a form.
+    { upstreamState: 'form', reminder: 'queued' },
+    { upstreamState: 'form_blocked' },
+    { upstreamState: 'form_followup' },
+  ];
+  /** Those that a company settled, and those that only the person can do something about. */
+  const RESULTS = ['done', 'no_record', 'suppressed', 'bounced', 'refused', 'id_wall', 'new_state'];
+
+  it('shows a form of a company that is left out under "Closed", and as before once that is undone', () => {
+    for (const form of FORMS) {
+      expect(given('left-out', form)).toEqual(LEFT_OUT);
+      expect(given(undefined, form)).toMatchObject({ bucket: 'needs_you' });
+    }
+  });
+
+  it('keeps what the removal tool still sends to a company that is left out under "Needs you"', () => {
+    for (const facts of [
+      { upstreamState: 'draft' },
+      { upstreamState: 'answered', answer: 'queued' },
+      { upstreamState: 'suppressed', answer: 'queued' },
+      { upstreamState: 'form_followup', answer: 'queued' },
+    ] as const) {
+      const status = given('left-out', facts);
+      expect(status).toMatchObject({ bucket: 'needs_you' });
+      expect(status).toEqual(given(undefined, facts));
+    }
+    expect(given('left-out', { upstreamState: 'form', answer: 'queued' })).toMatchObject({
+      ...{ bucket: 'needs_you', label: 'Answer drafted' },
+    });
+  });
+
+  it('goes on waiting for a company that is left out or off the list, which can still answer', () => {
+    for (const why of ['left-out', 'off-the-list'] as const) {
+      expect(given(why, { reminder: 'none' })).toMatchObject({
+        ...{ bucket: 'waiting_on_broker', note: 'No reminder will go to this company.' },
+      });
+    }
+  });
+
+  it('shows a letter or a form for a company off the list under "Closed"', () => {
+    for (const facts of [{ upstreamState: 'draft' }, ...FORMS]) {
+      expect(given('off-the-list', facts)).toEqual(OFF_THE_LIST);
+    }
+  });
+
+  it('keeps what a company off the list asked for under "Needs you", and says that no answer goes', () => {
+    expect(given('off-the-list', { upstreamState: 'answered' })).toEqual({
+      ...{ kind: 'mapped', bucket: 'needs_you', label: 'Answer not sent' },
+      note: `The company asked for something, and no answer went from here. ${OFF_THE_LIST.note}`,
+    });
+  });
+
+  it('shows everything without a result under "Closed" when there is no checked way, whatever waits', () => {
+    for (const state of ['draft', 'sent', 'acknowledged', 'answered', 'form', 'form_blocked']) {
+      for (const answer of ANSWERS) {
+        for (const reminder of REMINDERS) {
+          // Too early for a complaint.
+          const facts = { upstreamState: state, answer, reminder, remindedAt: REMINDED_AT };
+          const status = given('not-covered', facts);
+          const { bucket, label } = NOT_COVERED;
+          expect(status).toMatchObject({ bucket, label });
+          if (state !== 'answered') expect(status).toEqual(NOT_COVERED);
+        }
+      }
+    }
+  });
+
+  it('keeps the offer to complain when there is no checked way, and promises no reminder', () => {
+    const over = { now: later(15 * DAY), dueAt: REMINDED_AT, remindedAt: REMINDED_AT } as const;
+    for (const upstreamState of ['sent', 'acknowledged', 'answered']) {
+      for (const reminder of [
+        'sent',
+        'never_went',
+        'not_written',
+        'queued',
+        'kept_back',
+      ] as const) {
+        const facts = { ...over, upstreamState, reminder, answer: 'sent' } as const;
+        const isReminded = reminder === 'sent';
+        const what = isReminded
+          ? 'The reminder went more than 14 days ago.'
+          : 'No reminder went to this company.';
+        expect(given('not-covered', facts)).toEqual({
+          ...{ kind: 'mapped', bucket: 'needs_escalation' },
+          label: isReminded ? 'No result after the reminder' : 'No result, and no reminder went',
+          note: `${what} You can complain to ${REGULATOR}. ${NOT_COVERED.note}`,
+        });
+      }
+    }
+    // As before, nobody is named for a place without an office, or before the time is over.
+    const sent = { ...over, reminder: 'sent' } as const;
+    expect(given('not-covered', { ...sent, regulator: null })).toEqual(NOT_COVERED);
+    expect(given('not-covered', { ...sent, now: later(14 * DAY) })).toEqual(NOT_COVERED);
+    // What never went, or is a form, is nothing that they did not answer.
+    for (const upstreamState of ['draft', 'form']) {
+      expect(given('not-covered', { ...sent, upstreamState })).toEqual(NOT_COVERED);
+    }
+  });
+
+  it('says that no complaint is offered when nobody knows whether the letter went', () => {
+    const facts = { ...base, reminder: 'sent', remindedAt: REMINDED_AT } as const;
+    const late = { ...facts, now: later(15 * DAY), noLongerHandled: 'not-covered' } as const;
+    const counted = { isOnly: true } as const;
+    expect(mapStatus({ ...late, counted })).toEqual({
+      ...NOT_COVERED,
+      note: `Unlisted offers no complaint yet, because nobody knows whether anything went to this company. ${NOT_COVERED.note}`,
+    });
+    expect(mapStatus({ ...late, counted: { ...counted, isReminder: true } })).toEqual({
+      ...NOT_COVERED,
+      note: `The first letter and the reminder only count as sent. Unlisted writes no other reminder, but you can still complain by yourself. ${NOT_COVERED.note}`,
+    });
+  });
+
+  it('says that the company asked for something when no answer went', () => {
+    const asked = 'The company asked for something, and';
+    const noWay = [
+      ['not_sent', `${asked} no answer went from here.`],
+      ['set_aside', `${asked} no answer went from here.`],
+      ['unknown', `${asked} we cannot tell whether an answer went.`],
+      ['queued', `${asked} the answer that is written does not go.`],
+    ] as const;
+    for (const [answer, says] of noWay) {
+      const facts = { upstreamState: 'answered', answer } as const;
+      const note = `${says} ${NOT_COVERED.note}`;
+      expect(given('not-covered', facts)).toEqual({ ...NOT_COVERED, note });
+    }
+    expect(given('not-covered', { upstreamState: 'answered', answer: 'sent' })).toEqual(
+      NOT_COVERED,
+    );
+    // Also beside a complaint.
+    const late = { upstreamState: 'answered', reminder: 'sent', remindedAt: REMINDED_AT } as const;
+    expect(given('not-covered', { ...late, now: later(15 * DAY) })).toMatchObject({
+      bucket: 'needs_escalation',
+      note: `${asked} no answer went from here. ${COMPLAIN} ${NOT_COVERED.note}`,
+    });
+  });
+
+  it('says it also of a reply that came when no answer could be written any more', () => {
+    // The removal tool notes such a reply, and leaves the request as it was.
+    const SAYS = {
+      refused: 'The company refused, and no answer went from here.',
+      more: `The company asked for something, and no answer went from here.`,
+    };
+    for (const wants of ['refused', 'more'] as const) {
+      for (const upstreamState of ['sent', 'acknowledged']) {
+        const facts = { ...base, upstreamState, wants } as const;
+        expect(mapStatus({ ...facts, noLongerHandled: 'not-covered' })).toEqual({
+          ...NOT_COVERED,
+          note: `${SAYS[wants]} ${NOT_COVERED.note}`,
+        });
+        const off = { ...facts, reminder: 'none', noLongerHandled: 'off-the-list' } as const;
+        expect(mapStatus(off)).toMatchObject({
+          bucket: 'waiting_on_broker',
+          note: `${SAYS[wants]} No reminder will go to this company.`,
+        });
+        // While there is a way, the removal tool writes an answer.
+        expect(mapStatus(facts)).toMatchObject({ note: WAIT });
+      }
+    }
+  });
+
+  it('says it also when somebody here said that they want more, in their name', () => {
+    const said = { meaning: 'details', who: 'Anna' } as const;
+    const facts = { ...base, upstreamState: 'acknowledged', said, noLongerHandled: 'not-covered' };
+    expect(mapStatus({ ...facts, noLongerHandled: 'not-covered' })).toEqual({
+      ...NOT_COVERED,
+      note: `Anna said: they want an ID or more details. No answer went from here. ${NOT_COVERED.note}`,
+    });
+    const answered = { ...facts, upstreamState: 'answered', answer: 'sent' } as const;
+    expect(mapStatus({ ...answered, noLongerHandled: 'not-covered' })).toEqual(NOT_COVERED);
+  });
+
+  it('leaves every result as it is', () => {
+    for (const why of ['left-out', 'off-the-list', 'not-covered'] as const) {
+      for (const upstreamState of RESULTS) {
+        expect(given(why, { upstreamState })).toEqual(given(undefined, { upstreamState }));
+      }
+      const said = { meaning: 'deleted', who: 'You' } as const;
+      const answered = { ...base, upstreamState: 'answered', noLongerHandled: why, said };
+      expect(mapStatus(answered)).toMatchObject({ bucket: 'they_say_resolved' });
+    }
+  });
+
+  it('shows what somebody said also while an answer waits that does not go', () => {
+    const facts = { ...base, upstreamState: 'answered', answer: 'queued' } as const;
+    const said = { meaning: 'nothing', who: 'You' } as const;
+    expect(mapStatus({ ...facts, said, noLongerHandled: 'not-covered' })).toMatchObject({
+      bucket: 'they_say_resolved',
+    });
+  });
+
+  it('never says by itself that something was deleted', () => {
+    for (const { label, note } of [LEFT_OUT, OFF_THE_LIST, NOT_COVERED]) {
+      expect(`${label} ${note}`).not.toMatch(/delet/i);
+    }
   });
 });

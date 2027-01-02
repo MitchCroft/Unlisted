@@ -4,6 +4,7 @@ export * from './job-environment.js';
 export * from './jurisdictions/jurisdictions.js';
 export * from './mail-check/index.js';
 export { UpstreamMcpClient, upstreamMcpCommand } from './mcp/index.js';
+export { commandsOf, SubprocessCommands } from './not-covered/upstream-commands.js';
 export * from './reply-text/index.js';
 export * from './sandbox/index.js';
 export * from './state/history-line.js';

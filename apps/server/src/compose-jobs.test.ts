@@ -122,6 +122,7 @@ describe('[isolation-rule-5] what the jobs are started with', () => {
     expect(Object.keys(gateway).sort()).toEqual([
       'addReply',
       'listForms',
+      'listNotCovered',
       'markSent',
       'prepare',
       'readRecord',

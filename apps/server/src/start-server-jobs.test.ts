@@ -189,6 +189,7 @@ async function world(settings: Environment = {}) {
         reportForm: (id, ...rest) => telling(id, () => upstream.reportForm(id, ...rest)),
         addReply: (id, ...rest) => telling(id, () => upstream.addReply(id, ...rest)),
         listForms: (id, ...rest) => upstream.listForms(id, ...rest),
+        listNotCovered: (id, ...rest) => upstream.listNotCovered(id, ...rest),
         readRecord: (id) => upstream.readRecord(id),
       } satisfies ServerGateway);
     },
@@ -420,8 +421,15 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
         expect([kind, await stateOf()]).toEqual([kind, isWriting ? 'done' : 'failed']);
       }
       const called = new Set(upstream.calls.map(({ method }) => method));
-      // The forms that wait are listed at the end of a job, which sends nothing either.
-      expect([...called].sort()).toEqual(['listForms', 'prepare', 'readRecord', 'setProfile']);
+      // The forms that wait, and what has no checked way, are asked for at the end of a job. That sends
+      // nothing either.
+      expect([...called].sort()).toEqual([
+        'listForms',
+        'listNotCovered',
+        'prepare',
+        'readRecord',
+        'setProfile',
+      ]);
       expect(upstream.delivered).toEqual([]);
     },
   );
@@ -779,6 +787,27 @@ describe('[reply-classes] an answer that somebody pasted, and the forms', () => 
     expect((await database.jobRepository.listNewest(ann, 1))[0]?.state).toBe('failed');
     expect(upstream.calls.map(({ method }) => method)).not.toContain('addReply');
     expect(pastedAnswers.texts).toEqual([]);
+  });
+});
+
+describe('[status-mapping] the requests that the removal tool has no checked way for', () => {
+  it('are known after each job of the server that can change them', async () => {
+    const { database, queue, start, timers, upstream } = await world();
+    upstream.isCovered = () => false;
+    await queue('prepare');
+    await start();
+    await timers.advance(0);
+    const all = async () => {
+      const { requests } = await database.requests.list(ann);
+      return requests.map(({ notCovered }) => notCovered);
+    };
+    const before = await all();
+    expect(before.length).toBeGreaterThan(1);
+    expect(new Set(before)).toEqual(new Set([true]));
+    upstream.isCovered = () => true;
+    await queue('prepare');
+    await timers.advance(POLL_MS);
+    expect(new Set(await all())).toEqual(new Set([undefined]));
   });
 });
 

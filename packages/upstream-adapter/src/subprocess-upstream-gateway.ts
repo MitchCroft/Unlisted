@@ -27,6 +27,7 @@ import { readRecord } from './gateway/read-record.js';
 import { readReplies } from './gateway/read-replies.js';
 import { sendQueued } from './gateway/send.js';
 import { setProfile } from './gateway/set-profile.js';
+import { listNotCovered } from './not-covered/not-covered.js';
 
 /**
  * The real gateway: runs upstream's MCP server as a short-lived subprocess per job. Each method is in
@@ -63,6 +64,9 @@ export class SubprocessUpstreamGateway implements UpstreamGateway {
   }
   async listForms(personId: PersonId, stop: StopSignal): Promise<readonly WaitingForm[]> {
     return listForms(await this.jobFor(personId, stop));
+  }
+  async listNotCovered(personId: PersonId, stop: StopSignal): Promise<readonly RequestRef[]> {
+    return listNotCovered(await this.jobFor(personId, stop));
   }
   async reportForm(
     personId: PersonId,

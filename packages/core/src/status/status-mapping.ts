@@ -1,6 +1,11 @@
-import type { Meaning } from '../replies/meaning.js';
+import type { Meaning, Wants } from '../replies/meaning.js';
 import type { CountedRequest } from '../requests/counted-as-sent.js';
 import type { KeptBackReason } from '../requests/kept-back.js';
+import {
+  hasTheLetter,
+  whyNothingToDo,
+  type NoLongerHandled,
+} from '../requests/no-longer-handled.js';
 
 /**
  * Maps upstream request states to the dashboard buckets (docs/design.md, Status model, State
@@ -99,6 +104,13 @@ export interface RequestFacts {
   readonly said?: { readonly meaning: Meaning; readonly who: string } | undefined;
   /** Which letters only count as sent, because nobody knows whether they went (`countedAsSent`). */
   readonly counted?: Pick<CountedRequest, 'isAnswer' | 'isOnly' | 'isReminder'> | undefined;
+  /** Why upstream writes nothing more to the broker. Undefined while it does. */
+  readonly noLongerHandled?: NoLongerHandled | undefined;
+  /**
+   * What the newest reply wants. It counts only when nothing goes to the company any more: upstream notes such a
+   * reply then, writes no answer, and leaves the state as it was.
+   */
+  readonly wants?: Wants | undefined;
 }
 
 /** Each stage of the reminder asks for what decides the list, so that a caller cannot forget it. */
@@ -174,14 +186,70 @@ const KEPT_BACK_FOR_OTHERS: Readonly<Record<KeptBackReason, string>> = {
 const COMES_NEXT_TIME = 'A reminder is written the next time Unlisted looks for what is due.';
 const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
+const ASKED = 'The company asked for something, and';
+const REFUSED = 'The company refused, and';
+const NO_ANSWER: Readonly<Record<Exclude<AnswerProgress, 'sent'>, string>> = {
+  not_sent: 'no answer went from here.',
+  set_aside: 'no answer went from here.',
+  unknown: 'we cannot tell whether an answer went.',
+  queued: 'the answer that is written does not go.',
+};
+
+const NOT_ON_THE_LIST =
+  'The removal tool took this company off its list and sends it nothing more. You can still write to them yourself.';
+/** What a request says for which nobody has to do anything more, although it has no result. */
+const NOTHING_TO_DO: Readonly<Record<NoLongerHandled, readonly [label: string, note: string]>> = {
+  'left-out': ['Left out', 'This company is left out, so nobody has to fill in its form.'],
+  'off-the-list': ['No longer on the list of companies', NOT_ON_THE_LIST],
+  'not-covered': [
+    'No checked way to reach them',
+    'The removal tool has no checked way to reach this company for this place or at the address that it gave, and sends it nothing more. You can still write to them yourself.',
+  ],
+};
+
 export function mapStatus(input: StatusInput): StatusView {
-  return saidBySomebody(input) ?? mapByState(input);
+  return saidBySomebody(input) ?? withNothingToDo(input) ?? mapByState(input);
 }
 
+/** No bucket for what the person has to do may hold something that upstream never sends. */
+function withNothingToDo(input: StatusInput): StatusView | undefined {
+  const { answer, hasFormSheet, noLongerHandled, upstreamState: state } = input;
+  const via = hasFormSheet ? 'form' : 'email';
+  const why = whyNothingToDo({ state, via, answer }, noLongerHandled);
+  if (why === undefined) return undefined;
+  const [label, note] = NOTHING_TO_DO[why];
+  if (why !== 'not-covered') return mapped('closed', label, note);
+  // They had their time all the same. So the offer to complain stays, and so does what they asked for.
+  const next = hasTheLetter(input.upstreamState) ? complaint(input) : undefined;
+  return next === undefined
+    ? mapped('closed', label, joined(askedInVain(input), whyNoComplaint(input), note))
+    : mapped('needs_escalation', noResult(input), joined(askedInVain(input), next, note));
+}
+
+/** What the company asked for, as far as no answer to it goes. */
+function askedInVain(input: StatusInput): string | undefined {
+  const { answer, noLongerHandled, said, upstreamState, wants } = input;
+  const isGone = noLongerHandled === 'not-covered' || noLongerHandled === 'off-the-list';
+  if (!isGone || answer === 'sent') return undefined;
+  if (said?.meaning === 'details') {
+    return `${said.who} said: they want an ID or more details. ${capital(NO_ANSWER[answer])}`;
+  }
+  if (upstreamState === 'answered') return `${ASKED} ${NO_ANSWER[answer]}`;
+  if (wants === undefined || !hasTheLetter(upstreamState)) return undefined;
+  return `${wants === 'refused' ? REFUSED : ASKED} ${NO_ANSWER[answer]}`;
+}
+
+/** Why there is no offer to complain where the letter only counts as sent. */
+const whyNoComplaint = (input: StatusInput): string | undefined =>
+  isAllCounted(input) && isTimeToComplain(input) ? reminderGone(input) : noComplaintYet(input);
+
 /** What somebody here said, in their name. It is never given as the word of the company. */
-function saidBySomebody({ answer, regulator, said }: StatusInput): StatusView | undefined {
-  // An answer that still waits is for the person to decide about, whatever was said since.
-  if (said === undefined || answer === 'queued') return undefined;
+function saidBySomebody(input: StatusInput): StatusView | undefined {
+  const { answer, noLongerHandled, regulator, said } = input;
+  // An answer that still waits is for the person to decide about, whatever was said since. One that never goes
+  // is not.
+  const isToDecide = answer === 'queued' && noLongerHandled !== 'not-covered';
+  if (said === undefined || isToDecide) return undefined;
   const { meaning, who } = said;
   switch (meaning) {
     case 'deleted':
@@ -213,7 +281,10 @@ function mapByState(input: StatusInput): StatusView {
             input.byHandOnly ? `This letter ${GOES_BY_HAND}` : undefined,
           );
     case 'form':
-      return mapped('needs_you', 'Form needed');
+      // With an answer that goes to a broker that the person skipped. Its form is over (`whyNothingToDo`).
+      return input.noLongerHandled === 'left-out' && input.answer === 'queued'
+        ? answerDrafted(input)
+        : mapped('needs_you', 'Form needed');
     case 'form_blocked':
       return mapped('needs_you', 'Form problem: try again, or find a different way');
     case 'form_followup':
@@ -227,7 +298,7 @@ function mapByState(input: StatusInput): StatusView {
         mapped(
           'waiting_on_broker',
           waitingLabel(input),
-          joined(whatComesNext(input), noComplaintYet(input)),
+          joined(askedInVain(input), whatComesNext(input), noComplaintYet(input)),
         )
       );
     case 'suppressed':
@@ -319,7 +390,8 @@ function answered(input: StatusInput): StatusView {
         'needs_you',
         'Answer not sent',
         joined(
-          'The company asked for something, and no answer went from here.',
+          `${ASKED} ${NO_ANSWER.not_sent}`,
+          input.noLongerHandled === 'off-the-list' ? NOT_ON_THE_LIST : undefined,
           besideTheAnswer(input),
         ),
       );
@@ -327,10 +399,7 @@ function answered(input: StatusInput): StatusView {
       return mapped(
         'needs_you',
         'Answer may not have gone',
-        joined(
-          'The company asked for something, and we cannot tell whether an answer went.',
-          besideTheAnswer(input),
-        ),
+        joined(`${ASKED} ${NO_ANSWER.unknown}`, besideTheAnswer(input)),
       );
   }
 }
@@ -382,7 +451,9 @@ function complaint(input: StatusInput): string | undefined {
         ? `${REMINDER_COUNTS} That was more than ${days} days ago.`
         : `The reminder went more than ${days} days ago.`;
   const named = `${what} You can complain to ${input.regulator}.`;
-  return input.reminder === 'not_written' ? `${named} ${COMES_NEXT_TIME}` : named;
+  return input.reminder === 'not_written' && input.noLongerHandled !== 'not-covered'
+    ? `${named} ${COMES_NEXT_TIME}`
+    : named;
 }
 
 /**
@@ -460,6 +531,8 @@ function reminderGone(input: StatusInput): string {
   }
   return input.counted?.isReminder === true ? REMINDER_COUNTS : 'The reminder has gone.';
 }
+
+const capital = (words: string): string => `${words.slice(0, 1).toUpperCase()}${words.slice(1)}`;
 
 /** Undefined when there is nothing to say. */
 function joined(...sentences: readonly (string | undefined)[]): string | undefined {

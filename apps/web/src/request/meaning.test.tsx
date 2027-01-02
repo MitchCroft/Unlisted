@@ -1,6 +1,11 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { ReplyAnswer, RequestAnswer, WaitingLetterAnswer } from '@unlisted/core';
+import type {
+  NoLongerHandled,
+  ReplyAnswer,
+  RequestAnswer,
+  WaitingLetterAnswer,
+} from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer } from '../server/pretend/pretend-server.js';
 import { withSaid } from '../server/pretend/meaning-answers.js';
@@ -505,6 +510,46 @@ describe('[review-approve] letters that wait while somebody says what an answer 
     expect(title()).toBeNull();
     expect(pane().textContent).toMatch(says);
     expect(inPane().queryByRole('button', { name: 'Have it written' })).toBeNull();
+  });
+});
+
+describe('[reply-classes] [status-mapping] an unclear answer of a company for which nothing more goes', () => {
+  const NO_ANSWER =
+    'The removal tool writes nothing more to this company, so Unlisted writes no answer, and this is only noted. You can answer them from your mailbox.';
+  const NO_REMINDER =
+    'No reminder goes, because the removal tool writes nothing more to this company.';
+  const without = (why: NoLongerHandled, more: Changed = {}) => {
+    const pretend = server(more);
+    pretend.world.of(ZOE).noLongerHandled = new Map([[refOf(COMPANY), why]]);
+    return pretend;
+  };
+
+  it('promises no letter, before and after somebody says what it means', async () => {
+    for (const why of ['not-covered', 'off-the-list', 'left-out'] as const) {
+      const { unmount } = await openApp(PAGE, without(why));
+      expect(does(DETAILS)).toBe(`${NO_ANSWER} ${NO_REMINDER}`);
+      expect(does('Mark as read')).toBe(
+        `For anything else, such as a receipt. If they want something, answer them from your mailbox. ${NO_REMINDER}`,
+      );
+      await press(DETAILS);
+      expect(pane()).toHaveTextContent(`${NO_ANSWER} ${NO_REMINDER}`);
+      expect(inPane().queryByRole('button', { name: 'Have it written' })).toBeNull();
+      await press('Change that');
+      expect(does(NOT_SURE)).toBe(`What you said is taken back. ${NO_REMINDER}`);
+      unmount();
+    }
+  });
+
+  it('says of a letter that waits that it goes only where that is so', async () => {
+    const waiting = [reminder()];
+    const { unmount } = await openApp(PAGE, without('not-covered', { waiting }));
+    expect(does(DETAILS)).toBe(`${NO_ANSWER} ${NO_REMINDER}`);
+    unmount();
+    // What waits for a company that is left out still goes.
+    await openApp(PAGE, without('left-out', { waiting }));
+    expect(does(DETAILS)).toBe(
+      `${NO_ANSWER} The reminder that waits stays here, and goes only after your check.`,
+    );
   });
 });
 

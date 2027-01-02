@@ -7,6 +7,7 @@ import type {
   ReplyContent,
   ReplySummary,
 } from '../replies/reply.js';
+import type { NoLongerHandled } from '../requests/no-longer-handled.js';
 import type { WhyNoAnswer } from '../replies/say-meaning.js';
 import type { NamedLetter } from './letters.js';
 import type { RunAnswer } from './requests.js';
@@ -85,6 +86,11 @@ export interface CanSayMeaning {
    * With `details`, no answer is written, for this reason. Left out when the removal tool is asked for one.
    */
   readonly noAnswerBecause?: WhyNoAnswer;
+  /**
+   * The removal tool writes nothing more to this company, for this reason. So promise no reminder. What waits for
+   * one that is `left-out` still goes, and nothing goes to the others.
+   */
+  readonly noLongerHandled?: NoLongerHandled;
 }
 
 /** What came of it. What somebody said is saved in any case. */

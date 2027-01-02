@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NOTHING_KEPT_BACK, type KeptBack } from './kept-back.js';
 import type { CountedRequest } from './counted-as-sent.js';
 import type { RequestSummary } from './request.js';
+import { asReplyId } from '../replies/reply.js';
 import { statusOf, type StatusContext } from './status-of.js';
 import { ref } from './test-support.js';
 
@@ -269,5 +270,34 @@ describe('[review-approve] the status of a request whose letter only counts as s
     const early = statusOf(reminded, counts(only, 3));
     expect(early).toMatchObject({ label: 'Sent and waiting' });
     expect(early).not.toMatchObject({ note: expect.stringContaining('has gone') as string });
+  });
+});
+
+describe('[status-mapping] the status of a request that the removal tool does nothing more for', () => {
+  const form: RequestSummary = { ...reminded, state: 'form', via: 'form', reminder: 'none' };
+
+  it('follows what the record says, and what the removal tool was asked', () => {
+    expect(statusOf(form, context())).toMatchObject({ label: 'Form needed' });
+    expect(statusOf({ ...form, noLongerHandled: 'left-out' }, context())).toMatchObject({
+      label: 'Left out',
+    });
+    expect(statusOf({ ...reminded, notCovered: true }, context())).toMatchObject({
+      label: 'No checked way to reach them',
+    });
+  });
+
+  it('says what the last reply wanted, when no answer to it could be written', () => {
+    const last = { id: asReplyId('reply-1'), isClear: true, wants: 'more' } as const;
+    const keptBack = { ...NOTHING_KEPT_BACK, answers: new Map([[reminded.ref, last]]) };
+    const gone = { ...reminded, answer: 'not_sent', notCovered: true } as const;
+    expect(statusOf(gone, { ...context(), keptBack })).toMatchObject({
+      note: expect.stringContaining('The company asked for something, and no answer') as string,
+    });
+  });
+
+  it('is that there is no checked way when both are so, because then nothing goes at all', () => {
+    const both = { noLongerHandled: 'left-out', notCovered: true } as const;
+    const queued = { ...reminded, state: 'answered', answer: 'queued', ...both } as const;
+    expect(statusOf(queued, context())).toMatchObject({ label: 'No checked way to reach them' });
   });
 });

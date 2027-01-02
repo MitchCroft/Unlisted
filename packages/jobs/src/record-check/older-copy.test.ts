@@ -112,6 +112,7 @@ async function world(time?: FakeTimers) {
           interrupt: () => false,
         }),
     },
+    commands: { output: () => Promise.reject(new Error('This test starts no command')) },
     inherited: {},
     runs,
     logger,
