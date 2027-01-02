@@ -72,7 +72,7 @@ describe('[audit-trail] an entry as a page shows it', () => {
   });
 
   it('says which accounts and requests have to be looked up', () => {
-    expect(all.map(namedIn).filter(({ requests }) => requests.length > 0)).toHaveLength(2);
+    expect(all.map(namedIn).filter(({ requests }) => requests.length > 0)).toHaveLength(3);
     expect(namedIn({ action: 'letter-skipped', details: { request: REF } })).toEqual({
       accounts: [],
       requests: [asRequestRef(REF)],

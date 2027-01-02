@@ -403,6 +403,7 @@ describe('[dashboard] the overview of a person', () => {
         needs_escalation: 0,
         closed: 0,
       },
+      saidHere: { they_say_resolved: 0, needs_escalation: 0 },
       unknown: 0,
       toDo: [],
       next: [],

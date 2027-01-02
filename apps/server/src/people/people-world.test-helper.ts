@@ -121,7 +121,9 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
   const people = new FakePersonRepository();
   const folders = new FakePersonFolders(people);
   await folders.setUp();
-  const [jobRepository, requests] = [new RecordingJobs(), new FakeRequestRepository()];
+  const replies = new FakeReplyRepository();
+  const requests = new FakeRequestRepository(undefined, replies);
+  const jobRepository = new RecordingJobs();
   const pastedAnswers = new FakePastedAnswerRepository(jobRepository);
   const parts = {
     people,
@@ -133,7 +135,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
       .set('smtp.example.org', ['198.17.0.1'])
       .set('imap.example.org', ['198.17.0.2']),
     requests,
-    replies: new FakeReplyRepository(),
+    replies,
     looks: new FakeMailboxLookRepository(),
     recordSizes: new FakeRecordSizes(),
     pastedAnswers,
@@ -145,6 +147,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
       requests,
       audit: setup.audit,
       pastedAnswers,
+      replies,
     }),
   };
   for (const [who, displayName] of [

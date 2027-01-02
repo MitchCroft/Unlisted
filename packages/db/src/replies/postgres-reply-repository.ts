@@ -80,6 +80,10 @@ const SUMMARY = {
   noContentBecause: reply.noContentBecause,
   origin: reply.origin,
   forOwnerOnly: reply.forOwnerOnly,
+  meaning: reply.meaning,
+  meaningBy: reply.meaningBy,
+  meaningAt: reply.meaningAt,
+  meaningChecksum: reply.meaningChecksum,
   hasAll: sql<boolean>`(${reply.sender} is not null and ${reply.subject} is not null and ${reply.text} is not null)`,
 };
 const WHOLE = {
@@ -214,6 +218,7 @@ export class PostgresReplyRepository implements ReplyRepository {
 
   async list(personId: PersonId, ref?: RequestRef): Promise<ReplyList> {
     return toList(
+      personId,
       await this.db
         .select(SUMMARY)
         .from(reply)

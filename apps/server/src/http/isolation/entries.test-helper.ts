@@ -6,11 +6,13 @@ import {
   afterTheSetUp,
   formOf,
   invitationTokenOf,
+  seenOf,
   withAComplaint,
   withAReminderLeftOut,
   withAFailedLook,
   withAForm,
   withAnOpenQuestion,
+  withAnUnclearAnswer,
   withAnUnsureAnswer,
   withoutAMailbox,
   withoutTheText,
@@ -225,6 +227,13 @@ export const ENTRIES: Entries = {
   'GET /api/people/:personId/replies': { who: 'view' },
   'GET /api/people/:personId/replies/:replyId': { who: 'view' },
   'POST /api/people/:personId/replies/:replyId/read': { who: 'manage' },
+  // While a letter waits, only the owner can say something. So none does here.
+  'POST /api/people/:personId/replies/:replyId/meaning': {
+    who: 'manage',
+    before: withAnUnclearAnswer,
+    body: (its) => ({ meaning: 'deleted', seen: seenOf(its) }),
+    showsNothing: 'it says only what they have just said themselves',
+  },
   // Only the job is put into the queue: no job runs here.
   'POST /api/people/:personId/replies/look': { who: 'manage', before: afterTheSetUp },
   'POST /api/people/:personId/replies/looked-myself': {

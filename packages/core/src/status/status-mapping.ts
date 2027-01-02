@@ -1,3 +1,4 @@
+import type { Meaning } from '../replies/meaning.js';
 import type { CountedRequest } from '../requests/counted-as-sent.js';
 import type { KeptBackReason } from '../requests/kept-back.js';
 
@@ -90,6 +91,12 @@ export interface RequestFacts {
   readonly reminderAfterDays: number | undefined;
   /** Upstream's name for the regulator, or null where it has none. */
   readonly regulator: string | null;
+  /**
+   * What somebody said that the newest answer of the company means (#523), and who: "You", a name, or
+   * "Somebody". Undefined when nobody did, or the company has settled the request since. The label has both, so
+   * that nobody takes it for the word of the company.
+   */
+  readonly said?: { readonly meaning: Meaning; readonly who: string } | undefined;
   /** Which letters only count as sent, because nobody knows whether they went (`countedAsSent`). */
   readonly counted?: Pick<CountedRequest, 'isAnswer' | 'isOnly' | 'isReminder'> | undefined;
 }
@@ -150,20 +157,52 @@ export const DAYS_AFTER_REMINDER = 14;
 const DAY_IN_MS = 24 * 60 * 60 * 1000;
 
 const GOES_BY_HAND = 'does not go by itself: you have to send it yourself.';
+const KEPT_BACK_BY_MEANING =
+  'No reminder goes to this company, because of what somebody here said that an answer of theirs means. You can change that beside their last answer.';
 const KEPT_BACK: Readonly<Record<KeptBackReason, string>> = {
   'left-out': 'You set the reminder aside. None goes to this company until you undo that.',
   unclear:
     'We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.',
+  said: KEPT_BACK_BY_MEANING,
 };
 const KEPT_BACK_FOR_OTHERS: Readonly<Record<KeptBackReason, string>> = {
   'left-out': 'The reminder was set aside. Only the owner of these requests can undo that.',
   unclear:
     'We cannot tell any more whether the reminder was set aside. So none goes to this company until the owner of these requests says that it may.',
+  said: KEPT_BACK_BY_MEANING,
 };
 const COMES_NEXT_TIME = 'A reminder is written the next time Unlisted looks for what is due.';
 const ONLY_OPTED_OUT = 'So far they say only that you are opted out.';
 
 export function mapStatus(input: StatusInput): StatusView {
+  return saidBySomebody(input) ?? mapByState(input);
+}
+
+/** What somebody here said, in their name. It is never given as the word of the company. */
+function saidBySomebody({ answer, regulator, said }: StatusInput): StatusView | undefined {
+  // An answer that still waits is for the person to decide about, whatever was said since.
+  if (said === undefined || answer === 'queued') return undefined;
+  const { meaning, who } = said;
+  switch (meaning) {
+    case 'deleted':
+      return mapped('they_say_resolved', `${who} said: they say it is deleted`);
+    case 'nothing':
+      return mapped('they_say_resolved', `${who} said: they say they have nothing`);
+    case 'refused':
+      return mapped(
+        'needs_escalation',
+        `${who} said: they refuse`,
+        regulator === null
+          ? 'We have no regulator to name for this place.'
+          : `You can complain to ${regulator}.`,
+      );
+    // The request goes on, and the answer that declines is a letter like any other.
+    case 'details':
+      return undefined;
+  }
+}
+
+function mapByState(input: StatusInput): StatusView {
   switch (input.upstreamState) {
     case 'draft':
       return input.hasFormSheet

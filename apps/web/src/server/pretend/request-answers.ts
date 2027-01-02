@@ -298,6 +298,7 @@ export const requestAnswers: Answers<
         needs_escalation: count('needs_escalation'),
         closed: count('closed'),
       },
+      saidHere: { they_say_resolved: 0, needs_escalation: 0 },
       ...(counted === 0 ? {} : { waitingForCounted: counted }),
       unknown: count('unknown'),
       toDo: lines.filter(({ toDo }) => toDo !== undefined).sort((a, b) => urgency(a) - urgency(b)),
@@ -367,10 +368,12 @@ export const requestAnswers: Answers<
     if (of.person.mayDo !== 'everything') throw refuse('only-the-owner', 403);
     const shown = found(of.requests.find(({ ref }) => ref === params.ref));
     const { reminderKeptBack, ...rest } = shown;
-    if (reminderKeptBack === undefined) return;
+    if (reminderKeptBack === undefined) return {};
+    if (reminderKeptBack === 'said') return { stillKeptBack: reminderKeptBack };
     const timeline = rest.timeline.filter(({ kind }) => kind !== 'reminder-left-out');
     const now = withoutReminder({ ...rest, timeline }, true);
     of.requests = of.requests.map((one) => (one === shown ? now : one));
+    return shown.said === undefined ? {} : { stillKeptBack: 'said' };
   },
 
   runs: ({ of }) => ({ runs: of.runs }),
@@ -716,9 +719,11 @@ export const requestAnswers: Answers<
     return undefined;
   },
 
-  sayWhatReplyMeans: ({ world, of, asks: { params } }) => {
+  sayWhatReplyMeans: ({ of, asks: { params, body } }) => {
     found(of.replies.find(({ id }) => id === params.replyId));
-    return start(world, of, 'act');
+    const said = { meaning: body.meaning, by: { is: 'you' }, at: NOW } as const;
+    of.replies = of.replies.map((one) => (one.id === params.replyId ? { ...one, said } : one));
+    return { said };
   },
 
   pasteReplyText: ({ of, asks: { params, body } }) =>

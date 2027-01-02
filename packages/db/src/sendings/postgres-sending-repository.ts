@@ -1,4 +1,5 @@
 import {
+  calledOff,
   changesAtEnd,
   changesByAnswer,
   changesByList,
@@ -6,13 +7,18 @@ import {
   cutOff,
   decideAct,
   decideApproval,
+  decideMeaning,
   inDoubt,
   keepOnce,
   keptOf,
   letterName,
+  isLastSaid,
+  isTellingAbout,
+  isToGoFor,
   isYesFor,
   remindersLeftOut,
   remindersLeftOutBy,
+  standingOf,
   undoneDecisions,
 } from '@unlisted/core';
 import type {
@@ -30,9 +36,13 @@ import type {
   JobToQueue,
   KeptLetter,
   LetterInDoubt,
+  MeaningResult,
+  MeaningToSave,
+  MeaningWord,
   NewAuditEntry,
   PastedAnswer,
   PersonId,
+  ReplyId,
   Said,
   SaidOnPage,
   SameTextBefore,
@@ -56,16 +66,19 @@ import {
   inArray,
   isNotNull,
   isNull,
+  sql,
   type SQL,
 } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
 import { counted, queued } from '../jobs/job-row.js';
+import { meaningColumns, saidIn, toAnswer } from '../replies/meaning-row.js';
 import { addPastedInPostgres } from '../replies/pasted-answers.js';
 import { inPortions } from '../requests/request-row.js';
 import type { PostgresDatabase } from '../postgres.js';
 import {
   AT_ONCE,
   COMMITTED,
+  answerRowsOf,
   giveOtherVersions,
   keep,
   keepRemindersBack,
@@ -92,7 +105,7 @@ import {
   type LetterOfRow,
 } from './sending-row.js';
 
-const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
+const { auditEvent, job, letter, person, reply, sending, sendingLetter } = schema;
 
 const APPROVAL = { id: sending.id, fingerprint: sending.fingerprint };
 const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
@@ -196,6 +209,88 @@ export class PostgresSendingRepository implements SendingRepository {
       }
       return result;
     }, COMMITTED);
+  }
+
+  sayMeaning(
+    personId: PersonId,
+    said: MeaningToSave,
+    entry: NewAuditEntry,
+  ): Promise<MeaningResult> {
+    const { act, at, ref, replyId } = said;
+    return this.alone(personId, async (tx) => {
+      const { id } = person;
+      const rows = await answerRowsOf(tx, personId, ref);
+      const row = rows.find((each) => each.id === replyId);
+      const its = and(eq(reply.personId, personId), eq(reply.id, replyId));
+      const [words] = await tx.select({ text: reply.text }).from(reply).where(its);
+      const [unfinished] = await tx
+        .select({ id: sending.id, jobId: sending.jobId, beganAt: sending.beganAt })
+        .from(sending)
+        .where(and(eq(sending.personId, personId), isNull(sending.endedAt)));
+      const send =
+        unfinished !== undefined && (await isJobOpen(tx, unfinished.jobId))
+          ? unfinished
+          : undefined;
+      const acts = await tx
+        .select({ about: job.arguments })
+        .from(job)
+        .where(and(eq(job.personId, personId), eq(job.kind, 'act'), eq(job.state, 'running')));
+      const there = await tx.select({ id }).from(person).where(eq(id, personId));
+      const { endsSend, result } = decideMeaning(
+        {
+          isPersonThere: there.length > 0,
+          reply: row && {
+            said: saidIn(personId, row),
+            text: words?.text ?? undefined,
+          },
+          last: standingOf(rows.map((each) => toAnswer(personId, each))).last,
+          listVersion: (await modelOf(tx, personId)).lettersVersion,
+          send: send && {
+            isBegun: send.beganAt !== null,
+            hasItsLetter: (await lettersOf(tx, send.id as SendId)).some(isToGoFor(ref)),
+          },
+          inDoubt: (await doubtsOf(tx, personId)).map(({ state }) => state),
+          isActing: isTellingAbout(
+            acts.map(({ about }) => about),
+            ref,
+          ),
+        },
+        said,
+      );
+      if (result !== 'said' && result !== 'same') return result;
+      if (endsSend && send !== undefined) {
+        await tx
+          .update(sending)
+          .set(endedColumns(calledOff(at)))
+          .where(eq(sending.id, send.id));
+      }
+      if (result === 'said') {
+        await tx
+          .update(reply)
+          .set({
+            ...meaningColumns(personId, said),
+            readAt: sql`coalesce(${reply.readAt}, ${sql.param(at, reply.readAt)})`,
+          })
+          .where(its);
+        await tx.insert(auditEvent).values(toRow(entry, this.clock.now()));
+        await giveOtherVersions(tx, personId);
+      }
+      if (act !== undefined) {
+        const { about, job: added } = act;
+        await tx.insert(job).values(queued({ ...added, personId, kind: 'act', arguments: about }));
+      }
+      return result;
+    });
+  }
+
+  isStillSaid(personId: PersonId, replyId: ReplyId, meaning: MeaningWord): Promise<boolean> {
+    return this.alone(personId, async (tx) =>
+      isLastSaid(
+        (await answerRowsOf(tx, personId)).map((row) => toAnswer(personId, row)),
+        replyId,
+        meaning,
+      ),
+    );
   }
 
   listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {

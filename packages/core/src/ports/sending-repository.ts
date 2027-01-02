@@ -10,6 +10,9 @@ import type {
   decideAct,
 } from '../sending/changes.js';
 import type { Tries } from '../sending/daily-limit.js';
+import type { MeaningWord } from '../replies/meaning.js';
+import type { ReplyId } from '../replies/reply.js';
+import type { MeaningResult, MeaningToSave } from '../replies/say-meaning.js';
 import type { SendingEnd } from '../sending/end-of-send.js';
 import type { SendingYes } from '../sending/may-be-sent.js';
 import type { Approval, LetterInDoubt, Said, StoredSending } from '../sending/sending.js';
@@ -140,6 +143,22 @@ export interface SendingRepository {
     job: JobToQueue,
     answer?: Pick<PastedAnswer, 'ref' | 'text'>,
   ): Promise<ReturnType<typeof decideAct> | SameTextBefore>;
+
+  /**
+   * Saves what somebody says that an answer of a company means, with the entry of the audit trail and the job for
+   * it, if there is one. It counts for the newest answer of this request, and only as `seen`. All of that is looked
+   * at in this step (`decideMeaning`), in turn with every approval and every begin of a send: nothing that
+   * was approved before can go to this company after it. The answer counts as read from now on.
+   *
+   * `entry` is saved only when something has changed.
+   */
+  sayMeaning(personId: PersonId, said: MeaningToSave, entry: NewAuditEntry): Promise<MeaningResult>;
+  /**
+   * Whether this is still what somebody said about the newest answer of the request. It takes turns with
+   * `sayMeaning`, so a job that asks after it has begun never does what somebody has just taken back.
+   */
+  isStillSaid(personId: PersonId, replyId: ReplyId, meaning: MeaningWord): Promise<boolean>;
+
   /** What somebody decided about letters and no job got done, from all `act` jobs of the person. */
   listUndone(personId: PersonId): Promise<readonly UndoneDecision[]>;
 

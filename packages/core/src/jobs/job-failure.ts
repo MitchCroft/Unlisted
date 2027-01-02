@@ -65,6 +65,11 @@ export const JOB_FAILURES = [
   'still-waits',
   /** The same: the tool got these words for this request before. */
   'same-answer',
+  /**
+   * Only for an answer that declines to give more details, and only when it is certain that the removal tool
+   * wrote none: it knows no address, leaves the company out, or has sent that answer before.
+   */
+  'no-answer-written',
   /** A send that ended early. What came of each letter is with the send, also of those in doubt. */
   'sending-stopped',
   /** Upstream did not do its work. */
@@ -136,6 +141,9 @@ const WHY: Readonly<Record<JobFailure, string>> = {
   'same-answer':
     'Unlisted has this answer already, so it was not noted a second time. A second one could make a ' +
     'company look as if it had asked twice.',
+  'no-answer-written':
+    'The removal tool wrote no answer to this company, so none waits here. What you said about their answer is ' +
+    'noted. If you want to answer them, do it from your own mailbox.',
   'sending-stopped':
     'Sending stopped before it was done. The page with the letters says what came of each one. Unlisted ' +
     'does not go on by itself.',

@@ -1,4 +1,5 @@
 import { describe, expect, expectTypeOf, it } from 'vitest';
+import type { Meaning } from '../replies/meaning.js';
 import type { KeptBackReason } from '../requests/kept-back.js';
 import {
   BUCKET_NAMES,
@@ -848,5 +849,46 @@ describe('[honest-wording] mapStatus', () => {
       expect(text).not.toMatch(/legal|deadline|\blaw\b|second|another|next reminder/i);
       if (input.reminder !== 'not_written') expect(text).not.toContain('before a reminder');
     }
+  });
+});
+
+describe('[reply-classes] [status-mapping] what somebody here said that an answer means', () => {
+  const said = (meaning: Meaning, more: Partial<Facts> = {}) =>
+    mapStatus({
+      ...base,
+      ...{ upstreamState: 'answered', reminder: 'kept_back', keptBackBecause: 'said' },
+      ...more,
+      said: { meaning, who: 'Anna' },
+    });
+
+  it('is the status, in their name, and never as the word of the company', () => {
+    expect(said('deleted')).toEqual({
+      ...{ kind: 'mapped', bucket: 'they_say_resolved' },
+      label: 'Anna said: they say it is deleted',
+    });
+    expect(said('nothing')).toMatchObject({
+      bucket: 'they_say_resolved',
+      label: 'Anna said: they say they have nothing',
+    });
+    expect(said('refused')).toMatchObject({
+      ...{ bucket: 'needs_escalation', label: 'Anna said: they refuse' },
+      note: `You can complain to ${REGULATOR}.`,
+    });
+    expect(said('refused', { regulator: null })).toMatchObject({
+      note: 'We have no regulator to name for this place.',
+    });
+  });
+
+  it('does not hide an answer that waits to go, and changes nothing where they ask for more', () => {
+    const waits = { ...base, upstreamState: 'form_followup', answer: 'queued' } as const;
+    const before = mapStatus(waits);
+    expect(before).toMatchObject({ bucket: 'needs_you' });
+    for (const meaning of ['deleted', 'refused', 'details'] as const) {
+      expect(mapStatus({ ...waits, said: { meaning, who: 'You' } })).toEqual(before);
+    }
+    const went = { ...base, answer: 'sent' } as const;
+    expect(mapStatus({ ...went, said: { meaning: 'details', who: 'You' } })).toMatchObject({
+      bucket: 'waiting_on_broker',
+    });
   });
 });

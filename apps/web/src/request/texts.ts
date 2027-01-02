@@ -159,6 +159,8 @@ export const texts = {
   letReminderGo: 'Let the reminder go',
   reminderMayGo: (company: string) =>
     `${company} can get a reminder again. Unlisted writes one the next time it looks for what is due. It waits for your check before it goes.`,
+  reminderStillBack: (company: string) =>
+    `That is undone. No reminder goes to ${company} all the same, because of what somebody said that their answer means.`,
   reminderStaysOut: 'It is not undone',
   lookTitle: 'Look at this request',
   lookText:

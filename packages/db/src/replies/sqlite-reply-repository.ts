@@ -89,6 +89,10 @@ const SUMMARY = {
   noContentBecause: asStored(reply.noContentBecause),
   origin: asStored(reply.origin),
   forOwnerOnly: asStored(reply.forOwnerOnly),
+  meaning: asStored(reply.meaning),
+  meaningBy: asStored(reply.meaningBy),
+  meaningAt: asStored(reply.meaningAt),
+  meaningChecksum: asStored(reply.meaningChecksum),
   // Does not read the text itself.
   hasAll: sql<unknown>`(${reply.sender} is not null and ${reply.subject} is not null and ${reply.text} is not null)`,
 };
@@ -250,6 +254,7 @@ export class SqliteReplyRepository implements ReplyRepository {
   list(personId: PersonId, ref?: RequestRef): Promise<ReplyList> {
     return answered(() =>
       toList(
+        personId,
         this.db
           .select(SUMMARY)
           .from(reply)
@@ -494,6 +499,7 @@ const typed = <Row extends SummaryValues>(row: Row): Row => ({
   ...row,
   receivedAt: toTime(row.receivedAt),
   readAt: toTime(row.readAt),
+  meaningAt: toTime(row.meaningAt),
   hasAll: toFlag(row.hasAll),
   forOwnerOnly: toFlag(row.forOwnerOnly),
 });

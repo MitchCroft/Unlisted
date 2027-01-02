@@ -120,7 +120,7 @@ describe('[migrations] SQLite start-up', () => {
           setup.path,
           '..',
           'backups',
-          'unlisted.db.v27.2026-12-29T00-00-00-000Z.before-migration',
+          'unlisted.db.v28.2026-12-29T00-00-00-000Z.before-migration',
         ),
       );
       expect(query(backup, 'SELECT display_name FROM account ORDER BY id')).toEqual([

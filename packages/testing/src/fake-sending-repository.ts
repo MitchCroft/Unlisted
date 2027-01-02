@@ -1,6 +1,7 @@
 import {
   UnreadableSendingError,
   asRequestRef,
+  calledOff,
   changesAtEnd,
   changesByAnswer,
   changesByList,
@@ -9,12 +10,16 @@ import {
   cutOff,
   decideAct,
   decideApproval,
+  decideMeaning,
   inDoubt,
+  isTellingAbout,
+  isToGoFor,
   isYesFor,
   keptOf,
   letterName,
   remindersLeftOut,
   remindersLeftOutBy,
+  standingOf,
   undoneDecisions,
 } from '@unlisted/core';
 import type {
@@ -31,10 +36,14 @@ import type {
   JobToQueue,
   KeptLetter,
   LetterInDoubt,
+  MeaningResult,
+  MeaningToSave,
+  MeaningWord,
   NewAuditEntry,
   PastedAnswer,
   Person,
   PersonId,
+  ReplyId,
   SaidOnPage,
   SameTextBefore,
   SendingBegin,
@@ -51,6 +60,7 @@ import type {
 } from '@unlisted/core';
 import type { FakeJobRepository } from './fake-job-repository.js';
 import type { FakePastedAnswerRepository } from './fake-pasted-answer-repository.js';
+import type { FakeReplyRepository } from './fake-reply-repository.js';
 import type { FakeRequestRepository } from './fake-request-repository.js';
 
 export interface FakeSendingParts {
@@ -63,6 +73,8 @@ export interface FakeSendingParts {
   readonly audit: Pick<AuditRepository, 'add'>;
   /** Only for a test that pastes an answer. */
   readonly pastedAnswers?: FakePastedAnswerRepository;
+  /** Only for a test in which somebody says what an answer means. */
+  readonly replies?: FakeReplyRepository;
 }
 
 interface Entry {
@@ -193,6 +205,61 @@ export class FakeSendingRepository implements SendingRepository {
       requests.keepBack(personId, leftOut, job.createdAt);
       return result;
     });
+  }
+
+  sayMeaning(
+    personId: PersonId,
+    said: MeaningToSave,
+    auditEntry: NewAuditEntry,
+  ): Promise<MeaningResult> {
+    return this.alone(async () => {
+      const { audit, jobs, people, replies, requests } = this.parts;
+      if (replies === undefined) throw new Error('This test has no replies');
+      const { act, at, ref, replyId } = said;
+      const answers = replies.answersInTurn(personId, ref);
+      const its = answers.find(({ id }) => id === replyId);
+      const entry = this.of(personId).find(({ sending }) => sending.ended === undefined);
+      const send = entry && (await this.isJobOpen(entry.sending)) ? entry : undefined;
+      const running = (await jobs.listInTurn(personId, 'act')).filter(
+        ({ state }) => state === 'running',
+      );
+      const { endsSend, result } = decideMeaning(
+        {
+          isPersonThere: (await people.find(personId)) !== undefined,
+          reply: its && { said: its.said, text: replies.textOf(replyId) },
+          last: standingOf(answers).last,
+          listVersion: (await requests.load(personId))?.lettersVersion ?? '',
+          send: send && {
+            isBegun: send.sending.beganAt !== undefined,
+            hasItsLetter: send.sending.letters.some(isToGoFor(ref)),
+          },
+          inDoubt: this.inDoubt(personId).map(({ state }) => state),
+          isActing: isTellingAbout(
+            running.map((job) => job.arguments),
+            ref,
+          ),
+        },
+        said,
+      );
+      if (result !== 'said' && result !== 'same') return result;
+      checkAuditEntry(auditEntry);
+      if (act !== undefined) {
+        await jobs.add({ ...act.job, personId, kind: 'act', arguments: act.about });
+      }
+      if (endsSend && send !== undefined) send.sending = { ...send.sending, ended: calledOff(at) };
+      if (result === 'said') {
+        replies.saveMeaning(said);
+        await audit.add(auditEntry);
+        requests.afterSend(personId, requests.countSent(personId), []);
+      }
+      return result;
+    });
+  }
+
+  isStillSaid(personId: PersonId, replyId: ReplyId, meaning: MeaningWord): Promise<boolean> {
+    return this.alone(() =>
+      Promise.resolve(this.parts.replies?.isStillSaid(personId, replyId, meaning) === true),
+    );
   }
 
   async listUndone(personId: PersonId): Promise<readonly UndoneDecision[]> {

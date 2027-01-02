@@ -5,16 +5,24 @@ import {
   type ReplyDamage,
   type ReplySummary,
   type RequestSummary,
-  type StatusContext,
   type WaitingNote,
   type WhatToDo,
 } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
-import { complaintOf, filtered, lineOf, linesOf, sorted, summaryOf } from './request-lines.js';
+import {
+  complaintOf,
+  filtered,
+  lineOf,
+  linesOf,
+  sorted,
+  summaryOf,
+  type LineContext,
+} from './request-lines.js';
 
 const NOW = new Date('2026-12-31T08:00:00.000Z');
 const daysAgo = (days: number): Date => new Date(NOW.getTime() - days * 24 * 60 * 60 * 1000);
-const context: StatusContext = {
+const context: LineContext = {
+  who: () => ({ is: 'somebody' }),
   now: NOW,
   regulatorOf: (law) => (law === 'uk' ? 'the ICO' : null),
   autopilotSendsIt: false,

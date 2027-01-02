@@ -1,11 +1,18 @@
 import { isDeepStrictEqual } from 'node:util';
-import { UnreadableRequestError, checkAuditEntry, checkEvent, keepOnce } from '@unlisted/core';
+import {
+  UnreadableRequestError,
+  checkAuditEntry,
+  checkEvent,
+  keepOnce,
+  standingOf,
+} from '@unlisted/core';
 import type {
   Damage,
   KeptBack,
   KeptBackReason,
   KeptBackReminder,
   KeptLetter,
+  LastAnswer,
   KnownRequest,
   NewAuditEntry,
   News,
@@ -22,6 +29,7 @@ import type {
   UntoldNews,
   WaitingLetter,
 } from '@unlisted/core';
+import type { FakeReplyRepository } from './fake-reply-repository.js';
 
 interface Stored<Item> {
   readonly item: Item;
@@ -73,8 +81,18 @@ export class FakeRequestRepository implements RequestRepository {
   private numbers = 0;
   private lists = 0;
 
-  constructor(people?: Iterable<PersonId>) {
+  /** `replies` are those of the same database. Only for a test in which somebody says what one means. */
+  constructor(
+    people?: Iterable<PersonId>,
+    private replies?: FakeReplyRepository,
+  ) {
     this.people = people === undefined ? undefined : new Set(people);
+  }
+
+  /** As the second argument of the constructor. */
+  withReplies(replies: FakeReplyRepository): this {
+    this.replies = replies;
+    return this;
   }
 
   /** The person is deleted, and everything stored about them goes with them. */
@@ -365,7 +383,17 @@ export class FakeRequestRepository implements RequestRepository {
       if (reason === 'left-out') requests.set(ref, { reason, since });
       else if (!requests.has(ref)) requests.set(ref, { reason: 'unclear', since });
     }
+    const all = this.replies?.answersInTurn(personId) ?? [];
+    const answers = new Map<RequestRef, LastAnswer>();
+    for (const ref of new Set(all.map((each) => each.ref))) {
+      const { keptBack, last } = standingOf(all.filter((each) => each.ref === ref));
+      if (last !== undefined) answers.set(ref, last);
+      if (keptBack !== undefined && requests.get(ref)?.reason !== 'left-out') {
+        requests.set(ref, keptBack);
+      }
+    }
     return answer({
+      ...(answers.size === 0 ? {} : { answers }),
       requests,
       damaged: stored.some(({ isDamaged }) => isDamaged) ? ['reminder_kept_back.request_ref'] : [],
     });
@@ -390,8 +418,9 @@ export class FakeRequestRepository implements RequestRepository {
     const left = stored.filter(
       ({ item }) => item.ref !== ref || (item.reason !== 'left-out' && item.reason !== 'unclear'),
     );
-    if (damaged.length === 0 && left.length === stored.length) return false;
     checkAuditEntry(entry);
+    const isForgotten = this.replies?.forgetDamagedMeanings(personId, ref) === true;
+    if (damaged.length === 0 && !isForgotten && left.length === stored.length) return false;
     this.audited.push(entry);
     this.keptBack.set(personId, left);
     const unknown = others.filter((other) => !requests.has(other));

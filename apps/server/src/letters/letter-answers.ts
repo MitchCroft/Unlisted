@@ -54,6 +54,7 @@ import {
   type WhyNotSend,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
+import { SOMEBODY } from '../audit/shown-accounts.js';
 import type { KnownPlaces } from '../people/known-places.js';
 import type { CountedLetters } from '../requests/counted-letters.js';
 import { DamageReports } from '../requests/damage-reports.js';
@@ -378,6 +379,7 @@ export class LetterAnswers {
         sent: sent.filter(({ ref }) => ref === request.ref),
         replies: [],
         history: request.log.map(this.parts.readHistoryLine),
+        who: () => SOMEBODY,
         counted,
       }).flatMap((entry): SentLine[] => {
         const { ref, brokerName: company } = request;

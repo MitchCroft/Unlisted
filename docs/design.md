@@ -198,11 +198,11 @@ Two stores exist. The **app database** (SQLite by default, Postgres optional) ho
 | `letter` | person id, `waiting` or `sent`, number, request ref, follow-up, kind, broker name, recipient, subject, sent time, full text | The letters that wait, replaced after each job, and the ones that went, which are only added because upstream forgets some |
 | `read_model` | person id, version, version of the list of letters that wait, when upstream's record was read and its fingerprint then, the fingerprint of the record that the last job left, or the job that is running | Tells when the two tables above were last updated, keeps a late update from replacing a newer one, and tells another copy of the folder (isolation rule 7) |
 | `complaint_put_away` | person id, request ref, what it is about (upstream's state, the times that it goes by, and the ids of the replies that were there) | A complaint that somebody does not want among the things to do. It shows again when what it is about has changed |
-| `reminder_kept_back` | person id, request ref, reason (`left-out`, or `unclear` after damage), since when, checksum | Reminders that must not go to a company until somebody undoes it. One row for each reason, so a row that the app cannot read keeps reminders back as well |
+| `reminder_kept_back` | person id, request ref, reason (`left-out`, or `unclear` after damage), since when, checksum | Reminders that must not go to a company until somebody undoes it. One row for each reason, so a row that the app cannot read keeps reminders back as well. That somebody said what an answer means is not here: it is beside the reply, and keeps reminders back by itself |
 | `sending` | id, person id, number, job id, what was approved (versions of the list and the details, fingerprints of the agreement and the mailbox), approved by, when it was approved, began and ended, why it stopped, tries, whether it took one more first letter than the limit of the day | An approval, which counts once, and what came of it. Never deleted before the person is ([decision 0024](architecture/decisions/0024-approvals-and-open-questions.md)) |
 | `sending_letter` | send id, number, request ref, follow-up, kind, broker name, fingerprint of what was shown, whether it is to go, state, what the person said, address and text while nobody knows whether it went | Each letter that was on the page of an approval |
 | `untold_news` | person id, job id, start of the job, what happened (references of requests) | What people have to be told of a job, from the step that changed the list until they were told ([decision 0026](architecture/decisions/0026-the-list-and-what-people-are-told.md)) |
-| `reply` | person id, request ref, received time, class, sender, subject, text, whether only the owner gets it | Stored text of matched broker replies, never their attachments, with a choice for each person between three ways, and for how long |
+| `reply` | person id, request ref, received time, class, sender, subject, text, whether only the owner gets it, what somebody said that it means, with who and when, checksum of that | Stored text of matched broker replies, never their attachments, with a choice for each person between three ways, and for how long |
 | `mailbox_look` | person id, start, whether it got to its end, why not, counts, when the owner looked themselves | How the last look into the mailbox went, and nothing of any mail |
 
 ### Isolation rules
@@ -516,7 +516,7 @@ Every upstream run is a **job** with a kind. The app serialises jobs per person.
 | `send_approved` | Send what has been approved. | `send` |
 | `read_replies` | Read the mailbox, classify replies, queue answers and notices. | `inbox` |
 | `chase` | Write reminders for brokers that have not answered within upstream's waiting time. | `chase` |
-| `act` | Apply a user decision. | `sent`, `skip`, `noid`, `teach`, `reply` |
+| `act` | Apply a user decision. | `sent`, `skip`, `noid`, `formproblem`, `reply` |
 | `update_profile` | Hand changed details of the person to upstream. | `setup` |
 | `test_mailbox` | Sign in to send and to read, and say whether it works. Sends nothing, opens no mail, and does not touch the person's folder. | none |
 
@@ -557,7 +557,26 @@ Schedule: per person, default weekly, with a Run now button. Upstream writes 20 
 - If what is stored is damaged, no reminder of that person goes, and the log says JOB-10. Undoing it for one company keeps the others back.
 - It is about reminders that go by mail. Where the company takes only forms, the reminder is a form, and nothing goes by itself.
 
-Each row has its reason, so that the app can later keep a reminder back for another one (#523). An undo takes away only that the person set the reminder aside. Any other reason for that request stays, also one that only a later version knows, and so does every row of another request.
+Each row has its reason. What somebody said about an answer is another reason (see below). An undo takes away only that the person set the reminder aside. Any other reason for that request stays, also one that only a later version knows, and so does every row of another request. The answer to the undo says which reason is left (`stillKeptBack`), so that no page promises a reminder that does not come.
+
+**What an unclear answer means** (#523, owner's decision, [decision 0038](architecture/decisions/0038-what-a-person-says-that-an-answer-means.md)). When the app cannot place an answer, a person can say what it means. It counts for this one answer of this one request. Nothing is matched with it, nothing is guessed, and upstream is taught nothing.
+
+| Somebody says | Where the request stands | What goes |
+| --- | --- | --- |
+| They say it is deleted (`deleted`) | “They say resolved”, as “You said: they say it is deleted” | Nothing. Letters that wait for this company are taken out, and no reminder goes |
+| They say they have nothing about me (`nothing`) | “They say resolved”, as “You said: they say they have nothing” | The same |
+| They want an ID or more details (`details`) | “Needs you” while an answer waits, “Waiting for them” once it went | Upstream writes one answer that declines, once for a request. It waits for the owner's yes like every letter. The reminder comes as usual |
+| They refuse (`refused`) | “You can complain”, as “You said: they refuse” | Nothing, as with `deleted` |
+| I am not sure (`not-sure`) | As before anybody said something | An answer that declines and still waits is taken out. The next reminder that is due comes again |
+
+- **It is never the word of the company.** The answer stays one that the app cannot place. The status, the list, the numbers (`saidHere`) and the timeline say who said it, and when. A helper who may only look reads “Somebody said”.
+- **Only about the newest answer, and only while the request is open.** A receipt changes nothing. An answer with a meaning ends what was said before, which stays in the timeline. Another unclear answer asks again, and reminders stay back until somebody has said what that one means.
+- **Nobody's press counts for what they did not see.** The page gets a mark of the answer, of what was said about it, of where the request stands and of the letters that wait, and sends it back. If any of that has changed, nothing is saved (`changed-since`).
+- **What was approved before does not go.** A send that has not begun and has a letter to this company is ended as a whole, and the owner looks again. While letters are on their way, or upstream is being told something about this request, nothing is saved, and the page says so.
+- **Where upstream cannot write the answer that declines, it is not asked,** because it would put the request on hold without an address. Then only the note is there, and the answer to the page says why (`noAnswerBecause`).
+- **Who can say it:** the owner, and a helper with “manage” who can read the answer. While a letter for this company waits, only the owner, because they decide what goes.
+- **Damage keeps reminders back** (JOB-10), as with one that was set aside.
+- **What stays different from a real answer:** upstream asks a company that deleted something again after 180 days. It does not know of this, so that does not happen.
 
 **What the page says of a send.** While it goes on, it counts only the letters that may go today, and says how many wait for another day. Afterwards it says of first letters that had no turn that they still wait, and does not count them as letters that did not go (#546). It names no reason as if it were known: the limit that counted for a send is not stored once the send is over, and the operator can have changed it since. Upstream also keeps some letters back by its rules by region, without a word (#556). After a crash, letters that upstream has noted as sent are shown as sent, also while the person's work is still on hold. Of the others the page says that nobody knows, and never that no letter went (#550).
 
@@ -610,7 +629,7 @@ After each job, the app updates the read model, compares it with what was there 
 | `wants_id` | The broker asked for ID. An answer refusing is drafted for review. | Approve or skip the answer |
 | `wants_details` | The broker asked for more details. | Approve the drafted answer |
 | `click_link` | The broker wants a link clicked. The app never clicks it. Explain how to check where it goes. | Mark handled |
-| `unclear` | Show the stored reply and ask what it means. | Pick a meaning, which runs `teach` |
+| `unclear` | Show the stored reply and ask what it means. | Say what it means. It counts for this answer only, and upstream is not taught ([#523](https://github.com/MitchCroft/Unlisted/issues/523)) |
 | `bounced` | The mail server refused the address: it does not exist, or the mail server refuses by its own rules. | Use form if one exists, otherwise mark closed |
 | `refused` twice | Final notice drafted, then regulator steps shown. | Approve notice, later follow the complaint guide |
 | `done`, `no_record` | "They say deleted" or "they say they hold nothing". For `done` from the person's own phone company: "They say it is done", because that letter asks the company to keep the account. | None. Rechecks happen later. |
@@ -684,6 +703,7 @@ Each waiting request has a note that says what happens next. Upstream reminds **
 | Not written | “We wait N days before a reminder.” |
 | Not written although it is due, because nobody has looked for what is due since, for example after an undo | “The time before a reminder is over. A reminder is written the next time Unlisted looks for what is due.” More than 14 days after it was due, where the place has a regulator: “No reminder went to this company. You can complain to …”, with the same second sentence, and the request is under “You can complain” |
 | Set aside by the person ([#289](https://github.com/MitchCroft/Unlisted/issues/289)). The app remembers that, because upstream's record does not tell who set it aside | “You set the reminder aside. None goes to this company until you undo that.” For a helper: “The reminder was set aside. Only the owner of these requests can undo that.” More than 14 days after it was due, where the place has a regulator: “No reminder went to this company. You can complain to …”, and the request is under “You can complain” as “No result, and no reminder went” |
+| Kept back because somebody said that an answer means deleted, nothing held or refused ([#523](https://github.com/MitchCroft/Unlisted/issues/523)) | The status says who said it, and nothing is said of a reminder. If a newer answer is not clear either, the request is under “Needs you” as “Reply to read” |
 | Nobody can tell whether the person set it aside, because what is stored is damaged | “We cannot tell any more whether you set the reminder aside. So none goes to this company until you say that it may.” For a helper: “… until the owner of these requests says that it may.” After 14 days as above |
 | Written, and still in the mail queue | “A reminder is written and waits to be sent. You have to approve it first.” The request is under “Needs you”. If autopilot will send the reminder, the second sentence is left out, and the request stays under “Waiting for them”. More than 14 days after it was due, where the place has a regulator, the note also names the regulator, until the reminder has gone |
 | Written, for a broker whose letters go by hand only | “A reminder is written. This one does not go by itself: you have to send it yourself.” The request is under “Needs you” |
@@ -818,7 +838,7 @@ Upstream moves fast: its maintainer merges contributions often (177 non-merge co
 6. **Read model.** After each job the adapter turns `state.json` into `request_view` rows and diffs the result against the previous run to emit events.
 7. **Adapter transport (decided after testing).** Run upstream’s MCP server as a short-lived subprocess per job, with a scrubbed environment that holds only that person’s `FDB_HOME` and mail variables, and in a sandbox (isolation rule 5). It returns JSON for every action and takes the file lock for each call. Read `state.json` for per-request detail, because no command lists it as JSON. Mail settings can come from the `FDB_SMTP_*` and `FDB_IMAP_*` variables, so the app never has to write `mail.json`. No job runs while a person’s folder has one. Two things need more: the MCP server refuses the OAuth transports and the fields `alias_domain` and `own_domain`. Until upstream adds options for them (see Early upstream contributions), the app uses a small pinned helper script for those, and a contract test fails the build if the helper stops working.
 8. **Consent and sending rules live in the app.** Upstream sends its whole queue and holds first letters until the first-letter warning is answered. The app shows that warning itself, on the consent screen. So the answer is part of the person's consent, which has a table of its own ([decision 0010](architecture/decisions/0010-people-and-consent.md)) and stays when old entries of the audit trail are removed. The app passes it on with every send, because upstream can forget it when one is interrupted. It never calls `auto --send` or `send` while any queued item still needs review; it sends only after the person approves what is queued, and until upstream can name items, an unapproved item is set aside with `skip` first.
-9. **Reply text is hostile data.** Replies are shown as plain text, never rendered or followed, and the app never calls `teach` unless the person clicks.
+9. **Reply text is hostile data.** Replies are shown as plain text, never rendered or followed, and the app never calls `teach`.
 
 ### Update procedure
 
@@ -1064,7 +1084,7 @@ Acceptance:
 
 ### Phase 2: replies, actions and automation
 
-Scope: `read_replies` and `chase` jobs; action cards for every reply class; forms helper; `teach`; scheduler with autopilot level 1; email notifications and weekly digest; delegates and sharing; export and delete; admin health page; backup and restore documentation.
+Scope: `read_replies` and `chase` jobs; action cards for every reply class; forms helper; scheduler with autopilot level 1; email notifications and weekly digest; delegates and sharing; export and delete; admin health page; backup and restore documentation.
 
 Acceptance:
 
@@ -1086,7 +1106,7 @@ Acceptance is defined per extension, but none may weaken Phase 1 and 2 criteria 
 | Risk | Effect | Mitigation |
 | --- | --- | --- |
 | Upstream changes its command line or `state.json` | Adapter breaks, jobs fail | Exact pinning, adapter versions, fixtures per version, contract tests, refuse unsupported versions |
-| Reply classifier misreads a broker | A wrong answer is sent in the user's name | Review by default, answers held even in autopilot level 1, reply corpus, `teach`, user can skip |
+| Reply classifier misreads a broker | A wrong answer is sent in the user's name | Review by default, answers held even in autopilot level 1, reply corpus, the person says what an unclear answer means, user can skip |
 | App-password setup is too hard | Users abandon onboarding | Step-by-step guide with screenshots, manual send page fallback, API transports later |
 | Mailbox provider flags bulk sending | Mailbox throttled or suspended | Small batches, per-person daily cap, upstream's pacing, advise a dedicated mailbox |
 | Replies land in a spam or other folder | Replies never read, requests look silent | Upstream reads a folder that the server marks as junk by itself. For a server that does not mark it, the mail preset names `INBOX` and the spam folder, and the app passes both on in `FDB_IMAP_FOLDERS`; chase reminders cover silence |
