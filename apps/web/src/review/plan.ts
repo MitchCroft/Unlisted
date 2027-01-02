@@ -179,6 +179,7 @@ export function endingOf(ended: SendingEnded, tookAnother = hasTakenAnother(ende
   // Of those that only count as sent nobody knows it either.
   const isSure = doubts + counted === 0;
   const isEveryOneWaiting = waits === all;
+  const isReadable = ended.folderUnreadable !== true;
   const more = [
     ...(asSaid === 0 ? [] : [texts.asSaid(asSaid)]),
     ...(counted === 0 ? [] : [texts.onlyCounted(counted)]),
@@ -207,7 +208,7 @@ export function endingOf(ended: SendingEnded, tookAnother = hasTakenAnother(ende
           };
     }
     if (reason !== undefined || open.length > 0) {
-      const sums = texts.sums(went, waits, open.length, isSure);
+      const sums = texts.sums(went, waits, open.length, isSure, isReadable);
       return { headline: texts.halfway, lead: lead(sums), reasonTitle };
     }
     if (didNotGo > 0) {
@@ -219,14 +220,16 @@ export function endingOf(ended: SendingEnded, tookAnother = hasTakenAnother(ende
   const title =
     went === 0
       ? open.length > 0
-        ? texts.notSaid
+        ? isReadable
+          ? texts.notSaid
+          : texts.notReadable
         : toTell.length + counted > 0
           ? texts.lastTime
           : texts.noneWent
       : serverTookAll
         ? texts.allWent(went)
         : open.length > 0
-          ? texts.wentAndOpen(went, open.length)
+          ? (isReadable ? texts.wentAndOpen : texts.wentAndNotReadable)(went, open.length)
           : went === withTurn || !isSure
             ? texts.onlyWent(went)
             : texts.someWent(went, withTurn);

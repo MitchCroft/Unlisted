@@ -28,6 +28,7 @@ import {
   MailboxTests,
   Mailboxes,
   NewPersonFolders,
+  PlacesInUse,
   KeptBackReminders,
   LargeRecords,
   OpenQuestions,
@@ -147,6 +148,7 @@ import {
   upstreamMcpCommand,
   VersionCheckedGateway,
   checkInstalledVersion,
+  placeInUse,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
 import { AuditAnswers } from './audit/audit-answers.js';
@@ -162,7 +164,8 @@ import { DailyLook, cleanUpsFor } from './daily-look.js';
 import type { ActorSource } from './http/access/access-gate.js';
 import { findJobLimits, type JobLimits } from './job-isolation/find-job-limits.js';
 import { isKeyOpen } from './job-isolation/is-key-open.js';
-import { LetterAnswers, type WentSoFar } from './letters/letter-answers.js';
+import { GoneByFolder, type WentSoFar } from './letters/gone-by-folder.js';
+import { LetterAnswers } from './letters/letter-answers.js';
 import { LetterDecisions } from './letters/letter-decisions.js';
 import { DetailsHandOver } from './people/details-hand-over.js';
 import { FewerCompanies } from './people/fewer-companies.js';
@@ -479,8 +482,9 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       allowed: config.messages.allowed,
     }),
   ];
+  const goneByFolder = new GoneByFolder({ openJobs, logger });
   const letterDecisions = new LetterDecisions({
-    ...{ access, sendings, requests, jobStarts, hash, timers, jobs: jobRepository },
+    ...{ access, sendings, requests, jobStarts, goneByFolder, hash, timers, jobs: jobRepository },
     readHistoryLine,
     decide: new Sendings({
       ...{ access, requests, sendings, remindersWait, hash, clock, ids },
@@ -584,7 +588,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
-      ...{ remindersWait, keptBackReminders, replies },
+      ...{ goneByFolder, remindersWait, keptBackReminders, replies },
       ...{ hash, clock, logger, jobs: jobRepository, mailboxes: credentials, daily: config.daily },
     }),
     letterDecisions,
@@ -977,6 +981,10 @@ function composeMailboxTests(
     store: new CredentialStore(credentialRepository, secretBox, ids),
   });
 }
+
+/** Keeps the place of each person as the pinned removal tool has it. For every start. */
+export const composePlacesInUse = (people: PersonRepository, logger: Logger): PlacesInUse =>
+  new PlacesInUse(people, placeInUse, logger);
 
 /** What the app does by itself once a day. `keeper` is the one of the jobs. */
 export function composeDailyLook(

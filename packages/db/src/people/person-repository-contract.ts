@@ -379,6 +379,29 @@ export function describePersonRepositoryContract(
         expect(await people.find(ann)).toEqual(after);
       });
 
+      it('[profile] puts the person in another place without a new version, and keeps all else', async () => {
+        await people.changeSettings(ann, { startingSet: 'all', workContacts: true });
+        const [before, other] = [await found(ann), await found(ben)];
+        expect(before.consent).toBeDefined();
+        expect(await people.putInPlace(ann, before.profileVersion, 'tasmania')).toBe(true);
+        expect(await people.find(ann)).toEqual({
+          ...before,
+          profile: { ...before.profile, place: 'tasmania' },
+        });
+        expect(await people.find(ben)).toEqual(other);
+        expect(await people.listConsents(ann)).toHaveLength(1);
+      });
+
+      it('[profile] puts nobody in another place whose details changed since, or who is not there', async () => {
+        await people.changeProfile(ann, 1, { profile: { ...ANN, place: 'other' } });
+        const after = await people.find(ann);
+        expect(await people.putInPlace(ann, 1, 'tasmania')).toBe(false);
+        expect(await people.find(ann)).toEqual(after);
+        expect(await people.putInPlace(cleo, 1, 'tasmania')).toBe(false);
+        expect(await people.putInPlace(cleo, 0, 'tasmania')).toBe(false);
+        expect(await people.find(cleo)).toBeUndefined();
+      });
+
       it('[onboarding] keeps that the set-up is finished, whatever changes later, for one person', async () => {
         const before = await found(ann);
         expect(await people.noteSetUpFinished(ann)).toBe(true);

@@ -98,6 +98,33 @@ const EXPECTED: Readonly<Record<string, Expected>> = {
     ],
     queued: [['req-a2397f32', 'answer-wants_id']],
   },
+  'v1231-oklahoma': {
+    requests: [
+      ['req-c8f18fd0', 'Alpha Synthetic', 'sent', 'email', 1_798_859_229, 1_798_772_840],
+      ['req-5bea6c25', 'Bravo Synthetic', 'answered', 'email', 1_798_859_231, 1_802_747_231],
+      ['req-93f971ad', 'Charlie Synthetic', 'sent', 'email', 1_798_859_233, 1_802_747_233],
+      ['req-94e4dd1a', 'Delta Synthetic', 'form', 'form', 1_798_859_235, 1_802_747_235],
+      ['req-26dfe779', 'Echo Synthetic', 'done', 'email', 1_798_859_237, 1_802_747_237],
+      ['req-ae9b5182', 'Foxtrot Synthetic', 'draft', 'email'],
+    ],
+    queued: [
+      ['req-5bea6c25', 'answer-wants_id'],
+      ['req-c8f18fd0', 'reminder'],
+    ],
+  },
+  v0101: {
+    requests: [
+      ['req-c8f18fd0', 'Alpha Synthetic', 'sent', 'email', 1_798_859_229, 1_798_772_840],
+      ['req-5bea6c25', 'Bravo Synthetic', 'answered', 'email', 1_798_859_231, 1_802_747_231],
+      ['req-93f971ad', 'Charlie Synthetic', 'answered', 'email', 1_798_859_233, 1_802_747_233],
+      ['req-94e4dd1a', 'Delta Synthetic', 'form', 'form', 1_798_859_235, 1_802_747_235],
+      ['req-26dfe779', 'Echo Synthetic', 'done', 'email', 1_798_859_237, 1_802_747_237],
+      ['req-ae9b5182', 'Foxtrot Synthetic', 'sent', 'email', 1_798_859_248, 1_802_747_248],
+      ['req-32ba4b5d', 'Golf Synthetic', 'sent', 'email', 1_798_859_250, 1_802_747_250],
+      ['req-dfd749fa', 'Hotel Synthetic', 'draft', 'email'],
+    ],
+    queued: [['req-93f971ad', 'answer-wants_id']],
+  },
 };
 
 const seconds = (date: Date | undefined): number | undefined =>
@@ -125,6 +152,7 @@ const HELD_AS: Readonly<Record<string, (request: RequestView) => unknown>> = {
   form_previous: (r) => r.formPrevious,
   bounced_to: (r) => r.bouncedTo,
   their_ref: (r) => r.theirRef,
+  reminded: (r) => orZero(r.remindedAt),
   notice_due: (r) => orZero(r.noticeDueAt),
   answered_at: (r) => orZero(r.answeredAt),
   numbers: (r) => r.numbers,
@@ -261,12 +289,20 @@ describe('[status-mapping] states read from upstream', () => {
   });
 
   it('says how long we wait for each request that waits', () => {
-    const waiting = fixtureNames()
-      .flatMap((name) => [...statuses(name).values()])
-      .filter((status) => status.kind === 'mapped' && status.bucket === 'waiting_on_broker');
-    expect(waiting).toHaveLength(15);
-    for (const status of waiting) {
-      expect(status).toHaveProperty('note', 'We wait 30 days before a reminder.');
+    const notes = fixtureNames().flatMap((name) =>
+      [...statuses(name).values()].flatMap((status) =>
+        status.kind === 'mapped' && status.bucket === 'waiting_on_broker'
+          ? [[name, status.note]]
+          : [],
+      ),
+    );
+    const inOklahoma = (name: string | undefined): boolean =>
+      ['v1231-oklahoma', 'v0101'].includes(name ?? '');
+    // One has its reminder already.
+    const before = notes.filter(([, note]) => note?.startsWith('The reminder has gone.') !== true);
+    expect([notes.length, before.length]).toEqual([20, 19]);
+    for (const [name, note] of before) {
+      expect(note).toBe(`We wait ${inOklahoma(name) ? '45' : '30'} days before a reminder.`);
     }
   });
 

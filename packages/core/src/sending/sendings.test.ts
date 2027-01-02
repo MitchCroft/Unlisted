@@ -310,6 +310,84 @@ describe('[review-approve] saying what became of a letter that nobody knows abou
   });
 });
 
+describe('[review-approve] saying for a whole list what counts when nobody can tell', () => {
+  const about = { 'send-again': [SECOND], 'count-as-sent': [FIRST, REMINDER] } as const;
+  const unsure = async () => {
+    const its = await world();
+    const sendId = await its.approved();
+    await its.cutOff(sendId);
+    const all = { went: [], 'did-not-go': [], 'cannot-tell': [FIRST, SECOND, REMINDER] };
+    expect(await its.service.answerList(owner, zoe, { sendId, about: all })).toEqual({ ok: true });
+    const before = (await its.audit.list(zoe)).entries.length;
+    const notes = async () => {
+      const { entries } = await its.audit.list(zoe);
+      return entries
+        .filter(({ action }) => action === 'letters-in-doubt-answered')
+        .filter(({ details }) => details['said'] !== 'cannot-tell');
+    };
+    return { ...its, sendId, notes, before };
+  };
+
+  it('writes down for each of the two how many letters it was about, and who said so', async () => {
+    const { service, sendings, sendId, notes } = await unsure();
+    expect(await service.answerList(owner, zoe, { sendId, about })).toEqual({ ok: true });
+    expect((await sendings.findLast(zoe))?.letters.map(({ said, state }) => [said, state])).toEqual(
+      [
+        ['count-as-sent', 'to-mark'],
+        ['send-again', 'waits'],
+        ['count-as-sent', 'to-mark'],
+        [undefined, 'waits'],
+      ],
+    );
+    const entries = await notes();
+    expect(entries.map(({ details }) => details)).toEqual(
+      expect.arrayContaining([
+        { said: 'send-again', letters: 1 },
+        { said: 'count-as-sent', letters: 2 },
+      ]),
+    );
+    expect(entries).toHaveLength(2);
+    for (const { accountId } of entries) expect(accountId).toBe(owner.accountId);
+    expect(JSON.stringify(entries)).not.toMatch(/Broker|example|req-/);
+  });
+
+  it('writes nothing down for a part without letters, or for the same press once more', async () => {
+    const { service, sendId, notes } = await unsure();
+    const none = { 'send-again': [], 'count-as-sent': [FIRST, SECOND, REMINDER] };
+    expect(await service.answerList(owner, zoe, { sendId, about: none })).toEqual({ ok: true });
+    expect(await service.answerList(owner, zoe, { sendId, about: none })).toEqual({
+      ok: false,
+      reason: 'look-again',
+    });
+    expect((await notes()).map(({ details }) => details)).toEqual([
+      { said: 'count-as-sent', letters: 3 },
+    ]);
+  });
+
+  it('[isolation-rule-2] is only for the owner, also when others answer at the same moment', async () => {
+    const { service, sendings, sendId, notes } = await unsure();
+    const all = { 'send-again': [FIRST, SECOND, REMINDER], 'count-as-sent': [] };
+    const admin = { ...stranger, role: 'admin' } as const;
+    const answers = await Promise.all([
+      service.answerList(helper, zoe, { sendId, about: all }),
+      service.answerList(admin, zoe, { sendId, about: all }),
+      service.answerList(stranger, zoe, { sendId, about: all }),
+      service.answerList(owner, zoe, { sendId, about }),
+    ]);
+    expect(answers).toEqual([
+      { ok: false, reason: 'only-the-owner' },
+      { ok: false, reason: 'no_access' },
+      { ok: false, reason: 'no_access' },
+      { ok: true },
+    ]);
+    expect((await sendings.listInDoubt(zoe)).map(({ state }) => state)).toEqual([
+      'to-mark',
+      'to-mark',
+    ]);
+    expect(await notes()).toHaveLength(2);
+  });
+});
+
 describe('[review-approve] saying for a whole list which letters went', () => {
   const about = {
     went: [FIRST],

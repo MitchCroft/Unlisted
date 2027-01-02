@@ -1,3 +1,4 @@
+import type { PersonProfile } from '@unlisted/core';
 import { parseJurisdictionExport, type Jurisdiction } from './export-format.js';
 import exported from './jurisdictions.generated.json' with { type: 'json' };
 
@@ -10,6 +11,47 @@ const KEYS: ReadonlySet<unknown> = new Set(JURISDICTION_EXPORT.places.map(({ key
 
 /** Whether the pinned upstream version has this place. */
 export const isKnownPlace = (place: unknown): boolean => KEYS.has(place);
+
+/**
+ * The place that upstream uses for somebody with these details. Each time it loads a record, it puts people who chose
+ * the place `LEFT` in the place of their own that their state has got since, and keeps that. It writes nothing again for
+ * it (`storage.moved_place`; docs/research/upstream-findings.md, section 14).
+ */
+export function placeInUse({
+  place,
+  region = '',
+  country = '',
+}: Pick<PersonProfile, 'place' | 'region' | 'country'>): string {
+  if (place !== LEFT) return place;
+  const state = plain(region);
+  // A country that it does not know does not stop it.
+  const code = COUNTRY_CODES.get(plain(country === '' ? 'US' : country)) ?? 'US';
+  const moved = JURISDICTION_EXPORT.regions.find(
+    (known) =>
+      known.country === 'US' &&
+      known.place === MOVED_TO &&
+      [known.code, known.name, known.country + known.code].some((name) => plain(name) === state),
+  );
+  return moved !== undefined && code === 'US' ? MOVED_TO : place;
+}
+const LEFT = 'us_other';
+const MOVED_TO = 'oklahoma';
+
+/** As upstream compares names (`coverage.plain`). */
+const plain = (text: string): string =>
+  text
+    .normalize('NFKD')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+/** Without the names that have no Latin letter. Nothing is left of them, so every such country would be the same. */
+const COUNTRY_CODES: ReadonlyMap<string, string> = new Map(
+  JURISDICTION_EXPORT.countries.flatMap(({ code, name, otherNames }) =>
+    [code, name, ...otherNames]
+      .filter((known) => plain(known) !== '')
+      .map((known) => [plain(known), code] as const),
+  ),
+);
 
 /** From every place whose first letter is known, and does not change from a day on. */
 const FIRST_LETTERS: ReadonlyMap<unknown, string> = firstLetters(

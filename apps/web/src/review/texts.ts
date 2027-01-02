@@ -9,6 +9,21 @@ const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'E
 /** At the start of a title. */
 const inWords = (count: number) => NUMBERS[count] ?? String(count);
 
+/** More than one. */
+const allOf = (count: number) => (count === 2 ? 'Both' : `All ${String(count)}`);
+const goAgain = (count: number) => `${String(count)} ${count === 1 ? 'goes' : 'go'} again`;
+const countAsSent = (count: number) =>
+  `${String(count)} ${count === 1 ? 'counts' : 'count'} as sent`;
+const itsLetter = (name: string, isCounted: boolean) =>
+  `the letter to ${name} ${isCounted ? 'counts as sent' : 'went'}`;
+/** Of several. `most` comes from the server, and is never too small as far as Unlisted knows. */
+const canHaveGone = (most: number, count: number) =>
+  most === 0
+    ? 'By what Unlisted has noted, none of them can have gone.'
+    : most < count
+      ? `At most ${String(most)} of them can have gone.`
+      : `${allOf(count)} can have gone.`;
+
 /** What helps to find a letter in a mailbox. Left out where it cannot be read. */
 type Findable = Pick<OpenLetter, 'to' | 'subject'>;
 
@@ -311,8 +326,13 @@ export const texts = {
   onlyWent: (count: number) => `${letters(count)} went`,
   noneWent: 'No letter went',
   notSaid: 'Nobody knows whether they went',
+  /** While the folder cannot be read. Some of them may have gone for certain, so nobody may call them unknown. */
+  notReadable: 'What went cannot be read right now',
+  wentAndNotReadable: (went: number, others: number) =>
+    `${letters(went)} went, and about ${String(others)} it cannot be read right now`,
   group: {
     open: 'Nobody knows',
+    notReadable: 'Cannot be read right now',
     toTell: 'Being noted, as somebody said',
     notDelivered: 'Not delivered',
     refused: 'Not taken, still waits',
@@ -365,16 +385,28 @@ export const texts = {
   notAgain: 'Nothing is sent again by itself.',
   soNone: 'So nothing went.',
   halfway: 'Sending stopped halfway',
-  /** `isSure` as for `theseWent`. */
-  sums: (went: number, waits: number, open: number, isSure: boolean) =>
+  /** `isSure` as for `theseWent`. `isReadable`: whether the folder of the person can be read. */
+  sums: (went: number, waits: number, open: number, isSure: boolean, isReadable: boolean) =>
     went === 0 && !isSure
       ? [
-          ...(open === 0 ? [] : [`Nobody knows whether ${letters(open)} went.`]),
+          ...(open === 0
+            ? []
+            : [
+                isReadable
+                  ? `Nobody knows whether ${letters(open)} went.`
+                  : `Whether ${letters(open)} went cannot be read right now.`,
+              ]),
           ...(waits === 0 ? [] : [`${wait(waits)}.`]),
         ].join(' ')
       : [
           `${went === 0 ? 'No letter' : letters(went)} went${waits === 0 ? '.' : ` and ${wait(waits)}.`}`,
-          ...(open === 0 ? [] : [`For ${open === 1 ? 'one' : String(open)}, nobody knows.`]),
+          ...(open === 0
+            ? []
+            : [
+                isReadable
+                  ? `For ${open === 1 ? 'one' : String(open)}, nobody knows.`
+                  : `For ${open === 1 ? 'one' : String(open)}, it cannot be read right now.`,
+              ]),
         ].join(' '),
   nothingWent: 'Nothing went, and every letter still waits',
   soNothing: (count: number) => `So nothing went. ${these(count)}.`,
@@ -466,13 +498,7 @@ export const texts = {
   atMost: (most: number | undefined, count: number) =>
     most === undefined
       ? 'Unlisted cannot tell how many of them can have gone.'
-      : most === 0
-        ? 'By what Unlisted has noted, none of them can have gone. Look all the same.'
-        : most < count
-          ? `At most ${String(most)} of them can have gone.`
-          : count === 2
-            ? 'Both can have gone.'
-            : `All ${String(count)} can have gone.`,
+      : `${canHaveGone(most, count)}${most === 0 ? ' Look all the same.' : ''}`,
   tickThose: (since: string | undefined) =>
     `Look there${since === undefined ? '' : ` at the letters from ${since} or later`}, and tick each one that you find. With one press, Unlisted notes that those went and the others did not.`,
   inOrder:
@@ -533,10 +559,85 @@ export const texts = {
   maybeEarlier:
     'You may see an earlier letter to the same company, so look at the day and the time. If you are sure, your answer counts.',
 
-  telling: (name: string) => `Noting that the letter to ${name} went`,
-  tellingMany: (count: number) => `Noting that ${letters(count)} went`,
+  // Several of which somebody cannot tell
+  whichAgain: 'Which of these should go again?',
+  /** For somebody who cannot answer. */
+  shouldGoAgain: (count: number) => `Should these ${String(count)} letters go again?`,
+  nobodyCanTell: (count: number) =>
+    `Nobody can tell whether these ${String(count)} letters went, so somebody has to choose what counts.`,
+  canHaveGone,
+  tickAgain:
+    'Tick those that should go again. They wait for the next send, which needs a yes as always, and may arrive twice. The others count as sent: they do not go again, and the companies may never have got them.',
+  mostLikelyFirst:
+    'They stand here in the order in which they were to go, so the first ones are the most likely to have gone.',
+  canLeave:
+    'You can leave this page without an answer. Until there is one, no letter goes for this person.',
+  noneUntilSaid: 'Until there is an answer, no letter goes for this person.',
+  tickAll: 'Tick all',
+  untickAll: 'Untick all',
+  /** On the button that asks, and after "Note: " on the one that says yes. */
+  againAndCounted: (again: number, counted: number) =>
+    again === 0
+      ? `${allOf(counted)} count as sent`
+      : counted === 0
+        ? `${allOf(again)} go again`
+        : `${goAgain(again)}, ${countAsSent(counted)}`,
+  noteIt: (what: string) => `Note: ${what.charAt(0).toLowerCase()}${what.slice(1)}`,
+  againTitle: (again: number, counted: number) =>
+    again === 0
+      ? 'None of them goes again?'
+      : counted === 0
+        ? `${allOf(again)} go again?`
+        : `${goAgain(again)}, and ${String(counted)} ${counted === 1 ? 'does' : 'do'} not?`,
+  theseAgain: (again: number, isAll: boolean) =>
+    again === 0
+      ? 'No letter goes again, so none arrives twice.'
+      : again === 1
+        ? '1 letter waits with the others. It goes when somebody presses Send the next time and says yes, and it may arrive twice.'
+        : `${isAll ? `${allOf(again)} letters` : letters(again)} wait with the others. They go when somebody presses Send the next time and says yes, and they may arrive twice.`,
+  theseCount: (counted: number, isAll: boolean) =>
+    counted === 0
+      ? 'No letter counts as sent.'
+      : counted === 1
+        ? '1 letter counts as sent. It does not go again, and the company may never have got it.'
+        : `${isAll ? `${allOf(counted)} letters` : letters(counted)} count as sent. They do not go again, and the companies may never have got them.`,
+  /** So many of those that count as sent cannot have gone. Only when that is known, and more than none. */
+  neverWent: (least: number, counted: number) =>
+    counted === 1
+      ? 'By what Unlisted has noted, it never went.'
+      : least === counted
+        ? `By what Unlisted has noted, none of these ${String(counted)} ever went.`
+        : `By what Unlisted has noted, at least ${String(least)} of these ${String(counted)} never went.`,
+  nothingNow: 'Nothing goes now. This answer cannot be taken back here.',
+  chooseAgain: 'Choose again',
+  notedAgain: (again: number, counted: number) => {
+    const waits = `${letters(again)} ${again === 1 ? 'waits' : 'wait'} with the others`;
+    if (counted === 0) return `Noted: ${waits}, and may arrive twice.`;
+    if (again === 0) {
+      return `Noted: ${letters(counted)} ${counted === 1 ? 'counts' : 'count'} as sent, and none goes again.`;
+    }
+    return `Noted: ${waits} and may arrive twice, and ${countAsSent(counted)}.`;
+  },
+
+  // The folder of the person cannot be read
+  cannotRead: 'The folder of this person cannot be read right now',
+  cannotReadText: (count: number) =>
+    count === 1
+      ? 'This letter may have gone for certain, and only that folder says so. So Unlisted does not ask about it, and takes no answer, until the folder can be read again.'
+      : `Some of these ${String(count)} letters may have gone for certain, and only that folder says which. So Unlisted does not ask about them, and takes no answer, until the folder can be read again.`,
+  cannotReadWait:
+    'This page looks again by itself. Until then, no letter goes for this person. If it stays like this, ask your admin.',
+
+  telling: (name: string, isCounted: boolean) => `Noting that ${itsLetter(name, isCounted)}`,
+  tellingMany: (went: number, counted: number) =>
+    counted === 0
+      ? `Noting that ${letters(went)} went`
+      : went === 0
+        ? `Noting that ${letters(counted)} count as sent`
+        : `Noting that ${letters(went)} went, and ${countAsSent(counted)}`,
   tellingText: 'This takes a moment. Nothing else goes before it is done.',
-  notTold: (name: string) => `Unlisted could not note that the letter to ${name} went`,
+  notTold: (name: string, isCounted: boolean) =>
+    `Unlisted could not note that ${itsLetter(name, isCounted)}`,
   notToldText:
     'Nothing else goes before that. Try it again. If it fails each time, you can close the question: the letter then comes up again to check, and could arrive twice.',
   tryAgain: 'Try again',

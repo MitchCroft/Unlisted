@@ -169,6 +169,14 @@ export class SqlitePersonRepository implements PersonRepository {
     return changes > 0;
   }
 
+  async putInPlace(personId: PersonId, basedOn: number, place: string): Promise<boolean> {
+    const { changes } = await this.db
+      .update(person)
+      .set({ jurisdiction: place })
+      .where(and(eq(person.id, personId), eq(person.profileVersion, basedOn)));
+    return changes > 0;
+  }
+
   async noteSetUpFinished(personId: PersonId): Promise<boolean> {
     const its = eq(person.id, personId);
     return (await this.db.update(person).set({ status: SET_UP }).where(its)).changes > 0;

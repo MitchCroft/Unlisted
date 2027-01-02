@@ -50,6 +50,8 @@ Some of the fixes below end with a backup. Before you restore one:
 
 **Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.
 
+A version from before the removal tool of 1 January 2027 does not know Oklahoma. It does nothing for people who live there, and shows [JOB-09](#job-09-this-version-of-unlisted-does-not-know-the-place-that-somebody-chose). Nothing goes twice. They cannot choose "Another US state" while the newer version runs, because it puts them back. So let them choose it once the older one runs, and agree again. Their choice of companies then starts again with the smallest, so they choose that again too.
+
 Never delete the database to make a message go away.
 
 ## Any part of the app
@@ -1447,6 +1449,8 @@ If `reason` says that the record is gone, another program has probably deleted o
 **What it means.** Unlisted keeps a folder for each person, and remembers how its last work left it. What is there now is something else, or cannot be read, or the last work was cut off, so that nobody knows what it still sent. So no letter goes for this person and no reply is read, and everybody else's work goes on. If Unlisted went on by itself, companies could get a letter a second time. Nothing in the folder was changed.
 
 The most usual reasons are a backup that was put back, a power cut in the middle of the work, and a disk that is not connected. `personId` in the entry says who it is. `message` says what is different, and also when the admins of the app could not be told.
+
+If a send of this person was cut off and the folder cannot be read, the page **Check and send** says so, and takes no answer about those letters until it can. Some of them may have gone, and only the folder says which.
 
 **How to check.** Sign in as an admin and open **On hold** in the menu. The page has everybody whose work has stopped, with the reason, the folder, and the day of the newest entry in what is there now. Then look whether you have a newer copy of that folder, for example in another backup. If nothing is there at all, look first whether the disk is connected.
 

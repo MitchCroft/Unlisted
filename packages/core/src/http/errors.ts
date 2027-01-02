@@ -103,7 +103,10 @@ export interface Refusals extends SignInRefusals {
   'last-admin': NoDetails;
   /** A group of the sign-in service says whether this one is an admin. It is changed there. */
   'service-decides': NoDetails;
-  /** Nothing in the folder of this person can be used. A copy has to be put back. */
+  /**
+   * The folder of this person cannot be read. For an admin who wants to use what is there: a copy has to be put
+   * back. For an answer about letters: nothing was noted. Ask for `sending` until it has no `folderUnreadable`.
+   */
   'folder-unreadable': NoDetails;
 }
 export type Reason = keyof Refusals;

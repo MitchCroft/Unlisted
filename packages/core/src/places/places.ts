@@ -173,7 +173,9 @@ function findRegionName(
   const ownRegion = list.regions.find(
     (region) =>
       ownCountries.includes(region.country) &&
-      [region.code, region.name].some((known) => compact(known) === name),
+      [region.code, region.name, region.country + region.code].some(
+        (known) => compact(known) === name,
+      ),
   );
   if (ownRegion !== undefined) return { kind: 'region', region: ownRegion };
   const country = list.countries.find((candidate) => hasName(candidate, name))?.code;

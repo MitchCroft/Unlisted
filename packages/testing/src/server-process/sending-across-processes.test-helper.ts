@@ -26,6 +26,7 @@ import {
   storeMailTest,
   type Actor,
   type MailSettings,
+  type SaidOfEach,
   type SendId,
   type StoredSending,
   type UpstreamGateway,
@@ -395,16 +396,22 @@ export async function across(needs: Needs): Promise<Across> {
         if (its === undefined) throw new Error('Nobody was shown this letter');
         return isGone(its);
       });
-      const about = {
-        went: wentAll,
-        'did-not-go': inDoubt.filter((letter) => !wentAll.includes(letter)),
-        'cannot-tell': [],
+      const others = inDoubt.filter((letter) => !wentAll.includes(letter));
+      const answer = async (about: SaidOfEach): Promise<void> => {
+        const said = { sendId: first.sendId, about };
+        // A second window says the same at the same moment.
+        const both = await Promise.all([1, 2].map(() => service.answerList(owner, zoe, said)));
+        expect(both).toContainEqual({ ok: true });
+        expect(both).toContainEqual({ ok: false, reason: 'look-again' });
       };
-      const answer = { sendId: first.sendId, about };
-      // A second window says the same at the same moment.
-      const both = await Promise.all([1, 2].map(() => service.answerList(owner, zoe, answer)));
-      expect(both).toContainEqual({ ok: true });
-      expect(both).toContainEqual({ ok: false, reason: 'look-again' });
+      if (needs.delivered().length % 2 === 0) {
+        await answer({ went: wentAll, 'did-not-go': others, 'cannot-tell': [] });
+      } else {
+        // They cannot tell, and then choose in the second list what counts, as it was.
+        await answer({ went: [], 'did-not-go': [], 'cannot-tell': inDoubt });
+        expect(await approve()).toBe('open-question');
+        await answer({ 'send-again': others, 'count-as-sent': wentAll });
+      }
     }
     await untilNoJob(child);
     expect(await sendings.listInDoubt(zoe)).toEqual([]);

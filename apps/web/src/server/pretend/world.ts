@@ -67,6 +67,10 @@ export interface PersonWorld {
   mayArriveTwice?: readonly LetterName[];
   /** It does not work to tell the removal tool what went. */
   cannotBeTold?: boolean;
+  /** So nobody knows which letters went for certain after a send that was cut off. */
+  folderUnreadable?: boolean;
+  /** How many letters of the last send can have gone at most. What somebody says makes it no smaller. */
+  canHaveGone?: number | undefined;
   /** Why nothing can be sent, where that does not follow from the rest. */
   whyNotSend?: WhyNotSend;
   /** Letters that wait and cannot be read. */
