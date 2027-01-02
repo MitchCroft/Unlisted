@@ -1,9 +1,10 @@
 import { createContext, useContext } from 'react';
 import type { PeopleAnswer, WhoIsSignedIn } from '@unlisted/core';
+import type { Unread } from '../notifications/unread.js';
 import { ownPerson } from './people.js';
 
 /** Who is signed in, and everybody whose requests they can see. */
-export interface Account extends PeopleAnswer {
+export interface Account extends PeopleAnswer, Unread {
   readonly who: WhoIsSignedIn;
   /** Asks for the people again, after something about one of them has changed. */
   readonly peopleChanged: () => void;

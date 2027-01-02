@@ -51,6 +51,8 @@ interface Params {
   readonly account?: string;
   readonly invitation?: string;
   readonly link?: string;
+  readonly messageId?: string;
+  readonly channelId?: string;
 }
 
 /** What somebody who is signed in sent to a route. */

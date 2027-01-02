@@ -1,6 +1,7 @@
 import { BUCKET_NAMES, type PersonLine, type WhoIsSignedIn } from '@unlisted/core';
 import { ACCOUNT } from '../auth/address.js';
 import { texts as authTexts } from '../auth/texts.js';
+import { MESSAGES } from '../notifications/address.js';
 import { BUCKET_ICONS, type Place } from '../ui/index.js';
 import { GROUPS, pageOf, type Group } from './people.js';
 import { texts } from './texts.js';
@@ -66,7 +67,11 @@ export const SERVERS = '/admin/servers';
 export const START_CHECK = '/admin/start-check';
 
 /** The foot of the menu, whoever it is about: messages, settings and the pages of an admin. */
-export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] => [
+export const footOf = ({ role }: WhoIsSignedIn, unread = 0): readonly Place[] => [
+  {
+    ...{ href: MESSAGES, label: texts.messages, icon: 'bell', top: true },
+    ...(unread === 0 ? {} : { count: texts.unread(unread), badge: String(unread) }),
+  },
   ...(role === 'admin'
     ? ([
         { href: ACCOUNTS, label: texts.accounts, icon: 'people', top: true },

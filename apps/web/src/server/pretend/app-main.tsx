@@ -2,6 +2,7 @@ import {
   REPLY_DAMAGED,
   SIGNED_OUT_ADDRESS,
   mailProblemCode,
+  type DeliveryProblemAnswer,
   type MailProblem,
   type OnHoldAnswer,
   type Stuck,
@@ -88,6 +89,8 @@ import {
  * and the first one in May, so a time for the texts asks first when it is not long enough.
  * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
  * any more whether she did, and with `left-out=over` the time after it is over too.
+ * `messages=45` gives so many messages, and with `channels=none` they go nowhere outside. Each test message fails
+ * with `test=not-reached`, or another problem.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -104,6 +107,19 @@ if (waits !== null) {
   const isVerified = waits !== 'unconfirmed';
   pretend.world.waits = { email: 'zoe@example.org', isVerified, displayName: 'Zoe Example' };
 }
+const messages = asked.get('messages');
+if (messages !== null) {
+  const some = pretend.world.messages;
+  const numbers = Array.from({ length: Number(messages) }, (_, at) => at);
+  pretend.world.messages = numbers.flatMap((at) => {
+    const message = some[at % some.length];
+    const its = { id: `message-${String(at + 1)}`, at: day(20 - Math.floor(at / 4)) };
+    return message === undefined ? [] : [{ ...message, ...its }];
+  });
+}
+if (asked.get('channels') === 'none') pretend.world.channels = [];
+const testFails = asked.get('test');
+if (testFails !== null) pretend.world.testFails = testFails as DeliveryProblemAnswer;
 if (asked.has('loses')) pretend.world.losesAdminRight = true;
 const connected = asked.get('connected');
 if (connected !== null) {

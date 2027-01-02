@@ -119,6 +119,18 @@ describe('[isolation-rule-2] messages', () => {
 });
 
 describe('[notify-inbox] read and unread', () => {
+  it('are counted for an account alone, without what it may not see any more', async () => {
+    const it = await withThree();
+    const counted = (who: Actor) => it.messages.unread(who);
+    expect([await counted(olive), await counted(stranger), await counted(viewer)]).toEqual([
+      2, 1, 0,
+    ]);
+    await it.messages.open(olive, first);
+    expect([await counted(olive), await counted(manager)]).toEqual([1, 2]);
+    it.accessRepository.revoke(ann, manager.accountId);
+    expect(await counted(manager)).toBe(0);
+  });
+
   it('changes when a message is opened, for that account alone', async () => {
     const it = await withThree();
     expect(await it.messages.open(olive, first)).toEqual({

@@ -1,5 +1,5 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
-import { ANN, HOUSEHOLDS, type Things } from './callers.test-helper.js';
+import { ANN, HOUSEHOLDS, NOW, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
 import {
   PASSWORD,
@@ -120,6 +120,38 @@ export const ENTRIES: Entries = {
     body: { password: 'made-up' },
     answer: { statusCode: 409, reason: 'no-service' },
   },
+  'GET /api/messages': {
+    who: 'each-their-own',
+    adminSeesNames:
+      'An admin is told whose work is on hold, and has to know in whose folder to look',
+  },
+  'GET /api/messages/unread': {
+    who: 'each-their-own',
+    showsNothing:
+      'It is only a number. The tests of the route compare it with what the account has',
+  },
+  'POST /api/messages/:messageId/open': { who: 'view' },
+  'PUT /api/messages/:messageId': { who: 'view', body: { as: 'read' } },
+  'PUT /api/messages': {
+    who: 'view',
+    body: ({ messageId }) => ({ as: 'read', newest: { id: messageId, at: NOW.toISOString() } }),
+  },
+  'GET /api/channels': { who: 'each-their-own' },
+  'POST /api/channels': {
+    who: 'each-their-own',
+    body: { kind: 'ntfy', server: 'https://new.example.org', topic: 'made-up' },
+  },
+  'PUT /api/channels/:channelId': { who: 'whose-it-is', body: { isEnabled: false } },
+  'PUT /api/channels/:channelId/target': {
+    who: 'whose-it-is',
+    body: { server: 'https://new.example.org', topic: 'made-up' },
+  },
+  'DELETE /api/channels/:channelId': { who: 'whose-it-is' },
+  'POST /api/channels/:channelId/test': {
+    who: 'whose-it-is',
+    changesNothing: 'It arrives, and the channel had no failure before',
+  },
+
   'GET /api/account/trail': {
     who: 'each-their-own',
     showsNothing:
