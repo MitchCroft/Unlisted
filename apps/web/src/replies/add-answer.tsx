@@ -288,7 +288,9 @@ function LookFirst(props: {
     const [failure] = await Promise.all([ask?.() ?? Promise.resolve(undefined), again()]);
     return failure;
   }, [ask, again]);
-  if (overview.state !== 'there' || overview.answer.stuck === 'no-mailbox') return null;
+  if (overview.state !== 'there') return null;
+  const { sendsByHand, stuck } = overview.answer;
+  if (sendsByHand || stuck === 'no-mailbox') return null;
   return (
     <>
       <Words>

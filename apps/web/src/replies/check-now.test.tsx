@@ -174,6 +174,11 @@ describe('[check-now] [dashboard] looking for replies', () => {
     expect(checkNow()).toBeNull();
   });
 
+  it('[mailbox] offers none to somebody who sends every letter by hand', async () => {
+    await open(zoe((it) => (it.work = { sendsByHand: true })).pretend);
+    expect(checkNow()).toBeNull();
+  });
+
   it('does not explain twice why the mailbox does not work', async () => {
     const { pretend } = zoe((it) => {
       it.work = { stuck: 'mailbox-refused' };

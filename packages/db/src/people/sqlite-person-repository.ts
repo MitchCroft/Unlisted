@@ -15,7 +15,7 @@ import type {
   TakenBack,
 } from '@unlisted/core';
 import { UnreadablePersonError, asPersonId } from '@unlisted/core';
-import { and, eq, gt, isNotNull, isNull, or, sql } from 'drizzle-orm';
+import { and, eq, gt, isNotNull, isNull, ne, or, sql } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { damagedPlace } from '../sqlite-errors.js';
@@ -55,6 +55,7 @@ const READ = {
   startingSet: person.startingSet,
   workContacts: person.workContacts,
   status: person.status,
+  sendsByHand: person.sendsByHand,
 };
 /** As they are stored, whatever that is. See `sameAsAnother`. */
 const NAMES = {
@@ -180,6 +181,11 @@ export class SqlitePersonRepository implements PersonRepository {
   async noteSetUpFinished(personId: PersonId): Promise<boolean> {
     const its = eq(person.id, personId);
     return (await this.db.update(person).set({ status: SET_UP }).where(its)).changes > 0;
+  }
+
+  async rememberByHand(personId: PersonId, sendsByHand: boolean): Promise<boolean> {
+    const other = and(eq(person.id, personId), ne(person.sendsByHand, sendsByHand));
+    return (await this.db.update(person).set({ sendsByHand }).where(other)).changes > 0;
   }
 
   addConsent(personId: PersonId, basedOn: number, given: NewConsent): Promise<boolean> {

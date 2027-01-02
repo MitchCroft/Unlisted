@@ -262,7 +262,7 @@ export class LetterAnswers {
     if (last.inDoubt.some(({ state }) => state !== 'to-mark')) return 'open-question';
     const isTelling = await this.parts.openJobs.hasOpenJobs(person.id, 'act');
     if (last.inDoubt.length > 0 || isTelling) return 'still-telling';
-    if (mailbox === undefined) return 'no-mailbox';
+    if (mailbox === undefined) return person.sendsByHand ? 'sends-by-hand' : 'no-mailbox';
     if (connectedSettings(mailbox) === undefined) return 'mailbox-not-ready';
     if (stored.damaged.waiting.length > 0) return 'unreadable';
     if (stored.waiting.length > 0 && isBehind) return 'folder-behind';

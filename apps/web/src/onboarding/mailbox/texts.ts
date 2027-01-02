@@ -30,11 +30,21 @@ export const texts = {
   saveFirst: 'Save the details above first. Then this part opens.',
   theMailbox: 'the mailbox',
   how: 'How the letters go',
-  byHandCounts: 'This choice is saved when you finish the set-up under “Start”.',
-  stillConnected: 'A mailbox is still connected. Disconnect it if Unlisted should not use it.',
+  choosing: 'Saving it',
+  byHandSaved: 'Saved. Unlisted does not ask for a mailbox any more.',
+  byHandOver: 'Saved. Until a mailbox is connected, you still send every letter yourself.',
+  notChosen: 'How the letters go could not be saved',
+  withoutMailbox:
+    'Unlisted reads no replies then, and writes no reminders by itself. When a company answers, add the answer to its request. You can connect a mailbox here at any time.',
+  ownerForGood:
+    'You can finish the set-up like this. Only the owner can choose it for good: until then the overview says that no mailbox is connected.',
+  onlyOwnerChooses: 'Only the owner of these requests can change how the letters go.',
+  stillConnected:
+    'A mailbox is still connected. To send every letter yourself, disconnect it. Until then Unlisted uses it.',
   disconnect: 'Disconnect the mailbox',
   disconnecting: 'Disconnecting',
-  disconnected: 'The mailbox is disconnected, and its password is removed.',
+  disconnected:
+    'The mailbox is disconnected, and its password is removed. From now on you send every letter yourself.',
   notDisconnected: 'The mailbox could not be disconnected',
   onlyOwner:
     'Only the owner of these requests can connect a mailbox or change it. What stands here is how it is now.',
@@ -106,6 +116,7 @@ export const texts = {
     saving: 'Unlisted does not know whether the mailbox was saved',
     testing: 'Unlisted does not know whether the test was started',
     removing: 'Unlisted does not know whether the mailbox was disconnected',
+    choosing: 'Unlisted does not know whether your choice was saved',
   },
   tooMany: 'Too many tries for now',
   wait: (time: string) => `Try again in ${time}. Nothing was changed.`,

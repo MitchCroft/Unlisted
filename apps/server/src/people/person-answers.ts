@@ -32,7 +32,7 @@ export interface PersonAnswersParts {
   readonly access: AccessService;
   readonly accounts: Pick<Accounts, 'find'>;
   readonly people: Pick<People, 'listConsents'>;
-  readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
+  readonly mailboxes: Pick<Mailboxes, 'isConnected' | 'sendsByHand'>;
   readonly replies: Pick<Replies, 'keptFor' | 'list' | 'replyTexts'>;
   readonly requests: Pick<RequestRepository, 'list'>;
   readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
@@ -115,7 +115,9 @@ export class PersonAnswers {
     if (profile === undefined) return 'details';
     if (consent === undefined) return 'consent';
     if (isSetUp) return 'none';
-    return (await this.parts.mailboxes.isConnected(id)) ? 'reply-texts' : 'mailbox';
+    const { mailboxes } = this.parts;
+    const isChosen = (await mailboxes.isConnected(id)) || (await mailboxes.sendsByHand(id));
+    return isChosen ? 'reply-texts' : 'mailbox';
   }
 
   /**

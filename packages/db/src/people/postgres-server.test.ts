@@ -240,6 +240,7 @@ describe.skipIf(serverUrl === undefined)(
               workContacts: false,
               profileVersion: round + 1,
               isSetUp: false,
+              sendsByHand: false,
             });
           }
         }, isolation);

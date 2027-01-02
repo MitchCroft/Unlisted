@@ -248,6 +248,8 @@ export const person = sqliteTable(
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
+    /** The owner sends every letter by hand. It counts only while there is no row in `mailConnection`. */
+    sendsByHand: flag('sends_by_hand').notNull().default(false),
     /**
      * When the person's folder was made. Only `KnownPeople.recordFolder` fills it, and nothing ever
      * empties it: a person without it is given a new, empty folder, and brokers are written to again.

@@ -410,6 +410,7 @@ describe('[dashboard] the overview of a person', () => {
       damagedReplies: 0,
       canFindReplies: false,
       isHistoryLarge: false,
+      sendsByHand: false,
     });
   });
 
@@ -508,6 +509,34 @@ describe('[dashboard] why nothing goes on', () => {
       expect(await stuckOf(it)).toBe(stuck);
     }
     expect(await stuckOf(await ready())).toBeUndefined();
+  });
+
+  it('[mailbox] is no missing mailbox for somebody who sends every letter by hand', async () => {
+    const it = await world();
+    await it.addPerson(ZOE, { consent });
+    expect(await overview(it)).toMatchObject({ stuck: 'no-mailbox', sendsByHand: false });
+    await it.people.rememberByHand(ZOE, true);
+    for (const who of [owner, manager, viewer]) {
+      const answer = await overview(it, who);
+      expect(answer.stuck).toBeUndefined();
+      expect(answer.sendsByHand).toBe(true);
+    }
+    // A mailbox that has to be looked at is not hidden by what somebody chose before.
+    await connect(it, { settings: {} });
+    expect(await overview(it)).toMatchObject({ stuck: 'reconnect-mailbox', sendsByHand: false });
+  });
+
+  it('[mailbox] hides nothing else from somebody who sends every letter by hand', async () => {
+    for (const [given, stuck] of [
+      [{ consent, profile: undefined }, 'no-details'],
+      [{}, 'no-consent'],
+      [{ consent, profile: { ...DETAILS, place: 'made-up' } }, 'no-letters-here'],
+    ] as const) {
+      const it = await world();
+      await it.addPerson(ZOE, given as Partial<NewPerson>);
+      await it.people.rememberByHand(ZOE, true);
+      expect(await stuckOf(it)).toBe(stuck);
+    }
   });
 
   it('is the details when what is stored of the person cannot be read, and the numbers are still there', async () => {

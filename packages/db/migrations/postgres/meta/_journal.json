@@ -183,6 +183,13 @@
       "when": 1798851954861,
       "tag": "0025_links_that_work_once",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1798867822146,
+      "tag": "0026_sends_by_hand",
+      "breakpoints": true
     }
   ]
 }

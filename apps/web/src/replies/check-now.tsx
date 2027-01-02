@@ -31,7 +31,7 @@ const CANNOT_LOOK: ReadonlySet<Stuck> = new Set<Stuck>([
 /** When Unlisted looked for replies last, what that brought, and "Check now". For the overview. */
 export function CheckNow(props: {
   readonly person: PersonLine;
-  readonly overview: Pick<Overview, 'running' | 'stuck'>;
+  readonly overview: Pick<Overview, 'running' | 'stuck' | 'sendsByHand'>;
   /** Asks for the overview once more. */
   readonly again: Again;
   readonly now: Date;
@@ -71,12 +71,9 @@ export function CheckNow(props: {
     if (over !== undefined && over === heard) void again();
   }, [over, heard, again]);
 
-  const isExplained =
-    stuck !== undefined && (CANNOT_LOOK.has(stuck) || stuck === 'mailbox-stops-reading');
-  const mayLook =
-    person.mayDo !== 'view' &&
-    person.setUp === 'none' &&
-    !(stuck !== undefined && CANNOT_LOOK.has(stuck));
+  const cannotLook = overview.sendsByHand || (stuck !== undefined && CANNOT_LOOK.has(stuck));
+  const isExplained = cannotLook || stuck === 'mailbox-stops-reading';
+  const mayLook = person.mayDo !== 'view' && person.setUp === 'none' && !cannotLook;
   /** It is not known yet, or the page says already that a look is on. */
   const isQuiet = replies === undefined || isNews || isOn || isBehind;
   const hasFailed = !isQuiet && look?.state === 'failed' && !isExplained;

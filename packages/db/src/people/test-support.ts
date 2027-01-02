@@ -157,6 +157,11 @@ export async function expectUpgraded(database: AppDatabase, version: number): Pr
   expect(before?.consent?.wording).toBe(hadConsent ? 'I agreed before' : undefined);
   // Nobody was asked about sellers of work contacts, so nothing is sent to them.
   expect(before?.workContacts).toBe(false);
+  // Nobody was asked whether they send by hand, so the overview goes on about the missing mailbox.
+  expect(before?.sendsByHand).toBe(false);
+  expect(await repository.rememberByHand(ann, true)).toBe(true);
+  expect(await repository.find(ann)).toEqual({ ...before, sendsByHand: true });
+  expect(await repository.rememberByHand(ann, false)).toBe(true);
   expect(await repository.changeSettings(ann, { workContacts: true })).toBe(true);
   expect(await repository.find(ann)).toEqual({ ...before, workContacts: true });
   expect(await database.accessRepository.findGrant(ann, helper)).toEqual({
