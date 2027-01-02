@@ -164,7 +164,8 @@ describe('[invitation] an address that got an account in between', () => {
     expect(await accept(token)).toEqual(wait);
     expect(await look(token)).toEqual(wait);
     expect(app.hasher.work).toBe(10);
-    const lines = () => app.logger.entries.filter(({ message }) => message.includes('made no account'));
+    const lines = () =>
+      app.logger.entries.filter(({ message }) => message.includes('made no account'));
     expect(lines()).toHaveLength(1);
     await app.timers.advance(60 * 60_000);
     expect(await accept(token)).toEqual({ ok: false, reason: 'address-has-account' });
