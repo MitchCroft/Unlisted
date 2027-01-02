@@ -10,7 +10,7 @@ const changed = (names: Record<OldPart, string>) => (parts: readonly OldPart[]) 
 
 /** As long as this is so, nothing goes from here, but somebody can send a letter or a form by hand. */
 const behind = (whom: string): string =>
-  'The details were saved again, and the tool that Unlisted uses may not have the newest ones yet. So this can ' +
+  'The tool that Unlisted uses may not have the newest details yet. So this can ' +
   `still say what was there before. Read it, and check what it says about ${whom}.`;
 
 /** What the pages say about texts that were written before the details of the person changed. */
