@@ -648,7 +648,7 @@ input.ui-input[readonly] {
 .ui-step-part :is(p:not([class]), .ui-outcome:not(:empty)) + p:not([class]),
 .ui-step-part .ui-choices + p:not([class]),
 .ui-step-part .ui-field + p:not([class]),
-.ui-step-part > div + p:not([class]) {
+.ui-step-part > :is(div, .ui-section) + p:not([class]) {
   margin-top: 12px;
 }
 .ui-numbered {
@@ -1086,13 +1086,16 @@ input.ui-input[readonly] {
 .ui-to-copy dt {
   color: var(--colour-text-quiet);
 }
-.ui-to-copy dd {
+.ui-to-copy dt + dd {
   overflow-wrap: anywhere;
 }
-.ui-to-copy > div > p {
+.ui-copy-press {
+  display: flex;
+}
+.ui-copy-by-hand {
   grid-column: 1 / -1;
 }
-.ui-copy-long > dd {
+.ui-copy-long > dd > [tabindex] {
   max-height: 88px;
   overflow: auto;
   font-family: var(--font-letter);

@@ -800,6 +800,10 @@ export const texts = {
       title: 'A letter could not be set aside',
       text: 'So nothing went, because it could have gone with the others. Try again. If this happens each time, tell your admin.',
     },
+    'answer-said': {
+      title: 'Somebody has said what an answer of one of these companies means',
+      text: 'They did that after the letters were approved. Look at the letters again, then press Send once more.',
+    },
     'daily-limit': {
       title: 'The most for one day has gone already',
       text: 'The letters wait for another day, and for another press on Send.',

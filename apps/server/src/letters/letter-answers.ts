@@ -54,6 +54,7 @@ import {
   type WhyNotSend,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
+import { SOMEBODY } from '../audit/shown-accounts.js';
 import type { KnownPlaces } from '../people/known-places.js';
 import type { CountedLetters } from '../requests/counted-letters.js';
 import { DamageReports } from '../requests/damage-reports.js';
@@ -378,6 +379,7 @@ export class LetterAnswers {
         sent: sent.filter(({ ref }) => ref === request.ref),
         replies: [],
         history: request.log.map(this.parts.readHistoryLine),
+        who: () => SOMEBODY,
         counted,
       }).flatMap((entry): SentLine[] => {
         const { ref, brokerName: company } = request;
@@ -580,7 +582,7 @@ function endedAnswer(
 }
 
 /** What somebody decided, or time. The page says it in words of its own, and there is nothing to repair. */
-const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen'];
+const NO_FAILURE: readonly SendStop[] = ['no-consent', 'not-chosen', 'answer-said'];
 
 /** Undefined when nothing went wrong in the app or at the mail server. */
 function codeOf(stop: SendStop): ProblemCode | undefined {

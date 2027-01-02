@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
 import { asRequestRef } from '@unlisted/core';
 import type { KeptBack, KeptBackReason, KeptBackReminder, RequestRef } from '@unlisted/core';
+import {
+  isAboutNobodyKnows,
+  saidIn,
+  standingsOf,
+  type RawAnswerRow,
+} from '../replies/meaning-row.js';
 import type * as schema from '../schema/sqlite.js';
 
 type KeptBackRow = typeof schema.reminderKeptBack.$inferSelect;
@@ -14,7 +20,11 @@ export interface RawKeptBackRow {
 }
 
 /** Those at the top say more, when there are several for one request. */
-const REASONS: Readonly<Record<KeptBackReason, number>> = { 'left-out': 0, unclear: 1 };
+const REASONS: Readonly<Record<KeptBackReason, number>> = {
+  'left-out': 0,
+  said: 1,
+  unclear: 2,
+};
 const isReason = (value: unknown): value is KeptBackReason =>
   typeof value === 'string' && Object.hasOwn(REASONS, value);
 
@@ -63,8 +73,16 @@ function readRow(
   };
 }
 
-/** A reason that is damaged, or from a newer version, still keeps the reminder back. */
-export function toKeptBack(personId: string, rows: readonly RawKeptBackRow[]): KeptBack {
+/**
+ * A reason that is damaged, or from a newer version, still keeps the reminder back. What somebody said about the
+ * answers of a company is a reason of its own, worked out anew each time, so neither takes the other away.
+ */
+export function toKeptBack(
+  personId: string,
+  rows: readonly RawKeptBackRow[],
+  /** Every stored reply of the person. */
+  answerRows: readonly RawAnswerRow[],
+): KeptBack {
   const requests = new Map<RequestRef, KeptBackReminder>();
   const damaged = new Set<string>();
   for (const row of rows) {
@@ -74,13 +92,39 @@ export function toKeptBack(personId: string, rows: readonly RawKeptBackRow[]): K
       continue;
     }
     const { ref, since } = read;
-    const reason = isReason(read.reason) ? read.reason : 'unclear';
-    const before = requests.get(ref);
-    if (before !== undefined && REASONS[before.reason] <= REASONS[reason]) continue;
-    requests.set(ref, { reason, since });
+    // `said` is never stored here.
+    const reason = isReason(read.reason) && read.reason !== 'said' ? read.reason : 'unclear';
+    add(requests, ref, { reason, since });
   }
-  return { requests, damaged: [...damaged] };
+  const { answers, isDamaged, standings } = standingsOf(personId, answerRows);
+  for (const [ref, { keptBack }] of standings) if (keptBack) add(requests, ref, keptBack);
+  if (isDamaged) damaged.add('reply.meaning_checksum');
+  return { requests, damaged: [...damaged], ...(answers.size === 0 ? {} : { answers }) };
 }
+
+function add(
+  requests: Map<RequestRef, KeptBackReminder>,
+  ref: RequestRef,
+  kept: KeptBackReminder,
+): void {
+  const before = requests.get(ref);
+  if (before !== undefined && REASONS[before.reason] <= REASONS[kept.reason]) return;
+  requests.set(ref, kept);
+}
+
+/** The ids of replies about which somebody said something that is damaged, once `ref` is undone. */
+export const meaningsToForget = (
+  personId: string,
+  answerRows: readonly RawAnswerRow[],
+  ref: RequestRef,
+): readonly string[] =>
+  answerRows.flatMap((row) =>
+    saidIn(personId, row) === 'damaged' &&
+    (row.requestRef === ref || isAboutNobodyKnows(personId, row)) &&
+    typeof row.id === 'string'
+      ? [row.id]
+      : [],
+  );
 
 /**
  * The rows of a person once they undo that the reminder of `ref` was set aside, or undefined when it was not.
@@ -93,12 +137,15 @@ export function rowsWithout(
   ref: RequestRef,
   others: readonly RequestRef[],
   now: Date,
+  answerRows: readonly RawAnswerRow[],
 ): KeptBackRow[] | undefined {
   const read = rows.map((row) => readRow(personId, row));
   const whole = read.filter((row) => row !== undefined);
   const isUndone = (row: ReadRow): boolean => row.ref === ref && UNDONE.has(row.reason);
-  const isDamaged = whole.length < read.length;
-  if (!isDamaged && !whole.some(isUndone)) return undefined;
+  const isDamaged =
+    whole.length < read.length || answerRows.some((row) => isAboutNobodyKnows(personId, row));
+  const isForgotten = meaningsToForget(personId, answerRows, ref).length > 0;
+  if (!isDamaged && !isForgotten && !whole.some(isUndone)) return undefined;
   const left = whole.filter((row) => !isUndone(row));
   const known = new Set(left.map((row) => row.ref));
   const unclear = isDamaged

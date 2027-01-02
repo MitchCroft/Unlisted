@@ -9,6 +9,7 @@ import {
   whyKeptBack,
   withoutKeptBack,
   type AccessService,
+  type Accounts,
   type Actor,
   type AnswerOf,
   type Clock,
@@ -20,6 +21,7 @@ import {
   type IdGenerator,
   type Job,
   type JobRepository,
+  type KeptBackReason,
   type KeptBackReminders,
   type KnownRequest,
   type LargeRecords,
@@ -47,6 +49,7 @@ import {
   readMailTest,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
+import { nameIn, whoSaid } from '../audit/shown-accounts.js';
 import { unclearAnswers, waitingLetterAnswer } from '../letters/waiting-letter.js';
 import type { KnownPlaces } from '../people/known-places.js';
 import type { LettersSoFar } from '../worker/letters-so-far.js';
@@ -58,6 +61,7 @@ import {
   filtered,
   lineOf,
   linesOf,
+  type LineContext,
   sorted,
   summaryOf,
   type Wanted,
@@ -69,6 +73,7 @@ import { timelineOf } from './timeline.js';
 
 export interface RequestAnswersParts {
   readonly access: AccessService;
+  readonly accounts: Pick<Accounts, 'find'>;
   readonly people: Pick<People, 'find'>;
   readonly requests: Pick<
     RequestRepository,
@@ -113,7 +118,8 @@ export type PutAwayResult =
   | { readonly ok: false; readonly reason: DenyReason | 'changed-since' }
   | NoRequest;
 export type LetGoResult =
-  | { readonly ok: true }
+  /** With a reason, no reminder goes all the same. */
+  | { readonly ok: true; readonly stillKeptBack?: KeptBackReason }
   | { readonly ok: false; readonly reason: DenyReason | 'only-the-owner' }
   | NoRequest;
 
@@ -194,7 +200,7 @@ export class RequestAnswers {
     if (found === undefined) return NO_SUCH_REQUEST;
     const { request, sent, damaged } = found;
     const counted = await this.countedOf(personId, found, received.replies);
-    const context = await this.context(personId, received, counted);
+    const context = await this.context(actor, personId, received, counted);
     const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { replies } = received;
     const { state, law, bouncedTo } = request;
@@ -219,7 +225,7 @@ export class RequestAnswers {
       answer: {
         ...line,
         timeline: timelineOf({
-          ...{ request, sent, replies, history },
+          ...{ request, sent, replies, history, who: context.who },
           reminderLeftOut: leftOutOf(request, context),
           counted,
         }),
@@ -285,7 +291,7 @@ export class RequestAnswers {
     }
     const { request } = found;
     const counted = await this.countedOf(personId, found, received.replies);
-    const context = await this.context(personId, received, counted);
+    const context = await this.context(actor, personId, received, counted);
     const waiting = withoutKeptBack(found.waiting, context.keptBack);
     const { toDo } = lineOf(request, waiting, received.replies, context, received.damaged);
     if (toDo !== 'complain') return { ok: false, reason: 'changed-since' };
@@ -323,7 +329,9 @@ export class RequestAnswers {
         details: { request: ref },
       },
     });
-    return { ok: true };
+    // What somebody said that an answer means is another reason, and this does not undo it.
+    const still = whyKeptBack(await keptBackReminders.of(personId), ref)?.reason;
+    return { ok: true, ...(still === undefined ? {} : { stillKeptBack: still }) };
   }
 
   async runs(actor: Actor, personId: PersonId): Promise<Answer<AnswerOf<typeof ROUTES.runs>>> {
@@ -348,7 +356,7 @@ export class RequestAnswers {
     const { replies, damaged: damagedReplies } = received;
     const putAway = await this.parts.requests.listPutAway(personId);
     const counted = await this.parts.countedLetters.of(personId, replies);
-    const context = await this.context(personId, received, counted);
+    const context = await this.context(actor, personId, received, counted);
     const waiting = withoutKeptBack(list.waiting, context.keptBack);
     const isBehind = await this.isBehind(actor, personId);
     const facts = { ...list, waiting, replies, damagedReplies, putAway, isBehind };
@@ -371,12 +379,16 @@ export class RequestAnswers {
 
   /** Nothing sends by itself yet, so what waits always waits for somebody. */
   private async context(
+    actor: Actor,
     personId: PersonId,
-    { isOwner }: Pick<StatusContext, 'isOwner'>,
+    { isOwner, replies }: Pick<Received, 'isOwner' | 'replies'>,
     { requests: counted }: CountedAsSent,
-  ): Promise<StatusContext> {
-    const { clock, keptBackReminders, places } = this.parts;
+  ): Promise<LineContext> {
+    const { accounts, clock, keptBackReminders, places } = this.parts;
+    const who = await whoSaid(accounts, actor, isOwner, replies);
     return {
+      who,
+      nameOf: (account) => nameIn(who(account)),
       now: clock.now(),
       regulatorOf: places.regulatorOf,
       autopilotSendsIt: false,
@@ -439,16 +451,14 @@ export class RequestAnswers {
   }
 }
 
+type Received = Extract<RepliesResult, { readonly ok: true }>;
+
 /**
  * The number that the company gave for the request can be from a mail whose text only the owner of the person
  * gets (#474), and the record does not say from which one it is. So helpers do not get it when there is such a
  * reply to the request, or one that is damaged and can be such a reply.
  */
-const showsTheirNumber = ({
-  isOwner,
-  replies,
-  damaged,
-}: Extract<RepliesResult, { readonly ok: true }>): boolean =>
+const showsTheirNumber = ({ isOwner, replies, damaged }: Received): boolean =>
   isOwner || (damaged.length === 0 && !replies.some(({ forOwnerOnly }) => forOwnerOnly));
 
 /** For the history, also once the request is settled. A reminder that went all the same says more than that. */

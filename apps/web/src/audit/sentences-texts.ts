@@ -1,6 +1,7 @@
 import type {
   AuditAction,
   DetailsOf,
+  MeaningWord,
   ShownAccount,
   ShownDetails,
   ShownRequest,
@@ -31,6 +32,13 @@ const OWN = 'your account';
 const whose = ({ is }: ShownAccount): string => {
   if (is === 'you') return OWN;
   return is === 'deleted' ? 'an account that is gone' : 'the account of somebody else';
+};
+const MEANING: Readonly<Record<MeaningWord, string>> = {
+  deleted: 'they say they have removed it',
+  nothing: 'they say they have nothing',
+  details: 'they want an ID or more details',
+  refused: 'they refuse',
+  'not-sure': 'not sure',
 };
 const toCompany = ({ company }: ShownRequest): string =>
   company === undefined ? '' : ` to ${company}`;
@@ -289,6 +297,11 @@ export const SENTENCES: {
   'mail-server-taken-back': ({ server, mailboxes }, by) =>
     `${whoDid(by, 'An admin')} took back that mail server ${String(server)} is allowed. ${count(mailboxes, 'mailbox', 'mailboxes')} used it.`,
   'letter-skipped': ({ request }, by) => `${whoDid(by)} set a letter${toCompany(request)} aside.`,
+  'answer-meaning-said': ({ request: { company }, before, now }, by) => {
+    const answer = company === undefined ? 'an answer' : `an answer of ${company}`;
+    const said = `${whoDid(by)} said what ${answer} means: ${MEANING[now]}.`;
+    return before === 'nobody-said' ? said : `${said} Before, it was: ${MEANING[before]}.`;
+  },
   'reminder-wanted-again': ({ request }, by) =>
     `${whoDid(by)} said that a reminder${toCompany(request)} may go again.`,
   'reply-storing-switched': ({ texts: kept, deleted }, by) =>

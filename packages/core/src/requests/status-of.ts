@@ -1,6 +1,8 @@
 import { mapStatus, type ReminderFacts, type StatusView } from '../status/status-mapping.js';
+import type { AccountId } from '../ids.js';
+import { isRequestOpen } from '../replies/say-meaning.js';
 import type { CountedAsSent } from './counted-as-sent.js';
-import { whyKeptBack, type KeptBack, type KeptBackReminder } from './kept-back.js';
+import { meaningOf, whyKeptBack, type KeptBack, type KeptBackReminder } from './kept-back.js';
 import type { RequestSummary } from './request.js';
 
 /** What a status depends on besides the request. */
@@ -14,6 +16,8 @@ export interface StatusContext {
   readonly keptBack: KeptBack;
   /** Whether the owner of the person asks. Others get told who can undo that a reminder was set aside. */
   readonly isOwner: boolean;
+  /** How the page calls whoever said what an answer means: "You", or a name. Left out, it is "Somebody". */
+  readonly nameOf?: (account: AccountId | undefined) => string;
   /** The requests with a letter of which nobody knows whether it went. */
   readonly counted: CountedAsSent['requests'];
 }
@@ -32,8 +36,12 @@ export function statusOf(request: RequestSummary, context: StatusContext): Statu
       : { reminder: 'kept_back', keptBackBecause: why.reason, isOwner, dueAt, now };
   // A reminder that nobody gets to see asks nobody to send it by hand.
   const isHiddenOnly = why !== undefined && request.reminder === 'queued' && answer !== 'queued';
+  const said = isRequestOpen(request) ? meaningOf(context.keptBack, request.ref) : undefined;
   return mapStatus({
     ...reminder,
+    ...(said && {
+      said: { meaning: said.meaning, who: context.nameOf?.(said.by) ?? 'Somebody' },
+    }),
     upstreamState: state,
     hasFormSheet: request.via === 'form',
     ownPhoneCompany: request.ownPhoneCompany,

@@ -54,7 +54,7 @@ function decisionsOf({ arguments: about, id: jobId }: StoredActJob): readonly Un
   // The worst that it can have been: a letter that somebody sent.
   if (read?.action === undefined) return [{ jobId, action: 'mark-sent', letter: undefined }];
   const { action, letters = [] } = read;
-  if (action === 'report-form') return [];
+  if (action === 'report-form' || action === 'decline-details') return [];
   // Whoever pasted an answer said of these that they had sent them.
   const decided = action === 'add-reply' ? 'mark-sent' : action;
   return letters.map((name) => ({ jobId, action: decided, letter: letterNamed(name) }));

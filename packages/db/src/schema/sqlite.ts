@@ -578,7 +578,7 @@ export const complaintPutAway = sqliteTable(
 );
 
 /**
- * Why the app keeps reminders to a company back, one row for each reason (#289, and later #523). Any row
+ * Why the app keeps reminders to a company back, one row for each reason (#289). Any row
  * keeps them back, also one whose reason this version does not know. There is no foreign key to
  * `request_view`, whose rows come and go.
  */
@@ -783,6 +783,13 @@ export const reply = sqliteTable(
     origin: text('origin').$type<ReplyOrigin>().notNull().default('mailbox'),
     /** What it says can be about anything, so only the owner of the person gets it (#474). */
     forOwnerOnly: flag('for_owner_only').notNull().default(false),
+    /** What somebody said that it means (`SaidMeaning`, #523). Empty until somebody does. */
+    meaning: text('meaning'),
+    /** The account may have been deleted since. */
+    meaningBy: text('meaning_by'),
+    meaningAt: time('meaning_at'),
+    /** Shows when the reply or the request is not the one that they spoke about: a reminder could go then. */
+    meaningChecksum: text('meaning_checksum'),
   },
   (table) => [
     index('reply_request_idx').on(table.personId, table.requestRef),

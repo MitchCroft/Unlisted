@@ -1,4 +1,5 @@
 import type { AccountId, PersonId } from '../ids.js';
+import { MEANING_WORDS } from '../replies/meaning.js';
 
 declare const brand: unique symbol;
 /** The app's own id of an audit entry. It is random and says nothing about what happened. */
@@ -170,6 +171,12 @@ export const AUDIT_ACTIONS = {
   'letter-skipped': { request: 'request-ref' },
   /** The owner undid that a reminder to this company was set aside (#289). */
   'reminder-wanted-again': { request: 'request-ref' },
+  /** Somebody said what an answer of this company means (#523), or changed that. Never what is in the answer. */
+  'answer-meaning-said': {
+    request: 'request-ref',
+    before: ['nobody-said', ...MEANING_WORDS],
+    now: MEANING_WORDS,
+  },
   /** `texts` is what counts from now on, and `deleted` is how many replies lost their text by it. */
   'reply-storing-switched': {
     texts: ['read-by-the-app', 'pasted', 'nothing'],

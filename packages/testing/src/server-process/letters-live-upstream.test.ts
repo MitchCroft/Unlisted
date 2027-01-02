@@ -329,7 +329,7 @@ describe.skipIf(upstreamFolder === undefined)(
       const shown = (await ask('GET', page)).json<RequestAnswer>();
       expect(shown.reminderKeptBack).toBe('left-out');
       expect(shown.timeline.filter(({ kind }) => kind === 'reminder-left-out')).toHaveLength(1);
-      expect((await ask('DELETE', `${page}/reminder-left-out`)).statusCode).toBe(204);
+      expect((await ask('DELETE', `${page}/reminder-left-out`)).json()).toEqual({});
       await lookForDue();
       expect(companies((await letters()).letters)).toEqual([left.company]);
       expect(got()).toHaveLength(4 + others.length);

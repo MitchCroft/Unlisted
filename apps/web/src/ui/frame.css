@@ -524,6 +524,7 @@
     background: var(--colour-rail);
   }
   .ui-tab {
+    position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -542,13 +543,10 @@
     box-shadow: inset 0 3px var(--colour-accent);
     font-weight: 650;
   }
-  .ui-tab-sign {
-    position: relative;
-  }
-  .ui-tab-sign em {
+  .ui-tab > em {
     position: absolute;
-    top: -7px;
-    left: 13px;
+    top: 4px;
+    left: calc(50% + 3px);
     min-width: 18px;
     padding: 0 5px;
     border-radius: 9px;

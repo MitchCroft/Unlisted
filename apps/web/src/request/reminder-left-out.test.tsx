@@ -23,7 +23,7 @@ const press = async (name: string) => {
   fireEvent.click(inPane().getByRole('button', { name }));
   await settled();
 };
-const leftOut = (why?: 'unclear'): PretendServer => {
+const leftOut = (why?: 'unclear' | 'said'): PretendServer => {
   const pretend = new PretendServer();
   const reminder = waitingLetter(10, { kind: 'reminder', followUp: 'reminder' });
   keepRemindersBack(pretend.world.of(ZOE), [reminder], why);
@@ -78,6 +78,23 @@ describe('[review-approve] a reminder that somebody set aside', () => {
       expect(inPane().queryByRole('button', { name: UNDO })).toBeNull();
       unmount();
     }
+  });
+
+  it('[reply-classes] promises no reminder while what somebody said about an answer keeps it back', async () => {
+    const pretend = leftOut();
+    const zoe = pretend.world.of(ZOE);
+    const said = { meaning: 'refused', by: { is: 'you' }, at: NOW, replyId: 'reply-1' } as const;
+    zoe.requests = zoe.requests.map((one) => (one.ref === refOf(10) ? { ...one, said } : one));
+    const { unmount } = await openApp(AT, pretend);
+    await press(UNDO);
+    expect(screen.getByText(/^That is undone. No reminder goes to .* all the same/)).toBeVisible();
+    expect(screen.queryByText(/can get a reminder again/)).toBeNull();
+    unmount();
+
+    // With nothing but that, there is nothing to undo here.
+    await openApp(AT, leftOut('said'));
+    expect(inPane().queryByRole('button', { name: UNDO })).toBeNull();
+    expect(pane()).not.toHaveTextContent(/set the reminder aside/i);
   });
 
   it('says that it did not work, and stays', async () => {

@@ -614,6 +614,10 @@ export const reply = pgTable(
     lineHash: text('line_hash'),
     origin: text('origin').$type<ReplyOrigin>().notNull().default('mailbox'),
     forOwnerOnly: flag('for_owner_only').notNull().default(false),
+    meaning: text('meaning'),
+    meaningBy: text('meaning_by'),
+    meaningAt: time('meaning_at'),
+    meaningChecksum: text('meaning_checksum'),
   },
   (table) => [
     index('reply_request_idx').on(table.personId, table.requestRef),

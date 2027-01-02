@@ -93,6 +93,26 @@ describe('[notify-settings] the page "Messages outside Unlisted"', () => {
     expect(screen.getByRole('group', { name: SERVER })).toBeInTheDocument();
   });
 
+  it('keeps a made-up topic that nobody has copied yet when another channel is added', async () => {
+    await openApp(PAGE, withChannels(0));
+    const shown = () => screen.queryAllByRole('region', { name: 'Copy the topic now' });
+    type(texts.server, SERVER);
+    await press('Add');
+    type(texts.server, 'https://ntfy.second.example');
+    await press('Add');
+    expect(shown()).toHaveLength(2);
+    expect(shown()[0]).toHaveTextContent(SERVER);
+    expect(shown()[1]).toHaveTextContent('https://ntfy.second.example');
+    expect(shown()[1]).toHaveFocus();
+    type(texts.server, 'https://ntfy.third.example');
+    type(texts.topic, TOPIC);
+    await press('Add');
+    expect(shown()).toHaveLength(2);
+    await press('I have copied it', shown()[0]);
+    expect(shown()).toHaveLength(1);
+    expect(shown()[0]).toHaveTextContent('https://ntfy.second.example');
+  });
+
   it('fills in the server that whoever runs the app has set', async () => {
     await openApp(PAGE, withChannels(0, 'https://ntfy.home.example'));
     expect(field(texts.server)).toHaveValue('https://ntfy.home.example');

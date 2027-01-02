@@ -1,9 +1,18 @@
-import type { JobId } from '@unlisted/core';
+import {
+  MEANINGS,
+  asAccountId,
+  asAuditEntryId,
+  asReplyId,
+  type JobId,
+  type MeaningWord,
+  type ReplyId,
+} from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { createJobRepository } from '../jobs/index.js';
 import { connectPostgres, preparePostgres, type PostgresAppDatabase } from '../postgres.js';
+import { createReplyRepository } from '../replies/index.js';
 import { createRequestRepository } from '../requests/index.js';
 import { changes, storedOf } from '../requests/request-repository-contract.js';
 import { seedPeople } from '../requests/test-support.js';
@@ -11,6 +20,7 @@ import { APP } from '../test-support.js';
 import { createSendingRepository } from './index.js';
 import {
   FIRST,
+  REMINDER,
   SENDING_PEOPLE,
   TO_SEND,
   VERSION,
@@ -244,6 +254,125 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
         undoneShown = [...undoneShown, start.id];
       }
       expect([...seen]).toEqual(expect.arrayContaining(orders));
+    });
+  });
+
+  it('[reply-classes] counts one of several meanings at the same moment, and never beside a send that begins', async () => {
+    await withProcesses(async (databases) => {
+      const [first] = databases;
+      if (first === undefined) throw new Error('No database');
+      const [requests, replies, jobs] = [
+        createRequestRepository(first),
+        createReplyRepository(first),
+        createJobRepository(first),
+      ];
+      const each = [...databases, ...databases].map((database) =>
+        createSendingRepository(database, APP.clock),
+      );
+      const [some] = each;
+      if (some === undefined) throw new Error('No storage');
+      const now = APP.clock.now();
+      const add = (id: ReplyId, kind: string) =>
+        replies.add(ann, [
+          {
+            mailId: `<${id}@example.org>`,
+            reply: {
+              id,
+              ref: REMINDER.ref,
+              kind,
+              receivedAt: now,
+              storedAt: now,
+              content: undefined,
+            },
+          },
+        ]);
+      let ids = 0;
+      const idOf = (kind: string): string =>
+        `${kind}-0000-4000-8000-${String((ids += 1)).padStart(12, '0')}`;
+      const press = async (meaning: MeaningWord, replyId: ReplyId, sendings = some) => {
+        const { lettersVersion: listVersion } = await storedOf(requests, ann);
+        const seen = { meaning: undefined, text: undefined, listVersion };
+        return () =>
+          sendings.sayMeaning(
+            ann,
+            { ...{ replyId, ref: REMINDER.ref, meaning, at: now }, by: asAccountId('owner'), seen },
+            {
+              id: asAuditEntryId(idOf('00000007')),
+              ...{ personId: ann, accountId: undefined, action: 'answer-meaning-said' },
+              details: { request: REMINDER.ref, before: 'nobody-said', now: meaning },
+            },
+          );
+      };
+      const outcomes = new Set<string>();
+      for (let round = 0; round < 15; round += 1) {
+        // Everybody has the same page, and says something else.
+        const one = asReplyId(idOf('00000006'));
+        await add(one, 'unclear');
+        const words = [...MEANINGS, 'refused', 'deleted'] as const;
+        const presses = await Promise.all(words.map((word, at) => press(word, one, each[at])));
+        const results = await Promise.all(presses.map((say) => say()));
+        expect(results.filter((result) => result === 'said')).toHaveLength(1);
+        const counts = words[results.indexOf('said')];
+        expect((await replies.find(ann, one))?.said).toMatchObject({ meaning: counts });
+
+        // A newer answer that is clear comes at the moment of the press.
+        const two = asReplyId(idOf('00000006'));
+        await add(two, 'unclear');
+        const late = await press('deleted', two);
+        const [result] = await Promise.all([late(), add(asReplyId(idOf('00000006')), 'done')]);
+        outcomes.add(result);
+        expect(await some.isStillSaid(ann, two, 'deleted')).toBe(false);
+        expect((await requests.listKeptBack(ann)).requests.size).toBe(0);
+
+        // The job for an approval starts at the moment of the press. It finds the approval ended, or nothing was
+        // said: it never leaves letters out while somebody ends it.
+        const early = asReplyId(idOf('00000006'));
+        await add(early, 'unclear');
+        const before = 1000 + round;
+        const list = (await storedOf(requests, ann)).lettersVersion;
+        await some.approve(approvalOf(before, list), jobOf(before), approvedEntry());
+        const sayEarly = await press('refused', early, each[1]);
+        const start = async () => {
+          const job = await jobs.claimNext({ mark: 'mark', startedAt: now, except: [] });
+          return job && (await some.findByJob(ann, job.id));
+        };
+        const [found, whatCame] = await Promise.all([start(), sayEarly()]);
+        // While somebody decides, no job of this person is taken up.
+        const started = found ?? (await start());
+        outcomes.add(`starts: ${String(found !== undefined)}, ${whatCame}`);
+        expect([whatCame, started?.ended?.stopped]).toEqual(
+          whatCame === 'said' ? ['said', 'answer-said'] : ['on-their-way', undefined],
+        );
+        if (whatCame !== 'said') await some.end(ann, send(before), endedWith([]), []);
+        await jobs.finish(
+          { id: jobOf(before).id, mark: 'mark' },
+          { state: 'done', exitCode: 0, finishedAt: now },
+        );
+        await add(asReplyId(idOf('00000006')), 'done');
+
+        // The job begins to send at the moment of the press. It runs, so whoever is first, nothing is ended.
+        const three = asReplyId(idOf('00000006'));
+        await add(three, 'unclear');
+        const number = round + 1;
+        const { lettersVersion } = await storedOf(requests, ann);
+        const approval = approvalOf(number, lettersVersion);
+        expect(await some.approve(approval, jobOf(number), approvedEntry())).toMatchObject({
+          result: 'approved',
+        });
+        await jobs.claimNext({ mark: 'mark', startedAt: now, except: [] });
+        const begin = await beginOf(some, number);
+        const say = await press('deleted', three, each[1]);
+        const [hasBegun, said] = await Promise.all([some.begin(ann, send(number), begin), say()]);
+        expect([hasBegun, said]).toEqual([true, 'on-their-way']);
+        await some.end(ann, send(number), endedWith([]), []);
+        await jobs.finish(
+          { id: jobOf(number).id, mark: 'mark' },
+          { state: 'done', exitCode: 0, finishedAt: now },
+        );
+        // Ends what was said for the next round.
+        await add(asReplyId(idOf('00000006')), 'done');
+      }
+      expect([...outcomes].every((each) => /^(said|newer-answer|starts: )/.test(each))).toBe(true);
     });
   });
 });

@@ -63,6 +63,7 @@ const timeline = ({
   timelineOf({
     ...{ request: request(log, more), sent, replies, reminderLeftOut },
     history: log.map(readHistoryLine),
+    who: () => ({ is: 'you' }),
   });
 
 /** In short: what each entry is, and its day. */
