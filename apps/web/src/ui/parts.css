@@ -437,6 +437,7 @@ input.ui-input[readonly] {
   border: 1px solid var(--colour-text);
   border-radius: var(--radius);
   background: var(--colour-soft);
+  overflow-wrap: anywhere;
 }
 .ui-note > .ui-icon {
   width: 24px;
@@ -477,6 +478,7 @@ input.ui-input[readonly] {
 }
 .ui-outcome:not(:empty) {
   margin-top: var(--space-3);
+  overflow-wrap: anywhere;
 }
 .ui-command {
   display: block;
@@ -595,6 +597,7 @@ input.ui-input[readonly] {
 .ui-card > :is(h2, h3) {
   margin-bottom: 3px;
   font-size: var(--text-section);
+  overflow-wrap: anywhere;
 }
 /* What changes its form in a narrow place, wherever that is: beside a list, in a dialog or on a phone. */
 .ui-measured {
@@ -1156,6 +1159,7 @@ input.ui-input[readonly] {
   margin-bottom: var(--space-3);
   font-size: var(--text-dialog);
   letter-spacing: -0.012em;
+  overflow-wrap: anywhere;
 }
 .ui-dialog p + p {
   margin-top: 10px;

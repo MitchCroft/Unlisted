@@ -203,7 +203,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     await composePlacesInUse(database.people, logger).follow();
     const checked = { folders, worker, repositories: database, findJobLimits, checkUpstream };
     const startCheck = composeStartCheck(container, checked);
-    const app = buildApp(container, { ...fromJobs, startCheck });
+    const app = buildApp(container, { ...fromJobs, outside, startCheck });
     const connections = new OpenConnections(app.server);
     // Before the first request, so that nobody finds the setup closed.
     const setupCode = await container.firstAdmin.open(config.setupToken);

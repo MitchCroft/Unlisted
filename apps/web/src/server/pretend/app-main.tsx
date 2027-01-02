@@ -2,6 +2,7 @@ import {
   REPLY_DAMAGED,
   SIGNED_OUT_ADDRESS,
   mailProblemCode,
+  type DeliveryProblemAnswer,
   type MailProblem,
   type OnHoldAnswer,
   type Stuck,
@@ -76,6 +77,7 @@ import {
  * too. To `Quiet Example Lists` such a letter did not go.
  * With `old`, she has another name and lives elsewhere, and some letters and a form have the old details. An answer
  * was set aside by the removal tool because of that.
+ * With `old-subject`, she has another name, and the subject of each follow-up still has the one before.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -87,6 +89,8 @@ import {
  * and the first one in May, so a time for the texts asks first when it is not long enough.
  * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
  * any more whether she did, and with `left-out=over` the time after it is over too.
+ * `messages=45` gives so many messages, and with `channels=none` they go nowhere outside. Each test message fails
+ * with `test=not-reached`, or another problem.
  * Loading the page again leads to the real app, because the address is that of a page then.
  */
 const asked = new URLSearchParams(window.location.search);
@@ -103,6 +107,19 @@ if (waits !== null) {
   const isVerified = waits !== 'unconfirmed';
   pretend.world.waits = { email: 'zoe@example.org', isVerified, displayName: 'Zoe Example' };
 }
+const messages = asked.get('messages');
+if (messages !== null) {
+  const some = pretend.world.messages;
+  const numbers = Array.from({ length: Number(messages) }, (_, at) => at);
+  pretend.world.messages = numbers.flatMap((at) => {
+    const message = some[at % some.length];
+    const its = { id: `message-${String(at + 1)}`, at: day(20 - Math.floor(at / 4)) };
+    return message === undefined ? [] : [{ ...message, ...its }];
+  });
+}
+if (asked.get('channels') === 'none') pretend.world.channels = [];
+const testFails = asked.get('test');
+if (testFails !== null) pretend.world.testFails = testFails as DeliveryProblemAnswer;
 if (asked.has('loses')) pretend.world.losesAdminRight = true;
 const connected = asked.get('connected');
 if (connected !== null) {
@@ -292,6 +309,24 @@ if (asked.has('old') && zoe !== undefined) {
       form: { ...request.form, oldDetails: { ...old, changed: ['name'] as const } },
     }),
     ...(at === 5 ? { setAsideByMove: { kind: 'answer', at: day(28) } as const } : {}),
+  }));
+}
+if (asked.has('old-subject') && zoe !== undefined) {
+  const withOld = (letter: WaitingLetterAnswer): WaitingLetterAnswer =>
+    letter.kind === 'first-letter'
+      ? letter
+      : {
+          ...letter,
+          subject: `Re: UK GDPR erasure and objection from Zoe Before [${letter.ref}]`,
+          subjectHasOldName: true,
+        };
+  const byHand = waitingLetter(1, {
+    ...{ byHandOnly: true, kind: 'reminder', followUp: 'reminder' },
+  });
+  zoe.letters = [...zoe.letters, byHand].map(withOld);
+  zoe.requests = zoe.requests.map((request) => ({
+    ...request,
+    waiting: request.waiting.map(withOld),
   }));
 }
 if (asked.has('undone') && zoe !== undefined) {

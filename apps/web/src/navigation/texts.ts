@@ -24,6 +24,8 @@ export const texts = {
   companies: 'Companies',
   unknownGroup: 'State not known',
   start: 'Start',
+  messages: 'Messages',
+  unread: (count: number) => `${String(count)} unread`,
   accounts: 'Accounts',
   onHold: 'On hold',
   signingIn: 'Signing in',
