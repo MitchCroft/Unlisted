@@ -57,6 +57,7 @@ import type { KnownPlaces } from '../people/known-places.js';
 import { DamageReports } from '../requests/damage-reports.js';
 import type { HoldOf } from '../requests/request-answers.js';
 import { timelineOf } from '../requests/timeline.js';
+import type { GoneByFolder, LettersFromJobs, WentSoFar } from './gone-by-folder.js';
 import { lastSend, type LastSend } from './last-send.js';
 import { onlyTakesOut } from './letter-decisions.js';
 import { unclearAnswers, waitingLetterAnswer } from './waiting-letter.js';
@@ -72,6 +73,7 @@ export interface LetterAnswersParts {
   readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
   readonly openJobs: Pick<OpenJobs, 'hasOpenJobs'>;
+  readonly goneByFolder: Pick<GoneByFolder, 'of'>;
   readonly mailboxes: Pick<CredentialStore, 'listMailConnections'>;
   readonly remindersWait: Pick<RemindersWait, 'lookOf'>;
   readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
@@ -82,21 +84,6 @@ export interface LetterAnswersParts {
   readonly hash: TextHash;
   readonly clock: Clock;
   readonly logger: Logger;
-}
-
-/**
- * Those of these letters that have gone by now, from what the removal tool has noted while it sends. It comes
- * from the jobs, because only they have the folder of a person.
- */
-export type WentSoFar = (
-  personId: PersonId,
-  letters: readonly LetterInDoubt[],
-) => Promise<readonly LetterId[]>;
-
-/** Both come from the jobs. */
-export interface LettersFromJobs {
-  readonly holdOf: HoldOf;
-  readonly wentSoFar: WentSoFar;
 }
 
 type Answer<Value, Reason> =
@@ -188,7 +175,7 @@ export class LetterAnswers {
   async sending(
     actor: Actor,
     personId: PersonId,
-    { holdOf, wentSoFar }: LettersFromJobs,
+    fromJobs: LettersFromJobs,
   ): Promise<Answer<Sending, No | 'unreadable'>> {
     const decision = await this.parts.access.authorise(actor, personId, 'view');
     if (!decision.allowed) return { ok: false, reason: decision.reason };
@@ -197,12 +184,14 @@ export class LetterAnswers {
     if (sending === undefined) return { ok: true, answer: { state: 'none' } };
     const sendId = sending === 'unreadable' ? inDoubt[0]?.sendId : sending.id;
     const its = inDoubt.filter((letter) => letter.sendId === sendId);
-    const known = isAtWork ? NONE : await this.goneWhileHeld(personId, its, { holdOf, wentSoFar });
+    const known = isAtWork ? NONE : await this.parts.goneByFolder.of(personId, its, fromJobs);
     if (sending === 'unreadable') return this.damagedSending(personId, last, known);
     const { id } = sending;
     if (isAtWork) {
       const toSend = sending.letters.filter(({ part }) => part === 'send');
-      const gone = new Set((await this.goneOf(personId, its, wentSoFar)).map(letterName));
+      const gone = new Set(
+        (await this.goneSoFar(personId, its, fromJobs.wentSoFar)).map(letterName),
+      );
       const went = toSend.filter(
         (letter) => letter.state === 'went' || gone.has(letterName(letter)),
       );
@@ -219,8 +208,11 @@ export class LetterAnswers {
     const stillWaits = new Set(withoutKeptBack(waiting, keptBack).map(letterName));
     const answer = {
       ...endedAnswer(
-        { ...sending, letters: sending.letters.map(asKnown(known)) },
-        { inDoubt: its, stillWaits, job },
+        {
+          ...sending,
+          letters: known === 'unreadable' ? sending.letters : sending.letters.map(asKnown(known)),
+        },
+        { inDoubt: its, stillWaits, job, isFolderReadable: known !== 'unreadable' },
       ),
       canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
     };
@@ -321,23 +313,8 @@ export class LetterAnswers {
     return received.ok ? unclearAnswers(received.replies) : new Map();
   }
 
-  /**
-   * After a send that was cut off, those in doubt that have gone, as the removal tool has noted. They are stored
-   * as gone only when an admin has looked at the folder, and nothing can be sent before that. So until then the
-   * answer says it, and nobody is asked about them. Without a hold, the next job stores it.
-   */
-  private async goneWhileHeld(
-    personId: PersonId,
-    letters: readonly LetterInDoubt[],
-    { holdOf, wentSoFar }: LettersFromJobs,
-  ): Promise<ReadonlySet<string>> {
-    // Of the others somebody has said already that they went.
-    const open = letters.filter(({ state }) => state !== 'to-mark');
-    if (open.length === 0 || (await holdOf(personId)) === undefined) return NONE;
-    return new Set((await this.goneOf(personId, open, wentSoFar)).map(letterName));
-  }
-
-  private async goneOf(
+  /** While a send is on. Nobody is asked about a letter then. */
+  private async goneSoFar(
     personId: PersonId,
     letters: readonly LetterInDoubt[],
     wentSoFar: WentSoFar,
@@ -361,13 +338,14 @@ export class LetterAnswers {
   private async damagedSending(
     personId: PersonId,
     { inDoubt, isAtWork, job }: LastSend,
-    known: ReadonlySet<string>,
+    found: ReadonlySet<string> | 'unreadable',
   ): Promise<Answer<Sending, 'unreadable'>> {
     const [first] = inDoubt;
     if (first === undefined) return { ok: false, reason: 'unreadable' };
     const { sendId: id } = first;
     const its = inDoubt.filter(({ sendId }) => sendId === id);
     if (isAtWork) return { ok: true, answer: { state: 'running', id, went: [], of: its.length } };
+    const known = found === 'unreadable' ? NONE : found;
     const answer: SendingEnded = {
       ...{ state: 'ended', id, at: job?.finishedAt?.toISOString() },
       went: its.filter((letter) => known.has(letterName(letter))).map(named),
@@ -379,6 +357,7 @@ export class LetterAnswers {
         its.filter((letter) => !known.has(letterName(letter))),
         its,
       ),
+      ...(found === 'unreadable' ? FOLDER_UNREADABLE : {}),
       canCloseAnyway: await this.canCloseAnyway(personId, its),
       mayHaveGone: 'any',
     };
@@ -429,6 +408,7 @@ export class LetterAnswers {
 }
 
 const NONE: ReadonlySet<string> = new Set();
+const FOLDER_UNREADABLE = { folderUnreadable: true } as const;
 
 const asKnown =
   (known: ReadonlySet<string>) =>
@@ -515,9 +495,11 @@ function endedAnswer(
   sending: StoredSending,
   {
     inDoubt,
+    isFolderReadable,
     job,
     stillWaits,
   }: {
+    readonly isFolderReadable: boolean;
     readonly inDoubt: readonly LetterInDoubt[];
     readonly job: Job | undefined;
     readonly stillWaits: ReadonlySet<string>;
@@ -543,7 +525,9 @@ function endedAnswer(
     (letter) => letter.part !== 'by-hand' && waitsStill(letter),
   );
   const hadNoTurn = withoutTurn(sending).filter(waitsStill).length;
-  const openAtMost = mostThatWent(sending);
+  const atMost = (state: 'open' | 'cannot-tell'): number | undefined =>
+    those(state).length === 0 || !isFolderReadable ? undefined : mostThatWent(sending, state);
+  const [openAtMost, unsureAtMost] = [atMost('open'), atMost('cannot-tell')];
   const stoppedLetter =
     stoppedAt && letters.find((letter) => letterName(letter) === letterName(stoppedAt));
   return {
@@ -567,7 +551,9 @@ function endedAnswer(
       letter: stoppedLetter && named(stoppedLetter),
     },
     ...questionsAbout(letters, inDoubt),
-    ...(those('open').length === 0 || openAtMost === undefined ? {} : { openAtMost }),
+    ...(openAtMost === undefined ? {} : { openAtMost }),
+    ...(unsureAtMost === undefined ? {} : { unsureAtMost }),
+    ...(isFolderReadable ? {} : FOLDER_UNREADABLE),
     mayHaveGone,
   };
 }

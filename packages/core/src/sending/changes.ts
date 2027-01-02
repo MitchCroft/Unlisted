@@ -6,12 +6,14 @@ import { idOf, type SendingEnd } from './end-of-send.js';
 import type { SendingYes } from './may-be-sent.js';
 import {
   FIRST_ANSWERS,
+  LAST_ANSWERS,
   inDoubt,
   letterName,
   type Approval,
   type ApprovedLetter,
   type FirstSaid,
   type InDoubt,
+  type LastSaid,
   type LetterInDoubt,
   type LetterState,
   type Said,
@@ -234,8 +236,22 @@ export function changesByAnswer<Letter extends Known>(
   return names.size > 0 && known.length === names.size ? known : undefined;
 }
 
-/** What somebody says about several letters at once, each of them in one of these. */
-export type SaidOfEach = Readonly<Record<FirstSaid, readonly LetterId[]>>;
+/** What somebody says about several letters of which nobody has said anything, each of them in one of these. */
+export type FirstAnswers = Readonly<Record<FirstSaid, readonly LetterId[]>>;
+/** What counts for several letters of which somebody cannot tell, each of them in one of these. */
+export type LastAnswers = Readonly<Record<LastSaid, readonly LetterId[]>>;
+export type SaidOfEach = FirstAnswers | LastAnswers;
+
+/** The answers with their letters, and how each of these letters has to be for that. */
+export const answersIn = (
+  about: SaidOfEach,
+): {
+  readonly from: Exclude<InDoubt, 'to-mark'>;
+  readonly answers: readonly { readonly said: Said; readonly letters: readonly LetterId[] }[];
+} =>
+  'send-again' in about
+    ? { from: 'cannot-tell', answers: LAST_ANSWERS.map((said) => ({ said, letters: about[said] })) }
+    : { from: 'open', answers: FIRST_ANSWERS.map((said) => ({ said, letters: about[said] })) };
 
 /** What one answer changes. */
 export interface AnswerChanges<Letter> {
@@ -245,24 +261,26 @@ export interface AnswerChanges<Letter> {
 
 /**
  * What an answer for a whole list changes. Undefined, and then it changes none, unless it names each letter once
- * and nobody has said anything about any of them yet: another window, or a press before this one, was faster.
+ * and all of them still have that question: nobody has said anything about them, or that they cannot tell. Otherwise
+ * another window, or a press before this one, was faster.
  *
- * A letter that it does not name stays open. The page leaves out those of which the removal tool has noted that
+ * A letter that it does not name stays in doubt. The page leaves out those of which the removal tool has noted that
  * they went, while an admin still has to look at the folder.
  */
 export function changesByList<Letter extends Known>(
   letters: readonly Letter[],
   about: SaidOfEach,
 ): readonly AnswerChanges<Letter>[] | undefined {
-  const named = FIRST_ANSWERS.flatMap((said) => about[said].map(letterName));
-  const open = new Set(
-    letters.filter(({ state }) => inDoubt(state) === 'open').map((letter) => letterName(letter)),
+  const { answers, from } = answersIn(about);
+  const named = answers.flatMap((answer) => answer.letters.map(letterName));
+  const asked = new Set(
+    letters.filter(({ state }) => inDoubt(state) === from).map((letter) => letterName(letter)),
   );
   const isEachOnce = named.length > 0 && new Set(named).size === named.length;
-  if (!isEachOnce || !named.every((name) => open.has(name))) return undefined;
-  return FIRST_ANSWERS.flatMap((said) => {
-    const changes = changesByAnswer(letters, about[said], said);
-    return changes === undefined ? [] : [{ said, changes }];
+  if (!isEachOnce || !named.every((name) => asked.has(name))) return undefined;
+  return answers.flatMap((answer) => {
+    const changes = changesByAnswer(letters, answer.letters, answer.said);
+    return changes === undefined ? [] : [{ said: answer.said, changes }];
   });
 }
 
