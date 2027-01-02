@@ -145,6 +145,34 @@ describe('[review-approve] a letter that only counts as sent', () => {
     expect(counts).toMatchObject({ waiting_on_broker: 3, needs_escalation: 0 });
   });
 
+  it('is in the number of those that wait for the company, and of no other group', async () => {
+    const it = await afterACrash();
+    expect(await overview(it)).toMatchObject({ waitingForCounted: 1 });
+    await store(it, [], { changed: [went('1', { state: 'done' })] });
+    expect(await one(it, '1')).toMatchObject({ countedAsSent: true });
+    const settled = await overview(it);
+    expect(settled.counts).toMatchObject({ waiting_on_broker: 2, they_say_resolved: 1 });
+    expect(settled).not.toHaveProperty('waitingForCounted');
+  });
+
+  it.each([
+    ['count-as-sent', 'Answer counted as sent, and waiting'],
+    ['went', 'Answer sent and waiting'],
+  ] as const)('is said of the state of an answer, after "%s": %s', async (said, label) => {
+    const it = await afterACrash();
+    const followUp = 'answer-wants_id';
+    const answer = waits('2', { kind: 'answer', followUp, text: 'This is who I am.' });
+    await store(it, [answer], { changed: [went('2', { state: 'answered', answer: 'queued' })] });
+    const id = await interrupted(it);
+    const about = { ref: ref('2'), followUp };
+    await (said === 'went' ? say(it, id, said, about) : count(it, id, about));
+    await store(it, [], { changed: [went('2', { state: 'answered', answer: 'sent' })] });
+    const { next, toDo } = await overview(it);
+    const { requests } = await get<RequestsAnswer>(it, `/api/people/${ZOE}/requests`);
+    for (const line of [await one(it, '2'), lineIn([...next, ...toDo], '2'), lineIn(requests, '2')])
+      expect(line?.status).toMatchObject({ label });
+  });
+
   it('is still told apart when the same company got a letter for certain since', async () => {
     const it = await afterACrash();
     const { byHandOnly: _, ...letter } = waits('1');
@@ -224,6 +252,21 @@ describe('[review-approve] a complaint because nobody answered', () => {
     expect((await it.ask(owner, 'PUT', path, { isPutAway: true })).statusCode).toBe(409);
   });
 
+  it('is not offered either when all that went before the newest first letter came back', async () => {
+    const it = await afterACrash();
+    const { byHandOnly: _, ...letter } = waits('2');
+    const moved = waits('2', { to: 'new@company-2.example.org' });
+    await store(it, [moved], { changed: [went('2', { bouncedTo: letter.to })] });
+    await count(it, await interrupted(it), { ref: ref('2') });
+    await store(it, [], { changed: [went('2', { bouncedTo: letter.to })] });
+    expect(lettersOf(await one(it, '2')).map(({ countedAsSent }) => countedAsSent)).toEqual([
+      undefined,
+      true,
+    ]);
+    moveTo(it, daysAfter(DUE_AT, 15));
+    expect((await one(it, '2')).toDo).toBeUndefined();
+  });
+
   it('is offered once a reminder went for certain', async () => {
     const it = await afterACrash();
     const { byHandOnly: _, ...letter } = reminder;
@@ -259,7 +302,9 @@ describe('[review-approve] a complaint because nobody answered', () => {
     const shown = await one(it, '1');
     expect(shown.toDo).toBe(toDo);
     expect(shown.reminderCountedAsSent).toBe(said === 'went' ? undefined : true);
-    expect(JSON.stringify(shown.status).includes(WHY)).toBe(said !== 'went');
+    const says = 'writes no other reminder, but you can still complain by yourself.';
+    expect(JSON.stringify(shown.status).includes(says)).toBe(said !== 'went');
+    expect(JSON.stringify(shown.status)).not.toContain(WHY);
   });
 
   it('is offered as always once the company has answered', async () => {

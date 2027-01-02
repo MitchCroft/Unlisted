@@ -1448,6 +1448,7 @@ describe('[review-approve] what somebody set aside or sent themselves', () => {
       name: `Send the first letter to ${COMPANY.fifth} again?`,
     });
     expect(twice).toHaveTextContent('Somebody has said that they sent this letter themselves.');
+    expect(twice).toHaveTextContent('may get it twice. If you sent it, go back');
     expect(twice).toHaveTextContent('press “I sent it” beside the letter');
     await answer('Send it, even if it arrives twice');
     expect(sentBody(app)?.letters.filter(({ mayArriveTwice }) => mayArriveTwice)).toMatchObject([

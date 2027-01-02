@@ -217,14 +217,32 @@ describe('[review-approve] the status of a request whose letter only counts as s
 
   it('names none either when the reminder only counts as sent as well', () => {
     const both = { ...ONLY, isReminder: true } as const;
-    const says = 'The reminder counts as sent, and nobody knows whether it went.';
-    expect(statusOf(reminded, counts(both, 13))).toMatchObject({ note: says });
+    const says =
+      'Nobody knows whether the first letter or the reminder went. Unlisted writes no other reminder';
+    expect(statusOf(reminded, counts(both, 13))).toMatchObject({ note: `${says}.` });
     expect(statusOf(reminded, counts(both, 15))).toEqual({
       kind: 'mapped',
       bucket: 'waiting_on_broker',
       label: 'Counted as sent, and waiting',
-      note: `${says} ${WHY}`,
+      note: `${says}, but you can still complain by yourself.`,
     });
+    // There is nobody to complain to.
+    const { law: _law, ...nowhere } = reminded;
+    expect(statusOf(nowhere, counts(both, 15))).toMatchObject({
+      note: `${says}. We have no regulator to name for this place.`,
+    });
+  });
+
+  it('says of an answer that only counts as sent that it does', () => {
+    const answered = { ...waiting, state: 'answered', answer: 'sent' } as const;
+    const early = { now: new Date('2026-11-10T09:30:00Z') };
+    const before = statusOf(answered, context(early));
+    expect(before).toMatchObject({ label: 'Answer sent and waiting' });
+    expect(statusOf(answered, { ...counts({ isAnswer: true }), ...early })).toEqual({
+      ...before,
+      label: 'Answer counted as sent, and waiting',
+    });
+    expect(statusOf(answered, { ...counts({ isFirst: true }), ...early })).toEqual(before);
   });
 
   it('gives no reason where no complaint would be offered in any case', () => {

@@ -22,7 +22,10 @@ const answer = (about: KeptLetter, said: string): AnsweredLetter => ({
   fingerprint: fingerprintOf({ to: '', subject: '', ...about, byHandOnly: false }, hash),
   said,
 });
-type Request = Pick<KnownRequest, 'ref' | 'state' | 'via' | 'reminder' | 'lastLetterId'>;
+type Request = Pick<
+  KnownRequest,
+  'ref' | 'state' | 'via' | 'reminder' | 'lastLetterId' | 'bouncedTo'
+>;
 const request = (more: Partial<Request> = {}): Request => ({
   ref: ref('alpha'),
   state: 'sent',
@@ -145,6 +148,36 @@ describe('[review-approve] a request of which a letter only counts as sent', () 
       isReminder: true,
       isOnly: true,
     });
+  });
+
+  it('has none when all that went for certain came back before the newest first letter', () => {
+    const old = letter({ to: 'old@alpha.example.org', sentAt: AT });
+    const cameBack = { isFirst: true, isOnly: true };
+    const bouncedTo = 'old@alpha.example.org';
+    expect(found([old, FIRST], counted, { bouncedTo }).request).toEqual(cameBack);
+    expect(found([old, FIRST], counted, { replies: ['bounced'] }).request).toEqual(cameBack);
+    // Nothing says that it came back, so the company can have it.
+    expect(found([old, FIRST], counted).request).toEqual({ isFirst: true });
+  });
+
+  it('has one that went after one that came back', () => {
+    const old = letter({ to: 'old@alpha.example.org', sentAt: AT });
+    const bouncedTo = 'old@alpha.example.org';
+    const went = { ...REMINDER, sentAt: AT };
+    const withReminder = { ...reminded, bouncedTo };
+    expect(found([old, FIRST, went], counted, withReminder).request).toEqual({ isFirst: true });
+    const again = letter({ sentAt: AT });
+    expect(found([FIRST, again], counted, { bouncedTo }).request).toEqual({});
+  });
+
+  it('knows when its newest answer counts as sent, and not when an older one does', () => {
+    const reply = letter({ followUp: 'answer-wants_id', kind: 'answer', text: 'I am Zoe.' });
+    const later = letter({ followUp: 'answer-wants_details', kind: 'answer', sentAt: AT });
+    const first = letter({ sentAt: AT });
+    const said = [answer(reply, 'count-as-sent')];
+    const answered = { state: 'answered' };
+    expect(found([first, reply], said, answered).request).toEqual({ isAnswer: true });
+    expect(found([first, reply, later], said, answered).request).toEqual({});
   });
 
   it('knows when only the reminder counts as sent', () => {
