@@ -1,6 +1,6 @@
 # 0037. Links that work once
 
-**Status:** accepted, 2 Jan 2027 (#78). The owner said yes to the [plan for accounts](https://github.com/MitchCroft/Unlisted/issues/78#issuecomment-8281769859), and its second section is what this page keeps. What goes further than the plan is marked with "Further than the plan". Nothing uses a link yet: the pages come one after the other.
+**Status:** accepted, 2 Jan 2027 (#78). The owner said yes to the [plan for accounts](https://github.com/MitchCroft/Unlisted/issues/78#issuecomment-8281769859), and its second section is what this page keeps. What goes further than the plan is marked with "Further than the plan". Invitations are the first to use one (see [below](#invitations)). The other pages come one after the other.
 
 **The problem.** Accounts need links: an invitation, a new password, a first password, a move to another sign-in service, and the confirmation of an address. Whoever has such a link gets into an account with everything in it, or makes one. If each part of the app stored and ended its links itself, one of them would forget a case.
 
@@ -16,8 +16,8 @@
 
 - **Opening changes nothing** (`look`), because mail programs and virus checks open links by themselves. Only `use` uses it up.
 - **Using it and what it does are one step.** `use` gets what has to change, and the database makes that change in the transaction that deletes the link. Of two at the same moment, also in two processes, one gets through. When the change cannot be made, everything is undone and the link still works, and `use` says why.
-- **How a part of the app adds its change:** a member in `LinkChange`, its reasons in `LinkRefusal`, and how each database makes it in `LINK_CHANGES` (`packages/db/src/links/link-changes.ts`). Without the last one it does not compile. Until there is one, the tests have a change of their own, which is written like that.
-- **A link is used only for its purpose, and only for its account.** With another purpose it gives the same answer as one that is over, and stays.
+- **How a part of the app adds its change:** a member in `LinkChange`, its reasons in `LinkRefusal`, and how each database makes it in `LINK_CHANGES` (`packages/db/src/links/link-changes.ts`). Without the last one it does not compile. The first one is `add-account`. The tests of the links themselves have a change of their own, which is written like that.
+- **A link is used only for its purpose, and only for its account.** With another purpose it gives the same answer as one that is over, and stays. Each change says itself which account it is about (`accountId`), and the entry in the audit trail takes it from there, so that the two cannot differ. A change for another account than that of the link is a mistake in the code, and fails.
 - **Used, over, withdrawn and never there give one answer,** `link-over`.
 - **It signs nobody in.** Only `Sessions` gives out sessions.
 
@@ -55,6 +55,21 @@ A password link by email lets in whoever reads that mailbox. So it goes only to 
 - **It never goes back to `nobody`.** The service can make it `service` later, when it vouches for the address that the account has.
 - **Accounts from before this version:** `operator` with a password, `service` if the service vouched for exactly the address that the account has, and otherwise `nobody`. An account from the service whose owner chose a password later has a password too, and nobody has looked at its address. So it does not count as `operator`. The audit trail says which ones those are. If its entries are gone, nobody can tell any more, and only the service can vouch.
 - **Without it,** an admin can still pass a link on by hand.
+
+## On the page
+
+- **The page takes the token out of the address bar before it asks or shows anything** (`LinkInAddress`), and keeps it only in its memory. So it is not in the address, not behind the button "back", and in nothing that the browser stores for the page. After a reload the page has no token any more, and asks to open the link again.
+- **The token goes to the server only in the body of a request.** `POST /api/links/look` is for strangers, so it picks each field by its name, and says only what the page has to show. Tokens that do not work count against the limit.
+- **One answer and one page, with the code SIGNIN-18,** for a link that was used, ran out, was withdrawn or never was there. Somebody with the link learns no more.
+- **Whoever is signed in already** sees who that is, and can go back without using the link up. If they go on, the browser is signed in with the new account, and their session ends, as with every other sign-in.
+
+## Invitations
+
+- **An invitation makes an account without the admin right, and changes none that is there.** The change has no field for the right.
+- **An address counts as taken** if any account has it, however that one signs in, or signs in with it. Further than the plan: the second part, because an account can have another address from the service than the one it signs in with. This is looked at when the link is made and once more in the step that adds the account. If an account got the address in between, nothing is changed, and the link is still there.
+- **With passwords off** the server makes none and refuses open ones, before it looks at the token.
+- **An admin can withdraw every link in the list,** also one that cannot be read, because nobody knows what such a link was for.
+- **Nobody is signed in by the server.** The page signs in with the words that were just typed, so the limits and the entries are those of every sign-in.
 
 ## In the audit trail
 

@@ -44,11 +44,7 @@ interface LinkPageProps {
 export function LinkPage(props: LinkPageProps & { readonly link: OpenedLink }): ReactElement {
   const { token } = props.link;
   if (token !== undefined) return <WithToken {...props} token={token} />;
-  return (
-    <Ended title={texts.again} lead={texts.againText} {...props} leave={texts.toStart}>
-      <p>{texts.againHow}</p>
-    </Ended>
-  );
+  return <Ended title={texts.again} lead={texts.againText} {...props} leave={texts.toStart} />;
 }
 
 /** Why the link does nothing. */
@@ -80,9 +76,11 @@ function WithToken(props: LinkPageProps & { readonly token: Secret }): ReactElem
   }
   if (why === 'link-over') {
     return (
-      <Ended title={texts.over} code="SIGNIN-18" lead={texts.overText} {...props}>
-        <p>{texts.overAsk}</p>
-        <p>{texts.overMade}</p>
+      <Ended title={texts.over} lead={texts.overText} {...props}>
+        <Note isQuiet title={<WithCode sentence={texts.overAsk} code="SIGNIN-18" />}>
+          <p>{texts.overHow}</p>
+          <p>{texts.overMade}</p>
+        </Note>
       </Ended>
     );
   }
@@ -145,20 +143,14 @@ function Ended(
   props: LinkPageProps & {
     readonly title: string;
     readonly lead: string;
-    readonly code?: string;
     readonly leave?: string;
     readonly children?: ReactNode;
   },
 ): ReactElement {
-  const { who, title, lead, code, children, onLeave } = props;
+  const { who, title, lead, children, onLeave } = props;
   const leave = who === undefined ? (props.leave ?? texts.toSignIn) : texts.backToApp;
   return (
-    <DoorPage key={title} title={title} lead={code === undefined ? lead : undefined}>
-      {code === undefined ? null : (
-        <p>
-          <WithCode sentence={lead} code={code} />
-        </p>
-      )}
+    <DoorPage key={title} title={title} lead={lead}>
       {children}
       <Buttons>
         <Button look="main" size="big" onClick={onLeave}>

@@ -49,6 +49,21 @@ For somebody who runs the app at home, with Docker. A longer guide for beginners
 
 The usual settings are in `.env`, and `.env.example` explains them. After a change, run `docker compose up -d` again.
 
+## Let others in
+
+Everybody gets an account of their own. Nobody sees the letters and replies of others, also not an admin.
+
+1. Open **Accounts**, then **Invite somebody**, and enter their email address. You get a link, and see it only that once.
+2. Pass it on yourself, for example in a message. Unlisted sends nothing. **Whoever has the link can make the account,** so give it only to the one it is for.
+3. They open it, choose a name and a password, and are in. The link works once, and for 7 days.
+
+- It begins with the address in `UNLISTED_URL`. If only your computer can open that one, nobody else can use the link: see [behind a reverse proxy](#behind-a-reverse-proxy).
+- The list on the same page shows how long each link still works, and withdraws one. Once it is used, switch the account off in the list of accounts if it was the wrong person.
+- Nobody becomes an admin like this. You can make somebody one on the page of their account.
+- While signing in with a password is off, there are no invitations. Accounts then come from [your sign-in service](wiki/sign-in-service.md).
+
+If a link does nothing, [SIGNIN-18](wiki/troubleshooting.md#signin-18-a-link-from-unlisted-does-not-work-or-not-any-more) says why.
+
 ## Settings of your own
 
 To let people sign in with a service that you have already, such as Authentik, see [the guide for it](wiki/sign-in-service.md).
@@ -143,7 +158,7 @@ Traefik needs only its usual labels, with the port `3000`. nginx-proxy needs `VI
 
 ## In a home network without https
 
-Others in the network can then read the passwords that people type, and take over their sessions. Use it only where you trust everybody. Put the address of your computer in the network into `.env`:
+Others in the network can then read the passwords that people type, use a link for an invitation before the one it is for, and take over their sessions. Use it only where you trust everybody. Put the address of your computer in the network into `.env`:
 
 ```sh
 UNLISTED_ADDRESS=192.168.1.20

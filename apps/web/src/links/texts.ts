@@ -3,7 +3,7 @@ export const texts = {
   theInvitation: 'the invitation',
   invited: 'You are invited to Unlisted',
   invitedText:
-    'Whoever looks after this Unlisted has invited you. It is a program that helps you to get your data away from companies that collect and sell it.',
+    'Whoever looks after this Unlisted has invited you. Unlisted is a program that helps you to get your data away from companies that collect and sell it.',
   how: 'How it works',
   howPoints: [
     'Unlisted writes to these companies in your name, and asks them to delete what they have about you.',
@@ -38,12 +38,12 @@ export const texts = {
   over: 'This link does not work, or not any more',
   overText:
     'Each link works once, and only for some days. It also ends when a newer one is made for you. Nothing was changed.',
-  overAsk: 'Ask whoever gave it to you for a new one, and open it with everything behind the #.',
+  overAsk: 'Ask whoever gave it to you for a new one',
+  overHow: 'Open that one whole, with everything behind the #.',
   overMade: 'If you have made your account with it already, sign in.',
   again: 'Open the link once more',
   againText:
-    'This page was loaded again, and the address does not have the whole link any more. That is on purpose, so that nobody else finds it in this browser.',
-  againHow: 'Open it from the message that you got. It still works if you have not used it.',
+    'This page was loaded again, and does not have the whole link any more. Open it from the message that you got. It still works if you have not used it.',
   hasAccount: 'There is an account with this address already',
   hasAccountText: (email: string) =>
     `Nothing was changed. If ${email} is your address, sign in. If you do not know how, ask whoever gave you the link.`,

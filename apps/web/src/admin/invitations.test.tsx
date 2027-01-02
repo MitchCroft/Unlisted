@@ -88,7 +88,9 @@ describe('[invitation] an admin invites somebody', () => {
       expect(made).toHaveTextContent(words);
     }
     expect(screen.getByLabelText('Email address')).toHaveValue('');
-    expect(rows()).toEqual([expect.stringMatching(/kim@example\.org.*Until 7 January, 9:30 am/)]);
+    expect(rows()).toEqual([
+      expect.stringMatching(/kim@example\.org.*7 days left, until 7 January, 9:30 am/),
+    ]);
     unmount();
     await openApp(PAGE, pretend);
     expect(rows()).toHaveLength(1);
@@ -155,9 +157,24 @@ describe('[invitation] the list of invitations', () => {
   it('says how long each still works, and which ones do not any more', async () => {
     await open(three);
     expect(rows()).toEqual([
-      expect.stringMatching(/kim@example\.org.*Until 6 January, 9:30 am.*In 6 days/),
+      expect.stringMatching(/kim@example\.org.*6 days left, until 6 January, 9:30 am/),
       expect.stringMatching(/lee@example\.org.*Ran out on 29 December/),
       expect.stringMatching(/max@example\.org.*Does not work any more/),
+    ]);
+  });
+
+  it('says it in words on the last two days', async () => {
+    await open((world) => {
+      world.invitations = [
+        invitation('today@example.org', '2026-12-31T18:00:00.000Z'),
+        invitation('tomorrow@example.org', '2027-01-01T08:15:00.000Z'),
+        invitation('yesterday@example.org', '2026-12-30T08:15:00.000Z', { isOpen: false }),
+      ];
+    });
+    expect(rows()).toEqual([
+      expect.stringContaining('Ends today, 6:00 pm'),
+      expect.stringContaining('Ends tomorrow, 8:15 am'),
+      expect.stringContaining('Ran out yesterday'),
     ]);
   });
 
@@ -181,12 +198,12 @@ describe('[invitation] the list of invitations', () => {
     expect(document.activeElement).toHaveTextContent('is withdrawn');
   });
 
-  it('takes one that is over off the list, or makes a new link for it', async () => {
+  it('removes one that is over without a question, or makes a new link for the address', async () => {
     const { pretend } = await open(three);
-    await press('Take lee@example.org off the list');
+    await press('Remove lee@example.org from the list');
     expect(screen.queryByRole('dialog')).toBeNull();
     expect(pretend.world.invitations).toEqual([KIM, MAX]);
-    await press('Make a new link for max@example.org');
+    await invite('max@example.org');
     expect(screen.getByRole('region', { name: 'The link for max@example.org' })).toHaveFocus();
     expect(rows()).toHaveLength(2);
   });
@@ -218,7 +235,7 @@ describe('[invitation] the list of invitations', () => {
       expect.stringContaining('A link that cannot be read'),
     ]);
     // Without an id nobody can say which one is meant.
-    await press('Take a link that cannot be read off the list');
+    await press('Remove a link that cannot be read from the list');
     expect(pretend.world.damagedLinks).toEqual([{}]);
   });
 });
@@ -249,7 +266,7 @@ describe('[invitation] who can invite', () => {
     const { unmount } = await open(off, three);
     expect(page()).toHaveTextContent('Signing in with a password is switched off');
     expect(screen.queryByLabelText('Email address')).toBeNull();
-    expect(screen.queryByRole('button', { name: /new link/ })).toBeNull();
+    expect(rows().join(' ')).not.toContain('left');
     expect(rows()).toHaveLength(3);
     unmount();
     const pretend = new PretendServer();

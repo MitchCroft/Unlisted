@@ -220,6 +220,11 @@ select.ui-input {
 .ui-input[aria-invalid] {
   border: 2px solid var(--colour-bad);
 }
+/* It only shows something, so nothing about it asks anybody to type. */
+input.ui-input[readonly] {
+  background: none;
+  border-color: var(--colour-line);
+}
 .ui-input:disabled {
   opacity: 0.5;
   cursor: default;

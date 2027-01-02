@@ -88,7 +88,7 @@ describe('[links] the token of a link', () => {
     expect(inSight()).not.toContain(TOKEN);
     expect(window.location.pathname).toBe('/');
     expect(JSON.stringify(asked.map(({ url }) => url))).not.toContain(TOKEN);
-    expect(asked.filter(({ body }) => JSON.stringify(body)?.includes(TOKEN))).toHaveLength(2);
+    expect(asked.filter(({ body }) => JSON.stringify([body]).includes(TOKEN))).toHaveLength(2);
     expect(JSON.stringify(logged.flatMap(({ mock }) => mock.calls))).not.toContain(TOKEN);
   });
 
@@ -252,25 +252,15 @@ describe('[invitation] the page for somebody who was invited', () => {
 });
 
 describe('[invitation] a link that does nothing', () => {
-  const over: readonly (readonly [string, (world: World) => void])[] = [
-    [
-      'was used or withdrawn',
-      (world) => {
-        world.invitations = [];
-      },
-    ],
-    [
-      'ran out',
-      (world) => {
-        world.invitations = [{ ...invitation, isOpen: false }];
-      },
-    ],
-  ];
+  /** One that was used or withdrawn, and one that ran out. */
+  const over: readonly World['invitations'][] = [[], [{ ...invitation, isOpen: false }]];
 
   it('gives one page for all of them, with a code and what to do', async () => {
     const said: string[] = [];
-    for (const [, change] of over) {
-      const { unmount } = await open(LINK, change);
+    for (const invitations of over) {
+      const { unmount } = await open(LINK, (world) => {
+        world.invitations = invitations;
+      });
       said.push(page().textContent);
       unmount();
     }

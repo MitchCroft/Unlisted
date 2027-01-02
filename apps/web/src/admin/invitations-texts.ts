@@ -1,5 +1,5 @@
 import type { IsoTime } from '@unlisted/core';
-import { capital, clock, dayInWords, until } from '../time/dates.js';
+import { clock, dayInWords, daysBetween, howLong } from '../time/dates.js';
 
 /** The end of a link, with the day first: "7 January, 9:30 am". */
 const at = (time: IsoTime, now: Date): string => `${dayInWords(time, now)}, ${clock(time)}`;
@@ -38,9 +38,12 @@ export const texts = {
   list: 'Invitations',
   none: 'Nobody is invited at the moment.',
   listText:
-    'Who was invited and has no account yet. Those that ran out go off the list by themselves after a week.',
-  until: (time: IsoTime, now: Date) => `Until ${at(time, now)}`,
-  left: (time: IsoTime, now: Date) => capital(until(time, now)),
+    'Who was invited and has no account yet. One that ran out goes off the list by itself after a week. For a new link, enter the address once more.',
+  ends: (time: IsoTime, now: Date) => {
+    const days = daysBetween(now, time);
+    if (days > 1) return `${howLong(days)} left, until ${at(time, now)}`;
+    return `Ends ${days === 1 ? 'tomorrow' : 'today'}, ${clock(time)}`;
+  },
   ranOut: (time: IsoTime, now: Date) => {
     const day = dayInWords(time, now);
     return `Ran out ${/^\d/.test(day) ? 'on ' : ''}${day}`;
@@ -50,10 +53,9 @@ export const texts = {
   unreadableText: 'It works for nobody, and may have been for something else than an invitation.',
   withdraw: 'Withdraw',
   withdrawWhich: (email: string) => `the invitation for ${email}`,
-  takeOff: ['Take', 'off the list'],
+  remove: 'Remove',
+  removeWhich: (which: string) => `${which} from the list`,
   unreadableOne: 'a link that cannot be read',
-  again: 'Make a new link',
-  againFor: (email: string) => `for ${email}`,
 
   // The question
   question: (email: string) => `Withdraw the invitation for ${email}?`,
@@ -66,7 +68,7 @@ export const texts = {
 
   // What came of it
   isWithdrawn: (email: string) => `The invitation for ${email} is withdrawn.`,
-  isOff: 'It is off the list.',
+  isRemoved: 'It is not in the list any more.',
   wasGone: (email: string) => `The invitation for ${email} was gone already`,
   wasGoneText:
     'Either somebody has used it, or another admin has withdrawn it. To know which, look whether there is an account with this address in the list of accounts.',

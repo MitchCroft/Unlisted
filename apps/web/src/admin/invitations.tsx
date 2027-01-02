@@ -81,8 +81,8 @@ function Inviting(props: { readonly all: InvitationsAnswer; readonly again: Agai
   const [made, setMade] = useState<Made>();
   const form = useFocusOnWrong(error);
 
-  const invite = (address: string) => {
-    const email = address.trim();
+  const invite = () => {
+    const email = typed.trim();
     setError(email === '' ? { text: texts.noEmail } : undefined);
     if (email === '') return;
     inviting.save(async () => {
@@ -94,8 +94,6 @@ function Inviting(props: { readonly all: InvitationsAnswer; readonly again: Agai
         return again();
       }
       setMade(undefined);
-      // In the field, also when it was a button in the list, because what is wrong stands there.
-      setTyped(address);
       const { reason, statusCode, problems = [] } = sent.error ?? {};
       if (statusCode === 403) await renewed();
       const wrong =
@@ -120,7 +118,7 @@ function Inviting(props: { readonly all: InvitationsAnswer; readonly again: Agai
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            invite(typed);
+            invite();
           }}
         >
           <TextField
@@ -151,8 +149,6 @@ function Inviting(props: { readonly all: InvitationsAnswer; readonly again: Agai
       {made === undefined ? null : <TheLink key={made.id} made={made} />}
       <List
         {...{ all, again }}
-        busy={inviting.saving}
-        onInvite={invite}
         onGone={(id) => {
           setMade((before) => (before?.id === id ? undefined : before));
         }}
@@ -173,9 +169,7 @@ function TheLink({ made }: { readonly made: Made }): ReactElement {
     <section ref={place} tabIndex={-1} aria-labelledby={id} className="ui-card ui-card-outlined">
       <h2 id={id}>{texts.linkFor(made.email)}</h2>
       <ToCopy pieces={[{ name: texts.link, text: made.link }]} />
-      <Note kind="warning" isQuiet title={texts.now}>
-        {texts.nowText}
-      </Note>
+      <Note title={texts.now}>{texts.nowText}</Note>
       <PlainList
         points={[
           texts.passOn,
@@ -192,11 +186,9 @@ function TheLink({ made }: { readonly made: Made }): ReactElement {
 function List(props: {
   readonly all: InvitationsAnswer;
   readonly again: Again;
-  readonly busy: boolean;
-  readonly onInvite: (email: string) => void;
   readonly onGone: (id: string) => void;
 }): ReactElement {
-  const { all, again, busy, onInvite, onGone } = props;
+  const { all, again, onGone } = props;
   const now = useNow();
   const server = useServer();
   const { renewed } = useOwnSession();
@@ -225,23 +217,20 @@ function List(props: {
       if (!sent.ok && !isGone) return sent.failure;
       const isOpen = its?.isOpen === true;
       if (isOpen) setCame(isGone ? { gone: its.email } : { done: texts.isWithdrawn(its.email) });
-      else setCame({ done: texts.isOff });
+      else setCame({ done: texts.isRemoved });
       return failed;
     });
   };
-  const takeOff = (which: string, id: string) => {
-    const [take, off] = texts.takeOff;
-    return (
-      <Button
-        size="small"
-        onClick={() => {
-          withdraw(id);
-        }}
-      >
-        {take} <span className="ui-unseen">{which}</span> {off}
-      </Button>
-    );
-  };
+  const remove = (which: string, id: string) => (
+    <Button
+      size="small"
+      onClick={() => {
+        withdraw(id);
+      }}
+    >
+      {texts.remove} <span className="ui-unseen">{texts.removeWhich(which)}</span>
+    </Button>
+  );
 
   const isEmpty = all.invitations.length + all.damaged.length === 0;
   return (
@@ -266,8 +255,7 @@ function List(props: {
                 key={id}
                 icon="letter"
                 title={email}
-                text={texts.until(endsAt, now)}
-                end={texts.left(endsAt, now)}
+                text={texts.ends(endsAt, now)}
                 action={
                   <Button
                     size="small"
@@ -288,23 +276,7 @@ function List(props: {
                 icon="letter"
                 title={email}
                 text={isOver ? texts.ranOut(endsAt, now) : texts.doesNotWork}
-                action={
-                  <Buttons>
-                    {all.takesPasswords ? (
-                      <Button
-                        size="small"
-                        disabled={busy}
-                        onClick={() => {
-                          setCame(undefined);
-                          onInvite(email);
-                        }}
-                      >
-                        {texts.again} <span className="ui-unseen">{texts.againFor(email)}</span>
-                      </Button>
-                    ) : null}
-                    {takeOff(email, id)}
-                  </Buttons>
-                }
+                action={remove(email, id)}
               />
             );
           })}
@@ -314,7 +286,7 @@ function List(props: {
               icon="warning"
               title={texts.unreadable}
               text={texts.unreadableText}
-              action={id === undefined ? undefined : takeOff(texts.unreadableOne, id)}
+              action={id === undefined ? undefined : remove(texts.unreadableOne, id)}
             />
           ))}
         </Rows>
