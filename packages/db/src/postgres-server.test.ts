@@ -45,6 +45,13 @@ import {
 const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 const alice = asAccountId('account-alice');
 
+// A new database with every migration takes seconds on a busy machine.
+vi.setConfig({ testTimeout: 30_000 });
+
+/** How many databases these tests have made. Each has a name of its own, also after one was left behind. */
+let made = 0;
+const databaseName = () => `unlisted_test_${String(process.pid)}_${String(made)}`;
+
 async function withServerDatabase(
   run: (connect: () => PostgresConnection, url: string) => Promise<void>,
   connectionLimitMs?: number,
@@ -52,7 +59,8 @@ async function withServerDatabase(
 ): Promise<void> {
   const admin = new pg.Client({ connectionString: serverUrl });
   await admin.connect();
-  const name = `unlisted_test_${String(process.pid)}`;
+  made += 1;
+  const name = databaseName();
   await admin.query(`CREATE DATABASE ${name}`);
   const open: PostgresConnection[] = [];
   try {
@@ -1135,7 +1143,7 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
       try {
         await admin.query(
           'select pg_terminate_backend(pid) from pg_stat_activity where datname = $1',
-          [`unlisted_test_${String(process.pid)}`],
+          [databaseName()],
         );
       } finally {
         await admin.end();

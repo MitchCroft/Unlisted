@@ -80,6 +80,8 @@ export class PasswordLinks {
       case 'address-has-account':
       case 'address-not-known':
         throw new Error('This link is for no address, and goes to none');
+      case 'no-admin':
+        throw new Error('Only the command asks for that, and an admin makes this link');
       default:
         return { ok: false, reason };
     }

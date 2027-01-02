@@ -58,6 +58,10 @@ const renames =
   ({ account }: OpenLink) => ({ accountId: account?.id ?? ann, displayName });
 const use = (purpose: LinkPurpose, token: Secret, displayName?: string, from = FROM) =>
   links.use({ token, purpose, from }, renames(displayName));
+/** The command is only for an admin. */
+const byCommand = (): LinkToMake => ({
+  ...{ purpose: 'new-password', accountId: admin.accountId, by: 'command' },
+});
 const nameOfAnn = () => app.data.accounts.get(ann)?.displayName;
 
 beforeEach(async () => {
@@ -104,7 +108,7 @@ describe('[links] a new link', () => {
       invitation: await lasts(samples.invitation),
       'from an admin': await lasts(samples['new-password']),
       'by mail': await lasts({ ...forAnn, by: 'visitor' }),
-      'by command': await lasts({ ...forAnn, by: 'command' }),
+      'by command': await lasts(byCommand()),
       'first-password': await lasts(samples['first-password']),
       'other-service': await lasts(samples['other-service']),
       'sign-up': await lasts(samples['sign-up']),
@@ -123,7 +127,7 @@ describe('[links] a new link', () => {
     await made({ ...samples.invitation, by: byMail });
     await made(samples['sign-up']);
     await made(samples['new-password']);
-    await made({ purpose: 'new-password', accountId: ann, by: 'command' });
+    await made(byCommand());
     await made(samples['changed-address']);
     expect(
       app.data.entries.map(({ accountId, action, details }) => [accountId, action, details]),
@@ -139,7 +143,7 @@ describe('[links] a new link', () => {
         [
           undefined,
           'link-made-for-account',
-          { account: ann, purpose: 'new-password', how: 'by-command' },
+          { account: admin.accountId, purpose: 'new-password', how: 'by-command' },
         ],
         [
           ann,
@@ -220,16 +224,39 @@ describe('[links] a new link', () => {
       expect(await reasonFor(samples[purpose])).toBe('made');
     }
     expect(await reasonFor({ ...forAnn, by: 'visitor' })).toBe('address-not-known');
-    expect(await reasonFor({ ...forAnn, by: 'command' })).toBe('made');
+    const ofAdmin = app.data.accounts.get(admin.accountId);
+    if (ofAdmin === undefined) throw new Error('Expected the admin');
+    app.data.accounts.set(admin.accountId, { ...ofAdmin, addressKnownBy: 'nobody' });
+    expect(await reasonFor(byCommand())).toBe('made');
     // That one goes to the new address, which is what it has to show.
     expect(await reasonFor(samples['changed-address'])).toBe('made');
   });
 
+  it('from the command is only for an active admin with a password at that moment', async () => {
+    const reasonFor = async (accountId: AccountId) => {
+      const result = await links.make({ purpose: 'new-password', accountId, by: 'command' });
+      return result.ok ? 'made' : result.reason;
+    };
+    expect(await reasonFor(ann)).toBe('no-admin');
+    expect(await reasonFor(asAccountId('nobody'))).toBe('no-such-account');
+    const other = await app.addAccount('other@example.org', 'admin');
+    expect(await reasonFor(other)).toBe('made');
+    await app.accountRepository.disable(other, BOTH, entryFor(other));
+    expect(await reasonFor(other)).toBe('account-not-active');
+    app.data.logins.delete('admin@example.org');
+    expect(await reasonFor(admin.accountId)).toBe('no-password');
+  });
+
   it('ends the one before it for the same, whoever made them', async () => {
-    const byMail = { purpose: 'new-password', accountId: ann, by: 'visitor' } as const;
-    const byCommand = { ...byMail, by: 'command' } as const;
+    const other = await app.addAccount('other@example.org', 'admin');
+    const forAdmin = { purpose: 'new-password', accountId: admin.accountId } as const;
+    const byMail: LinkToMake = { ...forAdmin, by: 'visitor' };
+    const fromOther: LinkToMake = {
+      ...forAdmin,
+      by: { admin: { accountId: other, role: 'admin' }, sendsMail: false },
+    };
     let last: Secret | undefined;
-    for (const asked of [byMail, samples['new-password'], byCommand, byMail, byCommand]) {
+    for (const asked of [byMail, fromOther, byCommand(), byMail, byCommand()]) {
       const { token } = await made(asked);
       if (last !== undefined) expect(await links.look({ token: last, from: FROM })).toEqual(OVER);
       expect((await links.look({ token, from: FROM })).ok).toBe(true);
@@ -343,6 +370,18 @@ describe('[links] opening and using', () => {
     expect((await use('new-password', token)).ok).toBe(true);
   });
 
+  it('looks again in the step that uses it whether it is still open', async () => {
+    const { token, endsAt } = await made(samples['new-password']);
+    const uses = repository.use.bind(repository);
+    // Its time ends after the first look, and before the step.
+    repository.use = (...step) => {
+      app.clock.advanceMs(endsAt.getTime() - app.clock.now().getTime());
+      return uses(...step);
+    };
+    expect(await use('new-password', token)).toEqual(OVER);
+    expect(nameOfAnn()).toBe('Ann Example');
+  });
+
   it('does not count a failure of the database as a wrong token', async () => {
     const { token } = await made(samples.invitation);
     const works = repository.find.bind(repository);
@@ -361,10 +400,12 @@ describe('[links] the time of a link', () => {
       (maker) => [purpose, maker] as const,
     ),
   );
-  const askedBy = (purpose: LinkPurpose, maker: LinkMaker): LinkToMake =>
-    purpose === 'new-password' && (maker === 'visitor' || maker === 'command')
+  const askedBy = (purpose: LinkPurpose, maker: LinkMaker): LinkToMake => {
+    if (maker === 'command') return byCommand();
+    return purpose === 'new-password' && maker === 'visitor'
       ? { purpose, accountId: ann, by: maker }
       : samples[purpose];
+  };
 
   it.each(makers)('for %s from %s ends to the millisecond', async (purpose, maker) => {
     const { token, endsAt } = await made(askedBy(purpose, maker));

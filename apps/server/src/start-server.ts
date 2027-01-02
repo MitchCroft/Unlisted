@@ -27,7 +27,7 @@ import { checkKeyIsClosed } from './job-isolation/check-key-is-closed.js';
 import { describeJobLimits } from './job-isolation/describe-job-limits.js';
 import type { JobLimits } from './job-isolation/find-job-limits.js';
 import { OpenConnections, everythingThatIsHere } from './open-connections.js';
-import { whatWentWrong } from './what-went-wrong.js';
+import { inBrackets, whatWentWrong, whyUnavailable } from './what-went-wrong.js';
 
 export interface ServerParts extends Omit<Adapters, UsedByRequests | 'folders'>, JobAdapters {
   /** Recorded in the database with each migration. */
@@ -391,24 +391,3 @@ async function settlesWithin(limitMs: number, work: Promise<unknown>): Promise<b
     clearTimeout(timer);
   }
 }
-
-/**
- * The database layer marks what it writes for the operator, and that is repeated. Errors from the
- * system, a driver or a query can hold the address, a path or a stored value, so of those the log gets
- * only the class and the code.
- */
-function whyUnavailable(error: unknown): ProblemError {
-  if (error instanceof ProblemError) {
-    const message = `The database cannot be opened: ${error.message}`;
-    return new ProblemError(error.problemCode, message, error.origin);
-  }
-  const origin = describeError(error);
-  return new ProblemError(
-    'START-09',
-    `The database cannot be opened${inBrackets(origin.code)}. ` +
-      'Check DATABASE_URL, and that the user the server runs as can reach and change the database.',
-    origin,
-  );
-}
-
-const inBrackets = (code: string | undefined): string => (code === undefined ? '' : ` (${code})`);
