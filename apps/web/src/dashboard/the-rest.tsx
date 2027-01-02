@@ -45,13 +45,22 @@ export function TheRest(props: {
         {...(text === undefined ? {} : { text })}
       />
     );
+  /** Those that are here because of what somebody said that an answer means. */
+  const saidIn = (group: 'they_say_resolved' | 'needs_escalation'): string[] => {
+    const count =
+      overview.saidHere[group] -
+      busy.filter((line) => line.said !== undefined && groupOf(line) === group).length;
+    return count <= 0 ? [] : [texts.saidHere(count, left(group))];
+  };
+  const [canComplain] = saidIn('needs_escalation');
+  const settled = [...saidIn('they_say_resolved'), texts.cannotCheck].join(' ');
   if (total === 0) return null;
   const { waitingForCounted: counted } = overview;
   return (
     <ListPart title={hasThings ? texts.nothingFor(total) : texts.whereAllStand}>
       <Rows>
         {row('needs_you', texts.waitForSomebody, BUCKET_ICONS.needs_you)}
-        {row('needs_escalation', texts.canComplain, BUCKET_ICONS.needs_escalation)}
+        {row('needs_escalation', texts.canComplain, BUCKET_ICONS.needs_escalation, canComplain)}
         {counted === undefined
           ? row('waiting_on_broker', texts.haveTime, BUCKET_ICONS.waiting_on_broker)
           : row(
@@ -61,7 +70,7 @@ export function TheRest(props: {
               texts.countedOf(counted, left('waiting_on_broker')),
             )}
         <NextDates personId={person.id} next={overview.next} now={now} />
-        {row('they_say_resolved', texts.settled, BUCKET_ICONS.they_say_resolved, texts.cannotCheck)}
+        {row('they_say_resolved', texts.settled, BUCKET_ICONS.they_say_resolved, settled)}
         {row('closed', texts.closed, BUCKET_ICONS.closed)}
         {row('unknown', texts.unknown, 'warning')}
       </Rows>

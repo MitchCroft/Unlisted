@@ -1,4 +1,4 @@
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ReplyAnswer, RequestAnswer, WaitingLetterAnswer } from '@unlisted/core';
 import { openApp, settled } from '../server/pretend/open-app.js';
@@ -104,16 +104,20 @@ describe('[reply-classes] what an unclear answer means', () => {
 
   it('says beside each button what it does, before anybody presses', async () => {
     await openApp(PAGE);
-    expect(does(DELETED)).toBe('Nothing more goes to them, also no reminder.');
-    expect(does(NOTHING)).toBe('Nothing more goes to them, also no reminder.');
+    expect(does(DELETED)).toBe(
+      'No reminder and no other letter goes to them, unless they write again.',
+    );
+    expect(does(NOTHING)).toBe(
+      'No reminder and no other letter goes to them, unless they write again.',
+    );
     expect(does(DETAILS)).toBe(
       'Unlisted writes one answer that declines. It waits for your check before it goes. The reminder comes as usual.',
     );
     expect(does(REFUSED)).toBe(
-      'Nothing more goes to them, also no reminder. You can complain, if you like.',
+      'No reminder and no other letter goes to them, unless they write again. You can complain, if you like.',
     );
     expect(does('Mark as read')).toBe(
-      'For anything else, such as a receipt. The request stays open, and the reminder comes as usual.',
+      'For anything else, such as a receipt. The request stays open. If they want something, answer them from your mailbox. The reminder comes as usual.',
     );
   });
 
@@ -135,7 +139,9 @@ describe('[reply-classes] what an unclear answer means', () => {
     expect(title()).toBeNull();
     expect(inPane().getByRole('heading', { name: says })).toBeVisible();
     expect(pane()).toHaveTextContent('Unlisted cannot check it');
-    expect(pane()).toHaveTextContent('Nothing more goes to them, also no reminder.');
+    expect(pane()).toHaveTextContent(
+      'No reminder and no other letter goes to them, unless they write again.',
+    );
     // The answer stays in sight, and is what it was.
     expect(pane()).toHaveTextContent('We have looked at your request.');
     expect(pane()).toHaveTextContent('They wrote something that Unlisted cannot place');
@@ -207,6 +213,34 @@ describe('[reply-classes] what an unclear answer means', () => {
     ).toBeVisible();
   });
 
+  it('shows the answer that came of it, also when it was said in the timeline and took a while', async () => {
+    const pretend = readBefore();
+    const of = pretend.world.of(ZOE);
+    of.takesLong = true;
+    await openApp(PAGE, pretend);
+    await openInTimeline();
+    await press(DETAILS);
+    expect(pane()).toHaveTextContent('It is noted. Unlisted is seeing to the letter.');
+    expect(inPane().queryByRole('button', { name: 'Have it written' })).toBeNull();
+    of.finishWork?.();
+    await waitFor(
+      () => {
+        expect(pane()).toHaveTextContent('An answer that declines is written. It waits');
+      },
+      { timeout: 4000 },
+    );
+    expect(pane()).not.toHaveTextContent('Unlisted is seeing to the letter');
+    expect(inPane().queryByRole('button', { name: 'Have it written' })).toBeNull();
+  });
+
+  it('stands above too while a reminder waits that speaks of no answer', async () => {
+    const waiting = [reminder({ answeredUnclearly: { at: day(20) } })];
+    await openApp(PAGE, readBefore({ waiting, request: { toDo: 'check-letter' } }));
+    expect(inPane().getByRole('heading', { name: 'What they wrote on 20 December' })).toBeVisible();
+    expect(does(DELETED)).toContain('The reminder that waits is taken out');
+    expect(inPane().getByRole('link', { name: 'Check it and send' })).toBeVisible();
+  });
+
   it('is for the owner also where the text is only in the mailbox', async () => {
     await openApp(PAGE, readBefore({ reply: { text: 'not-fetched', content: undefined } }));
     await openInTimeline();
@@ -266,7 +300,7 @@ describe('[reply-classes] what an unclear answer means', () => {
 
   it('speaks of the other person by name', async () => {
     const pretend = server();
-    pretend.world.of(ZOE).person.givenFor = 'other';
+    pretend.world.of(ZOE).person.givenFor = 'guardian';
     await openApp(PAGE, pretend);
     expect(button('They say they have nothing about Zoe Example')).toBeVisible();
   });
@@ -301,7 +335,7 @@ describe('[review-approve] letters that wait while somebody says what an answer 
     // A reminder that says "you have not answered" is what this is for.
     expect(title()).toBeVisible();
     expect(does(DELETED)).toBe(
-      'The reminder that waits is taken out, and does not come back by itself. Nothing more goes to them.',
+      'The reminder that waits is taken out, and does not come back by itself. No reminder and no other letter goes to them, unless they write again.',
     );
     expect(does(DETAILS)).toContain('The reminder that waits is taken out for it');
     await press(DELETED);
@@ -319,9 +353,11 @@ describe('[review-approve] letters that wait while somebody says what an answer 
     ];
     await openApp(PAGE, server({ waiting }));
     expect(does(REFUSED)).toBe(
-      'The answer and the final notice that wait are taken out, and do not come back by themselves. Nothing more goes to them. You can complain, if you like.',
+      'The answer and the final notice that wait are taken out, and do not come back by themselves. No reminder and no other letter goes to them, unless they write again. You can complain, if you like.',
     );
-    expect(does(DETAILS)).toContain('The answer to them that waits has to go or be set aside');
+    expect(does(DETAILS)).toContain(
+      'The answer and the final notice that wait have to go or be set aside',
+    );
   });
 
   it('are taken out with "not sure" only when the choice brought them', async () => {

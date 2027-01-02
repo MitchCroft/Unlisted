@@ -2,6 +2,7 @@ import type { ReactElement, ReactNode } from 'react';
 import { ROUTES, type PersonLine, type RequestAnswer } from '@unlisted/core';
 import { useSaving, useServer } from '../server/use-server.js';
 import { Button, Card, Problem, SmallText } from '../ui/index.js';
+import { texts as meaningTexts, whoSaid } from './meaning-texts.js';
 import { texts } from './texts.js';
 
 /**
@@ -17,7 +18,7 @@ export function Complaint(props: {
   readonly children?: ReactNode;
 }): ReactElement {
   const { person, request, onChanged, children } = props;
-  const { company, ref } = request;
+  const { company, ref, said } = request;
   const isPutAway = request.complaintPutAway === true;
   const server = useServer();
   const { saving, failure, save } = useSaving();
@@ -35,7 +36,13 @@ export function Complaint(props: {
   };
   return (
     <Card look="soft" title={isPutAway ? texts.putAwayTitle : texts.complainTitle}>
-      <p>{isPutAway ? texts.putAwayText : texts.complainText}</p>
+      <p>
+        {isPutAway
+          ? texts.putAwayText
+          : said?.meaning === 'refused'
+            ? `${meaningTexts.saidRefused(whoSaid(said))} ${texts.complainOffice}`
+            : `${texts.complainWhy} ${texts.complainOffice}`}
+      </p>
       {isPutAway ? null : <SmallText>{texts.complainLater}</SmallText>}
       {isPutAway ? null : children}
       <p>

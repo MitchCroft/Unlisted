@@ -164,6 +164,8 @@ type ShownRequest = PersonWorld['requests'][number];
 /** What the page of a request says after a choice about its reminder or its answer, as on the real server. */
 function withoutReminder(one: ShownRequest, isOwner: boolean): ShownRequest {
   const { reminderKeptBack: why, said, sentAt } = one;
+  // Whatever else is so, somebody has to read it first.
+  if (one.toDo === 'read-reply') return one;
   const [letter] = one.waiting;
   if (letter !== undefined) {
     const label = letter.kind === 'answer' ? 'Answer drafted' : 'Reminder drafted';

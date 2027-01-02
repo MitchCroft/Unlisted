@@ -9,6 +9,7 @@ import {
   type SaidAnswer,
   type WaitingLetterAnswer,
 } from '@unlisted/core';
+import { markOf } from './by-hand-answers.js';
 import { refuse } from './refused.js';
 import { NOW, nameOf, sameLetter, waitingLetter, type PersonWorld } from './world.js';
 
@@ -41,11 +42,13 @@ export function canSay(of: PersonWorld, reply: ReplyAnswer): CanSayMeaning | und
   const { waiting } = request;
   const noAnswerBecause = whyNoAnswer(request);
   return {
-    mark: JSON.stringify([
-      reply.content?.text,
-      wordOf(reply),
-      waiting.map(({ fingerprint }) => fingerprint),
-    ]),
+    mark: markOf(
+      JSON.stringify([
+        reply.content?.text,
+        wordOf(reply),
+        waiting.map(({ fingerprint }) => fingerprint),
+      ]),
+    ),
     takesOut: waiting.map(nameOf),
     ...(noAnswerBecause === undefined ? {} : { noAnswerBecause }),
   };
@@ -109,11 +112,12 @@ export function checkMeaning(
 
 /** The choice beside the reply, in the history and for the request. */
 export function withSaid(request: RequestAnswer, replyId: string, said: SaidAnswer): RequestAnswer {
-  const { said: _, reminderKeptBack, ...rest } = request;
+  const { said: _, reminderKeptBack, toDo: __, ...rest } = request;
   const ends = ENDS_IT.has(said.meaning);
   const keptBack = ends ? 'said' : reminderKeptBack === 'said' ? undefined : reminderKeptBack;
   return {
     ...rest,
+    toDo: undefined,
     ...(said.meaning === 'not-sure' ? {} : { said: { ...said, meaning: said.meaning, replyId } }),
     ...(keptBack === undefined ? {} : { reminderKeptBack: keptBack }),
     // One that is kept back is shown to nobody, also before it is taken out.

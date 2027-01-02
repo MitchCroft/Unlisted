@@ -58,6 +58,9 @@ export const texts = {
     complain: 'They had their time, and gave no result.',
     look: 'Unlisted does not know this state yet.',
   } satisfies Record<WhatToDo, string>,
+  /** Where somebody here said that an answer means no. It is never the word of the company. */
+  whySaid: (who: string) => `${who} said that they refuse.`,
+  whySomeSaid: 'They gave no result, or somebody here said that they refuse.',
   checkLetters: (count: number) => `Check the letters to ${companies(count)}`,
   complainAbout: (count: number) => `Complain about ${companies(count)}`,
   ifYouLike: 'If you like',
@@ -86,6 +89,11 @@ export const texts = {
   settled: (count: number) =>
     count === 1 ? '1 says it is settled.' : `${String(count)} say it is settled.`,
   cannotCheck: 'Unlisted cannot check that.',
+  /** So many of them are there because of what somebody said that an answer means. */
+  saidHere: (said: number, all: number) =>
+    said >= all
+      ? 'Somebody here said that the answer means it.'
+      : `For ${String(said)} of them, somebody here said that the answer means it.`,
   closed: (count: number) =>
     count === 1
       ? '1 is closed: the letter could not be delivered.'
@@ -280,7 +288,11 @@ export const texts = {
       'The letter has gone. Companies often take weeks to answer. There is nothing for you to do.',
     waitingWithCounted:
       'The letter has gone, or counts as sent where nobody knows whether it went. Companies often take weeks to answer. There is nothing for you to do.',
+    canComplainSaid:
+      'The company refused twice, or gave no result in time, or somebody here said that its answer means no. You can take it further, if you like.',
     settled: 'The company says so. Unlisted cannot look into its records.',
+    settledSaid:
+      'The company says so, or somebody here said that its answer means it. Unlisted cannot look into its records.',
     closed: 'The letter could not be delivered, and there is no form to use in its place.',
     unknown: 'A newer version of Unlisted may know what these mean. Ask your admin.',
   },

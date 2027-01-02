@@ -26,6 +26,8 @@ import {
   type KeyedEvent,
 } from '../ui/index.js';
 import { happenedIn, hasText, type Happened } from './events.js';
+import { canAskWithoutText, mayBeAsked, unclearIn } from './meaning.js';
+import { saidText } from './meaning-texts.js';
 import { ShownWords, readInOf, useWords } from './reply.js';
 import { texts } from './texts.js';
 
@@ -45,10 +47,18 @@ export function Timeline(props: {
   readonly changeText: (reply: ReplyLine, from: Loaded<ReplyAnswer>) => ReactElement | null;
   /** With another number, the texts are asked for once more. */
   readonly timesChanged: number;
+  /** What somebody can say, or has said, that a reply means. */
+  readonly meaning: (
+    reply: ReplyLine,
+    from: Loaded<ReplyAnswer>,
+    readIn: 'app' | 'mailbox' | undefined,
+  ) => ReactElement;
   /** Somebody has read a reply. */
   readonly onRead: (says?: string) => void;
 }): ReactElement {
   const { person, request, above, now, addText, changeText, timesChanged, onRead } = props;
+  const { meaning } = props;
+  const unclear = unclearIn(request)?.id;
   const { damagedToRead } = request;
   /** `rest` is the same as `complete`, asked for with the button that leads to the events before. */
   const [shown, setShown] = useState<'short' | 'complete' | 'rest'>('short');
@@ -60,10 +70,46 @@ export function Timeline(props: {
     const { key, title, small, sign, text, reply } = one;
     const event = { key, title, small, sign, date: day };
     if (reply !== undefined) {
-      if (reply.id === above) return { ...event, small: texts.wordsAbove };
+      if (reply.id === above) {
+        const { said } = reply;
+        const small =
+          said === undefined ? texts.wordsAbove : `${texts.wordsAbove} ${saidText(said)}.`;
+        return { ...event, small };
+      }
+      const opens = (isHere: boolean) => ({
+        onToggle: (isOpen: boolean) => {
+          if (isOpen) setOpened((before) => new Set([...before, key]));
+        },
+        children:
+          isHere || opened.has(key) ? (
+            <OpenReply
+              key={timesChanged}
+              person={person}
+              reply={reply}
+              changeText={changeText}
+              meaning={meaning}
+              onRead={onRead}
+            />
+          ) : (
+            <></>
+          ),
+      });
       // Then the small words say why, and there is nothing to open.
       if (!hasText(reply)) {
         const add = addText(reply);
+        if (reply.id === unclear && canAskWithoutText(person, reply)) {
+          const { children, onToggle } = opens(add !== null);
+          return {
+            ...event,
+            ...{ open: add !== null, onToggle },
+            children: (
+              <>
+                {add}
+                {children}
+              </>
+            ),
+          };
+        }
         const mark = canMarkRead(person, reply) ? (
           <MarkRead personId={person.id} replies={[reply.id]} readIn="mailbox" onRead={onRead} />
         ) : null;
@@ -80,23 +126,7 @@ export function Timeline(props: {
           ),
         };
       }
-      return {
-        ...event,
-        onToggle: (isOpen) => {
-          if (isOpen) setOpened((before) => new Set([...before, key]));
-        },
-        children: opened.has(key) ? (
-          <OpenReply
-            key={timesChanged}
-            person={person}
-            reply={reply}
-            changeText={changeText}
-            onRead={onRead}
-          />
-        ) : (
-          <></>
-        ),
-      };
+      return { ...event, ...opens(false) };
     }
     return text === undefined ? event : { ...event, children: <PlainText text={text} /> };
   };
@@ -184,16 +214,27 @@ function OpenReply(props: {
   readonly person: PersonLine;
   readonly reply: ReplyLine;
   readonly changeText: (reply: ReplyLine, from: Loaded<ReplyAnswer>) => ReactElement | null;
+  readonly meaning: (
+    reply: ReplyLine,
+    from: Loaded<ReplyAnswer>,
+    readIn: 'app' | 'mailbox' | undefined,
+  ) => ReactElement;
   readonly onRead: (says?: string) => void;
 }): ReactElement {
-  const { person, reply, changeText, onRead } = props;
-  const words = useWords(person.id, reply);
+  const { person, reply, changeText, meaning, onRead } = props;
+  const words = useWords(person.id, reply, canAskWithoutText(person, reply));
   const readIn = readInOf(reply, words);
   return (
     <>
-      <ShownWords reply={reply} from={words} />
+      {/* The line above says why there is none. */}
+      {hasText(reply) || words.state === 'failed' ? (
+        <ShownWords reply={reply} from={words} />
+      ) : null}
       {changeText(reply, words)}
-      {readIn === undefined || !canMarkRead(person, reply) ? null : (
+      {meaning(reply, words, readIn)}
+      {mayBeAsked(person, reply, words) ||
+      readIn === undefined ||
+      !canMarkRead(person, reply) ? null : (
         <MarkRead personId={person.id} replies={[reply.id]} readIn={readIn} onRead={onRead} />
       )}
     </>
