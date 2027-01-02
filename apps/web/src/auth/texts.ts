@@ -4,6 +4,7 @@ const upper = (words: string): string => words.replace(/^the /, 'The ');
 /** What the pages before the app say, and the one about one's own account. */
 export const texts = {
   tabTitle: (page: string) => `${page} - Unlisted`,
+  app: 'Unlisted',
   theWayIn: 'the page to sign in',
 
   signIn: 'Sign in',

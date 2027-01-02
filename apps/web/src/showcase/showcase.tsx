@@ -77,7 +77,7 @@ import {
 export function Showcase(): ReactElement {
   const shown = useHash();
   if (shown === 'door') return <Door />;
-  const [name, page] = PAGES[shown] ?? PAGES['fields'] ?? ['', () => <p />];
+  const [name, Page] = PAGES[shown] ?? PAGES['fields'] ?? ['', () => <p />];
   const wide = shown === 'overview';
   return (
     <Frame
@@ -96,7 +96,7 @@ export function Showcase(): ReactElement {
         list={wide ? <Overview /> : <List shown={shown} />}
         pane={{ name, back: { href: '#list', label: 'Parts' }, open: shown in PAGES && !wide }}
       >
-        {page()}
+        <Page key={shown} />
       </Columns>
     </Frame>
   );

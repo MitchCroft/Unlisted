@@ -183,6 +183,7 @@ describe('[sessions] the page to sign in', () => {
     pretend.behave({ kind: 'no-connection' }, 'door');
     await openApp('/', pretend);
     expect(screen.getByRole('alert')).toHaveTextContent('Unlisted does not answer');
+    expect(heading('Unlisted')).toBeInTheDocument();
     pretend.behave({ kind: 'works' }, 'door');
     await press('Try again');
     expect(heading('Sign in')).toHaveFocus();

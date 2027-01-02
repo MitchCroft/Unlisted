@@ -15,7 +15,7 @@ The principles are in [../design.md](../design.md), Testing strategy. This is th
 | Layer                  | Tool                                                                                                | Where                                                                      |
 | ---------------------- | --------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
 | Unit                   | Vitest                                                                                              | `*.test.ts` beside the code                                                |
-| Component (UI)         | Vitest, jsdom, Testing Library                                                                      | `apps/web/src/*.test.tsx`                                                  |
+| Component (UI)         | Vitest, jsdom, Testing Library, and `axe-core` ([below](#accessibility))                            | `apps/web/src/*.test.tsx`                                                  |
 | Page with the server   | The page in jsdom asks the real server, with a database of its own                                  | `apps/web/src/auth/with-the-server.test.tsx`                               |
 | Adapter contract       | Vitest against a temporary `FDB_HOME` and the pinned upstream                                       | `*live-upstream.test.ts` in `packages/upstream-adapter` (split by subject) |
 | Provider contract      | One shared suite per port, run against each implementation                                          | In `packages/testing`, such as `service-sign-in-contract`                  |
@@ -90,6 +90,17 @@ A launcher limits what a job of upstream can use ([decision 0009](decisions/0009
 - **Two jobs at the same time** are in `src/mcp/sandboxed-jobs.test.ts`, with a made-up package in the place of upstream. Each tries to reach the other, the app, its key and its database, with and without the launcher.
 - **What upstream itself needs** is shown by the live tests. They start it through the launcher, in the strict form, where a refusal ends the job. If a new release ends with `SIGSYS`, it tries something that a job may not do: find out what, before anything is allowed.
 - **Only the files listed in `eslint.config.js` may start a process** in `packages/upstream-adapter`, tests included. To run upstream in a test, use `installUpstream` and `Person` in `src/person.test-helper.ts`: they go through the launcher. What these files start has to come from `sandboxedCommand`. `anyCommand` in `src/sandbox/any-command.test-helper.ts` makes another command for a test, and `subprocess-imports.test.ts` has a list of the files that may use it. `installUpstream` can run Python before upstream, to stand in for a full disk or another clock, and `ask` runs a few lines that import the package.
+
+## Accessibility
+
+Each test of the web app that draws something is looked at once it is over, by [`axe-core`](https://github.com/dequelabs/axe-core). It finds mistakes that people with a screen reader or without a mouse would stumble over, and the test fails with the element, the rule and what to do. `apps/web/src/test-setup.ts` does this, so **a new test needs nothing for it**. Draw the page in each state that matters, and let the test end there.
+
+- **It looks at the page as it is at the end of the test.** For a state in between, or a phone when a hook sets the width back, use `expect(await mistakes()).toEqual([])` with `mistakes` from `apps/web/src/accessibility/mistakes.test-helper.ts`, as `showcase.test.tsx` does. The same page is looked at once in each file.
+- **Two pages in one test** count as one page with two of everything. Call `unmount()` on the first.
+- **What it finds:** a field, button or link without a name, or with another name than it shows; a role that does not exist or that the element cannot have; something that points to an id that is not there; lists and tables that are put together wrongly; headings that leave out a level; a page without a main area or first heading; areas with the same name.
+- **What it cannot find:** jsdom draws nothing and has no styles. So it knows no colours (`colours.test.ts` computes their contrast), no sizes, such as of what has to be pressed, and not what is covered, cut off or hidden by a style. The order of the focus, the keys and whether the words make sense need a test of their own, or somebody who tries it. What axe marks as "needs review" does not fail a test.
+- **Rules that are off** stand in `mistakes.test-helper.ts` by name, each with its reason. A few are about a whole page, and are off only for the files listed in `DRAW_PARTS`, which draw a part of one. Add a file there when it does that too. Never switch off a rule because it finds something: repair it, or open an issue when it needs a choice.
+- **The menu is in every page twice,** for a wide window and for a phone, and the styles show one of them. The look hides the other. A new part that the styles alone hide needs a place in `MENUS` there.
 
 ## Fakes
 

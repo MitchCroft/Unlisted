@@ -1,5 +1,7 @@
 import { useLayoutEffect, type ReactElement, type ReactNode } from 'react';
 import { arrive } from '../pages/arrive.js';
+import type { Loaded } from '../server/use-server.js';
+import { WhenLoaded } from '../server/when-loaded.js';
 import { DoorFrame, PageTitle } from '../ui/index.js';
 import { texts } from './texts.js';
 
@@ -19,6 +21,25 @@ export function DoorPage(props: {
     <DoorFrame aside={aside}>
       <PageTitle lead={lead}>{title}</PageTitle>
       {children}
+    </DoorFrame>
+  );
+}
+
+/** The same until it is known what stands there, or when that cannot be found out. */
+export function LoadingDoor(props: {
+  readonly from: Loaded<unknown>;
+  /** Ends the sentence "Loading ...". */
+  readonly what: string;
+  readonly children?: ReactNode;
+}): ReactElement {
+  return (
+    <DoorFrame>
+      {/* Every page has a first heading, which is where somebody with a screen reader starts. */}
+      <h1 className="ui-unseen">{texts.app}</h1>
+      <WhenLoaded from={props.from} what={props.what}>
+        {() => null}
+      </WhenLoaded>
+      {props.children}
     </DoorFrame>
   );
 }

@@ -1,5 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
+import { mistakes } from '../accessibility/mistakes.test-helper.js';
+import { setNarrow } from '../ui/narrow.test-helper.js';
 import { Showcase } from './showcase.js';
 
 const PAGES = [
@@ -19,8 +21,9 @@ function open(page: string): void {
   window.location.hash = page;
   render(<Showcase />);
 }
+
 afterEach(() => {
-  window.location.hash = '';
+  setNarrow(false);
 });
 
 /** The rules that can be checked without drawing the page. Those about colours are in colours.test.ts. */
@@ -54,6 +57,26 @@ describe('[ui-parts] all parts together', () => {
   it.each(PAGES)('have names, order, and nothing that points to nowhere: %s', (page) => {
     open(page);
     check();
+  });
+
+  it.each(PAGES)('have no mistake that axe finds, on a phone either: %s', async (page) => {
+    open(page);
+    expect(await mistakes()).toEqual([]);
+    act(() => {
+      setNarrow(true);
+    });
+    expect(await mistakes()).toEqual([]);
+  });
+
+  it('lead from one page to the next', () => {
+    open(PAGES[0] ?? '');
+    for (const page of PAGES) {
+      act(() => {
+        window.location.hash = page;
+        window.dispatchEvent(new Event('hashchange'));
+      });
+      check();
+    }
   });
 
   it('do so in a dialog too, which hands on to a short message', () => {

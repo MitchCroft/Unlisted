@@ -24,6 +24,12 @@ export const licenceExceptions: readonly LicenceException[] = [
       'Vite 8 needs it to build the web app. It is used unchanged and nothing of it is shipped.',
   },
   {
+    packages: /^axe-core$/,
+    licence: 'MPL-2.0',
+    reason:
+      'Looks at the pages in the tests of the web app. It is used unchanged and nothing of it is shipped.',
+  },
+  {
     packages: /^mdn-data$/,
     licence: 'CC0-1.0',
     reason: 'Facts about CSS that jsdom reads in tests. CC0 gives up all rights to them.',
