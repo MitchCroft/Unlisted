@@ -78,6 +78,21 @@ An admin can give them a link with which they choose a new one.
 - It is also how one admin helps another one. Your own password you change under **Your account**, with the old one.
 - Somebody who signs in only with your sign-in service has no password here. They get a new one from that service.
 
+### When you are the only admin and do not know your password
+
+While Unlisted runs, type this on the computer that runs it, in the folder with `docker-compose.yml`:
+
+```sh
+docker compose exec unlisted node --import tsx apps/server/src/way-back/cli.ts
+```
+
+It shows a link. Open it in a browser, and choose a new password. The link works once, and for 1 hour.
+
+- With several admins, it shows their addresses and asks for one. You can also write the address behind the command.
+- Whoever has the link gets into that account, so show it to nobody. It stands only in this terminal, and not in the log. The audit trail says that the command made one.
+- It is only for an admin who has a password. An admin helps everybody else with a link, as above. When it makes no link, it says why and what helps: [SIGNIN-19](wiki/troubleshooting.md#signin-19-the-command-for-a-new-password-made-no-link).
+- Without Docker, run the part from `node` on in the folder of Unlisted, as the same user and with the same settings as the app. A path in `DATABASE_URL` that does not begin with `/` counts from the folder that you are in.
+
 ## Settings of your own
 
 To let people sign in with a service that you have already, such as Authentik, see [the guide for it](wiki/sign-in-service.md).

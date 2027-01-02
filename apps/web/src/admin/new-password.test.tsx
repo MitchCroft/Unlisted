@@ -186,6 +186,8 @@ describe('[reset-link] where there is no link to make', () => {
     await open(`${LIST}/account-1`);
     expect(within(page()).queryByRole('button', { name: MAKE })).toBeNull();
     expect(part()).toHaveTextContent('you need the old one');
+    // The only admin has nobody else to ask.
+    expect(part()).toHaveTextContent('a command on the computer that runs Unlisted');
     fireEvent.click(within(page()).getByRole('link', { name: 'Your account' }));
     await settled();
     expect(window.location.pathname).toBe('/account');

@@ -17,6 +17,7 @@ import {
   migrationsFolderFor,
   planMigrations,
   namesTaken,
+  refuseUnlessUpToDate,
   versionRows,
   type Column,
   type Holder,
@@ -135,8 +136,79 @@ function lockStart(path: string, timeout: number): () => void {
   };
 }
 
+export interface ExistingSqliteOptions extends Pick<
+  SqliteOptions,
+  'path' | 'migrationsFolder' | 'logger'
+> {
+  /** The user that this program runs as, from `process.geteuid`. Windows has none. */
+  readonly userId: number | undefined;
+}
+
+/**
+ * Opens the file that the app uses, for another program of Unlisted that runs beside it, or while it is
+ * stopped. It makes no file, changes nothing by opening, and takes no lock of a start.
+ *
+ * SQLite makes files beside the database, such as its log. Those of another user would lock the app out, so it
+ * is refused to everybody but the owner of the file.
+ */
+export function openExistingSqlite(options: ExistingSqliteOptions): Promise<SqliteAppDatabase> {
+  return new Promise((resolve) => {
+    const path = existingFile(options);
+    const client = new Database(path, { fileMustExist: true });
+    resolve(
+      onConnection(client, options.logger, () => {
+        const folder = options.migrationsFolder ?? migrationsFolderFor('sqlite');
+        refuseUnlessUpToDate(planMigrations(folder, recordedMigrations(client)));
+        return undefined;
+      }),
+    );
+  });
+}
+
+/** The real path of a database that is there and belongs to this user. Changes nothing. */
+function existingFile({ path, userId }: ExistingSqliteOptions): string {
+  if (path === IN_MEMORY) {
+    throw new ProblemError(
+      'START-09',
+      'DATABASE_URL names a database that is only in memory, so no other program can use it',
+    );
+  }
+  const file = statSync(path, { throwIfNoEntry: false });
+  if (file === undefined) {
+    throw new ProblemError(
+      'START-09',
+      'There is no database at the place that DATABASE_URL names. Nothing was made there. Use the ' +
+        'settings of the app, and begin in the same folder if the path does not begin with a /',
+    );
+  }
+  if (userId !== undefined && file.uid !== userId) {
+    throw new ProblemError(
+      'START-09',
+      `The database belongs to the user with the number ${String(file.uid)}, and this program runs as ` +
+        `the one with the number ${String(userId)}. It could leave files that the app cannot use, so ` +
+        'nothing was opened. Run it as the same user as the app',
+    );
+  }
+  return realpathSync(path);
+}
+
 function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase {
   const client = new Database(options.path);
+  return onConnection(client, options.logger, () => {
+    const backupFile = migrateSafely(client, options, isSame);
+    // Only now, because it is written into the file, and a database that is refused may belong to
+    // another program.
+    client.pragma('journal_mode = WAL');
+    return backupFile;
+  });
+}
+
+/** Gives the connection its settings, and then has `prepare` look at the database. It closes when that throws. */
+function onConnection(
+  client: Database.Database,
+  logger: Logger | undefined,
+  prepare: () => string | undefined,
+): SqliteAppDatabase {
   try {
     client.pragma('busy_timeout = 5000');
     const db = drizzle(client, { schema });
@@ -151,10 +223,7 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
     client.pragma('synchronous = FULL');
     // Also before migrating, because an upgrade can delete data too.
     leaveNothingDeleted(client);
-    const backupFile = migrateSafely(client, options, isSame);
-    // Only now, because it is written into the file, and a database that is refused may belong to
-    // another program.
-    client.pragma('journal_mode = WAL');
+    const backupFile = prepare();
     return {
       dialect: 'sqlite',
       db,
@@ -162,7 +231,7 @@ function open(options: SqliteOptions, isSame: CompareCopies): SqliteAppDatabase 
       accessRepository: new SqliteAccessRepository(db),
       backupFile,
       takeOutDeleted: () => {
-        takeOutDeleted(client, options.logger);
+        takeOutDeleted(client, logger);
       },
       close: () => {
         client.close();

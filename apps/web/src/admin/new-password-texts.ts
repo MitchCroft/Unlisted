@@ -17,6 +17,8 @@ export const texts = {
     before: 'To change your own password, you need the old one. That is under ',
     link: 'Your account',
     after: '.',
+    unknown:
+      'If you do not know it, another admin can give you a link for a new one. If you are the only admin, a command on the computer that runs Unlisted does that. The installation guide has it.',
   },
   inRow: 'link for a new password',
 
