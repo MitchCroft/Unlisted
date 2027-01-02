@@ -20,7 +20,7 @@ export interface LastSend {
   readonly sending: StoredSending | 'unreadable' | undefined;
   /** Its job, as long as that is known. */
   readonly job: Job | undefined;
-  /** Its job waits or runs, so nobody has to say anything yet. */
+  /** Its job waits or runs, so nobody has to say anything yet. Not once the send is called off. */
   readonly isAtWork: boolean;
   /** Of all sends of the person. */
   readonly inDoubt: readonly LetterInDoubt[];
@@ -42,7 +42,8 @@ export async function lastSend(
     );
     const jobId = sending === 'unreadable' ? first?.jobId : sending?.jobId;
     const job = jobId === undefined ? undefined : await jobs.find(personId, jobId);
-    return { sending, job, isAtWork: job !== undefined && isOpen(job), inDoubt };
+    const isAtWork = job !== undefined && isOpen(job) && !isCalledOff(sending);
+    return { sending, job, isAtWork, inDoubt };
   };
   const seen = await look();
   // Its job can have saved the end and stopped between two of these reads.
@@ -52,6 +53,10 @@ export async function lastSend(
       (seen.sending !== undefined && seen.sending.ended === undefined));
   return mayBeOld ? look() : seen;
 }
+
+/** Somebody said what an answer means before its job had its turn. The job can find nothing to send any more. */
+const isCalledOff = (sending: LastSend['sending']): boolean =>
+  typeof sending === 'object' && sending.ended?.stopped === 'answer-said';
 
 async function unlessDamaged(
   read: Promise<StoredSending | undefined>,
