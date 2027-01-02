@@ -86,6 +86,7 @@ export const ENTRIES: Entries = {
   'POST /api/links/password': {
     who: 'anyone',
     body: { token: passwordLinkTokenOf(ANN.things), password: 'a long enough password' },
+    newPasswordOfAnn: 'Whoever has the link chooses it, and nobody knows who that is',
   },
 
   'GET /api/admin/mail-servers': { who: 'admin' },

@@ -5,6 +5,8 @@ import {
   asPersonId,
   asReplyId,
   asRequestRef,
+  Secret,
+  type AccountId,
   type Actor,
 } from '@unlisted/core';
 import {
@@ -17,6 +19,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import type { RouteAccess } from '../access/route-access.js';
 import { ANN, CLEO, HELPERS, type Things } from './callers.test-helper.js';
 import { gapsIn, problemsOf, type Entry } from './check-route.test-helper.js';
+import { passwordLinkTokenOf } from './stored.test-helper.js';
 import { MATRIX_TIME_LIMIT_MS, makeWorlds, type ForRoutes } from './world.test-helper.js';
 
 /**
@@ -77,6 +80,24 @@ const switchOff =
     }
     return done;
   };
+
+/** Whoever has the link of Ann sets her password, and then something happens that does not belong to it. */
+const setsPassword =
+  (then: (parts: ForRoutes) => unknown = () => undefined): Handler =>
+  async (parts) => {
+    const done = await parts.container.passwordLinks.choose({
+      token: new Secret(passwordLinkTokenOf(ANN.things)),
+      from: '192.0.2.1',
+      password: new Secret('a long enough password'),
+    });
+    await then(parts);
+    return { done: done.ok };
+  };
+const addSession = ({ container, database }: ForRoutes, accountId: AccountId) =>
+  database.db.insert(database.schema.session).values({
+    ...{ tokenHash: 'made-up', accountId, method: 'local' },
+    ...{ startedAt: container.clock.now(), lastSeenAt: container.clock.now() },
+  });
 
 const SAMPLES = {
   [`GET ${PEOPLE}`]: {
@@ -196,6 +217,11 @@ const SAMPLES = {
     entry: { who: 'admin', endsWaitingJobs: 'The account is off' },
     access: 'admin',
     handler: switchOff('nobody'),
+  },
+  'POST /api/sample/link': {
+    entry: { who: 'anyone', newPasswordOfAnn: 'They have the link' },
+    access: 'public',
+    handler: setsPassword(),
   },
 } as const satisfies Readonly<Record<string, Sample>>;
 type SampleName = keyof typeof SAMPLES;
@@ -494,6 +520,40 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
       'it has changed something that is not theirs: job',
       'it has ended no job that waits, so endsWaitingJobs does not fit',
     ],
+  ],
+  [
+    'a stranger who sets a password, when nobody said that this is right',
+    'POST /api/sample/link',
+    { entry: { who: 'anyone' } },
+    ['somebody who is not signed in: it has changed something that is not theirs: localLogin'],
+  ],
+  [
+    'a link that changes the password of others too',
+    'POST /api/sample/link',
+    {
+      handler: setsPassword(({ database: { db, schema } }) =>
+        db.update(schema.localLogin).set({ passwordHash: 'made-up' }),
+      ),
+    },
+    ['somebody who is not signed in: it has changed something that is not theirs: localLogin'],
+  ],
+  [
+    'a link that ends the sessions of others too',
+    'POST /api/sample/link',
+    { handler: setsPassword(({ database: { db, schema } }) => db.delete(schema.session)) },
+    ['somebody who is not signed in: it has changed something that is not theirs: session'],
+  ],
+  [
+    'a link that signs somebody in',
+    'POST /api/sample/link',
+    { handler: setsPassword((parts) => addSession(parts, ANN.accountId)) },
+    ['somebody who is not signed in: it has changed something that is not theirs: session'],
+  ],
+  [
+    'a link that sets no password',
+    'POST /api/sample/link',
+    { handler: ({ database: { db, schema } }) => db.delete(schema.accountLink) },
+    ['it has set no new password of Ann, so newPasswordOfAnn does not fit'],
   ],
   [
     'a sign-out that ends the sessions of everybody',
