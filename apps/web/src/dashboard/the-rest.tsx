@@ -5,7 +5,7 @@ import { pageOf, type Group } from '../navigation/people.js';
 import { longDay, startOfDay, until } from '../time/dates.js';
 import { BUCKET_ICONS, DateRow, ListPart, Row, Rows, ShowAll, type IconName } from '../ui/index.js';
 import { texts } from './texts.js';
-import { groupOf } from './things.js';
+import { groupOf, saidForGroup } from './things.js';
 import { spanOf, together, trackOf } from './tracks.js';
 
 /** More dates than this are not shown at first. */
@@ -45,13 +45,23 @@ export function TheRest(props: {
         {...(text === undefined ? {} : { text })}
       />
     );
+  /** Those that are here because of what somebody said that an answer means. */
+  const saidIn = (group: 'they_say_resolved' | 'needs_escalation'): string[] => {
+    const count =
+      overview.saidHere[group] -
+      busy.filter((line) => saidForGroup(line) !== undefined && groupOf(line) === group).length;
+    return count <= 0 ? [] : [texts.saidHere(count, left(group))];
+  };
+  const [canComplain] = saidIn('needs_escalation');
+  const settledHere = saidIn('they_say_resolved');
+  const settled = [...settledHere, texts.cannotCheck].join(' ');
   if (total === 0) return null;
   const { waitingForCounted: counted } = overview;
   return (
     <ListPart title={hasThings ? texts.nothingFor(total) : texts.whereAllStand}>
       <Rows>
         {row('needs_you', texts.waitForSomebody, BUCKET_ICONS.needs_you)}
-        {row('needs_escalation', texts.canComplain, BUCKET_ICONS.needs_escalation)}
+        {row('needs_escalation', texts.canComplain, BUCKET_ICONS.needs_escalation, canComplain)}
         {counted === undefined
           ? row('waiting_on_broker', texts.haveTime, BUCKET_ICONS.waiting_on_broker)
           : row(
@@ -61,7 +71,12 @@ export function TheRest(props: {
               texts.countedOf(counted, left('waiting_on_broker')),
             )}
         <NextDates personId={person.id} next={overview.next} now={now} />
-        {row('they_say_resolved', texts.settled, BUCKET_ICONS.they_say_resolved, texts.cannotCheck)}
+        {row(
+          'they_say_resolved',
+          settledHere.length === 0 ? texts.settled : texts.countsAsSettled,
+          BUCKET_ICONS.they_say_resolved,
+          settled,
+        )}
         {row('closed', texts.closed, BUCKET_ICONS.closed)}
         {row('unknown', texts.unknown, 'warning')}
       </Rows>

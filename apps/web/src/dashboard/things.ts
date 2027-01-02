@@ -1,4 +1,4 @@
-import type { Overview, RequestLine, WhatToDo } from '@unlisted/core';
+import type { MeaningWord, Overview, RequestLine, WhatToDo } from '@unlisted/core';
 import type { Known } from '../navigation/places.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, type Group } from '../navigation/people.js';
 
@@ -42,6 +42,18 @@ export function thingsToDo(lines: readonly RequestLine[]): {
 
 export const groupOf = ({ status }: RequestLine): Group =>
   status.kind === 'mapped' ? status.bucket : 'unknown';
+
+/** Where each choice puts a request. With `details` the company is asked on, and it stands where it would anyway. */
+const PUTS_IN = {
+  deleted: 'they_say_resolved',
+  nothing: 'they_say_resolved',
+  refused: 'needs_escalation',
+  details: undefined,
+} as const satisfies Record<Exclude<MeaningWord, 'not-sure'>, Group | undefined>;
+
+/** What somebody here said, only if the request is in its group because of that. */
+export const saidForGroup = (line: RequestLine): RequestLine['said'] =>
+  line.said !== undefined && PUTS_IN[line.said.meaning] === groupOf(line) ? line.said : undefined;
 
 export const countCompanies = (things: readonly Thing[]): number =>
   things.reduce((sum, { lines }) => sum + lines.length, 0);

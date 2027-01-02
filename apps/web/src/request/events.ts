@@ -1,5 +1,6 @@
 import type { IsoTime, RequestAnswer, ReplyLine, TimelineEntry } from '@unlisted/core';
 import type { EventSign } from '../ui/index.js';
+import { saidText } from './meaning-texts.js';
 import { texts } from './texts.js';
 
 /** Something that happened, in the words of this app. */
@@ -115,6 +116,7 @@ function happened(entry: TimelineEntry, isOwner: boolean): Omit<Happened, 'key'>
           [
             hasText(entry.reply) ? undefined : whyNoText(entry.reply),
             entry.reply.mayBeTwice === true ? texts.mayBeTwice : undefined,
+            entry.reply.said === undefined ? undefined : `${saidText(entry.reply.said)}.`,
           ]
             .filter((words) => words !== undefined)
             .join(' ') || undefined,

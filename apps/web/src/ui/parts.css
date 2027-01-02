@@ -870,7 +870,28 @@ input.ui-input[readonly] {
   height: 17px;
   color: var(--colour-needs-you);
 }
+/* Buttons of which somebody presses one, each with what it does beside it. */
+.ui-presses {
+  margin-top: var(--space-3);
+}
+.ui-presses > li {
+  display: grid;
+  grid-template-columns: minmax(0, 15em) 1fr;
+  gap: 4px 14px;
+  align-items: center;
+  padding: 9px 0;
+  border-top: 1px solid var(--colour-rule);
+}
+.ui-presses > li > p {
+  font-size: var(--text-small);
+}
+.ui-presses > li > .ui-note {
+  grid-column: 1 / -1;
+}
 @container measured (max-width: 430px) {
+  .ui-presses > li {
+    grid-template-columns: minmax(0, 1fr);
+  }
   .ui-facts > div {
     grid-template-columns: 1fr;
     gap: 0;

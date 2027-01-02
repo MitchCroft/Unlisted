@@ -32,6 +32,8 @@ import {
   useSaid,
 } from '../ui/index.js';
 import { hasText, meaningOf, notesIn } from './events.js';
+import { Meaning, canAskWithoutText, mayBeAsked } from './meaning.js';
+import { texts as meaningTexts } from './meaning-texts.js';
 import { LetterNotSent } from './letter-not-sent.js';
 import { OldLetter, SetAsideByMove } from './old-letter.js';
 import { ReminderLeftOut } from './reminder-left-out.js';
@@ -39,6 +41,7 @@ import { ShownWords, readInOf, useWords } from './reply.js';
 import { Timeline } from './timeline.js';
 import { ToDoCard } from './to-do-card.js';
 import { texts } from './texts.js';
+import { useMeaning } from './use-meaning.js';
 
 /** What there is to do is about their words, so they stand before it. */
 const ABOUT_REPLY: ReadonlySet<WhatToDo | undefined> = new Set<WhatToDo>([
@@ -135,6 +138,8 @@ function Whole(props: {
   }>();
   /** How often a text may be another one since. The line of the reply does not say so. */
   const [timesChanged, setTimesChanged] = useState(0);
+  /** The last one of which somebody said what it means. It stays above when they take that back. */
+  const [about, setAbout] = useState<string>();
   const mayAdd = person.mayDo !== 'view';
   // Whoever has to act on their words needs them first.
   const replies = request.timeline.flatMap((entry) =>
@@ -144,10 +149,10 @@ function Whole(props: {
     ? ((request.toDo === 'read-reply'
         ? replies.findLast(({ waitsToBeRead }) => waitsToBeRead)
         : undefined) ?? replies.at(-1))
-    : request.toDo === 'send-by-hand'
-      ? unclearAnswerTo(request, replies)
-      : undefined;
-  const words = useWords(person.id, above);
+    : ((request.toDo === 'send-by-hand' || request.toDo === 'check-letter'
+        ? unclearAnswerTo(request, replies)
+        : undefined) ?? (mayAdd ? spokenOf(replies, request.said?.replyId ?? about) : undefined));
+  const words = useWords(person.id, above, above !== undefined && canAskWithoutText(person, above));
   const isMissing = replies.some((reply) => !hasText(reply));
   const whole = useAnswer(
     ROUTES.person,
@@ -184,11 +189,49 @@ function Whole(props: {
     setNoted(undefined);
     onChanged(says);
   };
+  // Another reply can stand above by the time that the work for a press is over.
+  const wordsNow = useRef(words);
+  useEffect(() => {
+    wordsNow.current = words;
+  }, [words]);
   const textChanged = (says?: string) => {
-    if (words.state !== 'loading') void words.again();
+    if (wordsNow.current.state !== 'loading') void wordsNow.current.again();
     setTimesChanged((times) => times + 1);
     changed(says);
   };
+  const says = useMeaning(person, textChanged);
+  const readIn = above && readInOf(above, words);
+  const isAsked = request.toDo === 'read-reply' && mayBeAsked(person, above, words);
+  const meaning = (
+    reply: ReplyLine,
+    from: Loaded<ReplyAnswer>,
+    where: 'app' | 'mailbox' | undefined,
+    isRequestOld = false,
+  ): ReactElement => (
+    <Meaning
+      person={person}
+      request={request}
+      reply={reply}
+      words={from}
+      readIn={where}
+      isRequestOld={isRequestOld}
+      says={{
+        ...says,
+        say: (replyId, word, mark) => {
+          setAbout(replyId);
+          says.say(replyId, word, mark);
+        },
+      }}
+      again={async () => {
+        const [failure] = await Promise.all([
+          again(),
+          from.state === 'loading' ? undefined : from.again(),
+        ]);
+        return failure;
+      }}
+      onRead={changed}
+    />
+  );
   const openAnswer = () => {
     setNoted(undefined);
     setIsAdding(true);
@@ -204,15 +247,18 @@ function Whole(props: {
           {addText(above)}
         </Section>
       )}
-      <ToDoCard
-        person={person}
-        request={request}
-        reply={above}
-        readIn={above && readInOf(above, words)}
-        onAnswer={isAdding ? undefined : openAnswer}
-        again={again}
-        onChanged={changed}
-      />
+      {above === undefined ? null : meaning(above, words, readIn)}
+      {isAsked ? null : (
+        <ToDoCard
+          person={person}
+          request={request}
+          reply={above}
+          readIn={readIn}
+          onAnswer={isAdding ? undefined : openAnswer}
+          again={again}
+          onChanged={changed}
+        />
+      )}
       <OldLetter person={person} request={request} />
       <SetAsideByMove person={person} request={request} />
       <LetterNotSent person={person} request={request} />
@@ -269,6 +315,8 @@ function Whole(props: {
         addText={addText}
         changeText={changeText}
         timesChanged={timesChanged}
+        meaning={meaning}
+        again={again}
         onRead={changed}
       />
       <ForExperts request={request} />
@@ -281,6 +329,9 @@ const unclearAnswerTo = ({ waiting }: RequestAnswer, replies: readonly ReplyLine
   const day = waiting.find((letter) => letter.answeredUnclearly)?.answeredUnclearly?.at;
   return replies.findLast((reply) => reply.receivedAt === day && isNotClear(reply));
 };
+
+const spokenOf = (replies: readonly ReplyLine[], id: string | undefined) =>
+  id === undefined ? undefined : replies.find((reply) => reply.id === id);
 
 /** The words of the removal tool, as it wrote them. They are nowhere else. */
 function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElement {
@@ -299,6 +350,10 @@ function ForExperts({ request }: { readonly request: RequestAnswer }): ReactElem
   return (
     <Details summary={texts.details}>
       <Facts facts={facts.filter(({ value }) => value !== undefined)} />
+      {/* With `details` it was asked to answer, and the request goes on. */}
+      {request.said === undefined || request.said.meaning === 'details' ? null : (
+        <SmallText>{meaningTexts.stillWaits}</SmallText>
+      )}
       {notes.length === 0 ? null : (
         <Section title={texts.notes}>
           {isAnyCounted ? <SmallText>{texts.notesCounted}</SmallText> : null}

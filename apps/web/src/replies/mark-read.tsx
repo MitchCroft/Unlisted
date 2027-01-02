@@ -3,7 +3,7 @@ import { ROUTES, type PersonLine, type ReplyLine } from '@unlisted/core';
 import { useIsOwn } from '../navigation/account.js';
 import { useSaving, useServer } from '../server/use-server.js';
 import type { Failure } from '../ui/index.js';
-import { Button, Note, Problem } from '../ui/index.js';
+import { Button, Note, Press, Problem } from '../ui/index.js';
 import { isLost } from './look.js';
 import { texts } from './texts.js';
 
@@ -18,8 +18,10 @@ export function MarkRead(props: {
   /** `mailbox` where the page cannot show what they say. */
   readonly readIn: 'app' | 'mailbox';
   readonly onRead: (says?: string) => void;
+  /** For one of `Presses`: what it does, beside the button. */
+  readonly does?: string;
 }): ReactElement {
-  const { personId, replies, readIn, onRead } = props;
+  const { personId, replies, readIn, onRead, does } = props;
   const server = useServer();
   const isOwn = useIsOwn(personId);
   const { save } = useSaving();
@@ -45,19 +47,32 @@ export function MarkRead(props: {
       return undefined;
     });
   };
-  return (
+  const label = readIn === 'app' ? texts.markRead : texts.looked(replies.length, isOwn);
+  const came = (
     <>
-      <div>
-        <Button look={readIn === 'app' ? 'main' : 'plain'} onClick={press}>
-          {readIn === 'app' ? texts.markRead : texts.looked(replies.length, isOwn)}
-        </Button>
-      </div>
       {failure === undefined ? null : <Problem failure={failure} title={texts.notMarked} />}
       {lost !== all ? null : (
         <Note kind="error" title={texts.notKnownMarked}>
           <p>{texts.againOnce}</p>
         </Note>
       )}
+    </>
+  );
+  if (does !== undefined) {
+    return (
+      <Press label={label} does={does} onPress={press}>
+        {came}
+      </Press>
+    );
+  }
+  return (
+    <>
+      <div>
+        <Button look={readIn === 'app' ? 'main' : 'plain'} onClick={press}>
+          {label}
+        </Button>
+      </div>
+      {came}
     </>
   );
 }

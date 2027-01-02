@@ -91,6 +91,9 @@ import {
  * and the first one in May, so a time for the texts asks first when it is not long enough.
  * With `left-out`, she set the reminder to `Quiet Example Lists` aside. With `left-out=unclear` nobody can tell
  * any more whether she did, and with `left-out=over` the time after it is over too.
+ * With `meaning=reminder`, a reminder waits for `Test Address Book`, which did answer, and nobody can tell what that
+ * means. With `meaning=helper` whoever is there only helps her, so they cannot say it while the reminder waits.
+ * `meaning=fails` has the removal tool write no answer.
  * `messages=45` gives so many messages, and with `channels=none` they go nowhere outside. Each test message fails
  * with `test=not-reached`, or another problem.
  * Loading the page again leads to the real app, because the address is that of a page then.
@@ -433,6 +436,21 @@ if (leftOut !== null && zoe !== undefined) {
   }
   const why = leftOut === 'unclear' ? 'unclear' : 'left-out';
   keepRemindersBack(zoe, [{ ref: refOf(10), followUp: 'reminder' }], why);
+}
+const meaning = asked.get('meaning');
+if (meaning !== null && zoe !== undefined) {
+  if (meaning === 'helper') zoe.person.mayDo = 'manage';
+  if (meaning === 'fails') {
+    zoe.cannotAct = true;
+    zoe.actEnds = {
+      outcome: 'The removal tool wrote no answer to this company, so none waits here.',
+    };
+  } else {
+    const unclear = { kind: 'reminder', followUp: 'reminder' } as const;
+    const waiting = [waitingLetter(5, { ...unclear, answeredUnclearly: { at: day(20) } })];
+    zoe.letters = [...zoe.letters, ...waiting];
+    zoe.requests = zoe.requests.map((one) => (one.ref === refOf(5) ? { ...one, waiting } : one));
+  }
 }
 if (asked.has('invited')) giveInvitations(pretend.world);
 window.history.replaceState(null, '', asked.get('at') ?? '/');
