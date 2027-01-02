@@ -43,6 +43,8 @@ const EVERY_CHANGE: readonly (readonly [string, Change])[] = [
   ],
   ['testing it', (who, person = zoe) => service.test(who, person)],
   ['taking it away', (who, person = zoe) => service.remove(who, person)],
+  ['choosing to go by hand', (who, person = zoe) => service.chooseByHand(who, person, true)],
+  ['choosing not to go by hand', (who, person = zoe) => service.chooseByHand(who, person, false)],
 ];
 
 describe('[mail-connection] saving a mailbox', () => {
@@ -493,6 +495,7 @@ describe('[mail-connection] taking a mailbox away', () => {
       state: 'none',
       settings: undefined,
       test: { state: 'never' },
+      sendsByHand: true,
     });
     expect(world.noted()).toEqual(['mailbox-connected', 'mailbox-removed']);
   });
@@ -503,6 +506,72 @@ describe('[mail-connection] taking a mailbox away', () => {
     world.noted();
     expect(await service.remove(owner, zoe)).toEqual({ ok: true });
     expect(world.noted()).toEqual([]);
+  });
+});
+
+describe('[mailbox] sending every letter by hand', () => {
+  const byHand = async () => mailboxOf(await service.find(owner, zoe)).sendsByHand;
+  const choose = (yes: boolean) => service.chooseByHand(owner, zoe, yes);
+
+  it('is no choice of anybody at first, and can be switched on and off', async () => {
+    expect(await byHand()).toBeUndefined();
+    expect(mailboxOf(await choose(true))).toMatchObject({ state: 'none', sendsByHand: true });
+    expect(await byHand()).toBe(true);
+    expect(mailboxOf(await choose(false))).not.toHaveProperty('sendsByHand');
+    expect(await byHand()).toBeUndefined();
+  });
+
+  it('is in the audit trail each time that it changes, and not when it stays as it was', async () => {
+    await choose(false);
+    for (const yes of [true, true, false, false]) await choose(yes);
+    expect(world.audit.written).toMatchObject(
+      [true, false].map((on) => ({
+        ...{ action: 'sending-by-hand-switched', details: { on } },
+        ...{ personId: zoe, accountId: owner.accountId },
+      })),
+    );
+  });
+
+  it('ends when a mailbox is connected, whatever its test says', async () => {
+    await choose(true);
+    world.noted();
+    expect(mailboxOf(await save())).not.toHaveProperty('sendsByHand');
+    expect((await world.people.find(zoe))?.sendsByHand).toBe(false);
+    expect(world.noted()).toEqual(['mailbox-connected']);
+  });
+
+  it('stays when a mailbox is refused', async () => {
+    await choose(true);
+    expect(reasonOf(await save({ password: '' }))).toBe('invalid');
+    expect(await byHand()).toBe(true);
+  });
+
+  it('is no choice while a mailbox is connected, and changes nothing about that one', async () => {
+    await connect();
+    world.noted();
+    const before = await stored();
+    expect(mailboxOf(await choose(true))).toMatchObject({ state: 'saved' });
+    expect(await byHand()).toBeUndefined();
+    expect(await stored()).toEqual(before);
+    expect((await world.people.find(zoe))?.sendsByHand).toBe(false);
+    expect(world.noted()).toEqual([]);
+  });
+
+  it('is what somebody does who takes the mailbox away, and not who has none to take', async () => {
+    await service.remove(owner, zoe);
+    expect(await byHand()).toBeUndefined();
+    await connect();
+    await service.remove(owner, zoe);
+    expect(await byHand()).toBe(true);
+  });
+
+  it('is not counted beside a mailbox, also when both are stored', async () => {
+    await connect();
+    await world.people.rememberByHand(zoe, true);
+    expect(await byHand()).toBeUndefined();
+    expect(await service.sendsByHand(zoe)).toBe(false);
+    for (const { id } of await stored()) await world.store.removeMailConnection(zoe, id);
+    expect(await service.sendsByHand(zoe)).toBe(true);
   });
 });
 

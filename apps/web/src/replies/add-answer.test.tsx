@@ -106,9 +106,12 @@ describe('[add-answer] an answer that Unlisted did not find', () => {
     expect(pretend.world.of(ZOE).runs[0]?.kind).toBe('read_replies');
   });
 
-  it('offers no look without a mailbox', async () => {
+  it.each([
+    ['without a mailbox', { stuck: 'no-mailbox' }],
+    ['to somebody who sends every letter by hand', { sendsByHand: true }],
+  ] as const)('offers no look %s', async (_who, work) => {
     await adding(10, (of) => {
-      of.work = { stuck: 'no-mailbox' };
+      of.work = work;
     });
     expect(pane()).not.toHaveTextContent('Look for it first');
     expect(inPane().queryByRole('button', { name: 'Check now' })).toBeNull();

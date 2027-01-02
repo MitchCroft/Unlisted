@@ -756,6 +756,7 @@ describe.each([
           profileVersion: 0,
           consent: undefined,
           isSetUp: false,
+          sendsByHand: false,
         });
         expect(await repository.listWithoutFolder()).toEqual([old]);
         const [row] = await database.db.select().from(database.schema.person);

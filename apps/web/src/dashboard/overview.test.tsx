@@ -29,7 +29,7 @@ const pane = () => screen.getByRole('region', { name: 'What you chose' });
 const work = (
   more: Pick<
     Partial<Overview>,
-    'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies' | 'isHistoryLarge'
+    'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies' | 'isHistoryLarge' | 'sendsByHand'
   >,
 ) => {
   const pretend = new PretendServer();
@@ -450,6 +450,73 @@ describe('[dashboard] why somebody cannot go on', () => {
     await openApp(`/people/${ZOE}`, work({ stuck: 'on-hold', hold }));
     expect(document.body).toHaveTextContent('Please tell your admin.');
     expect(document.body).toHaveTextContent(/The work for these requests is on hold\s*Unlisted/);
+  });
+});
+
+describe('[overview] somebody who chose to send every letter by hand', () => {
+  const byHand = (more: Parameters<typeof work>[0] = {}) => {
+    const pretend = work({ sendsByHand: true, ...more });
+    const of = pretend.world.of(ZOE);
+    of.sendsByHand = true;
+    of.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
+    return pretend;
+  };
+  const main = () => screen.getByRole('main');
+  const CALM = /You send every letter yourself\. So Unlisted reads no replies/;
+
+  it('is not warned about a mailbox, and reads what does not happen and how to change it', async () => {
+    await openApp(`/people/${ZOE}`, byHand());
+    expect(main()).not.toHaveTextContent(/No mailbox is connected/);
+    expect(screen.queryByRole('link', { name: 'Connect a mailbox' })).toBeNull();
+    expect(main()).toHaveTextContent(CALM);
+    expect(main()).toHaveTextContent(/and writes no reminders by itself/);
+    expect(within(main()).getByRole('link', { name: 'Change how letters go' })).toHaveAttribute(
+      'href',
+      `/people/${ZOE}/set-up#your-mailbox`,
+    );
+    // What there is to do is all there.
+    expect(things()).toHaveLength(6);
+  });
+
+  it('is offered no look for replies, and hears nothing of one that failed before', async () => {
+    const pretend = byHand();
+    pretend.world.of(ZOE).runs = [
+      { ...run('run-9', 'read_replies'), state: 'failed', outcome: 'No mailbox.' },
+    ];
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(screen.queryByRole('button', { name: 'Check now' })).toBeNull();
+    expect(main()).not.toHaveTextContent('No mailbox.');
+  });
+
+  it('still sees everything else that stops the work', async () => {
+    await openApp(`/people/${ZOE}`, byHand({ stuck: 'no-consent', damaged: 2 }));
+    expect(main()).toHaveTextContent(/agreement is missing/i);
+    expect(main()).toHaveTextContent('2 requests cannot be read');
+    expect(main()).toHaveTextContent(CALM);
+  });
+
+  it('is promised no replies and no reminders before the first letter', async () => {
+    const pretend = byHand();
+    pretend.world.of(ZOE).requests = [];
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(heading('What happens then', 2)).toBeInTheDocument();
+    expect(main()).not.toHaveTextContent('Unlisted reads the replies');
+    expect(main()).not.toHaveTextContent('a reminder is written');
+    expect(main()).toHaveTextContent('You send them from your own mail');
+  });
+
+  it('is the owner, and a helper reads the same without the way to change it', async () => {
+    const pretend = byHand();
+    pretend.world.of(ZOE).person.mayDo = 'manage';
+    await openApp(`/people/${ZOE}`, pretend);
+    expect(main()).toHaveTextContent('Every letter is sent by hand here. So Unlisted reads no');
+    expect(screen.queryByRole('link', { name: 'Change how letters go' })).toBeNull();
+    expect(main()).toHaveTextContent('Only whoever added Zoe Example can change that.');
+  });
+
+  it('is nobody who has not chosen it: the page says nothing of it', async () => {
+    await openApp(`/people/${ZOE}`);
+    expect(main()).not.toHaveTextContent(CALM);
   });
 });
 

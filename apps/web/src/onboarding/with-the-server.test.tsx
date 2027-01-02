@@ -91,5 +91,8 @@ describe('[onboarding] the set-up with the real server', { timeout: 60_000 }, ()
     }, SOON);
     const main = await screen.findByRole('main', undefined, SOON);
     expect(await within(main).findByRole('heading', { level: 1 }, SOON)).toBeVisible();
+    // The server remembers what was chosen, so nothing is missing.
+    await within(main).findByText(/You send every letter yourself/, undefined, SOON);
+    expect(main).not.toHaveTextContent('No mailbox is connected');
   });
 });

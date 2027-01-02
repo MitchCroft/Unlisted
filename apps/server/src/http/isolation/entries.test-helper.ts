@@ -176,6 +176,7 @@ export const ENTRIES: Entries = {
     who: 'owner',
     body: { mailboxes: ['INBOX', 'Junk'] },
   },
+  'PUT /api/people/:personId/mailbox/by-hand': { who: 'owner', body: { byHand: true } },
   'POST /api/people/:personId/mailbox/test': { who: 'owner' },
   'DELETE /api/people/:personId/mailbox': { who: 'owner' },
 
