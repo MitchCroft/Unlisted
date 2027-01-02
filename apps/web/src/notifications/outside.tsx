@@ -95,8 +95,11 @@ function Channels(props: {
   const { channels, appServer, damaged } = answer;
   const [said, setSaid] = useState<string>();
   /** Only here, and gone with the page: nobody can ask for it again. */
-  const [made, setMade] = useState<{ readonly server: string; readonly topic: string }>();
-  useUnsaved(made !== undefined);
+  const [made, setMade] = useState<
+    readonly { readonly id: number; readonly server: string; readonly topic: string }[]
+  >([]);
+  const madeBefore = useRef(0);
+  useUnsaved(made.length > 0);
   const [isAdding, setIsAdding] = useState(false);
   const news = useRef<HTMLDivElement>(null);
   const begin = useRef<HTMLDivElement>(null);
@@ -117,15 +120,17 @@ function Channels(props: {
         <div ref={news} tabIndex={-1}>
           <Outcome>{said}</Outcome>
         </div>
-        {made === undefined ? null : (
+        {made.map(({ id, server, topic }) => (
           <MadeTopic
-            {...made}
+            key={id}
+            server={server}
+            topic={topic}
             onDone={() => {
-              setMade(undefined);
+              setMade((all) => all.filter((one) => one.id !== id));
               news.current?.focus();
             }}
           />
-        )}
+        ))}
         {damaged === 0 ? null : (
           <Note kind="warning" isQuiet title={texts.damaged(damaged)}>
             {texts.damagedText}
@@ -164,7 +169,11 @@ function Channels(props: {
             again={again}
             onAdded={(server, topic) => {
               say(texts.added);
-              setMade(topic === undefined ? undefined : { server, topic });
+              if (topic !== undefined) {
+                madeBefore.current += 1;
+                const id = madeBefore.current;
+                setMade((all) => [...all, { id, server, topic }]);
+              }
               setIsAdding(false);
             }}
             onCancel={

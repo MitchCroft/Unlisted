@@ -239,6 +239,8 @@ function SetUp(props: {
       ...(person?.setUp === 'none' ? { says: texts.done } : {}),
     },
   ];
+  // Somebody who leaves out what is optional has still done everything.
+  const counted = steps.filter(({ id }) => id !== ALERTS);
   const back =
     personId === undefined
       ? canGoBack
@@ -250,7 +252,7 @@ function SetUp(props: {
     <StepsFrame
       name={texts.parts}
       steps={steps}
-      count={texts.count(steps.filter(({ done }) => done).length, steps.length)}
+      count={texts.count(counted.filter(({ done }) => done).length, counted.length)}
       foot={texts.foot}
       beside={{
         title: texts.letter,
@@ -267,7 +269,7 @@ function SetUp(props: {
       }}
     >
       <PageTitle
-        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(steps.length)}
+        lead={asked === undefined && forOther ? texts.leadOther : texts.lead(counted.length)}
       >
         {title}
       </PageTitle>

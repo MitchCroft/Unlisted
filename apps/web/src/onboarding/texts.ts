@@ -7,7 +7,7 @@ export const texts = {
   tabTitle: 'Set-up',
   titleOf: (name: string) => `The set-up of ${name}`,
   lead: (parts: number) =>
-    `${COUNTS[parts] ?? String(parts)} short parts, all on this page. Nothing is sent before you have checked it.`,
+    `${COUNTS[parts] ?? String(parts)} short parts and one that is optional, all on this page. Nothing is sent before you have checked it.`,
   titleDamaged: 'Enter the details again',
   leadOther:
     'For somebody you answer for, such as a child or a parent. An adult who can decide for themselves is better off with an account of their own, and can share it with you.',
