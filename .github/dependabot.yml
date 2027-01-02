@@ -26,3 +26,13 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 3
+  # Node in the Dockerfile. Its tag also names the Debian, and Dependabot compares only tags that end
+  # alike, so that stays. Postgres is changed by hand, in docker-compose.postgres.yml and in ci.yml.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    ignore:
+      # The owner decides about a new main version.
+      - dependency-name: node
+        update-types: ['version-update:semver-major']
