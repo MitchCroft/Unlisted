@@ -94,7 +94,7 @@ export class UnreadableLinkError extends DatabaseError {
 }
 
 /**
- * The links that work once. Every method that changes something does it in one step, which takes turns with
+ * The links that work once. `add`, `use` and `withdraw` each do everything in one step, which takes turns with
  * every other change of accounts, whichever process makes it. So what was found in it is still true when the
  * change is made. An entry that `checkAuditEntry` refuses undoes the whole step.
  *
@@ -140,6 +140,9 @@ export interface LinkRepository<Change, Refusal extends string> {
     }) => NewAuditEntry,
   ): Promise<'withdrawn' | 'no-such-link' | 'not-allowed'>;
   list(): Promise<LinkList>;
-  /** Deletes them, and returns how many there were. */
+  /**
+   * Deletes them, and returns how many there were. Waits for nobody and writes nothing into the audit trail: no
+   * link that it deletes lets anybody in, whatever else happens at that moment.
+   */
   removeOver(over: LinksOver): Promise<number>;
 }

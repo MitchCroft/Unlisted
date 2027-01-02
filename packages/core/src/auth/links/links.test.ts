@@ -55,10 +55,7 @@ async function made(asked: LinkToMake) {
 }
 const renames =
   (displayName = 'Changed') =>
-  ({ account }: OpenLink) => {
-    const accountId = account?.id ?? ann;
-    return { change: { accountId, displayName }, accountId };
-  };
+  ({ account }: OpenLink) => ({ accountId: account?.id ?? ann, displayName });
 const use = (purpose: LinkPurpose, token: Secret, displayName?: string, from = FROM) =>
   links.use({ token, purpose, from }, renames(displayName));
 const nameOfAnn = () => app.data.accounts.get(ann)?.displayName;
@@ -303,8 +300,9 @@ describe('[links] opening and using', () => {
     const { token } = await made(samples['new-password']);
     const other = admin.accountId;
     await expect(
+      // The account that is changed is the one that is compared, so nobody can name another one for the trail.
       links.use({ token, purpose: 'new-password', from: FROM }, () => ({
-        ...{ change: { accountId: other, displayName: 'Changed' }, accountId: other },
+        ...{ accountId: other, displayName: 'Changed' },
       })),
     ).rejects.toThrow('This link is for another account');
     expect(app.data.accounts.get(other)?.displayName).toBe('Ann Example');
@@ -322,7 +320,7 @@ describe('[links] opening and using', () => {
     expect(await use('invitation', token)).toEqual(wait);
     expect((await links.look({ token, from: '192.0.2.2' })).ok).toBe(true);
     const lines = () => app.logger.entries.filter(({ message }) => message.includes('link'));
-    expect(lines()).toHaveLength(1);
+    expect(lines()).toEqual([expect.objectContaining({ fields: { problemCode: 'SIGNIN-18' } })]);
     expect(app.logger.contains('marker')).toBe(false);
     expect(app.logger.contains(FROM)).toBe(false);
     await app.timers.advance(HOUR);

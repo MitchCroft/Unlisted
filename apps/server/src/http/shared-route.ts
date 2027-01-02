@@ -49,6 +49,7 @@ interface Params {
   readonly ref?: string;
   readonly replyId?: string;
   readonly account?: string;
+  readonly invitation?: string;
 }
 
 /** What somebody who is signed in sent to a route. */

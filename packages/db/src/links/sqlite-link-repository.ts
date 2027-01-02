@@ -19,6 +19,7 @@ import { isTaken, toAccount } from '../accounts/account-row.js';
 import {
   alone,
   answered,
+  isLoginTaken,
   record,
   type Database,
   type Transaction,
@@ -48,7 +49,9 @@ export class SqliteLinkRepository<Change, Refusal extends string> implements Lin
       const all = allAccounts(tx);
       const { account: own, isMakerAdmin } = toFound(link, all);
       const loginName = loginNameOf(email ?? '');
-      const isAddressTaken = loginName !== undefined && isTaken(loginName, all, accountId);
+      const isAddressTaken =
+        loginName !== undefined &&
+        (isTaken(loginName, all, accountId) || isLoginTaken(tx, loginName, accountId));
       const reason = whyNot({ account: own, isMakerAdmin, isAddressTaken });
       if (reason !== undefined) return reason;
       const others = tx

@@ -32,6 +32,7 @@ import {
   credentialRepositoryFor,
   type SqliteAppDatabase,
 } from '@unlisted/db';
+import { RandomTokenGenerator } from '@unlisted/auth-local';
 import { eq } from 'drizzle-orm';
 import { NodeTextHash } from '../../infrastructure/node-text-hash.js';
 import {
@@ -45,6 +46,7 @@ import {
   mailSettingsOf,
   waitingLetterOf,
   type Household,
+  type Things,
 } from './callers.test-helper.js';
 
 /**
@@ -58,6 +60,9 @@ import {
 
 /** Of every account. */
 export const PASSWORD = 'marker horse battery staple';
+
+/** What stands behind the # of the link that somebody was invited with. */
+export const invitationTokenOf = ({ invitation }: Things): string => `token-of-${invitation}`;
 
 export async function store(
   database: SqliteAppDatabase,
@@ -86,6 +91,20 @@ export async function store(
     });
   }
   for (const its of HOUSEHOLDS) await storeHousehold(database, its, secretBox);
+  // By an admin who asks for nothing here, so that it is clear that using one is about nobody else.
+  const madeBy = 'eeeeeeee-0000-4000-8000-000000000001';
+  await db.insert(schema.account).values({
+    ...{ id: madeBy, displayName: 'Whoever invites', email: 'whoever.invites@example.org' },
+    ...{ role: 'admin', status: 'active', createdAt: NOW, updatedAt: NOW },
+  });
+  for (const { name, things } of HOUSEHOLDS) {
+    await db.insert(schema.accountLink).values({
+      ...{ id: things.invitation, purpose: 'invitation', email: `invited-${name}@example.org` },
+      tokenHash: new RandomTokenGenerator().hashOf(new Secret(invitationTokenOf(things))),
+      ...{ sentByMail: false, madeBy, madeAt: NOW },
+      ...{ endsAt: new Date(NOW.getTime() + 86_400_000) },
+    });
+  }
   const { host, port } = mailSettingsOf('').sending;
   await createAllowedMailServers(database).add({ host, port, use: 'sending' });
 }

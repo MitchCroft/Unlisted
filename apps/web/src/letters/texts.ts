@@ -57,6 +57,9 @@ type NotSaid = Known<
   // The page "Accounts" of the admins
   | 'last-admin'
   | 'service-decides'
+  // Invitations, and the page of a link
+  | 'link-over'
+  | 'address-has-account'
   // The page "Servers" of the admins
   | 'confirm-take-back'
 >;

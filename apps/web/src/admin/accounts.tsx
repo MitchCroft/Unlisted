@@ -2,12 +2,13 @@ import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { ROUTES, type AccountAnswer, type AccountsAnswer } from '@unlisted/core';
 import { useOwnSession, useSignedOut } from '../auth/use-who.js';
 import { useAccount } from '../navigation/account.js';
-import { ACCOUNTS } from '../navigation/places.js';
+import { ACCOUNTS, INVITATIONS } from '../navigation/places.js';
 import { OwnFrame } from '../navigation/person-frame.js';
 import { UnknownPage } from '../pages/unknown-page.js';
 import { useAnswer, useSaving, useServer, type Again, type Loaded } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
 import {
+  AppLink,
   Button,
   Buttons,
   Columns,
@@ -39,9 +40,19 @@ export function Accounts(): ReactElement {
       <Columns
         list={
           <WhenLoaded from={loaded} what={texts.what}>
-            {({ accounts }) => (
+            {({ accounts, takesPasswords }) => (
               <>
                 <PageTitle lead={texts.lead}>{texts.title}</PageTitle>
+                {takesPasswords ? (
+                  <Buttons>
+                    <AppLink
+                      href={INVITATIONS}
+                      className="ui-button ui-button-plain ui-button-normal"
+                    >
+                      {texts.invite}
+                    </AppLink>
+                  </Buttons>
+                ) : null}
                 <Rows name={texts.title}>
                   {inOrder(accounts, who.id).map((its) => (
                     <Row

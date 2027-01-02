@@ -16,7 +16,12 @@ import type {
 } from '@unlisted/core';
 import { desc, eq, inArray, lte, or } from 'drizzle-orm';
 import { isTaken, toAccount } from '../accounts/account-row.js';
-import { inTurn, record, type Transaction } from '../accounts/postgres-account-steps.js';
+import {
+  inTurn,
+  isLoginTaken,
+  record,
+  type Transaction,
+} from '../accounts/postgres-account-steps.js';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, accountLink } from '../schema/postgres.js';
 import type { LinkChanges } from './link-changes.js';
@@ -43,7 +48,9 @@ export class PostgresLinkRepository<Change, Refusal extends string> implements L
       const all = await allAccounts(tx);
       const { account: own, isMakerAdmin } = toFound(link, all);
       const loginName = loginNameOf(email ?? '');
-      const isAddressTaken = loginName !== undefined && isTaken(loginName, all, accountId);
+      const isAddressTaken =
+        loginName !== undefined &&
+        (isTaken(loginName, all, accountId) || (await isLoginTaken(tx, loginName, accountId)));
       const reason = whyNot({ account: own, isMakerAdmin, isAddressTaken });
       if (reason !== undefined) return reason;
       const others = await tx

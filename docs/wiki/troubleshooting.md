@@ -1722,7 +1722,7 @@ If people have signed in through the service before, look what has changed in th
 **What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. If the message is about signing out, the address for that (`end_session_endpoint`) cannot be used: the person is signed out of Unlisted, and may still be signed in at the service. `problem` says what it was:
 
 - `no-email`: there is no email address in the answer.
-- `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it.
+- `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it. When somebody connects their account, it can also be the time of their sign-in (`auth_time`): it has not come yet.
 - `proof-not-signed` or `proof-algorithm`: the service signs its answers in a way that Unlisted does not accept.
 - `proof-time`: the clocks of the two computers are more than 30 seconds apart.
 - `code-refused`: the service did not know the code that it had given out a moment before.
@@ -1734,7 +1734,7 @@ If people have signed in through the service before, look what has changed in th
 **How to fix it.** What to do depends on `problem`:
 
 - `no-email`: give the person an address in the service, and have `email` among the scopes. If the address is in another field, name that one in `OIDC_EMAIL_CLAIM`.
-- `claim-unusable`: look at the fields that are set for the email address, the name and the groups.
+- `claim-unusable`: look at the fields that are set for the email address, the name and the groups. If these are right, look whether the clocks of the service are right, and whether it gives `auth_time` in seconds.
 - `proof-not-signed` or `proof-algorithm`: choose a signing key for Unlisted in the service, of the kind RS256 or ES256. Without one, some services sign with the client secret, which Unlisted does not accept.
 - `proof-time`: let both computers set their clocks over the network.
 - For the others, look into the log of the service at the same time.
@@ -1796,14 +1796,17 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 
 ### SIGNIN-16: An account could not be connected with somebody from the sign-in service
 
-**What it means.** Somebody signed in with the service and gave the right password of an account here. But each account goes with one person of the service, and each person with one account. `why` says which of the two stood in the way. Nothing was changed.
+**What it means.** Somebody wanted to connect an account here with the service, and it was refused. Nothing was changed. Each account goes with one person of the service, and each person with one account. Under "Your account", it also takes a new sign-in at the service. `why` says what stood in the way:
 
 - `person-has-account`: whoever signed in at the service has another account here already.
 - `account-has-service`: the account is connected with somebody else of the service already.
+- `not-anew-to-connect`: the service let them through with a sign-in from before, and did not ask them again. So it could have been whoever used the service last in this browser.
 
-**How to check.** Ask them whether they have two accounts here, or two at the service. That is the usual reason.
+**How to check.** `not-anew-to-connect` can happen once to anybody. Let them try again after a minute. For the other two, ask them whether they have two accounts here, or two at the service. That is the usual reason.
 
-**How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
+**How to fix it.** If `not-anew-to-connect` goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question. The rest is for the other two.
+
+If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
 
 If it has no password, they [choose one](sign-in-service.md#choose-a-password-for-an-account-from-the-service) first, which needs passwords to be on. It has none when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. Everything in the first account is still there, and its password works.
 
@@ -1826,6 +1829,20 @@ To spare others that: **if the address in the service is another one, sign in wi
 - `not-anew`: if it goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question.
 - `another-person`: they sign in at the service with the account that is shown under "Your account".
 - `address-taken`: find out whose the other account is. If both are the same person's, they go on with the one that has the password.
+
+### SIGNIN-18: A link from Unlisted does not work, or not any more
+
+**What it means.** Somebody opened a link from Unlisted, for example an invitation, and it does nothing. Each link works once, and only for some time: an invitation for 7 days. It also ends when an admin withdraws it or makes a newer one for the same address, and when the admin who made it is no admin any more or is switched off. The page does not say which of these it was, because whoever opened it may be a stranger. Nothing was changed.
+
+The entry in the log comes once an hour at most, and never has the link in it.
+
+**How to check.** As an admin, open "Accounts" and then "Invite somebody". The list there has every invitation with how long it still works. If it is not in the list, it was used or withdrawn. If it was used, there is an account with that address in the list of accounts.
+
+Look also at the link itself. Some programs cut a long link off where a line ends, so copy all of it, with everything behind the `#`. Opening a link uses nothing up: only the button on the page does.
+
+**How to fix it.** Make a new link for the same address, and pass that on. If the link was used and nobody knows by whom, switch that account off in the list of accounts.
+
+If there are many of these entries, somebody may be trying out links. They cannot be guessed, and after ten that do not work, everybody from the same address has to wait.
 
 ## Messages outside Unlisted
 

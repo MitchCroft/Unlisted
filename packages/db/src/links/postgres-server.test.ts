@@ -1,4 +1,12 @@
-import type { AccountId, AccountRepository, LinkRepository } from '@unlisted/core';
+import { randomUUID } from 'node:crypto';
+import {
+  asAccountId,
+  type AccountId,
+  type AccountRepository,
+  type LinkChange,
+  type LinkRefusal,
+  type LinkRepository,
+} from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
@@ -6,7 +14,7 @@ import { createAccountRepository } from '../accounts/index.js';
 import { PASSWORD_ONLY, ann, ben, cas, entry, local } from '../accounts/test-support.js';
 import { connectPostgres, preparePostgres } from '../postgres.js';
 import { APP } from '../test-support.js';
-import { linkRepositoryWith } from './index.js';
+import { createLinkRepository, linkRepositoryWith } from './index.js';
 import { TEST_CHANGES, type TestChange, type TestRefusal } from './test-change.js';
 import { newLink, usesOnce } from './test-support.js';
 
@@ -19,6 +27,8 @@ const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 interface App {
   readonly accounts: AccountRepository;
   readonly links: LinkRepository<TestChange, TestRefusal>;
+  /** What the app itself does with a link. */
+  readonly ownLinks: LinkRepository<LinkChange, LinkRefusal>;
 }
 
 /** A new database with two processes on it, each with connections of its own. It is gone afterwards. */
@@ -44,6 +54,7 @@ async function withProcesses(
       database,
       accounts: createAccountRepository(database, APP.clock),
       links: linkRepositoryWith(database, APP.clock, TEST_CHANGES),
+      ownLinks: createLinkRepository(database, APP.clock),
     };
   };
   try {
@@ -113,6 +124,37 @@ describe
             two.links.add(newLink(`${hash}-b`), entry(), byAdmin),
           ]);
           expect((await one.links.list()).links).toHaveLength(1);
+        }
+      });
+    });
+
+    it('[invitation] makes one account when an admin adds the same address at the same moment', async () => {
+      await withProcesses(isolation, async (one, two) => {
+        for (const hash of rounds) {
+          const email = `${hash}@example.org`;
+          const invited = { purpose: 'invitation', accountId: undefined, email } as const;
+          await one.ownLinks.add(newLink(hash, invited), entry(), byAdmin);
+          const [byLink, byHand] = [asAccountId(randomUUID()), asAccountId(randomUUID())];
+          const [used, added] = await Promise.all([
+            one.ownLinks.use(hash, ({ link }) => ({
+              change: {
+                ...{ kind: 'add-account', accountId: byLink, displayName: 'Kim Example', email },
+                ...{ loginName: email, passwordHash: 'hash', addressKnownBy: 'admin' },
+              },
+              entry: entry(undefined, {
+                action: 'link-used',
+                details: { link: link.id, account: byLink, purpose: 'invitation' },
+              }),
+            })),
+            two.accounts.addLocal(local(byHand, { email, loginName: email }), entry()),
+          ]);
+          const there = [await one.accounts.find(byLink), await one.accounts.find(byHand)];
+          expect(there.filter((account) => account !== undefined)).toHaveLength(1);
+          expect(there[0] === undefined).toBe(added === 'added');
+          // The link is still there if it did nothing.
+          const left = (await one.ownLinks.list()).links.filter(({ link }) => link.email === email);
+          expect(left).toHaveLength(there[0] === undefined ? 1 : 0);
+          expect(JSON.stringify(used)).toContain(there[0] === undefined ? 'refused' : 'used');
         }
       });
     });

@@ -1,10 +1,11 @@
 import { CONSENT_WORDINGS } from '@unlisted/core';
-import { HOUSEHOLDS, type Things } from './callers.test-helper.js';
+import { ANN, HOUSEHOLDS, type Things } from './callers.test-helper.js';
 import type { Entries } from './check-route.test-helper.js';
 import {
   PASSWORD,
   afterTheSetUp,
   formOf,
+  invitationTokenOf,
   withAComplaint,
   withAReminderLeftOut,
   withAFailedLook,
@@ -64,6 +65,23 @@ export const ENTRIES: Entries = {
     changesNothing: 'All accounts here are active. The tests of the route have a disabled one',
   },
   'POST /api/admin/accounts/:account/role': { who: 'admin', body: { role: 'admin' } },
+
+  'GET /api/admin/invitations': { who: 'admin' },
+  'POST /api/admin/invitations': { who: 'admin', body: { email: 'zoe@example.org' } },
+  'POST /api/admin/invitations/:invitation/withdraw': { who: 'admin' },
+  'POST /api/links/look': {
+    who: 'anyone',
+    body: { token: invitationTokenOf(ANN.things) },
+    changesNothing: 'Mail programs open links by themselves, so looking at one must not use it up',
+  },
+  'POST /api/links/invitation': {
+    who: 'anyone',
+    body: {
+      token: invitationTokenOf(ANN.things),
+      displayName: 'Zoe Example',
+      password: 'a long enough password',
+    },
+  },
 
   'GET /api/admin/mail-servers': { who: 'admin' },
   'POST /api/admin/mail-servers': {

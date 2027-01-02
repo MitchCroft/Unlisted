@@ -30,19 +30,20 @@
 
 **The words are fixed** (`SERVICE_OUTCOMES`), and the page has a sentence for each. What the service wrote into the address (`error_description`) is never shown, because anybody can write it. Anybody can also send a link with such a word. It only shows a sentence.
 
-| Word             | When                                                                                                                               |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
-| `again`          | The login took too long, was used, or did not begin in this browser                                                                |
-| `denied`         | The service did not let the person through, or they said no                                                                        |
-| `wait`           | Too many tries without an account                                                                                                  |
-| `no-access`      | The groups, a disabled account, and everything else that only others can change                                                    |
-| `no-account`     | They may come in, but get no account by themselves                                                                                 |
-| `address-taken`  | An account has their address ([decision 0035](0035-connecting-accounts.md))                                                        |
-| `disconnected`   | They have disconnected their account from the service ([decision 0035](0035-connecting-accounts.md))                               |
-| `time-unknown`   | For a first password: the service does not say when they signed in ([decision 0035](0035-connecting-accounts.md#a-first-password)) |
-| `not-anew`       | For a first password: the service let them through without a new sign-in                                                           |
-| `another-person` | For a first password: somebody else signed in there                                                                                |
-| `not-possible`   | The service or a setting is at fault. The log says which                                                                           |
+| Word                  | When                                                                                                                               |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `again`               | The login took too long, was used, or did not begin in this browser                                                                |
+| `denied`              | The service did not let the person through, or they said no                                                                        |
+| `wait`                | Too many tries without an account                                                                                                  |
+| `no-access`           | The groups, a disabled account, and everything else that only others can change                                                    |
+| `no-account`          | They may come in, but get no account by themselves                                                                                 |
+| `address-taken`       | An account has their address ([decision 0035](0035-connecting-accounts.md))                                                        |
+| `disconnected`        | They have disconnected their account from the service ([decision 0035](0035-connecting-accounts.md))                               |
+| `time-unknown`        | For a first password: the service does not say when they signed in ([decision 0035](0035-connecting-accounts.md#a-first-password)) |
+| `not-anew`            | For a first password: the service let them through without a new sign-in                                                           |
+| `another-person`      | For a first password: somebody else signed in there                                                                                |
+| `not-anew-to-connect` | For connecting under "Your account": the service let them through without a new sign-in                                            |
+| `not-possible`        | The service or a setting is at fault. The log says which                                                                           |
 
 ## What the pages do
 

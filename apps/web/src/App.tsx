@@ -1,6 +1,8 @@
 import { useState, type ReactElement } from 'react';
 import { Accounts, OneAccount } from './admin/accounts.js';
 import { texts as accountTexts } from './admin/accounts-texts.js';
+import { InvitationsPage } from './admin/invitations.js';
+import { texts as invitationTexts } from './admin/invitations-texts.js';
 import { PeopleOnHold, PersonOnHold } from './admin/on-hold.js';
 import { StartCheck } from './admin/start-check.js';
 import { Servers } from './admin/servers.js';
@@ -22,10 +24,12 @@ import { texts as dashboardTexts } from './dashboard/texts.js';
 import { LettersByHand } from './letters/by-hand.js';
 import { SentLetters } from './letters/sent.js';
 import { texts as letterTexts } from './letters/texts.js';
+import type { LinkInAddress } from './links/link-in-address.js';
 import { useAccount } from './navigation/account.js';
 import { CHECK_LETTERS, COMPLAIN, GROUPS, ownPerson, pageOf } from './navigation/people.js';
 import {
   ACCOUNTS,
+  INVITATIONS,
   ON_HOLD,
   SERVERS,
   SIGN_IN,
@@ -77,6 +81,7 @@ const screens: readonly Screen[] = [
     title: accountTexts.title,
     show: ({ account = '' }) => <OneAccount key={account} accountId={account} />,
   },
+  { address: INVITATIONS, title: invitationTexts.title, show: () => <InvitationsPage /> },
   { address: SIGN_IN, title: signInTexts.title, show: () => <SignInSettings /> },
   { address: SERVERS, title: serverTexts.title, show: () => <Servers /> },
   { address: ON_HOLD, title: adminTexts.title, show: () => <PeopleOnHold /> },
@@ -163,6 +168,8 @@ export function App(props: {
   readonly tabs: OtherTabs;
   /** Sends the browser to an address outside of the app, for the sign-in service. */
   readonly leaveTo: LeaveTo;
+  /** Takes the secret of a link out of the address. It has to be there before anything is drawn. */
+  readonly links: LinkInAddress;
 }): ReactElement {
   return (
     <SignedIn {...props}>

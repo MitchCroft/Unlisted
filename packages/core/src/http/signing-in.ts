@@ -113,6 +113,8 @@ export const SERVICE_OUTCOMES = [
   'not-anew',
   /** The same, and somebody else signed in there than the one whose account this is. */
   'another-person',
+  /** They wanted to connect their account, and the service let them through without signing in again. */
+  'not-anew-to-connect',
   /** Something is wrong that they cannot change. The log says what. */
   'not-possible',
 ] as const;
