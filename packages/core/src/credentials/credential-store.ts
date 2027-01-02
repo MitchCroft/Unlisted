@@ -186,6 +186,26 @@ export class CredentialStore {
     await this.repository.saveChannelSecret(accountId, channelId, sealed);
   }
 
+  /**
+   * Replaces the settings and the secret of a channel. They always change together, as those of a mailbox do:
+   * otherwise another address would be sent the secret from before. False when the account has no such channel.
+   */
+  changeChannel(
+    accountId: AccountId,
+    channelId: string,
+    {
+      settings,
+      secret,
+    }: {
+      readonly settings: Readonly<Record<string, unknown>>;
+      readonly secret: Secret | undefined;
+    },
+  ): Promise<boolean> {
+    const context = { kind: 'notification-channel', accountId, channelId } as const;
+    const sealedSecret = secret && this.box.seal(secret.reveal(), context);
+    return this.repository.replaceChannel(accountId, channelId, { settings, sealedSecret });
+  }
+
   removeChannelSecret(accountId: AccountId, channelId: string): Promise<void> {
     return this.repository.saveChannelSecret(accountId, channelId, undefined);
   }

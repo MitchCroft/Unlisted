@@ -46,6 +46,7 @@ describe('[auth-config] the settings of the sign-in service', () => {
         clientId: 'unlisted-client',
         clientSecret: expect.anything() as unknown,
         redirectUri: 'https://unlisted.example.org/api/oidc/callback',
+        signedOutUri: 'https://unlisted.example.org/signed-out',
         allowHttp: false,
         claims: {},
       },

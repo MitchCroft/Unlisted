@@ -18,6 +18,7 @@ const SERVICE: Service = {
   address: 'https://auth.example.org/application/o/unlisted/',
   clientId: 'unlisted-client',
   returnAddress: 'https://unlisted.example.org/api/oidc/callback',
+  signedOutAddress: 'https://unlisted.example.org/signed-out',
   scopes: ['openid', 'profile', 'email', 'offline_access'],
   fields: { email: 'email', emailVerified: 'email_verified', name: 'name', groups: 'groups' },
   adminGroup: 'unlisted-admins',
@@ -69,6 +70,7 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
       SERVICE.address,
       SERVICE.clientId,
       SERVICE.returnAddress,
+      SERVICE.signedOutAddress,
       'openid, profile, email, offline_access',
       'unlisted-admins',
       'unlisted-users',
@@ -81,7 +83,7 @@ describe('[oidc-admin] the page "Signing in" of an admin', () => {
       within(main)
         .getAllByRole('button')
         .map((one) => one.ariaLabel),
-    ).toEqual(['More about: Return address']);
+    ).toEqual(['More about: Return address', 'More about: Address after signing out']);
     expect(within(main).queryByRole('textbox')).toBeNull();
     expect(
       within(main).getByRole('link', { name: 'See whether the service answers' }),

@@ -1,11 +1,13 @@
-import { ChannelError } from '@unlisted/core';
+import { ChannelError, Secret } from '@unlisted/core';
 import type {
   ChannelField,
   DeliveryProblem,
   NotifyChannel,
   NotifyMessage,
   NotifyTarget,
+  PreparedChannel,
   StopSignal,
+  TypedFields,
 } from '@unlisted/core';
 
 export interface SentMessage {
@@ -40,6 +42,16 @@ export class FakeNotifyChannel implements NotifyChannel {
   /** From now on it never answers. */
   hang(): void {
     this.isHanging = true;
+  }
+
+  /** For a new channel it makes up a token. */
+  prepare({ address, token }: TypedFields, purpose: 'new' | 'change'): PreparedChannel {
+    if (address === undefined) {
+      return { ok: false, problems: [{ field: 'address', message: 'is missing' }] };
+    }
+    const made = token === undefined && purpose === 'new' ? { token: new Secret('made-up') } : {};
+    const secret = token === undefined ? made.token : new Secret(token);
+    return { ok: true, settings: { address }, secret, made };
   }
 
   async send(target: NotifyTarget, message: NotifyMessage, stop: StopSignal): Promise<void> {

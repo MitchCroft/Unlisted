@@ -140,10 +140,13 @@ describe('[service-sessions] signing out while the service cannot be asked', () 
       await pass(after);
       const asked = service.asked.length;
       const out = await signOut(browser);
-      expect([out.statusCode, out.body]).toEqual([204, '']);
+      // The browser can still go there to sign out.
+      expect(out.statusCode).toBe(200);
+      expect(out.json<{ goTo: string }>().goTo).toContain(service.addressOf('/end-session'));
       expect([...browser.cookies.keys()]).toEqual([]);
       expect(setup.data.sessions.size).toBe(0);
-      expect(service.asked).toHaveLength(asked);
+      // Not about the person: only, if at all, where a browser signs out.
+      expect(service.asked.slice(asked)).not.toContain('/token');
       service.answersWith('/token', undefined);
       await pass(MINUTE);
       expect([await browser.status(), await copied.status()]).toEqual([401, 401]);

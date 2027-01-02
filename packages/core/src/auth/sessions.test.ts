@@ -253,4 +253,20 @@ describe('[sessions] a session', () => {
     app.clock.advanceMs(DAY);
     expect(await app.sessions.removeEnded()).toBe(1);
   });
+
+  it('[oidc-sign-out] goes on until it is over, also when nobody has removed it yet', async () => {
+    const hash = app.tokens.hashOf(token);
+    const goesOn = async (sessions = app.sessions): Promise<boolean> =>
+      (await sessions.whichGoOn([hash, 'made-up'])).has(hash);
+    expect(await goesOn()).toBe(true);
+    const serviceOnly = { password: false, service: SERVICE };
+    expect(await goesOn(app.sessionsWith(DEFAULT_SESSION_LIMITS, serviceOnly))).toBe(false);
+    app.clock.advanceMs(7 * DAY - 1);
+    expect(await goesOn()).toBe(true);
+    app.clock.advanceMs(1);
+    expect(await goesOn()).toBe(false);
+    expect(app.data.sessions.size).toBe(1);
+    // It is no use of the session either.
+    expect(await isOpen()).toBe(false);
+  });
 });

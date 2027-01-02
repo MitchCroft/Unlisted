@@ -1,7 +1,7 @@
 import { act, fireEvent, screen, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ROUTES, SERVICE_OUTCOMES, type Refusal, type ServiceOutcome } from '@unlisted/core';
-import { AT_THE_SERVICE } from '../server/pretend/account-answers.js';
+import { AT_THE_SERVICE, SIGN_OUT_THERE } from '../server/pretend/account-answers.js';
 import { openApp, settled } from '../server/pretend/open-app.js';
 import { PretendServer, type Behaviour } from '../server/pretend/pretend-server.js';
 import { BEN } from '../server/pretend/world.js';
@@ -473,16 +473,167 @@ describe('[oidc-login] the own account', () => {
     expect(way()).toHaveTextContent('You sign in with your email address and a password.');
     expect(way()).not.toHaveTextContent(NAME);
   });
+});
 
-  it('says after signing out that the service has not ended', async () => {
-    const first = await openApp('/account', signedInWith('service', { name: NAME }));
+describe('[oidc-sign-out] signing out at the service too', () => {
+  const EXPECTED = 'unlisted-signed-out-with';
+  const MAY_STILL = `If you signed in with ${NAME}, you may still be signed in there. On a computer that others use, sign out there too.`;
+  const SAYS_SO = `${NAME} says that it signed you out too. Depending on how it is set up, that can be for Unlisted alone. On a computer that others use, look there to be sure.`;
+  const note = () => screen.getByRole('status');
+  /** Somebody who came through the service, which then names an address for signing out. */
+  const byService = (change: Partial<PretendServer['world']> = {}) => {
+    const pretend = new PretendServer();
+    Object.assign(pretend.world, {
+      ...{ signedInWith: 'service', service: { name: NAME }, signOutAtService: SIGN_OUT_THERE },
+      ...change,
+    });
+    return pretend;
+  };
+  /** Signs out, and loads the page again where the browser comes back to. */
+  const comeBackTo = async (address: string, pretend = byService()) => {
+    const before = await openApp('/account', pretend);
     await press('Sign out');
-    expect(screen.getByRole('status')).toHaveTextContent(
-      `If you signed in with ${NAME}, you are still signed in there. On a computer that others use, sign out there too.`,
-    );
+    before.unmount();
+    return openApp(address, pretend);
+  };
+  const RIGHT = `/signed-out?state=${SIGN_OUT_THERE.sentBackWith}`;
+
+  it('is over here in every tab before the browser goes there, and no page says more', async () => {
+    const { changes, left, tabs } = await openApp('/account', byService());
+    await press('Sign out');
+    expect(changes().map(({ method, url }) => [method, url])).toEqual([
+      ['DELETE', ROUTES.signOut.url],
+    ]);
+    expect(left).toEqual([SIGN_OUT_THERE.goTo]);
+    expect(tabs.told).toEqual(['signed-out']);
+    // What stays if the browser never gets there.
+    expect(note()).toHaveTextContent('You are signed out');
+    expect(note()).toHaveTextContent(MAY_STILL);
+    expect(document.documentElement.innerHTML).not.toMatch(/Zoe|zoe@/);
+    expect(window.location.pathname).toBe('/');
+  });
+
+  it('says that the service has answered when it sent the browser back with the same text', async () => {
+    const { changes, left, tabs } = await comeBackTo(RIGHT);
+    expect(heading('Sign in')).toHaveFocus();
+    expect(note()).toHaveTextContent('You are signed out');
+    expect(note()).toHaveTextContent(SAYS_SO);
+    expect(note()).not.toHaveTextContent('may still');
+    // It starts nothing by itself, and nothing of it stays.
+    expect([changes(), left, tabs.told]).toEqual([[], [], []]);
+    expect(window.location.href).toBe(`${window.location.origin}/`);
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it('says it once', async () => {
+    const pretend = byService();
+    const back = await comeBackTo(RIGHT, pretend);
+    back.unmount();
+    await openApp(RIGHT, pretend);
+    expect(heading('Sign in')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+  });
+
+  it.each([
+    ['another text', '/signed-out?state=other'],
+    ['none', '/signed-out'],
+    ['two', `${RIGHT}&state=other`],
+    ['the right one at another page', `/?state=${SIGN_OUT_THERE.sentBackWith}`],
+    ['nothing, because somebody went back from an error there', '/'],
+  ])('says that they may still be signed in there when it came with %s', async (_, address) => {
+    await comeBackTo(address);
+    expect(note()).toHaveTextContent('You are signed out');
+    expect(note()).toHaveTextContent(MAY_STILL);
+  });
+
+  it('believes nothing when the app had asked for no way back', async () => {
+    const pretend = byService({ signOutAtService: { goTo: SIGN_OUT_THERE.goTo } });
+    await comeBackTo('/signed-out?state=', pretend);
+    expect(note()).toHaveTextContent(MAY_STILL);
+  });
+
+  it('shows nothing to somebody who opens the address with a link', async () => {
+    const first = await openApp(RIGHT, signedOut());
+    expect(heading('Sign in')).toBeInTheDocument();
+    expect(screen.queryByRole('status')).toBeNull();
+    expect(window.location.search).toBe('');
     first.unmount();
-    await openApp('/account', signedInWith('local'));
+    // And signs nobody out.
+    const { changes } = await openApp(RIGHT, byService());
+    expect(heading('6 things to do')).toBeInTheDocument();
+    expect(window.location.pathname).toBe('/');
+    expect(changes()).toEqual([]);
+  });
+
+  it('says so too when the browser brings the page back from its memory', async () => {
+    await openApp('/account', byService());
     await press('Sign out');
-    expect(screen.getByRole('status')).not.toHaveTextContent('still');
+    act(() => {
+      window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    });
+    await settled();
+    expect(note()).toHaveTextContent(MAY_STILL);
+    expect(window.sessionStorage.getItem(EXPECTED)).toBeNull();
+  });
+
+  it('does not say so to whoever signed in again in between', async () => {
+    const pretend = byService();
+    const before = await openApp('/account', pretend);
+    await press('Sign out');
+    before.unmount();
+    pretend.world.signedIn = true;
+    const { tabs } = await openApp(RIGHT, pretend);
+    expect(heading('6 things to do')).toBeInTheDocument();
+    act(() => {
+      tabs.say('signed-out');
+    });
+    await settled();
+    expect(note()).toHaveTextContent(MAY_STILL);
+  });
+
+  it('works in a browser that stores nothing, and then the page claims nothing', async () => {
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('No', 'SecurityError');
+    });
+    onTestFinished(() => {
+      vi.restoreAllMocks();
+    });
+    const pretend = byService();
+    const { left, unmount } = await openApp('/account', pretend);
+    await press('Sign out');
+    expect(left).toEqual([SIGN_OUT_THERE.goTo]);
+    unmount();
+    await openApp(RIGHT, pretend);
+    expect(document.body).not.toHaveTextContent('says that it signed you out');
+  });
+
+  it('goes nowhere when the service has no address for it, or did not answer', async () => {
+    const { left } = await openApp('/account', byService({ signOutAtService: undefined }));
+    await press('Sign out');
+    expect(left).toEqual([]);
+    expect(note()).toHaveTextContent(MAY_STILL);
+    expect(window.sessionStorage).toHaveLength(0);
+  });
+
+  it('goes nowhere when the session here did not end', async () => {
+    const pretend = byService();
+    pretend.behave({ kind: 'no-connection' }, 'signOut');
+    const { left, tabs } = await openApp('/account', pretend);
+    await press('Sign out');
+    expect(screen.getByRole('alert')).toHaveTextContent('You are not signed out yet');
+    expect([left, tabs.told]).toEqual([[], []]);
+  });
+
+  it('changes nothing for somebody with a password, or without a service', async () => {
+    const first = await openApp('/account', byService({ signedInWith: 'local' }));
+    await press('Sign out');
+    expect(first.left).toEqual([]);
+    expect(note()).toHaveTextContent(MAY_STILL);
+    first.unmount();
+    const { left } = await openApp('/account');
+    await press('Sign out');
+    expect(left).toEqual([]);
+    expect(note()).toHaveTextContent('That goes for every tab of this browser.');
+    expect(note()).not.toHaveTextContent('still');
   });
 });

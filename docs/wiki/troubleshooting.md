@@ -72,10 +72,10 @@ If `message` is `Unlisted server crashed, because nothing caught an error`, the 
 
 **How to check.** `message` says what it was:
 
-- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. If `Unlisted server stopped` comes after it, the rest went as it should.
+- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. It can also be a browser that had opened a connection and not used it yet; then nothing was cut off. If `Unlisted server stopped` comes after it, the rest went as it should.
 - `The server did not close in time, although its connections were cut`: this should not happen, and nobody has seen it yet.
 - `Unlisted server did not stop cleanly` or `Could not close the database when the server stopped`: `reason` says which part did not close. `error` and `code`, if they are there, say what kind of error it was.
-- `Could not close the database after a failed start`: the entry after it says why the server did not start. Look up its code, because that is the real problem.
+- `Could not close the database after a failed start`: the entry `Unlisted server did not start` says why. Look up its code, because that is the real problem.
 
 **How to fix it.** Start the app again. If it starts, there is nothing more to do, and whoever was saving something looks whether it is there. With SQLite, leave the files beside `unlisted.db` where they are: the last changes can still be in them. If it happens each time that you stop the app, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new.
 
@@ -1659,7 +1659,11 @@ While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admi
 
 ### SIGNIN-07: The sign-in service cannot be reached, or does not answer
 
-**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so for an hour at most after the last answer, and can go on as soon as the service answers again. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
+**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so for an hour at most after the last answer, and can go on as soon as the service answers again. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise.
+
+If the message begins with "Somebody could not be sent to the sign-in service to sign out", it is about signing out. Unlisted waits only 3 seconds for the service then. The person is signed out of Unlisted, and may still be signed in at the service. That can happen once when the service is slow, while signing in works.
+
+`code` says more:
 
 - `ENOTFOUND`: nothing is known by that name.
 - `ECONNREFUSED` or `EHOSTUNREACH`: nothing answers there.
@@ -1679,7 +1683,7 @@ If the service stays away for longer and `PASSWORD_SIGN_IN` is `false`, take tha
 
 ### SIGNIN-08: Unlisted may not connect to an address of the sign-in service
 
-**What it means.** Unlisted connects to addresses on the internet only, unless you allow more. Nobody can sign in through the service until that is solved. `problem` says which of two cases it is:
+**What it means.** Unlisted connects to addresses on the internet only, unless you allow more. Nobody can sign in through the service until that is solved. Only if the message is about signing out, it can also be just the address for that (`end_session_endpoint`): then signing in works, and people stay signed in at the service. `problem` says which of two cases it is:
 
 - `address-not-allowed`: the service, or a part of it such as the one with its keys, is at an address in a private network, or on the same computer.
 - `not-encrypted`: `OIDC_ISSUER` begins with `https://`, and the service names a part of itself with `http://`.
@@ -1711,7 +1715,7 @@ If people have signed in through the service before, look what has changed in th
 
 ### SIGNIN-11: An answer of the sign-in service cannot be used
 
-**What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. `problem` says what it was:
+**What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. If the message is about signing out, the address for that (`end_session_endpoint`) cannot be used: the person is signed out of Unlisted, and may still be signed in at the service. `problem` says what it was:
 
 - `no-email`: there is no email address in the answer.
 - `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it.
@@ -1818,6 +1822,46 @@ To spare others that: **if the address in the service is another one, sign in wi
 - `not-anew`: if it goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question.
 - `another-person`: they sign in at the service with the account that is shown under "Your account".
 - `address-taken`: find out whose the other account is. If both are the same person's, they go on with the one that has the password.
+
+## Messages outside Unlisted
+
+### MESSAGES-01: Messages do not get through to a channel outside the app
+
+**What it means.** Unlisted tried three times to send a message to the ntfy server of somebody, and it did not arrive. No message is lost: all of them are in the message centre of Unlisted. The entry comes once, and again only after the channel has worked in between or when something else is wrong. `channelId` says which channel it is. `problem` and `code` say more:
+
+| `problem`         | What it means                                                                                                                                                                                                                                                                                                             |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `not-reached`     | Nobody answers at the address, or Unlisted may not connect to it. With `ADDRESS_NOT_ALLOWED`, it is in your own network and you have not allowed it. With `ENOTFOUND`, nobody knows the name. With a code that speaks of a certificate, such as `DEPTH_ZERO_SELF_SIGNED_CERT`, the certificate of the server is not valid |
+| `no-answer`       | The server did not answer within 10 seconds                                                                                                                                                                                                                                                                               |
+| `sign-in-refused` | The server wants a token or a password, or the one that was entered may not write to this topic                                                                                                                                                                                                                           |
+| `refused`         | The server did not take the message. `HTTP_429` means that it had too many, and a code from `HTTP_500` on that the server has a fault                                                                                                                                                                                     |
+| `settings`        | The address is not the right one. With `REDIRECTED`, the server sends Unlisted on to another address, which it does not follow. With `HTTP_NOT_ALLOWED`, the address begins with `http` and you have not allowed that                                                                                                     |
+| `secret`          | The saved topic and token do not open with this `SECRET_KEY`. See KEY-01                                                                                                                                                                                                                                                  |
+| `other`           | Something else. With `ANSWER_UNUSABLE`, what answered is no ntfy server                                                                                                                                                                                                                                                   |
+
+**How to check.** Open the address of the server in a browser on the computer that Unlisted runs on. The page of ntfy should come, without a warning about the certificate and without another address in the address bar.
+
+**How to fix it.** That depends on the `problem`:
+
+- The server is in your own network: write its address into `OUTBOUND_ALLOW`, with `http` or `https`, the name and the port, and start Unlisted again. For example: `OUTBOUND_ALLOW=https://ntfy.home.example`. Separate several with commas.
+- The certificate is one of your own: name the file with your certificate authority in `NODE_EXTRA_CA_CERTS`, which Node reads at the start.
+- The topic, the token or the address is wrong: the person enters the channel again, with all three.
+
+### MESSAGES-02: NTFY_SERVER or OUTBOUND_ALLOW cannot be used as it is
+
+**What it means.** Unlisted did not start, because one of these two settings has something that it cannot use. The entry says which one, and for `OUTBOUND_ALLOW` also which entry of the list. `NTFY_SERVER` is the ntfy server for everybody who enters no other one. `OUTBOUND_ALLOW` names servers in your own network that Unlisted may send messages to. It does not count for mail servers, which an admin allows in the app.
+
+**How to check.** Each address is `http://` or `https://`, a name, and a port if it needs one. Nothing comes after that: no topic, no password and no quotes. A `*` or a whole range of addresses does not work. If `NTFY_SERVER` begins with `http://`, exactly the same address has to be in `OUTBOUND_ALLOW` too.
+
+**How to fix it.** Correct the setting and start Unlisted again. You can also take both out: then people enter their own server, and it has to be on the internet and have `https`.
+
+### MESSAGES-03: Messages may go out without encryption
+
+**What it means.** `OUTBOUND_ALLOW` has an address that begins with `http://`. Everything works. But whoever can read what goes through the network between Unlisted and that server can read the messages, and the topic and the token that go with them. With these they can read the later messages too, and send some themselves. The messages hold no names and no text of a letter. This warning comes with each start, whatever `LOG_LEVEL` says.
+
+**How to check.** There is nothing to check. The app does what the setting says. Between two containers on one computer, nobody else can listen.
+
+**How to fix it.** Give the ntfy server an `https://` address, and write that one into `OUTBOUND_ALLOW`. Then everybody who used the old address enters their channel again, with a new topic and a new token.
 
 ## The pages in the browser
 

@@ -194,6 +194,14 @@ export class Sessions {
     return this.parts.repository.removeOlder(this.over());
   }
 
+  /**
+   * Which of these have not ended, by the hash of their token. Asks no service, and is no use of them. For whatever
+   * is kept outside the database for as long as a session lasts.
+   */
+  whichGoOn(tokenHashes: readonly string[]): Promise<ReadonlySet<string>> {
+    return this.parts.repository.whichGoOn(tokenHashes, this.over());
+  }
+
   private over(): SessionsOver {
     const { clock, limits, ways } = this.parts;
     const now = clock.now().getTime();

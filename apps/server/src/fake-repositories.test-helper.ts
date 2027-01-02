@@ -1,5 +1,6 @@
 import {
   FakeAllowedMailServers,
+  FakeChannelRepository,
   FakeCredentialRepository,
   FakeEventRepository,
   FakeFolderDetails,
@@ -25,6 +26,7 @@ export function fakeRepositories(
 } {
   const people = new FakePersonRepository();
   const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
+  const channels = new FakeChannelRepository();
   const pastedAnswers = new FakePastedAnswerRepository(jobs);
   return {
     accessRepository: people,
@@ -37,13 +39,14 @@ export function fakeRepositories(
     folderDetails: new FakeFolderDetails(),
     jobRepository: jobs,
     openJobs: jobs,
-    credentialRepository: new FakeCredentialRepository(),
+    credentialRepository: new FakeCredentialRepository(channels),
     allowedMailServers: new FakeAllowedMailServers(),
     requests,
     replies: new FakeReplyRepository(),
     looks: new FakeMailboxLookRepository(),
     sendings: new FakeSendingRepository({ people, jobs, requests, audit, pastedAnswers }),
     events: new FakeEventRepository(people, []),
+    channels,
     pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
     close,

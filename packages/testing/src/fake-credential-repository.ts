@@ -3,8 +3,10 @@ import type {
   CredentialRepository,
   MailTest,
   PersonId,
+  StoredChannelDetails,
   StoredMailConnection,
 } from '@unlisted/core';
+import type { FakeChannelRepository } from './notify/fake-channel-repository.js';
 
 interface FakeChannel {
   readonly accountId: AccountId;
@@ -18,6 +20,9 @@ interface FakeChannel {
 export class FakeCredentialRepository implements CredentialRepository {
   private readonly connections = new Map<string, StoredMailConnection>();
   private readonly channels = new Map<string, FakeChannel>();
+
+  /** With `stored`, the channels are those of that repository. Otherwise `addChannel` adds them. */
+  constructor(private readonly stored?: FakeChannelRepository) {}
 
   addChannel(accountId: AccountId, channelId: string): this {
     this.channels.set(channelId, { accountId, sealedSecret: undefined });
@@ -99,10 +104,8 @@ export class FakeCredentialRepository implements CredentialRepository {
     accountId: AccountId,
     channelId: string,
   ): Promise<{ readonly sealedSecret: string | undefined } | undefined> {
-    const channel = this.channels.get(channelId);
-    return Promise.resolve(
-      channel?.accountId === accountId ? { sealedSecret: channel.sealedSecret } : undefined,
-    );
+    const channel = this.channelOf(accountId, channelId);
+    return Promise.resolve(channel && { sealedSecret: channel.sealedSecret });
   }
 
   saveChannelSecret(
@@ -110,11 +113,30 @@ export class FakeCredentialRepository implements CredentialRepository {
     channelId: string,
     sealedSecret: string | undefined,
   ): Promise<void> {
-    if (this.channels.get(channelId)?.accountId !== accountId) {
+    if (this.channelOf(accountId, channelId) === undefined) {
       return Promise.reject(new Error('This account has no such notification channel'));
     }
     this.channels.set(channelId, { accountId, sealedSecret });
     return Promise.resolve();
+  }
+
+  replaceChannel(
+    accountId: AccountId,
+    channelId: string,
+    { settings, sealedSecret }: StoredChannelDetails,
+  ): Promise<boolean> {
+    if (this.channelOf(accountId, channelId) === undefined) return Promise.resolve(false);
+    this.stored?.enter(accountId, channelId, settings);
+    this.channels.set(channelId, { accountId, sealedSecret });
+    return Promise.resolve(true);
+  }
+
+  private channelOf(accountId: AccountId, channelId: string): FakeChannel | undefined {
+    const channel = this.channels.get(channelId);
+    if (this.stored?.has(accountId, channelId) === true) {
+      return { accountId, sealedSecret: channel?.sealedSecret };
+    }
+    return this.stored === undefined && channel?.accountId === accountId ? channel : undefined;
   }
 
   private ownConnection(

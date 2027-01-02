@@ -330,28 +330,30 @@ describe('[oidc-login] the connection to the service', () => {
     expect(service.asked).toEqual([]);
   });
 
-  it.each(['token_endpoint', 'jwks_uri', 'userinfo_endpoint', 'authorization_endpoint'])(
-    'is encrypted at the %s too, also if http was allowed',
-    async (field) => {
-      const plain = await startAnother('localhost');
-      const service = await FakeOidcService.start({ https: true });
-      others.push(service);
-      service.person = { sub: 'person-7' };
-      service.metadata = { [field]: `${plain.issuer}x` };
-      await start({
-        settings: { issuer: service.issuer, allowHttp: true },
-        parts: { certificates: service.certificatePem ?? '' },
-      });
-      const { provider } = its;
-      const work = provider
-        .startLogin()
-        .then(({ login, redirectUrl }) =>
-          provider.completeLogin({ login, returned: service.visit(redirectUrl) }),
-        );
-      expect(await problemOf(work)).toBe('not-encrypted');
-      expect(plain.asked).toEqual([]);
-    },
-  );
+  it.each([
+    ...['token_endpoint', 'jwks_uri', 'userinfo_endpoint', 'authorization_endpoint'],
+    'end_session_endpoint',
+  ])('is encrypted at the %s too, also if http was allowed', async (field) => {
+    const plain = await startAnother('localhost');
+    const service = await FakeOidcService.start({ https: true });
+    others.push(service);
+    service.person = { sub: 'person-7' };
+    service.userInfo = { email: 'ada@example.org' };
+    service.metadata = { [field]: `${plain.issuer}x` };
+    await start({
+      settings: { issuer: service.issuer, allowHttp: true },
+      parts: { certificates: service.certificatePem ?? '' },
+    });
+    const { provider } = its;
+    const work = provider
+      .startLogin()
+      .then(({ login, redirectUrl }) =>
+        provider.completeLogin({ login, returned: service.visit(redirectUrl) }),
+      )
+      .then(({ proof }) => provider.signOutAddress(proof));
+    expect(await problemOf(work)).toBe('not-encrypted');
+    expect(plain.asked).toEqual([]);
+  });
 
   it('asks for an answer that is not packed', async () => {
     await start();

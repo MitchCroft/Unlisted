@@ -3,6 +3,7 @@ import { describeServiceSignInContract } from './service-sign-in-contract.js';
 
 describeServiceSignInContract('FakeServiceAuthProvider', () => {
   const provider = new FakeServiceAuthProvider();
+  provider.givesProof = false;
   return Promise.resolve({
     provider,
     issuer: provider.person.issuer,
@@ -10,6 +11,9 @@ describeServiceSignInContract('FakeServiceAuthProvider', () => {
       provider.person = person;
     },
     visit: (redirectUrl) => Promise.resolve(provider.visit(redirectUrl)),
+    keepDetailsOutOfProof: () => {
+      provider.givesProof = true;
+    },
     refuse: () => {
       provider.failsWith = 'denied';
     },

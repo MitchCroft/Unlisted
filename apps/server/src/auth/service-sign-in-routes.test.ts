@@ -7,6 +7,7 @@ import {
   SERVICE_RETURN_ADDRESS,
   SESSION_ADDRESS,
   type SignInSettingsAnswer,
+  type SignOutAtService,
 } from '@unlisted/core';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { FakeBrowser, fakeApp, origin } from '../test-support.js';
@@ -18,6 +19,7 @@ import {
   press,
   sentTo,
   serviceWorld,
+  settingsFor,
   signInAtService,
   visit,
   whoIs,
@@ -86,16 +88,14 @@ describe('[oidc-login] signing in through the service', () => {
     expect([await victim.status(), await stranger.status()]).toEqual([200, 401]);
   });
 
-  it('lets somebody change things, and sign out, which ends the session here only', async () => {
+  it('lets somebody change things, such as signing out in every copy of this browser', async () => {
     const { browser, service } = await world();
     await signInAtService(service, browser);
     const asked = await browser.ask('GET', SESSION_ADDRESS);
     expect(asked.headers[PAGE_HEADER]).toBeTruthy();
-    const questions = service.asked.length;
     const copied = browser.copy();
-    expect((await browser.ask('DELETE', SESSION_ADDRESS)).statusCode).toBe(204);
+    expect((await browser.ask('DELETE', SESSION_ADDRESS)).statusCode).toBe(200);
     expect([await browser.status(), await copied.status()]).toEqual([401, 401]);
-    expect(service.asked).toHaveLength(questions);
   });
 
   it('works when nobody signs in with a password, and then no password does', async () => {
@@ -433,6 +433,139 @@ describe('[oidc-login] the secrets of a login', () => {
   });
 });
 
+describe('[oidc-sign-out] signing out at the service too', () => {
+  /** Somebody who came in through the service, and is about to sign out. */
+  const signedIn = async (...options: Parameters<typeof serviceWorld>) => {
+    const its = await world(...options);
+    its.service.hasDetailsInProof = false;
+    expect(sentTo(await signInAtService(its.service, its.browser))).toEqual([303, '/']);
+    await its.browser.ask('GET', SESSION_ADDRESS);
+    return its;
+  };
+  const signOut = (browser: FakeBrowser) => browser.ask('DELETE', SESSION_ADDRESS);
+
+  it('says where, when the session here is over, with a way back to one page of the app', async () => {
+    const { browser, service } = await signedIn();
+    const questions = service.asked.length;
+    const answer = await signOut(browser);
+    expect(answer.statusCode).toBe(200);
+    expect(answer.headers['cache-control']).toBe('no-store');
+    const { goTo, sentBackWith } = answer.json<Required<SignOutAtService>>();
+    expect([...browser.cookies.keys()]).toEqual([]);
+    expect(await browser.status()).toBe(401);
+    expect(service.signOut(goTo)).toBe(`${origin}/signed-out?state=${sentBackWith}`);
+    expect(service.signedOut).toEqual([
+      {
+        client_id: service.clientId,
+        id_token_hint: expect.stringMatching(/^[\w-]+\.[\w-]+\.[\w-]+$/) as unknown,
+        post_logout_redirect_uri: `${origin}/signed-out`,
+        state: sentBackWith,
+      },
+    ]);
+    // It asks once more where that is, and nothing else. So it knows that the service is there.
+    expect(service.asked.slice(questions)).toEqual(['/.well-known/openid-configuration']);
+  });
+
+  it('ends the session here first, whatever the service does', async () => {
+    const { browser, names, service, setup } = await signedIn();
+    const copied = browser.copy();
+    // The service takes the question and never answers.
+    service.hangsAt('/.well-known/openid-configuration');
+    const isAsked = service.isAsked('/.well-known/openid-configuration');
+    const answer = signOut(browser);
+    await isAsked;
+    expect(await copied.status()).toBe(401);
+    await setup.timers.advance(3_000);
+    expect(await answer).toMatchObject({ statusCode: 204, body: '' });
+    expect(browser.cookies.size).toBe(0);
+    expect(setup.logger.entries).toMatchObject([
+      { level: 'warn', fields: { problemCode: 'SIGNIN-07', problem: 'no-answer' } },
+    ]);
+
+    await setup.timers.advance(10_000);
+    service.answersWith('/.well-known/openid-configuration', undefined);
+    await signInAtService(service, browser);
+    await browser.ask('GET', SESSION_ADDRESS);
+    names.set('localhost', []);
+    expect((await signOut(browser)).statusCode).toBe(204);
+    expect(await browser.status()).toBe(401);
+  });
+
+  it('is over as before when the service names no address for it', async () => {
+    const its = await world();
+    its.service.metadata = { end_session_endpoint: undefined };
+    await signInAtService(its.service, its.browser);
+    await its.browser.ask('GET', SESSION_ADDRESS);
+    expect(await signOut(its.browser)).toMatchObject({ statusCode: 204, body: '' });
+    expect(await its.browser.status()).toBe(401);
+  });
+
+  it('asks for no way back after a restart, which has forgotten the proof', async () => {
+    const { browser, service, setup, names } = await signedIn();
+    const again = fakeApp(
+      { ...settingsFor(service), OIDC_AUTO_ACCOUNTS: 'true' },
+      { setup, adapters: { names } },
+    );
+    onTestFinished(() => again.app.close());
+    const same = new FakeBrowser(again.app);
+    for (const [name, kept] of browser.cookies) same.cookies.set(name, kept);
+    await same.ask('GET', SESSION_ADDRESS);
+    const { goTo, sentBackWith } = (await signOut(same)).json<SignOutAtService>();
+    expect(sentBackWith).toBeUndefined();
+    // The browser signs out there all the same, and stays.
+    expect(service.signOut(goTo)).toBeUndefined();
+    expect(service.signedOut).toEqual([{ client_id: service.clientId }]);
+  });
+
+  it('is not for a session with a password, also when there is a service', async () => {
+    const { browser, service, setup } = await world();
+    await setup.addAccount('ann@example.org');
+    await browser.signIn('ann@example.org', setup.password);
+    await browser.ask('GET', SESSION_ADDRESS);
+    expect(await signOut(browser)).toMatchObject({ statusCode: 204, body: '' });
+    expect(service.asked).toEqual([]);
+  });
+
+  it('cannot be begun by another website or a link, and takes no address from anybody', async () => {
+    const { browser, service } = await signedIn();
+    const evil = 'https://evil.example.org';
+    const forged = await browser.ask('DELETE', SESSION_ADDRESS, undefined, { origin: evil });
+    expect(forged.statusCode).toBe(403);
+    const token = browser.pageToken;
+    browser.pageToken = undefined;
+    expect((await signOut(browser)).statusCode).toBe(403);
+    browser.pageToken = token;
+    for (const address of [
+      `${SESSION_ADDRESS}?post_logout_redirect_uri=${evil}`,
+      `${SESSION_ADDRESS}?goTo=${evil}`,
+    ]) {
+      expect((await browser.ask('DELETE', address)).statusCode).toBe(400);
+    }
+    expect((await browser.ask('GET', '/api/session/end')).statusCode).toBe(404);
+    expect(await browser.status()).toBe(200);
+    const answer = await browser.ask('DELETE', SESSION_ADDRESS, undefined, {
+      referer: `${evil}/`,
+      'x-forwarded-host': 'evil.example.org',
+    });
+    expect(answer.body).not.toContain('evil');
+    expect(answer.json<SignOutAtService>().goTo.startsWith(service.issuer)).toBe(true);
+  });
+
+  it('leaves the proof and the state in no log and nowhere that is kept', async () => {
+    const { browser, container, service, setup } = await signedIn({ LOG_LEVEL: 'debug' });
+    const places = [inspect(setup.data, { depth: 9 }), inspect(container.serviceSignOut)];
+    const { goTo } = (await signOut(browser)).json<SignOutAtService>();
+    const secrets = [...service.secrets, ...new URL(goTo).searchParams.values()].filter(
+      (text) => !text.startsWith(origin) && text !== service.clientId,
+    );
+    expect(secrets.length).toBeGreaterThan(4);
+    places.push(inspect(setup.data, { depth: 9 }), JSON.stringify(setup.logger.entries));
+    for (const secret of secrets) {
+      for (const place of places) expect(place).not.toContain(secret);
+    }
+  });
+});
+
 describe('[outbound-urls] where the app goes for a sign-in', () => {
   const result = async (its: ServiceWorld) => {
     const pressed = await press(new FakeBrowser(its.app));
@@ -548,6 +681,7 @@ describe('[oidc-admin] what an admin sees of the settings', () => {
         address: 'https://id.example.org/',
         clientId: 'unlisted-client',
         returnAddress: `${origin}${SERVICE_RETURN_ADDRESS}`,
+        signedOutAddress: `${origin}/signed-out`,
         scopes: ['openid', 'profile', 'email', 'offline_access'],
         fields: {
           email: 'email',

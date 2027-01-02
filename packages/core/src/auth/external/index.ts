@@ -30,6 +30,10 @@ export type { ServiceRules } from './service-rules.js';
 export { ASK_AGAIN_MINUTES, ServiceSessions } from './service-sessions.js';
 export type { ServiceSessionsParts } from './service-sessions.js';
 export { SIGNED_IN_ANEW, ServiceSignIn, problemCodeOfService } from './service-sign-in.js';
+export { ServiceSignOut } from './service-sign-out.js';
+export type { ServiceSignOutParts } from './service-sign-out.js';
+export { SignOutProofs } from './sign-out-proofs.js';
+export type { SignOutProofsParts } from './sign-out-proofs.js';
 export type {
   Begun,
   InSession,

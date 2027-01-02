@@ -9,6 +9,7 @@ const RIGHT: OidcSettings = {
   clientId: 'unlisted-client',
   clientSecret: new Secret('secret'),
   redirectUri: 'https://unlisted.example.org/auth/oidc/callback',
+  signedOutUri: 'https://unlisted.example.org/signed-out',
 };
 const names = new FakeNameLookup();
 const make = (changes: Partial<OidcSettings> = {}): OidcSignIn =>
@@ -51,6 +52,8 @@ describe('[oidc-login] the settings of the service', () => {
     ['no return address', { redirectUri: '/auth/oidc/callback' }, 'redirectUri'],
     ['a return address with a query', { redirectUri: `${RIGHT.redirectUri}?a=b` }, 'redirectUri'],
     ['a return address for no browser', { redirectUri: 'marker:callback' }, 'redirectUri'],
+    ['no way back after signing out', { signedOutUri: '/signed-out' }, 'signedOutUri'],
+    ['a way back with a query', { signedOutUri: `${RIGHT.signedOutUri}?marker` }, 'signedOutUri'],
     ['a scope with a space', { scopes: ['openid marker'] }, 'scopes'],
     ['an empty name of a field', { claims: { groups: '' } }, 'claims'],
   ])('cannot have %s', (_what, changes, setting) => {
