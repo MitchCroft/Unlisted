@@ -22,6 +22,8 @@ import {
   type UpstreamRequest,
 } from '../ports/upstream.js';
 import type { PastedAnswers } from '../replies/pasted-answers.js';
+import { asReplyId } from '../replies/reply.js';
+import { isDecline, whyNoAnswer } from '../replies/say-meaning.js';
 import type { KeptLetter } from '../requests/request.js';
 import { storedLetter } from '../requests/stored-text.js';
 import { fingerprintOf, formFingerprint } from './fingerprints.js';
@@ -31,7 +33,7 @@ import type { ShownOnPage } from './sendings.js';
 
 export interface ActOnLettersParts {
   readonly access: Pick<AccessService, 'authorise'>;
-  readonly sendings: Pick<SendingRepository, 'listInDoubt'>;
+  readonly sendings: Pick<SendingRepository, 'listInDoubt' | 'isStillSaid'>;
   readonly requests: Pick<RequestRepository, 'load' | 'addSent'>;
   readonly audit: Pick<AuditRepository, 'add' | 'list'>;
   readonly gateway: Pick<UpstreamGateway, 'readRecord' | 'setAside' | 'markSent' | 'reportForm'>;
@@ -76,6 +78,9 @@ interface Done {
  *
  * With `add-reply`, somebody pasted an answer. If its letter still waits here and they said that they sent
  * exactly that one, it is marked first. If that does not work, the answer goes nowhere.
+ *
+ * With `decline-details`, somebody said that an answer asks for an ID or more details (#523). The removal tool
+ * writes its answer that declines, and that waits for a look like every letter.
  */
 export class ActOnLetters implements JobHandler {
   constructor(private readonly parts: ActOnLettersParts) {}
@@ -85,6 +90,7 @@ export class ActOnLetters implements JobHandler {
     if (action === 'mark-sent' && letters === undefined) return this.tellWhatWent(job, hold);
     if (action === 'report-form') return this.reportForm(job, hold);
     if (action === 'add-reply') return this.addAnswer(job, hold);
+    if (action === 'decline-details') return this.declineDetails(job, hold);
     const isKnown = action === 'set-aside' || action === 'mark-sent';
     if (isKnown && letters !== undefined && letters.length === shown?.length) {
       return this.act(
@@ -142,6 +148,44 @@ export class ActOnLetters implements JobHandler {
       return { outcome: 'failed', failure: 'letters-changed' };
     }
     logger.info('The removal tool was told what is wrong with a form', { jobId });
+    return { outcome: 'done' };
+  }
+
+  /** Looks at everything once more, right before: somebody can have changed what they said, or it waits since. */
+  private async declineDetails(job: Job, hold: JobHold): Promise<JobResult> {
+    const { gateway, logger, sendings } = this.parts;
+    const { id: jobId, personId } = job;
+    const { letters, reply } = job.arguments;
+    const [name] = letters ?? [];
+    if (letters?.length !== 1 || reply === undefined) return this.notClear(job);
+    const { requests, waiting } = await gateway.readRecord(personId);
+    const request = requests.find(({ ref }) => ref === name);
+    if (request === undefined) return { outcome: 'failed', failure: 'letters-changed' };
+    const { answersFrom, ref } = request;
+    const its = waiting.filter((letter) => letter.ref === ref);
+    if (its.some(isDecline)) return { outcome: 'done' };
+    const why = whyNoAnswer(request, its) ?? (answersFrom === undefined ? 'no-address' : undefined);
+    if (why !== undefined) {
+      logger.warn('The removal tool was not asked for an answer that declines', { jobId, why });
+      return { outcome: 'failed', failure: 'no-answer-written' };
+    }
+    if (!(await hold.confirm())) return { outcome: 'failed' };
+    // Last, and in turn with whoever says something else.
+    if (!(await sendings.isStillSaid(personId, asReplyId(reply), 'details'))) {
+      logger.info('An answer that declines is not needed any more', { jobId });
+      return { outcome: 'done' };
+    }
+    try {
+      await gateway.reportForm(personId, ref, 'asks-for-more', hold.stop);
+    } catch (error) {
+      if (!(error instanceof UpstreamError) || error.problem !== 'refused') throw error;
+      logger.warn('The removal tool wrote no answer that declines', {
+        jobId,
+        ...describeError(error),
+      });
+      return { outcome: 'failed', failure: 'no-answer-written' };
+    }
+    logger.info('The removal tool has written an answer that declines', { jobId });
     return { outcome: 'done' };
   }
 
@@ -318,7 +362,7 @@ export const canReport = (
 };
 
 /** Upstream's name for a letter or a form, as `JobArguments.letters` has it. */
-const nameInJob = ({ followUp, ref }: LetterId): string =>
+export const nameInJob = ({ followUp, ref }: LetterId): string =>
   followUp === undefined ? ref : `${ref}:${followUp}`;
 
 /** Every letter and form that waits, by its name. */

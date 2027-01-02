@@ -1,6 +1,12 @@
 import { createHash } from 'node:crypto';
-import type { DetailPart, DetailPrints, TextDetails, UpstreamRequest } from '@unlisted/core';
-import { firstLetterOf } from '../jurisdictions/jurisdictions.js';
+import type {
+  DetailPart,
+  DetailPrints,
+  SubjectDetails,
+  TextDetails,
+  UpstreamRequest,
+} from '@unlisted/core';
+import { firstLetterOf, JURISDICTION_EXPORT } from '../jurisdictions/jurisdictions.js';
 import { isRecord, own, type JsonRecord } from './json.js';
 import type { RequestView, UpstreamStateView } from './state-view.js';
 
@@ -31,13 +37,16 @@ export function textDetailsReader(
     return isRegional ? { has: ALL, isCertain: false } : { has: parts };
   };
   const requests = new Map(view.requests.map((request) => [request.ref as string, request]));
-  for (const { ref, label, body } of view.queuedMail) {
+  for (const { ref, label, body, subject } of view.queuedMail) {
     const request = requests.get(ref);
     if (request === undefined || body === undefined) continue;
     const parts = partsOfFollowUp(label);
     const text: TextDetails = {
       ...{ what: 'follow-up', followUp: label, text: printOf(body) },
       ...(parts === undefined ? { has: ALL, isCertain: false } : has(parts, request)),
+      ...(request.subject !== undefined && subject === `Re: ${request.subject}`
+        ? { continues: printOf(request.subject) }
+        : {}),
     };
     mail.set(ref, [...(mail.get(ref) ?? []), text]);
   }
@@ -60,7 +69,8 @@ export function textDetailsReader(
       ...(mail.get(ref) ?? []),
     ];
     const now = { ...person, law: printOf(request.law ?? '') };
-    return texts.length === 0 ? {} : { details: { now, texts } };
+    const subject = subjectOf(request);
+    return texts.length === 0 ? {} : { details: { now, texts, ...(subject && { subject }) } };
   };
 }
 
@@ -68,6 +78,20 @@ type Has = Pick<TextDetails, 'has' | 'isCertain'>;
 
 /** The law of a first letter follows from the place. */
 const ALL: readonly DetailPart[] = ['name', 'addresses', 'where', 'place'];
+
+/**
+ * Upstream puts the name behind that of the law, unless the company asks for a subject of its own, the letter is
+ * German or for a place with texts of its own, or it is the text for a form (`templates.first_letter`).
+ */
+function subjectOf({ ref, subject }: RequestView): SubjectDetails | undefined {
+  if (subject === undefined) return undefined;
+  const hasName =
+    subject.endsWith(` [${ref}]`) && BEFORE_NAME.some((start) => subject.startsWith(start));
+  return { text: printOf(subject), has: hasName ? ['name'] : [] };
+}
+const BEFORE_NAME = [
+  ...new Set(JURISDICTION_EXPORT.places.map(({ lawName }) => `${lawName} from `)),
+];
 
 /** Undefined for one that this version does not know. */
 function partsOfFollowUp(label: string): readonly DetailPart[] | undefined {

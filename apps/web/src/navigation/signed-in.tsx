@@ -1,6 +1,6 @@
 import { useSyncExternalStore, type ReactElement, type ReactNode } from 'react';
 import { ROUTES, type WhoIsSignedIn } from '@unlisted/core';
-import { DoorPage } from '../auth/door-page.js';
+import { DoorPage, LoadingDoor } from '../auth/door-page.js';
 import { Door } from '../auth/door.js';
 import { LeaveToContext, type LeaveTo } from '../auth/leave-to.js';
 import { SignOut } from '../auth/sign-out.js';
@@ -12,8 +12,6 @@ import { LinkPage } from '../links/link-page.js';
 import { useUnread } from '../notifications/unread.js';
 import type { Fetch } from '../server/send.js';
 import { ServerContext, useAnswer } from '../server/use-server.js';
-import { WhenLoaded } from '../server/when-loaded.js';
-import { DoorFrame } from '../ui/index.js';
 import { AccountContext } from './account.js';
 import { texts } from './texts.js';
 
@@ -61,25 +59,21 @@ export function SignedIn(props: {
         );
       default:
         return (
-          <DoorFrame>
-            <WhenLoaded
-              from={
-                who.state === 'asking'
-                  ? { state: 'loading' }
-                  : {
-                      ...who,
-                      again: () => {
-                        startAgain();
-                        // What went wrong is on the page again if it does.
-                        return Promise.resolve(undefined);
-                      },
-                    }
-              }
-              what={texts.loadingWho}
-            >
-              {() => null}
-            </WhenLoaded>
-          </DoorFrame>
+          <LoadingDoor
+            from={
+              who.state === 'asking'
+                ? { state: 'loading' }
+                : {
+                    ...who,
+                    again: () => {
+                      startAgain();
+                      // What went wrong is on the page again if it does.
+                      return Promise.resolve(undefined);
+                    },
+                  }
+            }
+            what={texts.loadingWho}
+          />
         );
     }
   };
@@ -113,11 +107,8 @@ function WithPeople(props: {
     );
   }
   return (
-    <DoorFrame>
-      <WhenLoaded from={people} what={texts.loadingPeople}>
-        {() => null}
-      </WhenLoaded>
+    <LoadingDoor from={people} what={texts.loadingPeople}>
       {people.state === 'failed' ? <SignOut /> : null}
-    </DoorFrame>
+    </LoadingDoor>
   );
 }

@@ -19,9 +19,16 @@ import { and, asc, eq, getTableColumns, inArray, sql, type SQL } from 'drizzle-o
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { toRow } from '../audit/audit-row.js';
 import { fromJson } from '../notifications/stored-json.js';
+import { NOTHING_SAID, type RawAnswerRow } from '../replies/meaning-row.js';
 import * as schema from '../schema/sqlite.js';
 import { damagedPlace } from '../sqlite-errors.js';
-import { keptBackRow, rowsWithout, toKeptBack, type RawKeptBackRow } from './kept-back-row.js';
+import {
+  keptBackRow,
+  meaningsToForget,
+  rowsWithout,
+  toKeptBack,
+  type RawKeptBackRow,
+} from './kept-back-row.js';
 import { newsRow, toUntoldNews } from './news-row.js';
 import {
   HIGHEST_VERSION,
@@ -56,6 +63,7 @@ const {
   person,
   readModel,
   reminderKeptBack,
+  reply,
   requestView,
   untoldNews,
 } = schema;
@@ -88,6 +96,9 @@ const NEXT_VERSION = sql<number>`case
 const LETTERS_VERSION = sql<string>`case
   when typeof(${readModel.lettersVersion}) = 'text' then ${readModel.lettersVersion} else '' end`;
 const ANOTHER_LIST = sql<string>`lower(hex(randomblob(16)))`;
+/** As it is. One that is damaged becomes another one. */
+const SAME_LIST = sql`case when ${LETTERS_VERSION} = '' then ${ANOTHER_LIST}
+  else ${readModel.lettersVersion} end`;
 
 export class SqliteRequestRepository implements RequestRepository {
   constructor(private readonly db: Database) {}
@@ -190,11 +201,7 @@ export class SqliteRequestRepository implements RequestRepository {
           set: {
             version: NEXT_VERSION,
             ...model,
-            lettersVersion:
-              waiting === undefined && !isOtherCopy
-                ? sql`case when ${LETTERS_VERSION} = '' then ${ANOTHER_LIST}
-                    else ${readModel.lettersVersion} end`
-                : ANOTHER_LIST,
+            lettersVersion: waiting === undefined && !isOtherCopy ? SAME_LIST : ANOTHER_LIST,
           },
         })
         .run();
@@ -343,7 +350,9 @@ export class SqliteRequestRepository implements RequestRepository {
   }
 
   listKeptBack(personId: PersonId): Promise<KeptBack> {
-    return answered(() => toKeptBack(personId, keptBackOf(this.db, personId)));
+    return this.atOnce((tx) =>
+      toKeptBack(personId, keptBackOf(tx, personId), answerRowsOf(tx, personId)),
+    );
   }
 
   letReminderGo(
@@ -353,8 +362,15 @@ export class SqliteRequestRepository implements RequestRepository {
     { at, entry }: Parameters<RequestRepository['letReminderGo']>[3],
   ): Promise<boolean> {
     return this.alone((tx) => {
-      const left = rowsWithout(personId, keptBackOf(tx, personId), ref, others, at);
+      const answers = answerRowsOf(tx, personId);
+      const left = rowsWithout(personId, keptBackOf(tx, personId), ref, others, at, answers);
       if (left === undefined) return false;
+      for (const id of meaningsToForget(personId, answers, ref)) {
+        tx.update(reply)
+          .set(NOTHING_SAID)
+          .where(and(eq(reply.personId, personId), eq(reply.id, id)))
+          .run();
+      }
       tx.delete(reminderKeptBack).where(eq(reminderKeptBack.personId, personId)).run();
       for (const rows of inPortions(left)) tx.insert(reminderKeptBack).values(rows).run();
       tx.insert(auditEvent).values(toRow(entry, at)).run();
@@ -400,6 +416,33 @@ const keptBackOf = (db: Pick<Database, 'select'>, personId: PersonId): readonly 
     .map((row) => ({
       ...row,
       since: typeof row.since === 'number' ? new Date(row.since) : undefined,
+    }));
+
+/** What is known of each answer of a company, without its text, also as it is stored. */
+export const answerRowsOf = (
+  db: Pick<Database, 'select'>,
+  personId: PersonId,
+  ref?: RequestRef,
+): readonly RawAnswerRow[] =>
+  db
+    .select({
+      id: sql<unknown>`${reply.id}`,
+      requestRef: sql<unknown>`${reply.requestRef}`,
+      number: sql<unknown>`${reply.number}`,
+      class: sql<unknown>`${reply.class}`,
+      meaning: sql<unknown>`${reply.meaning}`,
+      meaningBy: sql<unknown>`${reply.meaningBy}`,
+      meaningAt: sql<unknown>`${reply.meaningAt}`,
+      meaningChecksum: sql<unknown>`${reply.meaningChecksum}`,
+    })
+    .from(reply)
+    .where(
+      and(eq(reply.personId, personId), ref === undefined ? undefined : eq(reply.requestRef, ref)),
+    )
+    .all()
+    .map((row) => ({
+      ...row,
+      meaningAt: typeof row.meaningAt === 'number' ? new Date(row.meaningAt) : undefined,
     }));
 
 /** From now on no reminder goes to the companies of these requests. */
@@ -597,6 +640,17 @@ export function giveOtherVersions(tx: Transaction, personId: PersonId): void {
     .onConflictDoUpdate({
       target: readModel.personId,
       set: { version: NEXT_VERSION, lettersVersion },
+    })
+    .run();
+}
+
+/** For a change that is not about the letters that wait, so that what was approved of them still counts. */
+export function giveOtherVersion(tx: Transaction, personId: PersonId): void {
+  tx.insert(readModel)
+    .values({ personId, version: 1, lettersVersion: ANOTHER_LIST })
+    .onConflictDoUpdate({
+      target: readModel.personId,
+      set: { version: NEXT_VERSION, lettersVersion: SAME_LIST },
     })
     .run();
 }

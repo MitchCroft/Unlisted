@@ -35,6 +35,11 @@ export interface KnownDetails {
   /** Those that upstream had when the record was read. */
   readonly now: DetailPrints;
   readonly texts: readonly KnownText[];
+  /**
+   * The subject of the first letter, which each follow-up continues. It has a print of its own, because upstream can
+   * put another text in the place of that letter and keep its subject. `with` is as in `KnownText`.
+   */
+  readonly subject?: { readonly text: string; readonly with?: Partial<DetailPrints> };
   /** A follow-up that upstream set aside by itself, because the person lives elsewhere now. */
   readonly setAside?: NonNullable<UpstreamRequest['setAside']> & {
     /** When the change of the details began. */
@@ -47,6 +52,8 @@ export interface KnownText extends TextName {
   /** What it says about the person, as that was when it was written. Left out when nobody can tell. */
   readonly with?: Partial<DetailPrints>;
   readonly isCertain?: false;
+  /** `TextDetails.continues` */
+  readonly continues?: string;
 }
 
 /** All that the app keeps of a request, apart from its letters. */

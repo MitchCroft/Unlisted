@@ -97,7 +97,7 @@ export const REMINDER = letter('req-00000003', {
   text: 'You have not answered.',
 });
 const BY_HAND = letter('req-00000004', { byHandOnly: true });
-const LEFT_OUT = letter('req-00000005');
+export const LEFT_OUT = letter('req-00000005');
 export const WAITING = [FIRST, SECOND, REMINDER, BY_HAND, LEFT_OUT];
 export const TO_SEND = [FIRST, SECOND, REMINDER];
 
@@ -155,7 +155,7 @@ const skippedEntry = (): NewAuditEntry => ({
   details: { request: LEFT_OUT.ref },
 });
 
-const CONSENT: Consent = {
+export const CONSENT: Consent = {
   ...{ givenBy: owner, givenAt: at(0), givenFor: 'self', wording: 'I agree' },
   profileVersion: VERSION,
 };

@@ -2,12 +2,15 @@ import {
   OneAtATime,
   connectedSettings,
   type AccessService,
+  type Accounts,
   type Actor,
   type AnswerOf,
   type CredentialStore,
   type Job,
   type JobRepository,
   type LastLook,
+  type MeaningAnswer,
+  type MeaningWord,
   type MailboxLookRepository,
   type People,
   type PasteTextResult,
@@ -25,13 +28,17 @@ import {
   type Unreadable,
   waitsToBeRead,
 } from '@unlisted/core';
+import { whoSaid, type WhoSaid } from '../audit/shown-accounts.js';
 import { isOpen, runAnswer } from '../requests/run-answer.js';
-import { replyLine } from '../requests/timeline.js';
+import { replyLine, saidAnswer } from '../requests/timeline.js';
 import type { JobStarts } from '../worker/job-starts.js';
+import type { ReplyMeanings, SayMeaningResult } from './reply-meanings.js';
 
 export interface ReplyAnswersParts {
   readonly replies: Pick<Replies, 'list' | 'find' | 'markRead' | 'pasteText' | 'replyTexts'>;
   readonly access: Pick<AccessService, 'authorise'>;
+  readonly accounts: Pick<Accounts, 'find'>;
+  readonly meanings: Pick<ReplyMeanings, 'canSay' | 'say'>;
   readonly people: Pick<People, 'find'>;
   readonly requests: Pick<RequestRepository, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
@@ -80,7 +87,10 @@ export class ReplyAnswers {
       await replies.replyTexts(actor, personId),
       await looks.find(personId),
       await jobs.listNewest(personId, MOST_RUNS),
-      await this.linesOf(personId),
+      await this.linesOf(
+        personId,
+        await whoSaid(this.parts.accounts, actor, found.isOwner, found.replies),
+      ),
     ];
     const newest = runs.find(({ kind }) => kind === 'read_replies');
     const wanted =
@@ -106,7 +116,7 @@ export class ReplyAnswers {
     id: ReplyId,
   ): Promise<Answer<AnswerOf<typeof ROUTES.reply>, NoSuchReply | Unreadable>> {
     const found = await this.parts.replies.find(actor, personId, id);
-    return found.ok ? this.answerOf(personId, found.reply) : found;
+    return found.ok ? this.answerOf(actor, personId, found.reply) : found;
   }
 
   /**
@@ -128,18 +138,56 @@ export class ReplyAnswers {
     const before =
       typeof now === 'object' && this.markOf(now.text) === insteadOf ? now.text : undefined;
     const pasted = await replies.pasteText(actor, personId, id, text, before);
-    return pasted.ok ? this.answerOf(personId, pasted.reply) : pasted;
+    return pasted.ok ? this.answerOf(actor, personId, pasted.reply) : pasted;
   }
 
   private markOf(text: string): string {
     return this.parts.hash.sha256(text);
   }
 
-  private async answerOf(
+  /** Somebody says what it means. `seen` is the mark that the page got with it. */
+  async say(
+    actor: Actor,
     personId: PersonId,
-    { content, ...about }: ShownReply,
+    id: ReplyId,
+    meaning: MeaningWord,
+    seen: string,
+  ): Promise<Answer<MeaningAnswer> | Exclude<SayMeaningResult, { readonly ok: true }>> {
+    const result = await this.parts.meanings.say(actor, personId, id, meaning, seen);
+    if (!result.ok) return result;
+    const { noAnswerBecause, reply, run } = result;
+    const { said } = reply;
+    // Somebody has changed it at this moment.
+    if (typeof said !== 'object') return { ok: false, reason: 'changed-since' };
+    return {
+      ok: true,
+      answer: {
+        said: saidAnswer(said, await this.whoSaidOf(actor, personId, reply)),
+        ...(run === undefined ? {} : { run }),
+        ...(noAnswerBecause === undefined ? {} : { noAnswerBecause }),
+      },
+    };
+  }
+
+  private async whoSaidOf(
+    actor: Actor,
+    personId: PersonId,
+    reply: Pick<ShownReply, 'said'>,
+  ): Promise<WhoSaid> {
+    const { access, accounts } = this.parts;
+    const decision = await access.authorise(actor, personId, 'view');
+    const isOwner = decision.allowed && decision.via === 'owner';
+    return whoSaid(accounts, actor, isOwner, [reply]);
+  }
+
+  private async answerOf(
+    actor: Actor,
+    personId: PersonId,
+    reply: ShownReply,
   ): Promise<{ readonly ok: true; readonly answer: AnswerOf<typeof ROUTES.reply> }> {
-    const lineOf = await this.linesOf(personId);
+    const { content, ...about } = reply;
+    const lineOf = await this.linesOf(personId, await this.whoSaidOf(actor, personId, reply));
+    const canSayMeaning = await this.parts.meanings.canSay(actor, personId, reply);
     const isThere = typeof content !== 'string';
     return {
       ok: true,
@@ -152,6 +200,7 @@ export class ReplyAnswers {
         ...(isThere && about.origin === 'pasted' ? { textMark: this.markOf(content.text) } : {}),
         // Only the job that read the reply knew it (#386).
         answerToSendByHand: undefined,
+        ...(canSayMeaning === undefined ? {} : { canSayMeaning }),
       },
     };
   }
@@ -196,10 +245,10 @@ export class ReplyAnswers {
     return { ok: true, answer: runAnswer(job) };
   }
 
-  private async linesOf(personId: PersonId) {
+  private async linesOf(personId: PersonId, who: WhoSaid) {
     const { requests } = await this.parts.requests.list(personId);
     const names = new Map(requests.map(({ ref, brokerName }) => [ref, brokerName]));
-    return (reply: ShownSummary) => replyLine(reply, names.get(reply.ref) ?? reply.ref);
+    return (reply: ShownSummary) => replyLine(reply, names.get(reply.ref) ?? reply.ref, who);
   }
 }
 

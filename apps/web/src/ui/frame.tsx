@@ -150,14 +150,15 @@ export function Frame(props: FrameProps): ReactElement {
               key={shown.href}
               href={shown.href}
               className="ui-tab"
-              aria-label={spoken(shown)}
+              // The words that it shows come first, for whoever says them aloud to press it.
+              aria-label={spoken({ ...shown, label: shown.shortLabel ?? shown.label })}
               aria-current={within(shown)}
             >
-              <span className="ui-tab-sign">
+              <span>
                 <Icon name={shown.icon} />
-                {shown.badge === undefined ? null : <em>{shown.badge}</em>}
-              </span>{' '}
-              {shown.shortLabel ?? shown.label}
+              </span>
+              {shown.shortLabel ?? shown.label}{' '}
+              {shown.badge === undefined ? null : <em>{shown.badge}</em>}
             </AppLink>
           ))}
         </nav>

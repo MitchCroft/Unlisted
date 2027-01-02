@@ -59,8 +59,9 @@ describe('[audit-trail] who did what for a person', () => {
 
   it('is not there for somebody who helps', async () => {
     const pretend = new PretendServer();
-    const { asked } = await openApp(`/people/${BEN}`, pretend);
+    const { asked, unmount } = await openApp(`/people/${BEN}`, pretend);
     expect(screen.queryByRole('link', { name: 'Who did what' })).toBeNull();
+    unmount();
     await openApp(`/people/${BEN}/who-did-what`, pretend);
     expect(document.body).toHaveTextContent('Only whoever added this person sees who did what.');
     expect(asked.filter(({ url }) => url.includes('trail'))).toEqual([]);
@@ -232,6 +233,32 @@ describe('[audit-trail] the sentence for each action', () => {
       expect.stringMatching(/for 30 days\. 1 text was older than that\.$/),
       expect.stringMatching(/for 45 days\. 1,200 texts were older than that\.$/),
       expect.stringMatching(/You chose to keep the texts of replies without a limit\.$/),
+    ]);
+  });
+
+  it('[reply-classes] says what somebody said that an answer means, and what it was before', async () => {
+    const said = (
+      before: 'nobody-said' | 'deleted',
+      now: 'deleted' | 'not-sure',
+      company?: string,
+    ): TrailLine => ({
+      ...{ at: NOW, by: YOU },
+      what: {
+        action: 'answer-meaning-said',
+        details: { request: company === undefined ? {} : { company }, before, now },
+      },
+    });
+    await openApp(
+      AT,
+      withTrail(said('nobody-said', 'deleted', 'Made-up Data'), said('deleted', 'not-sure')),
+    );
+    expect(items()).toEqual([
+      expect.stringMatching(
+        /You said what an answer of Made-up Data means: they say they have removed it\.$/,
+      ),
+      expect.stringMatching(
+        /You said what an answer means: not sure\. Before, it was: they say they have removed it\.$/,
+      ),
     ]);
   });
 

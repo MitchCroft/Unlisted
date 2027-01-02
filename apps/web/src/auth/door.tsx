@@ -6,10 +6,9 @@ import {
   type ServiceOutcome,
 } from '@unlisted/core';
 import { useAnswer, type Again } from '../server/use-server.js';
-import { WhenLoaded } from '../server/when-loaded.js';
-import { Button, DoorFrame, Note, Or } from '../ui/index.js';
+import { Button, Note, Or } from '../ui/index.js';
 import { CameBack } from './came-back.js';
-import { DoorPage } from './door-page.js';
+import { DoorPage, LoadingDoor } from './door-page.js';
 import { FirstAdmin } from './first-admin.js';
 import { ServiceSignIn } from './service-sign-in.js';
 import { SignIn } from './sign-in.js';
@@ -32,13 +31,7 @@ export function Door(props: DoorProps): ReactElement {
   if (door.state === 'there') {
     return <OpenDoor {...props} door={door.answer} askAgain={door.again} />;
   }
-  return (
-    <DoorFrame>
-      <WhenLoaded from={door} what={texts.theWayIn}>
-        {() => null}
-      </WhenLoaded>
-    </DoorFrame>
-  );
+  return <LoadingDoor from={door} what={texts.theWayIn} />;
 }
 
 /** What happened here, since the page was loaded. */

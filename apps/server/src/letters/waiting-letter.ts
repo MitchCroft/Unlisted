@@ -1,6 +1,7 @@
 import {
   fingerprintOf,
   goneBefore,
+  hasOldNameInSubject,
   isAbout,
   isNotClear,
   oldDetailsOf,
@@ -23,11 +24,20 @@ export interface WaitingLetterParts {
   readonly hash: TextHash;
 }
 
-/** When the newest answer came whose meaning is not clear, by request. Give it the oldest first. */
+/**
+ * When the newest answer came whose meaning is not clear, by request. Give it the oldest first. Once somebody has
+ * said what one means, nobody has to look at it again before a letter goes.
+ */
 export const unclearAnswers = (
-  replies: readonly Pick<ReplySummary, 'kind' | 'receivedAt' | 'ref'>[],
+  replies: readonly Pick<ReplySummary, 'kind' | 'receivedAt' | 'ref' | 'said'>[],
 ): ReadonlyMap<RequestRef, Date> =>
-  new Map(replies.filter(isNotClear).map(({ receivedAt, ref }) => [ref, receivedAt]));
+  new Map(
+    replies
+      .filter((reply) => isNotClear(reply) && !isSaid(reply))
+      .map(({ receivedAt, ref }) => [ref, receivedAt]),
+  );
+const isSaid = ({ said }: Pick<ReplySummary, 'said'>): boolean =>
+  typeof said === 'object' && said.meaning !== 'not-sure';
 
 /** A letter that waits, as every page shows it. */
 export function waitingLetterAnswer(
@@ -83,6 +93,9 @@ export function waitingLetterAnswer(
           },
         }),
     ...(oldDetails === undefined ? {} : { oldDetails }),
+    ...(hasOldNameInSubject(request, textOfLetter(letter), isBehind)
+      ? { subjectHasOldName: true }
+      : {}),
     ...(didNotWork === undefined ? {} : { didNotWork }),
     ...(answeredAt && { answeredUnclearly: { at: answeredAt.toISOString() } }),
   };

@@ -2,6 +2,7 @@ import {
   DAYS_AFTER_REMINDER,
   REPLY_DAMAGED,
   REPLY_TO_READ,
+  isRequestOpen,
   keptBackFor,
   oldDetailsOf,
   statusOf,
@@ -20,6 +21,8 @@ import {
   type WaitingNote,
   type WhatToDo,
 } from '@unlisted/core';
+import type { WhoSaid } from '../audit/shown-accounts.js';
+import { saidAnswer } from './timeline.js';
 
 type Sort = 'urgent' | 'company' | 'newest' | 'oldest';
 interface Filter {
@@ -44,11 +47,14 @@ export interface LineFacts {
   readonly isBehind: boolean;
 }
 type PutAway = ReadonlyMap<RequestRef, string>;
+export interface LineContext extends StatusContext {
+  readonly who: WhoSaid;
+}
 
 /** Each request with what it asks somebody to do now, in the order in which they are given. */
 export function linesOf(
   { requests, waiting, replies, damagedReplies, putAway, isBehind }: LineFacts,
-  context: StatusContext,
+  context: LineContext,
 ): RequestLine[] {
   const waitingFor = byRef(waiting);
   const repliesTo = byRef(replies);
@@ -83,7 +89,7 @@ export function lineOf(
   request: RequestSummary,
   waiting: readonly WaitingNote[],
   replies: readonly ShownSummary[],
-  context: StatusContext,
+  context: LineContext,
   damagedReplies: readonly Pick<ReplyDamage, 'id' | 'isRead'>[] = [],
   putAway: PutAway = new Map(),
   /** The removal tool does not have the details of now, or nobody knows whether it has. */
@@ -113,9 +119,21 @@ export function lineOf(
     next: first === undefined ? nextOf(request, facts, context) : undefined,
     ...oldDetailsIn(request, waiting, isBehind),
     ...setAsideByMove(request, facts),
+    ...saidOf(request, context),
     ...(counted?.isFirst === true && sentAt !== undefined ? { countedAsSent: true } : {}),
     ...(counted?.isReminder === true ? { reminderCountedAsSent: true } : {}),
   };
+}
+
+/** What the company has settled since is no matter of what somebody said any more. */
+function saidOf(
+  request: RequestSummary,
+  { keptBack, who }: LineContext,
+): Pick<RequestLine, 'said'> {
+  const last = keptBack.answers?.get(request.ref);
+  return last?.said === undefined || !isRequestOpen(request)
+    ? {}
+    : { said: { ...saidAnswer(last.said, who), replyId: last.id } };
 }
 
 function oldDetailsIn(
@@ -334,16 +352,25 @@ export function filtered(
 
 type Summary = Pick<
   AnswerOf<typeof ROUTES.overview>,
-  'counts' | 'waitingForCounted' | 'unknown' | 'toDo' | 'next'
+  'counts' | 'saidHere' | 'waitingForCounted' | 'unknown' | 'toDo' | 'next'
 >;
 
 export function summaryOf(lines: readonly RequestLine[]): Summary {
   const count = (bucket: Bucket | 'unknown'): number =>
     lines.filter((line) => bucketOf(line) === bucket).length;
+  // With `details`, the company is asked on, and its bucket does not come from what was said.
+  const isSaid = ({ said }: RequestLine): boolean =>
+    said !== undefined && said.meaning !== 'details';
+  const countSaid = (bucket: Bucket): number =>
+    lines.filter((line) => bucketOf(line) === bucket && isSaid(line)).length;
   const waitingForCounted = lines.filter(
     (line) => line.countedAsSent === true && bucketOf(line) === 'waiting_on_broker',
   ).length;
   return {
+    saidHere: {
+      they_say_resolved: countSaid('they_say_resolved'),
+      needs_escalation: countSaid('needs_escalation'),
+    },
     counts: {
       needs_you: count('needs_you'),
       waiting_on_broker: count('waiting_on_broker'),

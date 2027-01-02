@@ -3,15 +3,19 @@ import {
   KEPT_FOR_PLACE,
   MOST_TRIES,
   UnreadableReplyError,
+  isLastSaid,
   lookAt,
   olderThan,
   retentionStep,
 } from '@unlisted/core';
 import type {
+  AnswerInTurn,
   ChosenKeptFor,
   ChosenReplyTexts,
   FetchedTexts,
   KeptFor,
+  MeaningToSave,
+  MeaningWord,
   NewReply,
   NoContentBecause,
   PasteResult,
@@ -98,6 +102,56 @@ export class FakeReplyRepository implements ReplyRepository {
     if (stored === undefined) throw new Error('There is no such reply');
     this.stored.set(id, { ...stored, isDamaged: true });
     return this;
+  }
+
+  /** From now on nobody can tell what somebody said that this reply means. */
+  damageMeaning(id: ReplyId): this {
+    const stored = this.stored.get(id);
+    if (stored === undefined) throw new Error('There is no such reply');
+    this.stored.set(id, { ...stored, reply: { ...stored.reply, said: 'damaged' } });
+    return this;
+  }
+
+  /** In the order in which they were stored. Only for the fakes that stand for the same database. */
+  answersInTurn(personId: PersonId, ref?: RequestRef): readonly AnswerInTurn[] {
+    return this.of(personId)
+      .map(([, { isDamaged, reply }], number) => ({
+        ...{ id: reply.id, ref: reply.ref, number, said: reply.said },
+        kind: isDamaged ? undefined : reply.kind,
+      }))
+      .filter((each) => ref === undefined || each.ref === ref);
+  }
+
+  textOf(id: ReplyId): string | undefined {
+    const content = this.stored.get(id)?.reply.content;
+    return typeof content === 'object' ? content.text : undefined;
+  }
+
+  saveMeaning({ at, by, meaning, replyId }: MeaningToSave): void {
+    const stored = this.stored.get(replyId);
+    if (stored === undefined) throw new Error('There is no such reply');
+    const reply = {
+      ...stored.reply,
+      said: { meaning, by, at },
+      readAt: stored.reply.readAt ?? at,
+    };
+    this.stored.set(replyId, { ...stored, reply });
+  }
+
+  /** Once somebody undoes that the reminder of this request is kept back. */
+  forgetDamagedMeanings(personId: PersonId, ref: RequestRef): boolean {
+    let isAny = false;
+    for (const [id, stored] of this.of(personId)) {
+      if (stored.reply.ref !== ref || stored.reply.said !== 'damaged') continue;
+      const { said: _said, ...reply } = stored.reply;
+      this.stored.set(id, { ...stored, reply });
+      isAny = true;
+    }
+    return isAny;
+  }
+
+  isStillSaid(personId: PersonId, id: ReplyId, meaning: MeaningWord): boolean {
+    return isLastSaid(this.answersInTurn(personId), id, meaning);
   }
 
   notLookedAt(personId: PersonId, mailIds: readonly string[]): Promise<readonly string[]> {

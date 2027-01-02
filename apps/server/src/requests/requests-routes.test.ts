@@ -403,6 +403,7 @@ describe('[dashboard] the overview of a person', () => {
         needs_escalation: 0,
         closed: 0,
       },
+      saidHere: { they_say_resolved: 0, needs_escalation: 0 },
       unknown: 0,
       toDo: [],
       next: [],
@@ -769,6 +770,33 @@ describe('[review-approve] letters with the old details of the person', () => {
     expect(lines.get(ref('a'))).toEqual({ isCertain: true });
     expect(lines.get(ref('b'))).toEqual({ isCertain: false });
     expect(lines.get(ref('c'))).toBeUndefined();
+  });
+
+  it('have the old name only in the subject when they were written after the change', async () => {
+    const it = await ready();
+    const text = (followUp: string, name: string, continues?: string) => ({
+      ...{ what: 'follow-up' as const, followUp, text: followUp, with: { name } },
+      ...(continues === undefined ? {} : { continues }),
+    });
+    await store(it, {
+      changed: [
+        request('a', {
+          state: 'answered',
+          details: {
+            now: PRINTS,
+            texts: [text('answer-wants_id', 'new'), text('reminder', 'new', 'subject')],
+            subject: { text: 'subject', with: { name: 'old' } },
+          },
+        }),
+      ],
+      waiting: [answer, reminder],
+    });
+    const letters = await get<AnswerOf<typeof ROUTES.letters>>(it, 'letters');
+    for (const shown of [letters.letters, (await one(it, 'a')).waiting]) {
+      expect(shown.map(({ subjectHasOldName }) => subjectHasOldName)).toEqual([undefined, true]);
+      expect(shown.map(({ oldDetails }) => oldDetails)).toEqual([undefined, undefined]);
+    }
+    expect((await list(it)).requests[0]).not.toHaveProperty('oldDetails');
   });
 
   it('are old for sure on the list as soon as one of two is', async () => {

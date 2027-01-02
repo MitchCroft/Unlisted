@@ -16,7 +16,9 @@ export function ReminderLeftOut(props: {
   const { company, ref, reminderKeptBack } = request;
   const server = useServer();
   const { saving, failure, save } = useSaving();
-  if (reminderKeptBack === undefined || !isOwner(person)) return null;
+  // What somebody said that an answer means is changed beside that answer.
+  if (reminderKeptBack === undefined || reminderKeptBack === 'said' || !isOwner(person))
+    return null;
   const isUnclear = reminderKeptBack === 'unclear';
   const undo = () => {
     save(async () => {
@@ -24,7 +26,8 @@ export function ReminderLeftOut(props: {
         params: { personId: person.id, ref },
       });
       if (!sent.ok) return sent.failure;
-      onChanged(texts.reminderMayGo(company));
+      const isStillBack = sent.answer.stillKeptBack !== undefined;
+      onChanged((isStillBack ? texts.reminderStillBack : texts.reminderMayGo)(company));
       return undefined;
     });
   };

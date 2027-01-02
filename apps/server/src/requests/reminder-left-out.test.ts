@@ -138,7 +138,7 @@ describe('[review-approve] a reminder that somebody left out', () => {
     const it = await withReminders();
     it.requests.keepBack(ZOE, [COMPANY, OTHER], at(21));
     const answer = await undo(it, owner);
-    expect([answer.statusCode, answer.body]).toEqual([204, '']);
+    expect([answer.statusCode, answer.body]).toEqual([200, '{}']);
     expect(await keptBack(it)).toEqual([0, [[OTHER, 'left-out']]]);
     expect(await one(it)).not.toHaveProperty('reminderKeptBack');
     expect(it.requests.audited).toMatchObject([
@@ -149,7 +149,7 @@ describe('[review-approve] a reminder that somebody left out', () => {
       },
     ]);
     // Said twice, it is done once.
-    expect((await undo(it, owner)).statusCode).toBe(204);
+    expect((await undo(it, owner)).statusCode).toBe(200);
     expect(it.requests.audited).toHaveLength(1);
   });
 
@@ -159,7 +159,7 @@ describe('[review-approve] a reminder that somebody left out', () => {
     const overview = await get<Overview>(it, 'overview');
     expect(overview.toDo).toEqual([]);
     expect((await one(it, OTHER)).reminderKeptBack).toBe('unclear');
-    expect((await undo(it, owner)).statusCode).toBe(204);
+    expect((await undo(it, owner)).statusCode).toBe(200);
     expect(await keptBack(it)).toEqual([0, [[OTHER, 'unclear']]]);
   });
 
@@ -236,7 +236,7 @@ describe('[status-mapping] a request whose reminder somebody left out', () => {
 
   it('can still be complained about after an undo, until a reminder went', async () => {
     const it = await withOne({ dueAt: at(2) });
-    expect((await undo(it, owner)).statusCode).toBe(204);
+    expect((await undo(it, owner)).statusCode).toBe(200);
     const undone = await one(it);
     expect(undone).toMatchObject({
       toDo: 'complain',

@@ -4,6 +4,7 @@ import type {
   DetailPart,
   DetailPrints,
   LetterId,
+  SubjectDetails,
   TextDetails,
   TextName,
 } from '../ports/upstream.js';
@@ -35,15 +36,19 @@ export function withDetails(
     const before = known.get(request.ref);
     const isKnown = before === undefined ? !isDamaged : before.details !== undefined;
     const then = before?.details?.now ?? ofAnother;
-    const isNew = ({ has }: TextDetails): boolean =>
+    const isNew = ({ has }: Pick<TextDetails, 'has'>): boolean =>
       isNext && isKnown && then !== undefined && isSame(then, now, has);
     const texts = found.texts.map((text): KnownText => {
-      const written = { ...nameOf(text), text: text.text };
+      const { continues } = text;
+      const written = {
+        ...{ ...nameOf(text), text: text.text },
+        ...(continues === undefined ? {} : { continues }),
+      };
       const had = before?.details?.texts.find(
         (each) => isNamed(each, text) && each.text === text.text,
       );
       const isOfNow = isWrittenAgain(request, text) && !isForAnotherPlace(had, now);
-      if (had !== undefined && !isOfNow) return had;
+      if (had !== undefined && !isOfNow) return { ...had, ...written };
       if (!isOfNow && !isNew(text)) return written;
       return {
         ...written,
@@ -51,8 +56,18 @@ export function withDetails(
         ...(text.isCertain === false ? { isCertain: false } : {}),
       };
     });
+    const subjectOf = ({ text, has }: SubjectDetails): KnownDetails['subject'] => {
+      const had = before?.details?.subject;
+      // With another name it would be another subject. So what is known of it stays true.
+      if (had?.text === text && had.with !== undefined) return had;
+      // Before the app noted subjects, this one may have been there.
+      const isFirstSeen = before === undefined || (had !== undefined && had.text !== text);
+      const isOfNow = request.sentAt === undefined || (isFirstSeen && isNew({ has }));
+      return isOfNow ? { text, with: writtenWith(has, now) } : { text };
+    };
+    const subject = found.subject && subjectOf(found.subject);
     const setAside = setAsideOf(before, request, read, now, isNext ? change : undefined);
-    return { now, texts, ...(setAside && { setAside }) };
+    return { now, texts, ...(subject && { subject }), ...(setAside && { setAside }) };
   };
   return {
     ...read,
@@ -190,4 +205,22 @@ export function oldDetailsOf(
   );
   if (changed.length > 0) return { isCertain, changed: changed.map((part) => SHOWN[part]) };
   return isUnclear ? { isCertain: false, changed: [] } : undefined;
+}
+
+/**
+ * Whether the subject of this follow-up has an earlier name of the person, because it continues that of the first
+ * letter. False when nobody knows. The name is looked for in no subject: it can be a part of another word.
+ */
+export function hasOldNameInSubject(
+  /** Undefined when it is not known. */
+  request: Pick<RequestSummary, 'details'> | undefined,
+  name: TextName,
+  /** As for `oldDetailsOf`. */
+  isBehind: boolean,
+): boolean {
+  const { now, subject, texts = [] } = request?.details ?? {};
+  const text = texts.find((each) => isNamed(each, name));
+  if (isBehind || now === undefined || subject === undefined) return false;
+  if (name.what !== 'follow-up' || text?.continues !== subject.text) return false;
+  return subject.with?.name !== undefined && subject.with.name !== now.name;
 }

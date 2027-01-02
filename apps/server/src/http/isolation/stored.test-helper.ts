@@ -35,6 +35,7 @@ import {
 import { RandomTokenGenerator } from '@unlisted/auth-local';
 import { eq } from 'drizzle-orm';
 import { NodeTextHash } from '../../infrastructure/node-text-hash.js';
+import { markOfAnswer } from '../../replies/reply-meanings.js';
 import {
   ANN,
   CALLERS,
@@ -366,3 +367,16 @@ export async function withAReminderLeftOut(database: SqliteAppDatabase): Promise
     });
   }
 }
+
+/** The app cannot tell what the answer means, and no letter waits. So somebody can say what it means. */
+export async function withAnUnclearAnswer({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.update(schema.reply).set({ class: 'unclear' });
+  await db.delete(schema.letter).where(eq(schema.letter.status, 'waiting'));
+}
+/** What the page of that answer sends back. */
+export const seenOf = ({ replyId }: Things): string => {
+  const text = HOUSEHOLDS.find(({ things }) => things.replyId === replyId)?.marks.person[0] ?? '';
+  const content = { sender: text, subject: text, text, isCut: false, hasAttachments: false };
+  const answer = { id: asReplyId(replyId), content };
+  return markOfAnswer(answer, { state: 'sent' }, [], new NodeTextHash());
+};

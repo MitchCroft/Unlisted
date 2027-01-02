@@ -28,6 +28,7 @@ import type {
   SeenMail,
 } from '@unlisted/core';
 import type * as schema from '../schema/sqlite.js';
+import { NOTHING_SAID, saidIn, type MeaningValues } from './meaning-row.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
 type ReplyRow = typeof schema.reply.$inferSelect;
@@ -46,7 +47,8 @@ export type SummaryValues = Readonly<
     | 'forOwnerOnly',
     unknown
   >
->;
+> &
+  MeaningValues;
 export type ReplyValues = SummaryValues &
   Readonly<Record<'sender' | 'subject' | 'text' | 'isCut' | 'hasAttachments', unknown>>;
 
@@ -85,10 +87,11 @@ const isReason = (value: unknown): value is NoContentBecause =>
 const isOrigin = (value: unknown): value is ReplyOrigin =>
   value === 'mailbox' || value === 'pasted';
 
-function toSummary(row: SummaryValues): ReplySummary {
+function toSummary(personId: PersonId, row: SummaryValues): ReplySummary {
   const { readAt, noContentBecause, hasAll } = row;
   // A reply that lacks its text and does not say why, or the other way round.
   if (hasAll !== (noContentBecause === null)) throw new DamagedValue('reply.no_content_because');
+  const said = saidIn(personId, row);
   return {
     id: asReplyId(check(isText, row.id, 'id')),
     ref: asRequestRef(check(isText, row.requestRef, 'request_ref')),
@@ -97,17 +100,18 @@ function toSummary(row: SummaryValues): ReplySummary {
     readAt: readAt === null ? undefined : check(isTime, readAt, 'read_at'),
     origin: check(isOrigin, row.origin, 'origin'),
     forOwnerOnly: check(isFlag, row.forOwnerOnly, 'for_owner_only'),
+    ...(said === undefined ? {} : { said }),
     content:
       noContentBecause === null ? 'kept' : check(isReason, noContentBecause, 'no_content_because'),
   };
 }
 
-export function toList(rows: readonly SummaryValues[]): ReplyList {
+export function toList(personId: PersonId, rows: readonly SummaryValues[]): ReplyList {
   const replies: ReplySummary[] = [];
   const damaged: ReplyList['damaged'][number][] = [];
   for (const row of rows) {
     try {
-      replies.push(toSummary(row));
+      replies.push(toSummary(personId, row));
     } catch (error) {
       if (!(error instanceof DamagedValue)) throw error;
       const { id, requestRef } = row;
@@ -124,7 +128,7 @@ export function toList(rows: readonly SummaryValues[]): ReplyList {
 
 export function toReply(personId: PersonId, row: ReplyValues): Reply {
   try {
-    const { content, ...summary } = toSummary(row);
+    const { content, ...summary } = toSummary(personId, row);
     if (content !== 'kept') return { ...summary, content };
     return {
       ...summary,
@@ -299,6 +303,7 @@ export function replyRows(
       lineHash: line === undefined ? null : hashOfLine(line.text),
       origin: origin ?? 'mailbox',
       forOwnerOnly: false,
+      ...NOTHING_SAID,
     }));
 }
 

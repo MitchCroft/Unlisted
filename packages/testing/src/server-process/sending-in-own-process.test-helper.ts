@@ -70,7 +70,7 @@ let isEnding = false;
  */
 const READS = /\.(accountsNear|find(?!ByJob).*|list.*|load|readRecord|versionIn)$/;
 
-const BEGINS = /^before (looks\.save|sendings\.findByJob|gateway\.(setAside|markSent))$/;
+const BEGINS = /^before (looks\.save|sendings\.findByJob|gateway\.(setAside|markSent|reportForm))$/;
 
 async function step(name: string): Promise<void> {
   hasBegun ||= BEGINS.test(name);

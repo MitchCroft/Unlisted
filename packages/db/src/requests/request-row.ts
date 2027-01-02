@@ -265,6 +265,10 @@ const isStoredDetails = (stored: unknown): stored is StoredDetails =>
       typeof text['text'] === 'string' &&
       (text['with'] === undefined || isPrints(text['with'])),
   ) &&
+  (stored['subject'] === undefined ||
+    (isObject(stored['subject']) &&
+      typeof stored['subject']['text'] === 'string' &&
+      (stored['subject']['with'] === undefined || isPrints(stored['subject']['with'])))) &&
   (stored['setAside'] === undefined ||
     (isObject(stored['setAside']) &&
       Number.isInteger(stored['setAside']['line']) &&
