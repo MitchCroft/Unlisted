@@ -19,7 +19,7 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import type { RouteAccess } from '../access/route-access.js';
 import { ANN, CLEO, HELPERS, type Things } from './callers.test-helper.js';
 import { gapsIn, problemsOf, type Entry } from './check-route.test-helper.js';
-import { passwordLinkTokenOf } from './stored.test-helper.js';
+import { accountLinkTokenOf } from './stored.test-helper.js';
 import { MATRIX_TIME_LIMIT_MS, makeWorlds, type ForRoutes } from './world.test-helper.js';
 
 /**
@@ -86,7 +86,7 @@ const setsPassword =
   (then: (parts: ForRoutes) => unknown = () => undefined): Handler =>
   async (parts) => {
     const done = await parts.container.passwordLinks.choose({
-      token: new Secret(passwordLinkTokenOf(ANN.things)),
+      token: new Secret(accountLinkTokenOf(ANN.things)),
       from: '192.0.2.1',
       password: new Secret('a long enough password'),
     });

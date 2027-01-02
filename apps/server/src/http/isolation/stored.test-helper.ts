@@ -65,7 +65,7 @@ export const PASSWORD = 'marker horse battery staple';
 export const invitationTokenOf = ({ invitation }: Things): string => `token-of-${invitation}`;
 
 /** The same for the link for a new password. */
-export const passwordLinkTokenOf = ({ link }: Things): string => `token-of-${link}`;
+export const accountLinkTokenOf = ({ link }: Things): string => `token-of-${link}`;
 
 export async function store(
   database: SqliteAppDatabase,
@@ -115,7 +115,7 @@ export async function store(
     withLink.add(accountId);
     await db.insert(schema.accountLink).values({
       ...{ id: things.link, purpose: 'new-password', accountId },
-      ...{ tokenHash: hashOf(passwordLinkTokenOf(things)), ...open },
+      ...{ tokenHash: hashOf(accountLinkTokenOf(things)), ...open },
     });
   }
   const { host, port } = mailSettingsOf('').sending;

@@ -6,7 +6,7 @@ import {
   afterTheSetUp,
   formOf,
   invitationTokenOf,
-  passwordLinkTokenOf,
+  accountLinkTokenOf,
   withAComplaint,
   withAReminderLeftOut,
   withAFailedLook,
@@ -86,7 +86,7 @@ export const ENTRIES: Entries = {
   },
   'POST /api/links/password': {
     who: 'anyone',
-    body: { token: passwordLinkTokenOf(ANN.things), password: 'a long enough password' },
+    body: { token: accountLinkTokenOf(ANN.things), password: 'a long enough password' },
     newPasswordOfAnn: 'Whoever has the link chooses it, and nobody knows who that is',
   },
 
