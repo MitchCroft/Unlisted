@@ -19,6 +19,8 @@ export interface ButtonProps {
    * leads to the reason and does nothing else.
    */
   readonly offBecause?: string | undefined;
+  /** The id of what says what the button does, so that a screen reader reads it too. */
+  readonly describedBy?: string | undefined;
 }
 
 export function Button({
@@ -31,6 +33,7 @@ export function Button({
   type = 'button',
   disabled = false,
   offBecause,
+  describedBy,
 }: ButtonProps): ReactElement {
   const className =
     look === 'link'
@@ -42,7 +45,7 @@ export function Button({
       className={className}
       disabled={disabled}
       aria-disabled={offBecause === undefined ? undefined : true}
-      aria-describedby={offBecause}
+      aria-describedby={offBecause ?? describedBy}
       onClick={
         offBecause === undefined
           ? onClick

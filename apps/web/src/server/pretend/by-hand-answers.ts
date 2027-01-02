@@ -82,7 +82,7 @@ export function noteAnswer(world: World, of: PersonWorld, { ref, text }: Given):
 }
 
 /** As the real server gives it, but no hash: the browser has one only on a safe address. */
-const markOf = (text: string): string => {
+export const markOf = (text: string): string => {
   let sum = 7;
   for (const one of text) sum = (sum * 31 + (one.codePointAt(0) ?? 0)) % 1_000_003;
   return `${String(text.length)}-${String(sum)}`;

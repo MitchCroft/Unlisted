@@ -5,6 +5,7 @@ import { nameOfGroup } from '../navigation/places.js';
 import { longDay, shortDay, startOfDay } from '../time/dates.js';
 import { BUCKET_ICONS, Row, RowGroup, RowPart, Rows, ShowAll, type IconName } from '../ui/index.js';
 import { texts } from './texts.js';
+import { saidForGroup } from './things.js';
 import { together } from './tracks.js';
 
 export interface GroupsProps {
@@ -34,11 +35,21 @@ const HINTS: Readonly<Record<Group, string>> = {
   unknown: groupHint.unknown,
 };
 
-/** What is said of a group, which is never that a letter went of which nobody knows that. */
-export const hintOf = (group: Group, lines: readonly RequestLine[]): string =>
-  group === 'waiting_on_broker' && lines.some(({ countedAsSent }) => countedAsSent === true)
-    ? groupHint.waitingWithCounted
-    : HINTS[group];
+/**
+ * What is said of a group: never that a letter went of which nobody knows that, and never that a company said what
+ * somebody here said.
+ */
+export function hintOf(group: Group, lines: readonly RequestLine[]): string {
+  if (group === 'waiting_on_broker') {
+    return lines.some(({ countedAsSent }) => countedAsSent === true)
+      ? groupHint.waitingWithCounted
+      : groupHint.waiting;
+  }
+  const isAnySaid = lines.some((line) => saidForGroup(line) !== undefined);
+  if (isAnySaid && group === 'they_say_resolved') return groupHint.settledSaid;
+  if (isAnySaid && group === 'needs_escalation') return groupHint.canComplainSaid;
+  return HINTS[group];
+}
 
 export const iconOf = (group: Group): IconName =>
   group === 'unknown' ? 'warning' : BUCKET_ICONS[group];

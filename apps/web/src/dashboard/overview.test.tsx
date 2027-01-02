@@ -213,10 +213,17 @@ describe('[dashboard] where the rest stands', () => {
 });
 
 describe('[dashboard] replies that need somebody', () => {
-  const only = (toDo: WhatToDo) => {
+  const only = (toDo: WhatToDo, kind = 'unclear') => {
     const pretend = new PretendServer();
     const of = pretend.world.of(ZOE);
-    of.requests = of.requests.slice(5, 6).map((request) => ({ ...request, toDo }));
+    of.replies = of.replies.map((reply) => ({ ...reply, kind }));
+    of.requests = of.requests.slice(5, 6).map((request) => ({
+      ...request,
+      toDo,
+      timeline: request.timeline.map((entry) =>
+        entry.kind === 'reply' ? { ...entry, reply: { ...entry.reply, kind } } : entry,
+      ),
+    }));
     return pretend;
   };
 
@@ -237,7 +244,7 @@ describe('[dashboard] replies that need somebody', () => {
   });
 
   it('says that no answer went, and not that nobody can tell what they mean', async () => {
-    const app = await openApp(`/people/${ZOE}`, only('answer-missing'));
+    const app = await openApp(`/people/${ZOE}`, only('answer-missing', 'wants_details'));
     expect(things()).toEqual([
       expect.stringMatching(/Read a reply from Test Address Book.*No answer is known to have gone/),
     ]);

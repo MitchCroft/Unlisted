@@ -132,8 +132,8 @@ export const texts = {
   bouncedText:
     'Unlisted knows no other address and no form of this company, so nothing more goes to it. If you know an address, you can write to it from your own mail.',
   complainTitle: 'You can complain, if you like',
-  complainText:
-    'They had their time, and gave no result or refused. The office for your place can take a complaint. Unlisted sends nothing there.',
+  complainWhy: 'They had their time, and gave no result or refused.',
+  complainOffice: 'The office for your place can take a complaint. Unlisted sends nothing there.',
   didAnswer: 'They did answer? Add it',
   addAnswer: 'Add an answer',
   complainLater: 'What you need for it is not listed here yet.',
