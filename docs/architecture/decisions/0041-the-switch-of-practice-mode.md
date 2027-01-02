@@ -1,4 +1,4 @@
-# 0039. Practice mode is one row in the real database, and every claim of a job asks for it
+# 0041. Practice mode is one row in the real database, and every claim of a job asks for it
 
 **Status:** accepted, 2 Jan 2027 (#371, part 1 of 5). The plan for practice mode and its two choices are the owner's. **Nobody can switch it on yet.**
 

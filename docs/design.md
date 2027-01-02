@@ -658,7 +658,7 @@ Being built in five parts ([#371](https://github.com/MitchCroft/Unlisted/issues/
 
 While it is on, the whole app will work on a copy of the database and of everybody's folders, with a mail server inside the app that passes no letter on. Everybody can then see the whole way, up to a reminder, without a letter to a real company.
 
-What holds already, and for every later part ([decision 0039](architecture/decisions/0039-the-switch-of-practice-mode.md)):
+What holds already, and for every later part ([decision 0041](architecture/decisions/0041-the-switch-of-practice-mode.md)):
 
 - **Safe by what is missing.** The copy has no real mailbox, and the app has no open connection to the real database and no path to the real folders. They are never written in practice mode, except by the switch itself.
 - **No job starts on the real database while it is on,** in any process. Each claim of a job asks for that in the same statement. It can only be switched on while no job waits or runs.
