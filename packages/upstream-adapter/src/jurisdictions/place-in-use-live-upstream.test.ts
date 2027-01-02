@@ -56,7 +56,7 @@ describe.skipIf(upstreamDirectory === undefined)(
     it('is the one that we expect, for every place, state and country, however it is written', async () => {
       const all = [
         ...SPELLINGS.flatMap((region) =>
-          [US, 'USA', 'us', '', 'Canada', 'Nowhere', 'U.S.'].map((country) => ({
+          [US, 'USA', 'us', '', 'Canada', 'Nowhere', 'U.S.', 'США', '美国'].map((country) => ({
             ...{ place: 'us_other', region, country },
           })),
         ),

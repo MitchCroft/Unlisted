@@ -214,6 +214,7 @@ describe('[profile] the place that upstream uses for somebody', () => {
     ['us_other', 'Oklahoma', 'United States', 'oklahoma'],
     ['us_other', ' OK ', undefined, 'oklahoma'],
     ['us_other', 'us-ok', 'A country that nobody knows', 'oklahoma'],
+    ['us_other', 'Oklahoma', 'США', 'oklahoma'],
     ['us_other', 'Tulsa, OK', 'United States', 'us_other'],
     ['us_other', 'Oklahoma', 'Canada', 'us_other'],
     ['us_other', 'Ohio', 'United States', 'us_other'],

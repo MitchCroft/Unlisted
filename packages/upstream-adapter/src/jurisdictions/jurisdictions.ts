@@ -44,9 +44,12 @@ const plain = (text: string): string =>
     .toLowerCase()
     .replace(/[^a-z0-9]/g, '');
 
+/** Without the names that have no Latin letter. Nothing is left of them, so every such country would be the same. */
 const COUNTRY_CODES: ReadonlyMap<string, string> = new Map(
   JURISDICTION_EXPORT.countries.flatMap(({ code, name, otherNames }) =>
-    [code, name, ...otherNames].map((known) => [plain(known), code] as const),
+    [code, name, ...otherNames]
+      .filter((known) => plain(known) !== '')
+      .map((known) => [plain(known), code] as const),
   ),
 );
 
