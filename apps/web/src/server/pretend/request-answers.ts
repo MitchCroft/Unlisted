@@ -56,7 +56,7 @@ function whyNotSend(of: PersonWorld): WhyNotSend | undefined {
   if (sending.state === 'ended' && sending.open.length > 0) return 'open-question';
   if (sending.state === 'ended' && sending.toTell.length > 0) return 'still-telling';
   if (of.runs.some(({ kind, state }) => kind === 'act' && isOpen(state))) return 'still-telling';
-  if (mailbox.state === 'none') return 'no-mailbox';
+  if (mailbox.state === 'none') return of.sendsByHand ? 'sends-by-hand' : 'no-mailbox';
   if (mailbox.test.state !== 'passed') return 'mailbox-not-ready';
   if (of.folderBehind === true) return 'folder-behind';
   return foundNotChosen(of) ? 'not-chosen' : undefined;
@@ -312,6 +312,7 @@ export const requestAnswers: Answers<
       damagedReplies: 0,
       canFindReplies:
         of.mailbox.state !== 'none' && of.requests.some(({ sentAt }) => sentAt !== undefined),
+      sendsByHand: of.mailbox.state === 'none' && of.sendsByHand,
       isHistoryLarge: false,
       ...of.work,
     };

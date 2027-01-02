@@ -56,6 +56,8 @@ export interface PersonWorld {
   isDamaged?: boolean;
   consents: readonly ConsentAnswer[];
   mailbox: MailboxAnswer;
+  /** The owner chose to send every letter by hand. It counts only without a mailbox. */
+  sendsByHand: boolean;
   /** How the tests of the mailbox end from now on. They pass unless something is here. */
   testEnds?: MailboxAnswer['test'];
   /** Goes up whenever the list of letters is another one. */
@@ -110,7 +112,7 @@ export interface PersonWorld {
   /** What the overview says of the work, apart from what follows from the rest. */
   work?: Pick<
     Partial<Overview>,
-    'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies' | 'isHistoryLarge'
+    'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies' | 'isHistoryLarge' | 'sendsByHand'
   >;
 }
 
@@ -338,6 +340,7 @@ const zoe = (): PersonWorld => ({
     },
     test: { state: 'passed', at: day(1) },
   },
+  sendsByHand: false,
   listVersion: 1,
   letters: LETTERS,
   sending: { state: 'none' },
@@ -395,6 +398,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
     },
     consents: [],
     mailbox: { state: 'none', settings: undefined, test: { state: 'never' } },
+    sendsByHand: false,
     listVersion: 1,
     letters: [],
     sending: { state: 'none' },

@@ -11,6 +11,7 @@ import {
   withAForm,
   withAnOpenQuestion,
   withAnUnsureAnswer,
+  withoutAMailbox,
   withoutTheText,
 } from './stored.test-helper.js';
 
@@ -176,7 +177,11 @@ export const ENTRIES: Entries = {
     who: 'owner',
     body: { mailboxes: ['INBOX', 'Junk'] },
   },
-  'PUT /api/people/:personId/mailbox/by-hand': { who: 'owner', body: { byHand: true } },
+  'PUT /api/people/:personId/mailbox/by-hand': {
+    who: 'owner',
+    before: withoutAMailbox,
+    body: { byHand: true },
+  },
   'POST /api/people/:personId/mailbox/test': { who: 'owner' },
   'DELETE /api/people/:personId/mailbox': { who: 'owner' },
 

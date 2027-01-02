@@ -10,6 +10,7 @@ import {
   stayUntil,
   wordingAsText,
   type AddsCompanies,
+  type MailboxAnswer,
   type PersonAnswer,
   type PersonProfile,
   type SavedPerson,
@@ -24,6 +25,20 @@ const placeOf = (details: PersonProfile | undefined) =>
 /** A set-up that is finished stays so. */
 function needsTestAgain({ person }: PersonWorld): void {
   if (person.setUp === 'reply-texts') person.setUp = 'mailbox';
+}
+
+const mailboxOf = ({ mailbox, sendsByHand }: PersonWorld): MailboxAnswer => ({
+  ...mailbox,
+  ...(mailbox.state === 'none' && sendsByHand ? { sendsByHand: true } : {}),
+});
+
+/** As in `Mailboxes`, and with what the set-up asks for next. */
+function chooseByHand(of: PersonWorld, byHand: boolean): void {
+  if (of.mailbox.state !== 'none') return;
+  of.sendsByHand = byHand;
+  const { person } = of;
+  if (byHand && person.setUp === 'mailbox') person.setUp = 'reply-texts';
+  if (!byHand) needsTestAgain(of);
 }
 
 /** In the order of `People.changeProfile`: the same details change nothing, whatever the version. */
@@ -79,6 +94,7 @@ export const peopleAnswers: Answers<
   | 'saveMailboxesToRead'
   | 'testMailbox'
   | 'removeMailbox'
+  | 'chooseByHand'
   | 'chooseReplyTexts'
   | 'chooseTextsKeptFor'
 > = {
@@ -172,6 +188,7 @@ export const peopleAnswers: Answers<
     if (of.person.setUp !== 'none' && of.person.hasLetters) {
       of.runs = [run('run-first', 'prepare'), ...of.runs];
     }
+    if (body.byHand && of.person.mayDo === 'everything') chooseByHand(of, true);
     of.person.setUp = 'none';
     return of.person;
   },
@@ -184,7 +201,7 @@ export const peopleAnswers: Answers<
       const isPassed = test.state === 'passed';
       if (isPassed && of.person.setUp === 'mailbox') of.person.setUp = 'reply-texts';
     }
-    return of.mailbox;
+    return mailboxOf(of);
   },
 
   saveMailbox: ({ of, asks: { body } }) => {
@@ -200,8 +217,9 @@ export const peopleAnswers: Answers<
       throw new Refused(400, { problems });
     }
     of.mailbox = { state: 'saved', settings: settings.settings, test: { state: 'running' } };
+    of.sendsByHand = false;
     needsTestAgain(of);
-    return of.mailbox;
+    return mailboxOf(of);
   },
 
   saveMailboxesToRead: ({ of, asks: { body } }) => {
@@ -209,20 +227,26 @@ export const peopleAnswers: Answers<
     const { mailboxes: _, ...others } = of.mailbox.settings;
     of.mailbox = { ...of.mailbox, settings: { ...others, ...body }, test: { state: 'running' } };
     needsTestAgain(of);
-    return of.mailbox;
+    return mailboxOf(of);
   },
 
   testMailbox: ({ of }) => {
     if (of.mailbox.settings === undefined) throw new Refused(404);
     of.mailbox = { ...of.mailbox, test: { state: 'running' } };
     needsTestAgain(of);
-    return of.mailbox;
+    return mailboxOf(of);
   },
 
   removeMailbox: ({ of }) => {
+    if (of.mailbox.state !== 'none') of.sendsByHand = true;
     of.mailbox = { state: 'none', settings: undefined, test: { state: 'never' } };
     needsTestAgain(of);
     return undefined;
+  },
+
+  chooseByHand: ({ of, asks: { body } }) => {
+    chooseByHand(of, body.byHand);
+    return mailboxOf(of);
   },
 
   chooseReplyTexts: ({ of, asks: { body } }) => {

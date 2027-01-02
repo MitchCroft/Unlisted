@@ -62,7 +62,7 @@ export interface MailboxPart {
   readonly refusals: number;
   readonly no: MailNo | undefined;
   readonly failure: { readonly failure: Failure; readonly title: string } | undefined;
-  readonly busy: 'saving' | 'testing' | 'removing' | undefined;
+  readonly busy: 'saving' | 'testing' | 'removing' | 'choosing' | undefined;
   /** The form is open. */
   readonly isOpen: boolean;
   /** The form is open although there is a mailbox that can stay as it is. */
@@ -70,12 +70,14 @@ export interface MailboxPart {
   /** A password went to the server and is gone from the page. */
   readonly passwordGone: boolean;
   readonly wasRemoved: boolean;
+  /** What was chosen here last is saved. */
+  readonly wasChosen: boolean;
   /** Asking how the test went has failed the last time. */
   readonly couldNotLook: boolean;
   readonly isUnsaved: boolean;
   /** Letters can go: the test has passed, or somebody chose here to send them by hand. */
   readonly isReady: boolean;
-  /** The server has that too. Sending by hand is saved with the end of the set-up. */
+  /** The server has that too. */
   readonly isDone: boolean;
   readonly change: (part: Partial<Typed>) => void;
   readonly changeSecurity: (use: Use, security: MailSecurity) => void;
@@ -116,6 +118,7 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
   const [isUnknown, setIsUnknown] = useState(false);
   const [passwordGone, setPasswordGone] = useState(false);
   const [wasRemoved, setWasRemoved] = useState(false);
+  const [wasChosen, setWasChosen] = useState(false);
 
   const address = person?.details?.email ?? '';
   const stored = typedFrom(mailbox?.settings, address);
@@ -129,9 +132,10 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
   const isRunning = test?.state === 'running';
   const couldNotLook = useLookAgain(isRunning, loaded.state === 'there' ? loaded.again : undefined);
 
-  // Whoever finished the set-up without a mailbox sends the letters by hand.
-  const isWithout = person?.setUp === 'none' && mailbox?.state === 'none';
-  const how = chosen ?? (isWithout ? 'by-hand' : 'mailbox');
+  const isByHand = mailbox?.sendsByHand === true;
+  const how = chosen ?? (isByHand ? 'by-hand' : 'mailbox');
+  // Whoever adds somebody new is their owner.
+  const isOwner = person === undefined || person.mayDo === 'everything';
   const isWrong = test?.state === 'failed' && test.problem === 'wrong-password';
   const isOpen =
     mailbox !== undefined && !isRunning && (mailbox.state !== 'saved' || isWrong || isEditing);
@@ -141,6 +145,7 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     setNo(undefined);
     setErrors({});
     setWasRemoved(false);
+    setWasChosen(false);
   };
 
   const change = (part: Partial<Typed>) => {
@@ -273,8 +278,26 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
   const isSavedNow = (settings: MailSettings) => (now: MailboxAnswer) =>
     now.settings !== undefined && isSameMailbox(now.settings, settings) && isAnotherTest(now);
 
-  // Whoever adds somebody new is their owner.
-  const isOwner = person === undefined || person.mayDo === 'everything';
+  /** Saves it at once, unless a mailbox is there: then it counts only once that one is taken away. */
+  const keepChoice = (byHand: boolean) => {
+    start('choosing', async () => {
+      const answer = await server.send(ROUTES.chooseByHand, { params, body: { byHand } });
+      const isSo = (now: MailboxAnswer) =>
+        now.state === 'none' && (now.sendsByHand === true) === byHand;
+      if (answer.ok) {
+        store(answer.answer);
+        setWasChosen(isSo(answer.answer));
+        return undefined;
+      }
+      const lost =
+        answer.error === undefined ? await lookWhatIsSo(isSo, answer.failure) : refused(answer);
+      setWasChosen(answer.error === undefined && lost === undefined);
+      // The page shows what is so, and not what somebody wanted.
+      setChosen(undefined);
+      return lost;
+    });
+  };
+
   return {
     loaded,
     mailbox,
@@ -282,12 +305,16 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     address,
     how,
     choose: (next) => {
+      // While a choice is on its way, its answer decides what is there.
+      if (saving && doing === 'choosing') return;
       startOver();
       setChosen(next);
       // Nothing that is not on the page any more stays in it.
       setChanged({});
       setIsEditing(false);
       setPasswordGone(false);
+      const byHand = next === 'by-hand';
+      if (isOwner && mailbox?.state === 'none' && byHand !== isByHand) keepChoice(byHand);
     },
     typed,
     isUsernameKnown,
@@ -303,6 +330,7 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
               saving: texts.notSaved,
               testing: texts.notTested,
               removing: texts.notDisconnected,
+              choosing: texts.notChosen,
               ...(isUnknown ? texts.notKnown : {}),
             }[doing],
           },
@@ -311,10 +339,11 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
     canKeep: isOpen && isEditing && mailbox.state === 'saved' && !isWrong,
     passwordGone: passwordGone && typed.password === '',
     wasRemoved,
+    wasChosen,
     couldNotLook,
     isUnsaved,
     isReady: how === 'by-hand' ? isThere : test?.state === 'passed',
-    isDone: how === 'by-hand' ? isWithout : test?.state === 'passed',
+    isDone: how === 'by-hand' ? isByHand : test?.state === 'passed',
     change,
     changeSecurity: (use, security) => {
       change(withSecurity(typed, use, security));
@@ -367,7 +396,10 @@ export function useMailbox(person: PersonAnswer | undefined): MailboxPart {
           setWasRemoved(failed === undefined);
           return failed;
         }
-        store({ state: 'none', settings: undefined, test: { state: 'never' } });
+        store({
+          ...{ state: 'none', settings: undefined, test: { state: 'never' } },
+          sendsByHand: true,
+        });
         setWasRemoved(true);
         return undefined;
       });

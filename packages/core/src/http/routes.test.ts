@@ -132,6 +132,7 @@ describe('[http-messages] the list of routes', () => {
     const forOwner = routes.filter(([, { ownerOnly }]) => ownerOnly);
     expect(forOwner.map(([name]) => name).sort()).toEqual([
       'agree',
+      'chooseByHand',
       'chooseReplyTexts',
       'chooseTextsKeptFor',
       'lookedMyself',

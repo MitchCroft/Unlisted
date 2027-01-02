@@ -3,7 +3,7 @@ import type { Overview, PersonLine, RunAnswer, Stuck } from '@unlisted/core';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
 import { moment } from '../time/dates.js';
-import { Note, WithCode } from '../ui/index.js';
+import { AppLink, Note, SmallText, WithCode } from '../ui/index.js';
 import { texts, type StuckText } from './texts.js';
 
 type Repairable = Exclude<Stuck, 'on-hold'>;
@@ -67,6 +67,26 @@ export function WhyStuck(props: {
       <p>{text}</p>
       {fix === undefined || mayFix ? null : <p>{forOwner}</p>}
     </Note>
+  );
+}
+
+/** What does not happen for somebody who sends every letter by hand, and the way to change that. */
+export function SendsByHand(props: {
+  readonly person: PersonLine;
+  readonly overview: Pick<Overview, 'sendsByHand'>;
+}): ReactElement | null {
+  const { person, overview } = props;
+  if (!overview.sendsByHand) return null;
+  const { owner, others, onlyOwner, change } = texts.byHand;
+  return (
+    <SmallText>
+      {isOwner(person) ? owner : others}{' '}
+      {isOwner(person) ? (
+        <AppLink href={pageOf.mailbox(person.id)}>{change}</AppLink>
+      ) : person.mayDo === 'manage' ? (
+        onlyOwner(person.displayName)
+      ) : null}
+    </SmallText>
   );
 }
 

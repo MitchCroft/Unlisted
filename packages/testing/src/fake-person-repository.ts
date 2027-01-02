@@ -67,6 +67,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
         profile: undefined,
         profileVersion: 0,
         isSetUp: false,
+        sendsByHand: false,
       },
       consents: [],
       hasFolder: false,
@@ -91,6 +92,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
       profile,
       profileVersion: 1,
       isSetUp: false,
+      sendsByHand: false,
     });
     this.people.set(id, {
       owner,
@@ -161,6 +163,7 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
           profile: structuredClone(profile),
           profileVersion,
           isSetUp: person.isSetUp,
+          sendsByHand: person.sendsByHand,
         },
         consents: withConsent(consents, consent, profileVersion),
       };
@@ -197,6 +200,15 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return this.change(personId, undefined, (known) => ({
       ...known,
       person: { ...known.person, isSetUp: true },
+    }));
+  }
+
+  rememberByHand(personId: PersonId, sendsByHand: boolean): Promise<boolean> {
+    if (this.people.get(personId)?.person.sendsByHand === sendsByHand)
+      return Promise.resolve(false);
+    return this.change(personId, undefined, (known) => ({
+      ...known,
+      person: { ...known.person, sendsByHand },
     }));
   }
 

@@ -286,6 +286,11 @@ export async function withAFailedLook({ db, schema }: SqliteAppDatabase): Promis
   await db.update(schema.mailboxLook).set({ gotToEnd: false });
 }
 
+/** Nobody has a mailbox, so somebody can choose to send every letter by hand. */
+export async function withoutAMailbox({ db, schema }: SqliteAppDatabase): Promise<void> {
+  await db.delete(schema.mailConnection);
+}
+
 /** Nobody looks into a mailbox before that. */
 export async function afterTheSetUp({ db, schema }: SqliteAppDatabase): Promise<void> {
   await db.update(schema.person).set({ status: 'set-up' });

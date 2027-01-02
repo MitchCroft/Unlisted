@@ -175,7 +175,7 @@ describe('[check-now] [dashboard] looking for replies', () => {
   });
 
   it('[mailbox] offers none to somebody who sends every letter by hand', async () => {
-    await open(zoe((it) => (it.work = { sendsByHand: true, canFindReplies: true })).pretend);
+    await open(zoe((it) => (it.work = { sendsByHand: true })).pretend);
     expect(checkNow()).toBeNull();
   });
 

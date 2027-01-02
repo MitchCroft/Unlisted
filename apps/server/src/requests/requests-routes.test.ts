@@ -410,6 +410,7 @@ describe('[dashboard] the overview of a person', () => {
       damagedReplies: 0,
       canFindReplies: false,
       isHistoryLarge: false,
+      sendsByHand: false,
     });
   });
 

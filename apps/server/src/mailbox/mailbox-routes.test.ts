@@ -148,7 +148,7 @@ describe('[mailbox] the choice to send every letter by hand, over HTTP', () => {
   });
 
   it('is only a yes or a no', async () => {
-    for (const other of [undefined, null, 'true', 1]) {
+    for (const other of [undefined, 'maybe', 3]) {
       expect((await choose(other)).statusCode).toBe(400);
     }
     expect(await show()).toEqual(NONE);

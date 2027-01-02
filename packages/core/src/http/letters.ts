@@ -66,6 +66,8 @@ export type WhyNotSend =
    */
   | 'still-telling'
   | 'no-mailbox'
+  /** There is no mailbox, and the owner chose that. Nothing is wrong, so offer the steps for it first. */
+  | 'sends-by-hand'
   /** It did not pass its test as it is saved now, or needs another password. */
   | 'mailbox-not-ready'
   /** Some letters cannot be read (`damaged`). The next job that reads the folder repairs that. */

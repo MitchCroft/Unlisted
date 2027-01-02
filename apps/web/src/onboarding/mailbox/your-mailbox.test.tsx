@@ -507,18 +507,26 @@ describe('[onboarding] a link to the mailbox from another page', () => {
 
 describe('[onboarding] sending every letter by hand', () => {
   it('needs no mailbox and no password', async () => {
-    const { changes } = await openSetUp(atTheMailbox());
+    const pretend = atTheMailbox();
+    const { changes } = await openSetUp(pretend);
     type('App password', PASSWORD);
     await byHand();
     expect(screen.queryByLabelText('App password')).toBeNull();
     expect(mailbox()).not.toHaveTextContent('still being built');
     expect(document.body).toHaveTextContent('You send it from your own mail');
-    // Only "Start" stores it, so after a reload it would be gone.
-    expect(step('Your mailbox')).toHaveTextContent('Not saved yet');
-    expect(mailbox()).toHaveTextContent('This choice is saved when you finish the set-up');
-    expect(changes()).toEqual([]);
+    // It is stored at once, so after a reload it is still there.
+    expect(step('Your mailbox')).toHaveTextContent('Done');
+    expect(changes().map(({ body }) => body)).toEqual([{ byHand: true }]);
+    expect(pretend.world.of(ZOE)).toMatchObject({
+      sendsByHand: true,
+      person: { setUp: 'reply-texts' },
+    });
     await press('Connect my mailbox', 'radio');
     expect(field('App password')).toHaveValue('');
+    expect(pretend.world.of(ZOE)).toMatchObject({
+      sendsByHand: false,
+      person: { setUp: 'mailbox' },
+    });
   });
 
   it('is what the page shows to whoever finished the set-up that way', async () => {
@@ -527,7 +535,6 @@ describe('[onboarding] sending every letter by hand', () => {
     await openSetUp(pretend);
     expect(screen.getByRole('radio', { name: 'I send every letter myself' })).toBeChecked();
     expect(step('Your mailbox')).toHaveTextContent('Done');
-    expect(mailbox()).not.toHaveTextContent('This choice is saved when');
   });
 
   it('says that a mailbox stays connected, and disconnects it', async () => {
@@ -578,7 +585,9 @@ describe('[mailbox] changing later how the letters go', () => {
     await press(MAILBOX, 'radio');
     expect(choices(opened)).toEqual([{ byHand: false }]);
     expect(pretend.world.of(ZOE).sendsByHand).toBe(false);
-    expect(mailbox()).toHaveTextContent('Until a mailbox is connected, nothing goes by itself.');
+    expect(mailbox()).toHaveTextContent(
+      'Until a mailbox is connected, you still send every letter',
+    );
     expect(field('App password')).toBeInTheDocument();
   });
 

@@ -448,6 +448,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const mailboxes = new Mailboxes({
     access,
     people,
+    repository: adapters.people,
     store: new CredentialStore(adapters.credentialRepository, secretBox, ids),
     mailServers,
     openJobs: adapters.openJobs,

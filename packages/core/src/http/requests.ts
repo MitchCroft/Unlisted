@@ -110,6 +110,7 @@ export type Stuck =
   | 'no-consent'
   /** No letters can be written yet for where they live. */
   | 'no-letters-here'
+  /** Not for somebody who sends every letter by hand (`Overview.sendsByHand`). */
   | 'no-mailbox'
   | 'mailbox-refused'
   | 'reconnect-mailbox'
@@ -153,6 +154,11 @@ export interface Overview {
    * find a reply, so do not say that there was none lately.
    */
   readonly canFindReplies: boolean;
+  /**
+   * There is no mailbox, and the owner chose to send every letter by hand. So nothing is missing. Say what does
+   * not happen without one, and how to change it, and not that something is wrong.
+   */
+  readonly sendsByHand: boolean;
   /**
    * The record of these requests gets so large that the app will not read it some day (RECORD-03). Nothing
    * has stopped because of it yet. Only whoever runs the app can do something about it.
