@@ -129,9 +129,10 @@ const whole = (name: string): KnownRequest =>
         { what: 'form', text: 'print 6', with: { name: 'print 7' } },
         {
           ...{ what: 'follow-up', followUp: 'answer-wants_id', text: 'print 8' },
-          ...{ with: { name: 'print 1' }, isCertain: false },
+          ...{ with: { name: 'print 1' }, isCertain: false, continues: 'print 13' },
         },
       ],
+      subject: { text: 'print 13', with: { name: 'print 7' } },
       setAside: { line: 1, what: 'reminder', at: at(6) },
     },
     notSent: {

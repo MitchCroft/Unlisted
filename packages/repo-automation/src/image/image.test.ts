@@ -65,6 +65,33 @@ describe('[supply-chain] the container image', () => {
   });
 });
 
+describe('[supply-chain] the updates that Dependabot proposes', () => {
+  /** Each entry of the file by the kind of packages that it is for. */
+  const entries = new Map(
+    linesOf('.github/dependabot.yml')
+      .join('\n')
+      .split(/^ {2}- package-ecosystem: /m)
+      .slice(1)
+      .map((entry) => [entry.split('\n', 1)[0], `${entry.trimEnd()}\n`]),
+  );
+
+  it('bring a newer Node for the image once a week, and never a new main version', () => {
+    const entry = entries.get('docker');
+    expect(entry).toContain('\n    directory: /\n    schedule:\n      interval: weekly\n');
+    expect(entry).toMatch(
+      /\n {4}ignore:\n {6}- dependency-name: node\n {8}update-types: \['version-update:semver-major'\]\n(?! {6})/,
+    );
+  });
+
+  it('leave Postgres alone, whose version stands in two places that have to be equal', () => {
+    expect([...entries.keys()].sort()).toEqual(['docker', 'github-actions', 'npm']);
+    // The entry for the image reads only files with such a name, and those that are for Kubernetes.
+    const readByIt = readdirSync(ROOT).filter((name) => /dockerfile|containerfile/i.test(name));
+    expect(readByIt).toEqual(['Dockerfile']);
+    for (const name of composeFiles) expect(linesOf(name).join('\n')).not.toMatch(/^apiVersion:/m);
+  });
+});
+
 describe('[process-isolation] the compose file', () => {
   it.each([
     '    read_only: true',

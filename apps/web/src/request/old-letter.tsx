@@ -1,6 +1,6 @@
 import type { ReactElement } from 'react';
 import type { PersonLine, RequestAnswer } from '@unlisted/core';
-import { OldDetailsNote } from '../letters/old-details.js';
+import { OldDetailsNote, OldSubject } from '../letters/old-details.js';
 import { useIsOwn } from '../navigation/account.js';
 import { isOwner } from '../navigation/people.js';
 import { longDay } from '../time/dates.js';
@@ -19,11 +19,17 @@ export function OldLetter({ person, request }: About): ReactElement | null {
   const old = request.waiting.filter(({ oldDetails }) => oldDetails !== undefined);
   const letter = old.find(({ oldDetails }) => oldDetails?.isCertain === true) ?? old[0];
   return (
-    <OldDetailsNote
-      oldDetails={letter?.oldDetails}
-      isOwn={isOwn}
-      advice={isOwner(person) && letter?.goesAgain === undefined ? 'set-aside-there' : undefined}
-    />
+    <>
+      <OldDetailsNote
+        oldDetails={letter?.oldDetails}
+        isOwn={isOwn}
+        advice={isOwner(person) && letter?.goesAgain === undefined ? 'set-aside-there' : undefined}
+      />
+      <OldSubject
+        letter={request.waiting.find(({ subjectHasOldName }) => subjectHasOldName === true)}
+        isOwn={isOwn}
+      />
+    </>
   );
 }
 

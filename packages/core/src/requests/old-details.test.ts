@@ -14,7 +14,7 @@ import type {
   UpstreamRecord,
   UpstreamRequest,
 } from '../ports/upstream.js';
-import { oldDetailsOf } from './old-details.js';
+import { hasOldNameInSubject, oldDetailsOf } from './old-details.js';
 import { RequestReadModel } from './read-model.js';
 import { draft, record, ref, sent, waits } from './test-support.js';
 
@@ -47,6 +47,20 @@ const NOTICE: TextDetails = {
 const REMINDER: TextDetails = {
   ...{ what: 'follow-up', followUp: 'reminder', text: 'reminder', has: ['name'] },
 };
+
+const SUBJECT = { text: 'subject', has: ['name'] } as const;
+const continuing = (text: TextDetails, subject = 'subject'): TextDetails => ({
+  ...text,
+  continues: subject,
+});
+/** With the subject of its first letter. */
+const headed = (
+  request: UpstreamRequest,
+  subject: NonNullable<UpstreamRequest['details']>['subject'] = SUBJECT,
+): UpstreamRequest => ({
+  ...request,
+  ...(request.details && { details: { ...request.details, subject } }),
+});
 
 const withTexts = (
   request: UpstreamRequest,
@@ -113,6 +127,8 @@ async function world(first: UpstreamRequest = withTexts(draft('alpha'), OLD, LET
     ...{ after, found, repository },
     old: async (text: TextDetails, name?: string, isBehind = false) =>
       oldDetailsOf(await found(name), text, isBehind),
+    oldSubject: async (text: TextDetails, isBehind = false) =>
+      hasOldNameInSubject(await found(), text, isBehind),
   };
 }
 
@@ -370,5 +386,106 @@ describe('[review-approve] an answer that the removal tool set aside after a mov
     await it.after('update_profile', aside(MOVED));
     await it.after('read_replies', aside(MOVED), { waiting });
     expect((await it.found()).details?.setAside).toBeUndefined();
+  });
+});
+
+describe('[review-approve] the subject of a follow-up, which continues that of the first letter', () => {
+  const [answer, reminder] = [continuing(ANSWER), continuing(REMINDER)];
+  const start = () => world(headed(withTexts(draft('alpha'), OLD, LETTER)));
+  const sentWith = (now: DetailPrints, ...texts: readonly TextDetails[]) =>
+    headed(one(now, ...texts));
+
+  it('has the old name in one that was written after a change of the name, whose text has the new one', async () => {
+    const it = await start();
+    await it.after('send_approved', [sentWith(OLD, LETTER)]);
+    await it.after('update_profile', [sentWith(RENAMED, LETTER)]);
+    await it.after('prepare', [sentWith(RENAMED, LETTER, reminder)]);
+    expect(await it.oldSubject(reminder)).toBe(true);
+    expect(await it.old(reminder)).toBeUndefined();
+  });
+
+  it('has it in one that was written before, too', async () => {
+    const it = await start();
+    await it.after('read_replies', [sentWith(OLD, LETTER, answer)]);
+    expect(await it.oldSubject(answer)).toBe(false);
+    await it.after('update_profile', [sentWith(RENAMED, LETTER, answer)]);
+    expect(await it.oldSubject(answer)).toBe(true);
+    expect(await it.old(answer)).toEqual(SINCE_NAME);
+  });
+
+  it('has the right one without a change, after a change of something else, and when the old name is back', async () => {
+    const it = await start();
+    await it.after('read_replies', [sentWith(OLD, LETTER, answer)]);
+    await it.after('update_profile', [sentWith({ ...OLD, where: 'hobart' }, LETTER, answer)]);
+    expect(await it.oldSubject(answer)).toBe(false);
+    await it.after('update_profile', [sentWith(RENAMED, LETTER, answer)]);
+    await it.after('update_profile', [sentWith(OLD, LETTER, answer)]);
+    expect(await it.oldSubject(answer)).toBe(false);
+  });
+
+  it('has the right one when the first letter was written again before it went', async () => {
+    const it = await start();
+    const subject = { ...SUBJECT, text: 'subject 2' };
+    await it.after('update_profile', [headed(withTexts(draft('alpha'), RENAMED, LETTER), subject)]);
+    const later = continuing(REMINDER, 'subject 2');
+    await it.after('prepare', [headed(one(RENAMED, LETTER, later), subject)]);
+    expect(await it.oldSubject(later)).toBe(false);
+  });
+
+  it('has none where the kind of subject has none', async () => {
+    const without = { ...SUBJECT, has: [] };
+    const it = await world(headed(withTexts(draft('alpha'), OLD, LETTER), without));
+    await it.after('update_profile', [headed(one(RENAMED, LETTER, reminder), without)]);
+    expect(await it.oldSubject(reminder)).toBe(false);
+  });
+
+  it('is known also while the text for a form stands in the place of the first letter, and after that', async () => {
+    const it = await start();
+    await it.after('read_replies', [sentWith(OLD, FORM)]);
+    await it.after('update_profile', [sentWith(RENAMED, FORM)]);
+    await it.after('prepare', [sentWith(RENAMED, FORM, answer)]);
+    expect(await it.oldSubject(answer)).toBe(true);
+    // After an answer about the form went, the removal tool has the text for the form as the letter.
+    const asLetter = { ...LETTER, text: FORM.text };
+    await it.after('send_approved', [sentWith(RENAMED, asLetter, reminder)]);
+    expect(await it.oldSubject(reminder)).toBe(true);
+    await it.after('update_profile', [sentWith(OLD, asLetter, reminder)]);
+    expect(await it.oldSubject(reminder)).toBe(false);
+  });
+
+  it('is of the letter that it continues, and not of a newer one', async () => {
+    const it = await start();
+    await it.after('send_approved', [sentWith(OLD, LETTER)]);
+    await it.after('update_profile', [sentWith(RENAMED, LETTER)]);
+    const subject = { ...SUBJECT, text: 'subject 2' };
+    const rewritten = { ...LETTER, text: 'letter 2' };
+    const [newer, older] = [continuing(REMINDER, 'subject 2'), continuing(ANSWER)];
+    await it.after('read_replies', [headed(one(RENAMED, rewritten, newer, older), subject)]);
+    expect(await it.oldSubject(newer)).toBe(false);
+    expect(await it.oldSubject(older)).toBe(false);
+  });
+
+  it('is not said to be old while nobody knows with which name it was written', async () => {
+    // It was there before the app noted it.
+    const it = await world();
+    await it.after('read_replies', [sentWith(OLD, LETTER)]);
+    await it.after('update_profile', [sentWith(RENAMED, LETTER, reminder)]);
+    expect(await it.oldSubject(reminder)).toBe(false);
+    // It came between the same two reads as the change.
+    const other = await start();
+    const subject = { ...SUBJECT, text: 'subject 2' };
+    const later = continuing(REMINDER, 'subject 2');
+    await other.after('update_profile', [headed(one(RENAMED, LETTER, later), subject)]);
+    await other.after('update_profile', [headed(one(OLD, LETTER, later), subject)]);
+    expect(await other.oldSubject(later)).toBe(false);
+  });
+
+  it('is not said to be old while the newest details are not with the removal tool, or of a first letter', async () => {
+    const it = await start();
+    await it.after('send_approved', [sentWith(OLD, LETTER)]);
+    await it.after('update_profile', [sentWith(RENAMED, LETTER, reminder)]);
+    expect(await it.oldSubject(reminder, true)).toBe(false);
+    expect(await it.oldSubject(LETTER)).toBe(false);
+    expect(await it.oldSubject(reminder)).toBe(true);
   });
 });
