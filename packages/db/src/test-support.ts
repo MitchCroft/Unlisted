@@ -77,6 +77,12 @@ export function connectPglite(client: PGlite): PostgresConnection {
 const POSTGRES_BOOT_TIMEOUT_MS = 60_000;
 
 /**
+ * For a test or a hook that makes, upgrades or removes several databases, one after the other. Each takes a
+ * moment, and several times more on a busy machine, so together they come near the usual limit.
+ */
+export const SEVERAL_DATABASES = { timeout: 60_000 };
+
+/**
  * Boots one Postgres for the calling test file. The result gives a test that Postgres, emptied, so
  * nothing carries over from the test before. Call it at the top level of the file.
  */

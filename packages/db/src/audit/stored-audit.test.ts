@@ -8,6 +8,7 @@ import { seedPeople, testDatabases } from '../requests/test-support.js';
 import { openSqlite } from '../sqlite.js';
 import {
   APP,
+  SEVERAL_DATABASES,
   addMigration,
   connectPglite,
   keepFirstMigrations,
@@ -296,6 +297,7 @@ async function withUpgrades(
 describe.each(['sqlite', 'postgres'] as const)('[migrations] audit entries on %s', (dialect) => {
   it.each(shipped.map((_, index) => index + 1))(
     'from version %i stay as they were, and cannot be changed after the upgrade',
+    SEVERAL_DATABASES,
     async (version) => {
       await withUpgrades(dialect, async (migrations, open) => {
         await keepFirstMigrations(migrations, version);

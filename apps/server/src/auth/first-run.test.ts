@@ -251,7 +251,8 @@ describe('[session-cookie] a server that people reach without encryption', () =>
   });
 });
 
-describe('[sessions] what the server does by itself', { timeout: 30_000 }, () => {
+// The first one starts the server three times, which took GitHub up to 21 seconds.
+describe('[sessions] what the server does by itself', { timeout: 60_000 }, () => {
   it('deletes sessions that are over at the start and once a day', async () => {
     const server = await start();
     await makeAdmin(server, codes[0] ?? '');

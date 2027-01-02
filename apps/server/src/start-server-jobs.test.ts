@@ -911,7 +911,7 @@ describe('[job-cycle] a start with everything else that it does', () => {
   });
 });
 
-describe('[retention] what goes by itself while the app runs', () => {
+describe('[retention] what goes by itself while the app runs', { timeout: 30_000 }, () => {
   const DAY = 24 * 60 * 60_000;
 
   const noted = ({

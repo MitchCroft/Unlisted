@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { preparePostgres } from '../postgres.js';
 import {
   APP,
+  SEVERAL_DATABASES,
   connectPglite,
   openTestSqlite,
   seedAccounts,
@@ -126,7 +127,7 @@ describe.each([
     }
   }
 
-  it('goes with the share, with the account and with the person', async () => {
+  it('goes with the share, with the account and with the person', SEVERAL_DATABASES, async () => {
     for (const table of ['personAccess', 'account', 'person'] as const) {
       await withShare(async ({ db, schema, accessRepository }) => {
         if (table === 'personAccess') await db.delete(schema.personAccess);

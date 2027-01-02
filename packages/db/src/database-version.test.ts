@@ -13,6 +13,7 @@ import { openSqlite } from './sqlite.js';
 import {
   APP,
   OWN_DATABASE_ADVICE,
+  SEVERAL_DATABASES,
   START,
   addMigration,
   connectPglite,
@@ -426,6 +427,7 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
 
   it.each(shipped.map((_, index) => index + 1))(
     'goes from %i to the newest with the data intact, running steps that rewrite data in order',
+    SEVERAL_DATABASES,
     async (from) => {
       await withDatabase(async ({ database, migrations, older }) => {
         await database.migrateWithoutCounter(await older(1));
