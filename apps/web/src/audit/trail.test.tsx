@@ -59,8 +59,9 @@ describe('[audit-trail] who did what for a person', () => {
 
   it('is not there for somebody who helps', async () => {
     const pretend = new PretendServer();
-    const { asked } = await openApp(`/people/${BEN}`, pretend);
+    const { asked, unmount } = await openApp(`/people/${BEN}`, pretend);
     expect(screen.queryByRole('link', { name: 'Who did what' })).toBeNull();
+    unmount();
     await openApp(`/people/${BEN}/who-did-what`, pretend);
     expect(document.body).toHaveTextContent('Only whoever added this person sees who did what.');
     expect(asked.filter(({ url }) => url.includes('trail'))).toEqual([]);
