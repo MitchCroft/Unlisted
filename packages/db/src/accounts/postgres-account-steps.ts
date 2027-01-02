@@ -1,8 +1,10 @@
 import { asAccountId } from '@unlisted/core';
 import type {
   Account,
+  AccountAdded,
   AccountId,
   NewAuditEntry,
+  NewLocalAccount,
   ProvenAccount,
   WaysToSignIn,
 } from '@unlisted/core';
@@ -20,7 +22,14 @@ import {
   localLogin,
   session,
 } from '../schema/postgres.js';
-import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
+import {
+  addedAccount,
+  addedLogin,
+  isActiveAdmin,
+  isAdminWhoCanSignIn,
+  isTaken,
+  toAccount,
+} from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
@@ -92,6 +101,36 @@ export async function findProven(
     .where(and(eq(account.id, accountId), eq(localLogin.passwordHash, passwordHash)));
   const found = row && toAccount(row.account);
   return found?.status === 'active' ? found : undefined;
+}
+
+/** Whether another account than this one signs in with this address. */
+export async function isLoginTaken(
+  tx: Pick<Transaction, 'select'>,
+  loginName: string,
+  by: string | undefined,
+): Promise<boolean> {
+  const logins = await tx
+    .select({ accountId: localLogin.accountId })
+    .from(localLogin)
+    .where(eq(localLogin.loginName, loginName));
+  return logins.some(({ accountId }) => accountId !== by);
+}
+
+/** Adds an account with a password, unless another one has its address. It writes nothing for the audit trail. */
+export async function addAccount(
+  tx: Transaction,
+  added: NewLocalAccount,
+  now: Date,
+  evenIfSecond = false,
+): Promise<Exclude<AccountAdded, 'has-admin'>> {
+  if (await isLoginTaken(tx, added.loginName, undefined)) return 'login-name-taken';
+  if (!evenIfSecond) {
+    const all = await tx.select({ id: account.id, email: account.email }).from(account);
+    if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
+  }
+  await tx.insert(account).values(addedAccount(added, now));
+  await tx.insert(localLogin).values(addedLogin(added));
+  return 'added';
 }
 
 /**

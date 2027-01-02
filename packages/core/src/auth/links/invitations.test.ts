@@ -1,10 +1,9 @@
-import { FakeLinkRepository, SERVICE, SignInSetup, changeAccounts } from '@unlisted/testing';
+import { SERVICE, SignInSetup } from '@unlisted/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
 import type { Actor } from '../../access/authorise.js';
 import { Secret } from '../../credentials/secret.js';
 import type { AccountId } from '../../ids.js';
 import type { WaysToSignIn } from '../../ports/account-repository.js';
-import type { LinkChange, LinkRefusal } from './link-changes.js';
 import { Invitations } from './invitations.js';
 import { Links } from './links.js';
 
@@ -19,7 +18,7 @@ const NEW = 'New@Example.org';
 const PASSWORD = 'marker correct horse battery';
 
 let app: SignInSetup;
-let repository: FakeLinkRepository<LinkChange, LinkRefusal>;
+let repository: SignInSetup['linkRepository'];
 let links: Links;
 let invitations: Invitations;
 let admin: Actor;
@@ -48,7 +47,7 @@ const everything = () =>
 
 beforeEach(async () => {
   app = new SignInSetup();
-  repository = new FakeLinkRepository<LinkChange, LinkRefusal>(app.data, changeAccounts);
+  repository = app.linkRepository;
   ({ links, invitations } = appWith(BOTH));
   admin = { accountId: await app.addAccount('admin@example.org', 'admin'), role: 'admin' };
   ann = await app.addAccount('ann@example.org');
@@ -187,7 +186,7 @@ describe('[invitation] a link that does nothing', () => {
     expect(await invitations.look({ token, from: FROM })).toEqual(OVER);
     expect(await accept(token)).toEqual(OVER);
     // What was typed along with it says nothing either.
-    expect(await accept(token, { displayName: '', password: '' })).toEqual(OVER);
+    expect(await accept(token, { displayName: '', password: 'x' })).toEqual(OVER);
     expect(app.hasher.work).toBe(0);
     expect(accounts()).toHaveLength(before);
   });

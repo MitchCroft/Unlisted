@@ -1,8 +1,10 @@
 import { asAccountId } from '@unlisted/core';
 import type {
   Account,
+  AccountAdded,
   AccountId,
   NewAuditEntry,
+  NewLocalAccount,
   ProvenAccount,
   WaysToSignIn,
 } from '@unlisted/core';
@@ -12,7 +14,14 @@ import { toRow } from '../audit/audit-row.js';
 import { notAllowed, waitingFor } from '../jobs/job-row.js';
 import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
 import * as schema from '../schema/sqlite.js';
-import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
+import {
+  addedAccount,
+  addedLogin,
+  isActiveAdmin,
+  isAdminWhoCanSignIn,
+  isTaken,
+  toAccount,
+} from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
@@ -79,6 +88,36 @@ export function findProven(
     .get();
   const found = row && toAccount(row.account);
   return found?.status === 'active' ? found : undefined;
+}
+
+/** Whether another account than this one signs in with this address. */
+export const isLoginTaken = (
+  tx: Pick<Transaction, 'select'>,
+  loginName: string,
+  by: string | undefined,
+): boolean =>
+  tx
+    .select({ accountId: localLogin.accountId })
+    .from(localLogin)
+    .where(eq(localLogin.loginName, loginName))
+    .all()
+    .some(({ accountId }) => accountId !== by);
+
+/** Adds an account with a password, unless another one has its address. It writes nothing for the audit trail. */
+export function addAccount(
+  tx: Transaction,
+  added: NewLocalAccount,
+  now: Date,
+  evenIfSecond = false,
+): Exclude<AccountAdded, 'has-admin'> {
+  if (isLoginTaken(tx, added.loginName, undefined)) return 'login-name-taken';
+  if (!evenIfSecond) {
+    const all = tx.select({ id: account.id, email: account.email }).from(account).all();
+    if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
+  }
+  tx.insert(account).values(addedAccount(added, now)).run();
+  tx.insert(localLogin).values(addedLogin(added)).run();
+  return 'added';
 }
 
 export function endSessions(tx: Transaction, accountId: AccountId): void {

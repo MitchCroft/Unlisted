@@ -4,8 +4,10 @@ import type {
   DamagedLink,
   FoundForNewLink,
   FoundLink,
+  LinkChange,
   LinkId,
   LinkList,
+  LinkRefusal,
   LinkRepository,
   LinksOver,
   LinkStep,
@@ -15,6 +17,16 @@ import type {
   StoredLink,
 } from '@unlisted/core';
 import type { FakeAccountData } from './fake-account-repository.js';
+
+/** What the app's own links do, as `LINK_CHANGES` in `packages/db` does it. */
+export function changeAccounts(
+  data: FakeAccountData,
+  { kind: _, accountId, ...more }: LinkChange,
+): LinkRefusal | undefined {
+  if (data.whyNotAdded(more) !== undefined) return 'address-has-account';
+  data.addAccount({ ...more, id: accountId, role: 'user' });
+  return undefined;
+}
 
 /**
  * Links in memory, on the accounts that the other fakes share. It passes the same suite as the real ones
@@ -35,18 +47,18 @@ export class FakeLinkRepository<
     whyNot: (found: FoundForNewLink) => Reason | undefined,
   ): Promise<Reason | undefined> {
     return later(() => {
-      const { accounts, links } = this.data;
+      const { accounts, links, logins } = this.data;
       const { accountId, email } = link;
       const loginName = loginNameOf(email ?? '');
       const reason = whyNot({
         account: accounts.get(accountId ?? NOBODY),
         isMakerAdmin: this.isAdmin(link.madeBy),
-        isAddressTaken: [...accounts.values()].some(
-          (each) =>
-            loginName !== undefined &&
-            each.id !== accountId &&
-            loginNameOf(each.email) === loginName,
-        ),
+        isAddressTaken:
+          loginName !== undefined &&
+          [
+            ...[...accounts.values()].filter(({ email }) => loginNameOf(email) === loginName),
+            ...[logins.get(loginName)].flatMap((login) => (login ? [{ id: login.accountId }] : [])),
+          ].some(({ id }) => id !== accountId),
       });
       if (reason !== undefined) return reason;
       this.data.record(entry);

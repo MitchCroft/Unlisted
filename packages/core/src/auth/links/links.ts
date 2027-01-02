@@ -22,7 +22,7 @@ import { problemCodeOf } from '../../problems/problems.js';
 import { loginNameOf } from '../login-name.js';
 import { OnceAnHour } from '../once-an-hour.js';
 import { isDamage } from '../sessions.js';
-import type { LinkChange, LinkRefusal } from './link-changes.js';
+import type { ChangeOfAccountByLink, LinkChange, LinkRefusal } from './link-changes.js';
 import { LinkLimits, type MayAsk } from './link-limits.js';
 import { LINK_PURPOSES, isOpen, ruleOf, type LinkPurpose } from './link-rules.js';
 
@@ -157,7 +157,10 @@ const KEPT_AFTER_MS = 7 * 24 * 60 * 60_000;
  *
  * Which ways a link ends is in docs/architecture/decisions/0037-links-that-work-once.md.
  */
-export class Links<Change = LinkChange, Refusal extends string = LinkRefusal> {
+export class Links<
+  Change extends ChangeOfAccountByLink = LinkChange,
+  Refusal extends string = LinkRefusal,
+> {
   private readonly limits: LinkLimits;
   private readonly wrongToken: OnceAnHour;
   private readonly damage: OnceAnHour;
@@ -226,13 +229,13 @@ export class Links<Change = LinkChange, Refusal extends string = LinkRefusal> {
    * Uses a link up, only for this purpose, and makes the change that `changeOf` gives, in one step. Of two at
    * the same moment one gets through, and the other one reads that the link is over.
    *
-   * `changeOf` also says which account the change is about. A link for an account is never about another one.
-   * It can be called without anything being changed afterwards, so it must not do anything itself. What takes
+   * The account of the change is the one that the audit trail names. A link for an account is never about
+   * another one. `changeOf` can be called without anything being changed afterwards, so it must not do anything itself. What takes
    * long, such as the hash of a password, comes before this, and after `look`.
    */
   use(
     { token, from, purpose }: TypedToken & { readonly purpose: LinkPurpose },
-    changeOf: (link: OpenLink) => { readonly change: Change; readonly accountId: AccountId },
+    changeOf: (link: OpenLink) => Change,
   ): Promise<UseLinkResult<Refusal>> {
     return this.tried(from, async (): Promise<UseLinkResult<Refusal>> => {
       const { repository, tokens, clock, ways } = this.parts;
@@ -243,7 +246,8 @@ export class Links<Change = LinkChange, Refusal extends string = LinkRefusal> {
       const used = await repository.use(tokens.hashOf(token), (found) => {
         const { link } = found;
         if (link.purpose !== purpose || !isOpen(found, clock.now(), ways)) return undefined;
-        const { change, accountId } = changeOf(openLink(found));
+        const change = changeOf(openLink(found));
+        const { accountId } = change;
         if (link.accountId !== undefined && link.accountId !== accountId) {
           throw new Error('This link is for another account');
         }
@@ -311,6 +315,7 @@ export class Links<Change = LinkChange, Refusal extends string = LinkRefusal> {
       this.wrongToken.run(() => {
         this.parts.logger.info(
           'Somebody opened a link that does not work, or not any more. This is logged once an hour at most',
+          { problemCode: 'SIGNIN-18' },
         );
       });
     } else attempt.giveBack();
