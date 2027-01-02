@@ -134,6 +134,11 @@ export const PROBLEM_CODES = {
   'SIGNIN-16': 'An account could not be connected with somebody from the sign-in service',
   'SIGNIN-17': 'Somebody could not choose a first password',
 
+  // Messages outside the app.
+  'MESSAGES-01': 'Messages do not get through to a channel outside the app',
+  'MESSAGES-02': 'NTFY_SERVER or OUTBOUND_ALLOW cannot be used as it is',
+  'MESSAGES-03': 'Messages may go out without encryption',
+
   // The pages that the browser shows.
   'WEB-01': 'The pages of Unlisted are missing or cannot be read',
 } as const;

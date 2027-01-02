@@ -66,6 +66,13 @@ const SERVICE_WITHOUT_ENCRYPTION = [
   { problemCode: 'START-35' satisfies ProblemCode },
 ] as const;
 
+const MESSAGES_WITHOUT_ENCRYPTION = [
+  'Messages may go out without encryption, because OUTBOUND_ALLOW has an http:// address. Whoever can ' +
+    'listen in this network can read them, and the topic and the token that go with them. Use an https:// ' +
+    'address as soon as you can',
+  { problemCode: 'MESSAGES-03' satisfies ProblemCode },
+] as const;
+
 const WITHOUT_REFRESH = [
   'When somebody last signed in through the sign-in service, it gave Unlisted no refresh token. So a change ' +
     'of somebody’s groups there counts only when they sign in again, which they have to after 8 hours at ' +
@@ -155,6 +162,9 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (/^http:/i.test(config.service?.connection.issuer ?? '')) {
       alwaysLogger.warn(...SERVICE_WITHOUT_ENCRYPTION);
     }
+    if (config.messages.allowed.some((address) => address.startsWith('http:'))) {
+      alwaysLogger.warn(...MESSAGES_WITHOUT_ENCRYPTION);
+    }
     const folders = createFolders(database.knownPeople);
     const container = compose(config, { ...adapters, ...database, folders });
     const stranded = config.waysToSignIn.password ? 0 : await container.accounts.countWithoutWay();
@@ -170,7 +180,7 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (config.service && (await database.sessionRepository.cameWithoutRefreshToken())) {
       alwaysLogger.warn(...WITHOUT_REFRESH);
     }
-    const { worker, keeper, ...fromJobs } = composeWorker({
+    const { worker, keeper, outside, ...fromJobs } = composeWorker({
       ...adapters,
       folders,
       createGateway,
@@ -182,6 +192,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       largeRecords: container.largeRecords,
       lettersSoFar: container.lettersSoFar,
       mailServers: container.mailServers,
+      notifyChannels: container.notifyChannels,
+      baseUrl: config.baseUrl,
       daily: config.daily,
       repositories: database,
     });
@@ -209,7 +221,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     const dailyLook = composeDailyLook(container, database.auditRepository, keeper);
     dailyLook.start();
     const { failedSignIns, serviceSessions } = container;
-    const writers = [failedSignIns, ...(serviceSessions ? [serviceSessions] : [])];
+    // `outside` notes on a channel how its last message went.
+    const writers = [failedSignIns, outside, ...(serviceSessions ? [serviceSessions] : [])];
     const closeRest = (): Promise<void> => closeDatabase(database, stopLimits, writers);
     // Last, so that no job runs when the start fails.
     worker.start();

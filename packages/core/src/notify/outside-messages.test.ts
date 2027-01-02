@@ -133,7 +133,13 @@ describe('[notify-failure] a channel that does not work', () => {
     expect(it.logger.entries).toEqual([
       expect.objectContaining({
         level: 'warn',
-        fields: { channelId: 'one', channel: 'fake', problem, error: 'ChannelError' },
+        fields: {
+          channelId: 'one',
+          channel: 'fake',
+          problem,
+          problemCode: 'MESSAGES-01',
+          error: 'ChannelError',
+        },
       }),
     ]);
     expect(it.timers.count).toBe(0);
@@ -196,7 +202,13 @@ describe('[notify-failure] a channel that does not work', () => {
       ['error', { channels: 1, column: 'notification_channel.settings' }],
       [
         'warn',
-        { channelId: 'one', channel: 'unknown', problem: 'settings', error: 'ChannelError' },
+        {
+          channelId: 'one',
+          channel: 'unknown',
+          problem: 'settings',
+          problemCode: 'MESSAGES-01',
+          error: 'ChannelError',
+        },
       ],
     ]);
   });
