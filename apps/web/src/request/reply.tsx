@@ -10,11 +10,18 @@ import { texts } from './texts.js';
 /** A mail with many links is mostly an advertisement, and the first ones say enough. */
 const MOST_DOMAINS = 10;
 
-/** Asks for what a reply says, if there is something to ask for. */
-export const useWords = (personId: string, reply: ReplyLine | undefined): Loaded<ReplyAnswer> =>
+/** Asks for what a reply says, and whether somebody can say what it means, if there is something to ask for. */
+export const useWords = (
+  personId: string,
+  reply: ReplyLine | undefined,
+  /** From `canAskWithoutText`. */
+  alsoWithoutText = false,
+): Loaded<ReplyAnswer> =>
   useAnswer(
     ROUTES.reply,
-    reply !== undefined && hasText(reply) ? { params: { personId, replyId: reply.id } } : undefined,
+    reply !== undefined && (hasText(reply) || alsoWithoutText)
+      ? { params: { personId, replyId: reply.id } }
+      : undefined,
   );
 
 /** Where somebody can read it: here only if the text is there. Undefined while nobody knows yet. */
@@ -49,7 +56,18 @@ export function ShownWords(props: {
   readonly onlyWords?: boolean;
 }): ReactElement {
   const { reply, from, onlyWords = false } = props;
-  if (!hasText(reply)) return <p>{whyNoText(reply)}</p>;
+  if (!hasText(reply)) {
+    return (
+      <>
+        <p>{whyNoText(reply)}</p>
+        {from.state === 'failed' ? (
+          <WhenLoaded from={from} what={texts.reply}>
+            {() => null}
+          </WhenLoaded>
+        ) : null}
+      </>
+    );
+  }
   return (
     <WhenLoaded from={from} what={texts.reply}>
       {({ content, namedOnlyInText = false }) =>

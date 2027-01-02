@@ -165,6 +165,22 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(got()).toHaveLength(went);
     });
 
+    it('takes a reminder out for the answer that declines, and another one comes when it is due', async (test) => {
+      const { answers, later, say, sendAll, waits } = await world(test);
+      await answers('Bravo', UNCLEAR);
+      await later();
+      const ofBravo = async () => (await waits()).inTool.filter((name) => name.startsWith('Bravo'));
+      expect(await ofBravo()).toEqual(['Bravo reminder']);
+      await say('Bravo', 'details');
+      expect(await ofBravo()).toEqual([`Bravo ${DECLINE}`]);
+      // None comes while the answer waits for a look.
+      await later();
+      expect(await ofBravo()).toEqual([`Bravo ${DECLINE}`]);
+      expect(await sendAll()).toContain('privacy@bravo.example.org');
+      await later();
+      expect(await ofBravo()).toEqual(['Bravo reminder']);
+    });
+
     it('stays as it is after a receipt and a second look, and asks again after another unclear answer', async (test) => {
       const its = await world(test);
       const { answers, answerOf, ask, idle, later, personId, press, request, say, waits, zoe } =

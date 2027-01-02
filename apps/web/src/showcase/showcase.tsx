@@ -35,6 +35,8 @@ import {
   Note,
   Numbered,
   PageTitle,
+  Press,
+  Presses,
   PlainList,
   PlainText,
   Problem,
@@ -714,6 +716,22 @@ function Dialogs(): ReactElement {
       <p id="town-missing" tabIndex={-1}>
         “Finish” is off, because the town is missing.
       </p>
+      <Presses name="What do they mean?">
+        <Press
+          label="They refuse"
+          does="No reminder goes to them."
+          onPress={() => {
+            setSaid('They refuse');
+          }}
+        />
+        <Press
+          label="I am not sure"
+          does="The next reminder that is due comes again."
+          onPress={() => {
+            setSaid('I am not sure');
+          }}
+        />
+      </Presses>
       <Section title="Links">
         <AppLink href="https://example.org/" outside>
           Their form

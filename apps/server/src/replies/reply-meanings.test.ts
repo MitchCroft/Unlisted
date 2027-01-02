@@ -9,6 +9,7 @@ import {
   whatToAct,
   type Actor,
   type KnownRequest,
+  type LettersToCheck,
   type MeaningAnswer,
   type MeaningWord,
   type NewReply,
@@ -16,6 +17,7 @@ import {
   type PersonLine,
   type RequestAnswer,
   type ReplyAnswer,
+  type Sending,
   type UpstreamRequest,
   type WaitingLetter,
 } from '@unlisted/core';
@@ -630,5 +632,13 @@ describe('[review-approve] letters that were approved before somebody said it', 
       stopped: 'answer-said',
       mayHaveGone: 'none',
     });
+    // Its job has not had its turn yet, and finds nothing to do then. The page does not wait for that.
+    expect(it.jobRepository.queued).toMatchObject([{ kind: 'send_approved' }, { kind: 'act' }]);
+    expect(await get<Sending>(it, 'letters/sending')).toMatchObject({
+      state: 'ended',
+      stopped: { why: 'answer-said' },
+      went: [],
+    });
+    expect((await get<LettersToCheck>(it, 'letters')).whyNotSend).not.toBe('letters-on-their-way');
   });
 });

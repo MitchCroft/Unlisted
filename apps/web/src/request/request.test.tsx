@@ -49,10 +49,12 @@ function changed(at: number, request: Partial<RequestAnswer>, reply?: Partial<Re
 const everything = () => {
   fireEvent.click(inPane().getByRole('radio', { name: 'Complete' }));
 };
-const events = () =>
+/** Those of the timeline, and not the buttons that say what an answer means. */
+const items = () =>
   inPane()
     .getAllByRole('listitem')
-    .map((item) => item.textContent.replace(/\s+/g, ' ').trim());
+    .filter((item) => item.closest('.ui-presses') === null);
+const events = () => items().map((item) => item.textContent.replace(/\s+/g, ' ').trim());
 
 describe('[dashboard] one request', () => {
   it('says where it stands, and what happens next', async () => {
@@ -236,7 +238,7 @@ describe('[dashboard] the history of a request', () => {
     expect(inPane().getByRole('radio', { name: 'Complete' })).toBeChecked();
     expect(events()).toHaveLength(3);
     // The button is gone, and the keys go on at the first of those that were not there.
-    const [first] = inPane().getAllByRole('listitem');
+    const [first] = items();
     expect(first).toHaveFocus();
     expect(first).toHaveTextContent('The first letter went');
   });
@@ -263,7 +265,7 @@ describe('[dashboard] the history of a request', () => {
     };
     await openApp(address(5), changed(5, {}, { content }));
     everything();
-    const reply = inPane().getAllByRole('listitem')[1];
+    const reply = items()[1];
     if (reply === undefined) throw new Error('No reply');
     expect(reply).toHaveTextContent('Their words stand above.');
     expect(reply.querySelector('details')).toBeNull();
@@ -458,7 +460,7 @@ describe('[untrusted-text] what a company wrote', () => {
 describe('[reply-read] saying that somebody has read it', () => {
   it('takes a reply off the things to do, and keeps its text', async () => {
     const { changes } = await openApp(address(5));
-    expect(inPane().getByRole('heading', { name: 'Read what they wrote' })).toBeVisible();
+    expect(inPane().getByRole('heading', { name: 'What do they mean?' })).toBeVisible();
     expect(pane()).not.toHaveTextContent('still being built');
     const mark = inPane().getByRole('button', { name: 'Mark as read' });
     // As a browser does. It goes away, and the keys stay in this part.
