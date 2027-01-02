@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { PersonAction } from '@unlisted/core';
 import type { LightMyRequestResponse } from 'fastify';
 import type { DeclaredRoute } from '../access/route-access.js';
@@ -49,6 +50,12 @@ export interface Entry {
   readonly changesNothing?: string;
   /** Why an admin rightly gets the names and the ids of people whom they cannot see, and nothing else. */
   readonly adminSeesNames?: string;
+  /**
+   * Why an admin rightly ends the jobs that the account in the address asked for and that wait, without seeing
+   * whom they are about. Only that change is left out of what is not theirs: a job of somebody else, one that
+   * ends in another way, and every other row still count.
+   */
+  readonly endsWaitingJobs?: string;
 }
 
 type Method = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'DELETE';
@@ -208,10 +215,15 @@ async function problemsFor(caller: Caller, asked: Asked): Promise<readonly strin
   const { who } = entry;
   const expected = answerFor(caller, who);
   const { response, changes } = await send(caller, withThese([], NOTHING), asked);
+  const endsJobs = expected === 'yes' && who === 'admin' && entry.endsWaitingJobs !== undefined;
+  const others = endsJobs ? withoutEndedJobs(changes, ANN.things.account) : changes;
   const problems = [
     ...wrongStatus(response, expected === 'yes' ? (entry.answer ?? 'yes') : expected),
-    ...notForThem(response, changes, mayHaveNames(notFor(caller, who), caller, entry)),
+    ...notForThem(response, others, mayHaveNames(notFor(caller, who), caller, entry)),
   ];
+  if (endsJobs && others.length === changes.length) {
+    problems.push('it has ended no job that waits, so endsWaitingJobs does not fit');
+  }
   if (expected !== 'yes') {
     if (changes.length > 0) {
       problems.push(`it was refused, and has changed something: ${placesOf(changes)}`);
@@ -340,6 +352,26 @@ function mayHaveNames(its: NotFor, { kind }: Caller, { who, adminSeesNames }: En
   // A name and a company have the same mark, so the tests of the route have to say what is in the answer.
   const names = HOUSEHOLDS.flatMap(({ things, marks }) => [marks.person[0], things.personId]);
   return { ...its, inAnswer: its.inAnswer.filter((word) => !names.includes(word)) };
+}
+
+/** The changes without the jobs that this account asked for, and that now have ended as not allowed. */
+function withoutEndedJobs(changes: readonly string[], accountId: string): readonly string[] {
+  const jobs = changes
+    .filter((change) => change.startsWith('job '))
+    .map((change) => ({ change, row: JSON.parse(change.slice(4)) as Record<string, unknown> }));
+  const ended = jobs.flatMap(({ change, row: before }) => {
+    if (before['state'] !== 'queued' || before['requestedBy'] !== accountId) return [];
+    const after = jobs.find(
+      ({ row }) =>
+        typeof row['finishedAt'] === 'string' &&
+        isDeepStrictEqual(row, {
+          ...before,
+          ...{ state: 'failed', failure: 'not-allowed', finishedAt: row['finishedAt'] },
+        }),
+    );
+    return after === undefined ? [] : [change, after.change];
+  });
+  return changes.filter((change) => !ended.includes(change));
 }
 
 const NOT_ABOUT_A_PERSON: readonly Who[] = [

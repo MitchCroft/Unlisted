@@ -66,6 +66,18 @@ const replyIsRead = async (
   return await repositories.replies.markRead(asPersonId(personId), id, now);
 };
 
+/** Switches the account off, and then ends these jobs in this way, as a mistake would. */
+const switchOff =
+  (whose: 'everybody' | 'nobody', state: 'failed' | 'done' = 'failed'): Handler =>
+  async ({ container, database: { db, schema } }, { actor, account }) => {
+    const done = await container.accounts.disable(actor, asAccountId(account));
+    if (whose === 'everybody') {
+      const finishedAt = container.clock.now();
+      await db.update(schema.job).set({ state, failure: 'not-allowed', finishedAt });
+    }
+    return done;
+  };
+
 const SAMPLES = {
   [`GET ${PEOPLE}`]: {
     entry: { who: 'each-their-own' },
@@ -179,6 +191,11 @@ const SAMPLES = {
     entry: { who: 'admin' },
     access: 'admin',
     handler: ({ database: { db, schema } }) => db.select().from(schema.account),
+  },
+  'POST /api/sample/accounts/:account/disable': {
+    entry: { who: 'admin', endsWaitingJobs: 'The account is off' },
+    access: 'admin',
+    handler: switchOff('nobody'),
   },
 } as const satisfies Readonly<Record<string, Sample>>;
 type SampleName = keyof typeof SAMPLES;
@@ -455,6 +472,27 @@ const MISTAKES: readonly (readonly [string, SampleName, Partial<Sample>, readonl
     [
       'a helper of Ann with "manage": it has changed something that is not theirs: person',
       'Ann: it has changed something that is not theirs: person',
+    ],
+  ],
+  [
+    'an admin who ends the jobs of an account, when nobody said that this is right',
+    'POST /api/sample/accounts/:account/disable',
+    { entry: { who: 'admin' } },
+    ['an admin with whom Ann is not shared: it has changed something that is not theirs: job'],
+  ],
+  [
+    'an admin who also ends the jobs of other accounts',
+    'POST /api/sample/accounts/:account/disable',
+    { handler: switchOff('everybody') },
+    ['an admin with whom Ann is not shared: it has changed something that is not theirs: job'],
+  ],
+  [
+    'an admin who says of the jobs of an account that they are done',
+    'POST /api/sample/accounts/:account/disable',
+    { handler: switchOff('everybody', 'done') },
+    [
+      'it has changed something that is not theirs: job',
+      'it has ended no job that waits, so endsWaitingJobs does not fit',
     ],
   ],
   [
