@@ -147,6 +147,22 @@ describe('[reset-link] an open link', () => {
     expect(within(page()).getByRole('button', { name: MAKE })).toBeEnabled();
   });
 
+  it('goes from the page with the account that is switched off', async () => {
+    await open(PAGE);
+    await make();
+    await press('Switch this account off');
+    await press('Switch off', question());
+    expect(document.body).not.toHaveTextContent('made-up-token');
+    expect(part()).toHaveTextContent('Switch the account on first');
+  });
+
+  it('stays on the page when that cannot be loaded again right after it was made', async () => {
+    const { pretend } = await open(PAGE);
+    pretend.behave({ kind: 'no-connection' }, 'accounts');
+    await make();
+    expect(card()).toHaveTextContent('made-up-token-new-1');
+  });
+
   it('was used or ended already when it is gone, and the page says so', async () => {
     const { pretend } = await open(PAGE, withLink);
     pretend.world.passwordLinks = [];

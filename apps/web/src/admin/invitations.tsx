@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
 import {
   ROUTES,
   type NewLinkAnswer,
@@ -29,9 +29,9 @@ import {
   Rows,
   Section,
   TextField,
-  ToCopy,
 } from '../ui/index.js';
 import { texts } from './invitations-texts.js';
+import { LinkToPassOn } from './link-to-pass-on.js';
 
 /** An admin invites somebody with a link that they pass on by hand, and sees which ones are still out. */
 export function InvitationsPage(): ReactElement {
@@ -146,7 +146,18 @@ function Inviting(props: { readonly all: InvitationsAnswer; readonly again: Agai
       {inviting.failure === undefined ? null : (
         <Problem failure={inviting.failure}>{texts.lost}</Problem>
       )}
-      {made === undefined ? null : <TheLink key={made.id} made={made} />}
+      {made === undefined ? null : (
+        <LinkToPassOn
+          key={made.id}
+          made={made}
+          whom={made.email}
+          points={[
+            texts.whoeverHasIt,
+            texts.noAdmin,
+            ...(made.endsEarlier ? [texts.earlierEnds] : []),
+          ]}
+        />
+      )}
       <List
         {...{ all, again }}
         onGone={(id) => {
@@ -154,32 +165,6 @@ function Inviting(props: { readonly all: InvitationsAnswer; readonly again: Agai
         }}
       />
     </>
-  );
-}
-
-/** It comes after a press, so the focus goes to it. */
-function TheLink({ made }: { readonly made: Made }): ReactElement {
-  const now = useNow();
-  const id = useId();
-  const place = useRef<HTMLElement>(null);
-  useEffect(() => {
-    place.current?.focus();
-  }, []);
-  return (
-    <section ref={place} tabIndex={-1} aria-labelledby={id} className="ui-card ui-card-outlined">
-      <h2 id={id}>{texts.linkFor(made.email)}</h2>
-      <ToCopy pieces={[{ name: texts.link, text: made.link }]} />
-      <Note title={texts.now}>{texts.nowText}</Note>
-      <PlainList
-        points={[
-          texts.passOn,
-          texts.worksUntil(made.endsAt, now),
-          texts.whoeverHasIt,
-          texts.noAdmin,
-          ...(made.endsEarlier ? [texts.earlierEnds] : []),
-        ]}
-      />
-    </section>
   );
 }
 
@@ -235,7 +220,11 @@ function List(props: {
   const isEmpty = all.invitations.length + all.damaged.length === 0;
   return (
     <Section title={texts.list}>
-      {isEmpty ? <Empty>{texts.none}</Empty> : <p>{texts.listText}</p>}
+      {isEmpty ? (
+        <Empty>{texts.none}</Empty>
+      ) : (
+        <p>{all.takesPasswords ? `${texts.listText} ${texts.listNew}` : texts.listText}</p>
+      )}
       <div ref={news} tabIndex={-1}>
         <Outcome>{came !== undefined && 'done' in came ? came.done : undefined}</Outcome>
         {came !== undefined && 'gone' in came ? (

@@ -142,9 +142,8 @@ describe('[admin-role] the page of an account', () => {
     await press(name);
     await answer(yes);
     expect(changes()).toEqual([{ method: 'POST', url: `/api${pageOf(NADIA)}/${url}`, body }]);
-    const said = within(page()).getByRole('status');
-    expect(said).toHaveTextContent(then);
-    expect(said.parentElement).toHaveFocus();
+    const said = within(page()).getByText(then).closest('[role=status]');
+    expect(said?.parentElement).toHaveFocus();
     expect(button(next)).toBeEnabled();
   });
 

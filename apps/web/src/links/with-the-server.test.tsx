@@ -139,8 +139,51 @@ describe('[invitation] the pages with the real server', { timeout: 60_000 }, () 
     await heading('This link does not work, or not any more');
   });
 
+  it('[reset-link] gives somebody a new password, signs them out everywhere, and says who did it', async () => {
+    const before = browser();
+    await signIn(before, KIM);
+    await heading('Set up your requests');
+    open(admin, '/admin/accounts');
+    fireEvent.click(await screen.findByRole('link', { name: /Kim Example/ }));
+    await heading('Kim Example');
+    press('Make a link for a new password');
+    fireEvent.click(
+      within(screen.getByRole('dialog')).getByRole('button', { name: 'Make the link' }),
+    );
+    const made = await screen.findByRole('region', { name: 'The link for Kim Example' });
+    const link = within(made).getByText(/^http/).textContent;
+    links.push(link);
+    expect(await screen.findByText(/^A link is open until/)).toBeVisible();
+
+    const kim = browser();
+    open(kim, link);
+    await heading('Choose a new password');
+    expect(document.body).toHaveTextContent('the account of Kim Example, kim@example.org');
+    const password = 'marker-of-kim-the-second';
+    type('New password', password);
+    press('Save the new password');
+    await heading('Your new password is saved');
+    press('Go to sign in');
+    await heading('Sign in');
+    type('Email address', KIM.email);
+    type('Password', KIM.password);
+    press('Sign in');
+    await screen.findByText(/do not fit together|wrong/i);
+    type('Password', password);
+    press('Sign in');
+    await heading('Set up your requests');
+    open(kim, '/account/sign-ins');
+    await heading('Your sign-ins');
+    await screen.findByText(/An admin made a link for a new password of your account/);
+
+    open(before, '/');
+    await heading('Sign in');
+    open(browser(), link);
+    await heading('This link does not work, or not any more');
+  });
+
   it('has written no token into the log', () => {
-    expect(links).toHaveLength(3);
+    expect(links).toHaveLength(4);
     for (const link of links) expect(server.log()).not.toContain(link.split('#')[1]);
   });
 });
