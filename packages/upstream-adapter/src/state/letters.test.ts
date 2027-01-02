@@ -34,6 +34,15 @@ const WAITING: Readonly<Record<string, readonly Row[]>> = {
     ['req-a2397f32', 'answer-wants_id', 'answer', 'me-4ab76a7d'],
     ['req-250c59fc', undefined, 'first-letter', 'me-22076935'],
   ],
+  'v1231-oklahoma': [
+    ['req-5bea6c25', 'answer-wants_id', 'answer', 'me-7470a56d'],
+    ['req-c8f18fd0', 'reminder', 'reminder', 'me-bf2c35d0'],
+    ['req-ae9b5182', undefined, 'first-letter', 'me-39975941'],
+  ],
+  v0101: [
+    ['req-93f971ad', 'answer-wants_id', 'answer', 'me-165ae64b'],
+    ['req-dfd749fa', undefined, 'first-letter', 'me-99cdaf2c'],
+  ],
 };
 
 const FORM_REPLIES = ['req-74e56030', 'req-208b8e02'];

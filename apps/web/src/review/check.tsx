@@ -278,7 +278,13 @@ function Whole(props: {
       : 'letters';
 
   const isTelling = ended !== undefined && ended.toTell.length > 0 && !ended.canCloseAnyway;
-  const hasNoConnection = useLookAgain(isOn || isTelling, again.sending, EACH_SECOND);
+  // Nobody can answer before the folder can be read again, so the page has to go on by itself.
+  const isUnreadable = ended?.folderUnreadable === true;
+  const hasNoConnection = useLookAgain(
+    isOn || isTelling || isUnreadable,
+    again.sending,
+    isOn || isTelling ? EACH_SECOND : undefined,
+  );
 
   // A look for replies can write letters, or take some out. Then the list shows which are new.
   const isLooking = list.remindersWait && list.failedLook === undefined;

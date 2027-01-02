@@ -116,7 +116,7 @@ After that you see a page that checks the settings. It also says whether the ser
 Somebody who has an account with a password can use the service for it too. Nothing in the account changes, and the password goes on working. There are two ways:
 
 - **At the next sign-in.** They press the button of the service. If their address there is that of their account, Unlisted asks for the password of the account once. From then on the service is enough.
-- **Under "Your account",** also with another address. They sign in with their password, choose "Connect with Our home", sign in there, see who they are, and enter their password once more.
+- **Under "Your account",** also with another address. They sign in with their password, choose "Connect with Our home", sign in there, see who they are, and enter their password once more. If the service lets them through with a sign-in from before, nothing is connected (`SIGNIN-16`), and they try again a minute later.
 
 **If the address in the service is another one than in Unlisted, only the second way works, and it has to come first.** Unlisted cannot know who it is. So whoever presses the button of the service before that gets a second, empty account at once, if `OIDC_AUTO_ACCOUNTS` is on or passwords are off. Then the first account cannot be connected any more, because the person has the second one. To get out of that, they [choose a password](#choose-a-password-for-an-account-from-the-service) for the second one and disconnect it, and then connect the first one. Nothing in the first account is lost, and its password goes on working while passwords are on.
 

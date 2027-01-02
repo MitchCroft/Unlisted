@@ -133,6 +133,66 @@ describe.skipIf(serverUrl === undefined)('[review-approve] real Postgres server'
     });
   });
 
+  it('takes one of several answers to what counts at the same moment, and all of that one', async () => {
+    await withProcesses(async (databases) => {
+      const [first] = databases;
+      if (first === undefined) throw new Error('No database');
+      const requests = createRequestRepository(first);
+      const jobs = createJobRepository(first);
+      const each = [...databases, ...databases].map((database) =>
+        createSendingRepository(database, APP.clock),
+      );
+      const [some] = each;
+      if (some === undefined) throw new Error('No storage');
+      const { lettersVersion } = await storedOf(requests, ann);
+      const approval = approvalOf(1, lettersVersion);
+      expect(await some.approve(approval, jobOf(1), approvedEntry())).toMatchObject({
+        result: 'approved',
+      });
+      const claim = { mark: 'mark', startedAt: APP.clock.now(), except: [] };
+      await jobs.claimNext(claim);
+      expect(await some.begin(ann, send(1), await beginOf(some, 1))).toBe(true);
+      const end = {
+        ...({ state: 'failed', failure: 'cut-off' } as const),
+        ...{ exitCode: undefined, finishedAt: APP.clock.now() },
+      };
+      await jobs.finish({ id: jobOf(1).id, mark: 'mark' }, end);
+      const { letters, said: _, ...rest } = says('cannot-tell', TO_SEND);
+      const unsure = { went: [], 'did-not-go': [], 'cannot-tell': letters };
+      const note = answeredEntry('cannot-tell');
+      expect(await some.answerList(ann, { ...rest, about: unsure }, jobOf(2), [note])).toBe(
+        'answered',
+      );
+
+      // Each window counts one letter more as sent than the one before.
+      const answers = await Promise.all(
+        each.map((sendings, window) => {
+          const count = window % (letters.length + 1);
+          const about = {
+            'send-again': letters.slice(count),
+            'count-as-sent': letters.slice(0, count),
+          };
+          return sendings.answerList(ann, { ...rest, about }, jobOf(50 + window), [
+            answeredEntry('send-again'),
+          ]);
+        }),
+      );
+      expect(answers.filter((answer) => answer === 'answered')).toHaveLength(1);
+      expect(answers.filter((answer) => answer === 'look-again')).toHaveLength(each.length - 1);
+      const window = answers.indexOf('answered');
+      const count = window % (letters.length + 1);
+      const last = await some.findLast(ann);
+      expect(last?.letters.slice(0, letters.length).map(({ said }) => said)).toEqual(
+        letters.map((_letter, at) => (at < count ? 'count-as-sent' : 'send-again')),
+      );
+      expect((await storedOf(requests, ann)).sent).toHaveLength(count);
+      const found = await Promise.all(each.map((_each, at) => jobs.find(ann, jobOf(50 + at).id)));
+      expect(found.map((job) => job !== undefined)).toEqual(
+        each.map((_each, at) => at === window && count > 0),
+      );
+    });
+  });
+
   it('never approves a letter while somebody marks it as sent by hand at the same moment', async () => {
     await withProcesses(async (databases) => {
       const [first, second, third] = databases.map((database) => ({

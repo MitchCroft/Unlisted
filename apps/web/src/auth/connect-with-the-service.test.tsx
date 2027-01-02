@@ -217,6 +217,10 @@ describe('[account-link] connecting the own account', () => {
     ['again', /took too long, or began in another browser \(SIGNIN-13\).*Nothing was connected/],
     ['denied', /Our home refused the sign-in \(SIGNIN-12\).*pressed Cancel there/],
     ['not-possible', /does not work at the moment \(APP-01\)/],
+    [
+      'not-anew-to-connect',
+      /Our home let you through without a new sign-in \(SIGNIN-16\).*nothing was connected\. Wait a minute and try again\./,
+    ],
   ])('says on this page that it did not work: %s', async (outcome, says) => {
     window.sessionStorage.setItem('unlisted-back-to', '/account');
     await openApp(`/?service=${outcome}`, world());
@@ -231,6 +235,14 @@ describe('[account-link] connecting the own account', () => {
     await settled();
     expect(heading('Your account')).toBeInTheDocument();
     expect(there()).not.toHaveTextContent(says);
+  });
+
+  it('says it also to somebody whose session is over by then', async () => {
+    await openApp('/?service=not-anew-to-connect', world({ signedIn: false }));
+    expect(heading('Nothing was connected')).toBeInTheDocument();
+    expect(said()).toMatch(/without a new sign-in \(SIGNIN-16\)/);
+    expect(said()).not.toContain('password was saved');
+    expect(button(`Sign in with ${NAME}`)).toBeInTheDocument();
   });
 
   it('says it nowhere else, also not later', async () => {

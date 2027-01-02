@@ -266,6 +266,7 @@ export const requestAnswers: Answers<
   | 'sending'
   | 'sayWhatWent'
   | 'sayWhichWent'
+  | 'sayWhatCounts'
   | 'setAsideLetters'
   | 'markLetterSent'
   | 'takeOutNotChosen'
@@ -486,6 +487,7 @@ export const requestAnswers: Answers<
         of: of.sending.of + (of.sending.forAnotherDay ?? 0),
         ...result,
       };
+      of.canHaveGone = result.openAtMost;
       of.answers = [];
     } else if (of.sending.state === 'ended' && of.sending.toTell.length > 0) {
       const { toTell, went } = of.sending;
@@ -506,6 +508,7 @@ export const requestAnswers: Answers<
   sayWhatWent: ({ world, of, asks: { body } }) => {
     const { said, sendId } = body;
     if (of.sending.state !== 'ended' || of.sending.id !== sendId) throw refuse('letters-changed');
+    unlessUnreadable(of, body.letters);
     const { open, stillWait, toTell } = of.sending;
     const isNamed = (letter: LetterName) => isAmong(body.letters, letter);
     // Said once more about one that the removal tool still has to be told of, it is only tried again.
@@ -556,7 +559,7 @@ export const requestAnswers: Answers<
           canCloseAnyway: toTell.length > names.length,
         };
     }
-    return of.sending;
+    return withAtMost(of);
   },
 
   sayWhichWent: ({ world, of, asks: { body } }) => {
@@ -564,6 +567,7 @@ export const requestAnswers: Answers<
     if (of.sending.state !== 'ended' || of.sending.id !== sendId) throw refuse('letters-changed');
     const { open, stillWait, toTell } = of.sending;
     const named = [...went, ...didNotGo, ...cannotTell];
+    unlessUnreadable(of, named);
     const asked = open.filter((letter) => letter.said === 'nothing' && isAmong(named, letter));
     // Each of them once, and nobody has said anything about any of them.
     if (named.length === 0 || asked.length !== named.length) throw refuse('letters-changed');
@@ -576,18 +580,35 @@ export const requestAnswers: Answers<
       .map((letter) =>
         isAmong(cannotTell, letter) ? { ...letter, said: 'cannot-tell' as const } : letter,
       );
-    const { openAtMost, ...rest } = of.sending;
-    const stillAsked = left.filter(({ said }) => said === 'nothing').length;
     of.sending = {
-      ...rest,
+      ...of.sending,
       open: left,
       toTell: answersAbout(of, [...toTell, ...those(went)]),
       stillWait: [...stillWait, ...those(didNotGo)],
-      ...(openAtMost === undefined || stillAsked === 0
-        ? {}
-        : { openAtMost: Math.min(openAtMost, stillAsked) }),
     };
-    return of.sending;
+    return withAtMost(of);
+  },
+
+  sayWhatCounts: ({ world, of, asks: { body } }) => {
+    const { countAsSent, sendAgain, sendId } = body;
+    if (of.sending.state !== 'ended' || of.sending.id !== sendId) throw refuse('letters-changed');
+    const { open, stillWait, toTell } = of.sending;
+    const named = [...sendAgain, ...countAsSent];
+    unlessUnreadable(of, named);
+    const asked = open.filter((letter) => letter.said === 'cannot-tell' && isAmong(named, letter));
+    // Each of them once, and somebody has said of each that they cannot tell.
+    if (named.length === 0 || asked.length !== named.length) throw refuse('letters-changed');
+    const those = (names: readonly LetterName[]) =>
+      asked.filter((letter) => isAmong(names, letter)).map(nameOf);
+    if (countAsSent.length > 0) start(world, of, 'act');
+    note(of, those(countAsSent), 'count-as-sent');
+    of.sending = {
+      ...of.sending,
+      open: open.filter((letter) => !isAmong(named, letter)),
+      toTell: answersAbout(of, [...toTell, ...those(countAsSent)]),
+      stillWait: [...stillWait, ...those(sendAgain)],
+    };
+    return withAtMost(of);
   },
 
   setAsideLetters: ({ world, of, asks: { body } }) => {
@@ -767,9 +788,42 @@ function openOf(
   };
 }
 
+/** The last send as the page gets it, with how many can have gone at most of those with each question. */
+function withAtMost(of: PersonWorld): SendingEnded {
+  if (of.sending.state !== 'ended') throw new Error('It has not ended');
+  const { openAtMost: _, unsureAtMost: __, ...rest } = of.sending;
+  const { canHaveGone } = of;
+  const atMost = (said: SendingEnded['open'][number]['said']) => {
+    const count = rest.open.filter((letter) => letter.said === said).length;
+    return canHaveGone === undefined || count === 0 ? undefined : Math.min(canHaveGone, count);
+  };
+  const [openAtMost, unsureAtMost] = [atMost('nothing'), atMost('cannot-tell')];
+  of.sending = {
+    ...rest,
+    ...(openAtMost === undefined ? {} : { openAtMost }),
+    ...(unsureAtMost === undefined ? {} : { unsureAtMost }),
+  };
+  return of.sending;
+}
+
+/** Any of these may have gone for certain while nobody can read the folder, so no answer counts. */
+function unlessUnreadable(
+  { folderUnreadable, sending }: PersonWorld,
+  letters: readonly LetterName[],
+): void {
+  const open = sending.state === 'ended' ? sending.open : [];
+  if (folderUnreadable === true && letters.some((letter) => isAmong(open, letter))) {
+    throw refuse('folder-unreadable');
+  }
+}
+
 /** The last send, without the letters that somebody has taken out since. */
-function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {
+function onlyWaiting({ folderUnreadable, letters, sending }: PersonWorld): PersonWorld['sending'] {
   if (sending.state !== 'ended') return sending;
+  if (folderUnreadable === true && sending.open.length > 0) {
+    const { openAtMost: _, unsureAtMost: __, ...known } = sending;
+    return { ...known, folderUnreadable };
+  }
   const { hadNoTurn = 0, refused, refusedWhenAsked, stillWait, ...rest } = sending;
   const waits = (one: LetterName) => isAmong(letters, one);
   const noTurn = Math.min(hadNoTurn, stillWait.filter(waits).length);

@@ -286,6 +286,30 @@ describe('[mail-connection] the mailbox of a person and the jobs', () => {
   });
 });
 
+describe('[profile] a start with a version that has a place of its own for where somebody lives', () => {
+  it('uses it from the first request and the first job on, and the consent stays', async () => {
+    const { database, queue, start, timers, upstream } = await world();
+    const details = { name: 'Ann', email: 'ann@example.org', region: 'Oklahoma', country: 'USA' };
+    const consent = {
+      ...{ givenBy: owner.accountId, givenAt: new Date('2026-12-30T00:00:00Z') },
+      ...({ givenFor: 'self', wording: 'Yes' } as const),
+    };
+    const profile = { ...details, place: 'us_other' };
+    await database.people.changeProfile(ann, 1, { profile, consent });
+    await database.people.changeSettings(ann, { startingSet: 'all' });
+    const before = await database.people.find(ann);
+    const handed = vi.spyOn(upstream, 'setProfile');
+    await queue('update_profile');
+    await start();
+    expect(await database.people.find(ann)).toEqual({
+      ...before,
+      profile: { ...details, place: 'oklahoma' },
+    });
+    await timers.advance(0);
+    expect(handed.mock.calls.map(([, given]) => given)).toMatchObject([{ place: 'oklahoma' }]);
+  });
+});
+
 describe('[job-cycle] the server does the jobs in the queue', () => {
   it('makes the missing folders first, and then does what waits', async () => {
     const { queue, start, timers, upstream, folders } = await world();

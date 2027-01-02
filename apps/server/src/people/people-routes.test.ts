@@ -814,7 +814,7 @@ describe('[onboarding] the places', () => {
       countries: unknown[];
       regions: unknown[];
     }>();
-    expect(places).toHaveLength(83);
+    expect(places).toHaveLength(84);
     expect(countries.length).toBeGreaterThan(150);
     expect(regions.length).toBeGreaterThan(50);
     expect(places.find(({ place }) => place === 'uk')).toEqual({

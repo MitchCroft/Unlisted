@@ -68,7 +68,8 @@ import {
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
- * only so many more may go today.
+ * only so many more may go today. With `folder=unreadable`, nobody can read which letters went for certain after a
+ * send that was cut off.
  * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
  * With `again`, the fourth letter goes once more, to a new address, and the one that waits for the first company
  * too. To `Quiet Example Lists` such a letter did not go.
@@ -215,6 +216,7 @@ if (left !== null && zoe !== undefined) {
 }
 const ends = Object.entries(ENDS).find(([name]) => name === asked.get('ends'))?.[1];
 if (ends !== undefined && zoe !== undefined) zoe.sendEnds = ends;
+if (asked.get('folder') === 'unreadable' && zoe !== undefined) zoe.folderUnreadable = true;
 const why = asked.get('why');
 if (why !== null && zoe !== undefined) {
   zoe.whyNotSend = why as WhyNotSend;

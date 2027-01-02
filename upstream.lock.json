@@ -1,8 +1,8 @@
 {
   "package": "fuck-data-brokers",
-  "version": "1.0.0.post202612311641",
+  "version": "1.0.0.post202701012339",
   "wheel": {
-    "filename": "fuck_data_brokers-1.0.0.post202612311641-py3-none-any.whl",
-    "sha256": "d2d22fc73d919351eaa06c68a3ab48d57877d1ff73aee6d922dd0f19d0fc06c1"
+    "filename": "fuck_data_brokers-1.0.0.post202701012339-py3-none-any.whl",
+    "sha256": "ff145a36120f3afe15aff75dc410ebf7ba50018d82570a100bb11e4117f601af"
   }
 }

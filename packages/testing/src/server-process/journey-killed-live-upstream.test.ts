@@ -162,12 +162,14 @@ describe.skipIf(upstreamFolder === undefined)(
         expect([to, subject]).toEqual([its?.to, its?.subject]);
       }
 
-      // She looks into the folder "Sent", ticks those that are there, and presses once.
+      // She looks into the folder "Sent", ticks those that are there, is not sure about one, and presses once.
       const namesOf = (isGone: boolean) =>
         sending.open
           .filter((letter) => gone.includes(addressOf(letter)) === isGone)
           .map(({ ref }) => ({ ref }));
-      const list = { went: namesOf(true), didNotGo: namesOf(false), cannotTell: [] };
+      const [unsure, ...didNotGo] = namesOf(false);
+      if (unsure === undefined) throw new Error('All went');
+      const list = { went: namesOf(true), didNotGo, cannotTell: [unsure] };
       const press = () =>
         zoe.send(ROUTES.sayWhichWent, {
           params: requests.params,
@@ -176,6 +178,15 @@ describe.skipIf(upstreamFolder === undefined)(
       expect((await press()).status).toBe(200);
       // The same press once more changes nothing.
       expect((await press()).error.reason).toBe('letters-changed');
+      // Nothing goes before she has chosen what counts for that one. It is to go again.
+      expect((await requests.letters()).whyNotSend).toBe('open-question');
+      const choose = () =>
+        zoe.send(ROUTES.sayWhatCounts, {
+          params: requests.params,
+          body: { sendId: sending.id, sendAgain: [unsure], countAsSent: [] },
+        });
+      expect((await choose()).status).toBe(200);
+      expect((await choose()).error.reason).toBe('letters-changed');
       await requests.untilIdle();
       if ((await requests.letters()).whyNotSend === 'folder-behind') {
         await zoe.ask(ROUTES.takeOutNotChosen, requests);

@@ -52,11 +52,11 @@ It knows `prompt=login` and `max_age` (`OIDCLoginProtocol.java`, `requireReauthe
 
 ## Is a sign-in a new one?
 
-The standard (OpenID Connect Core 1.0, sections 2 and 3.1.2.1) has three things for it, and the app uses all of them for somebody who chooses a first password:
+The standard (OpenID Connect Core 1.0, sections 2 and 3.1.2.1) has three things for it, and the app uses all of them for somebody who chooses a first password or connects their account:
 
 - **`prompt=login` asks for a new sign-in.** The service should do it, and the answer does not say whether it did.
 - **`max_age` says how old a sign-in may be.** A service that knows it has to put `auth_time` into the proof as well. The app sends 60 seconds, and not 0, which some services read in another way.
-- **`auth_time` is when the person signed in.** Only with this can the app tell. It has to be there if `max_age` was sent, and otherwise each service decides.
+- **`auth_time` is when the person signed in.** Only with this can the app tell. It has to be there if `max_age` was sent, and otherwise each service decides. Without it, nobody gets a first password, and connecting goes on ([#567](https://github.com/MitchCroft/Unlisted/issues/567)). One that is there has to be a number in seconds, and not in the future by more than the 30 seconds that clocks may be apart.
 
 `FakeOidcService` can leave `auth_time` out, and give an old one. What counts as signing in (a password, a passkey, a second factor) is up to each service, and no app can see that. Services other than the two above were not looked at.
 

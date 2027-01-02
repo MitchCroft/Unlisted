@@ -37,7 +37,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   /** Whether its proof has nothing in it about a person. Only then does a login give it. */
   givesProof = true;
   /** How long before its answer those who sign in next have done so. Undefined when it does not say. */
-  signedInAgoMs: number | undefined = 0;
+  signedInAgoMs: FinishedLogin['signedInAgoMs'] = 0;
   /** It refuses every login that asks for a refresh token. */
   refusesRefresh = false;
   /** Each question about somebody who is signed in fails with this from now on. */

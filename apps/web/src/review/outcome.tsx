@@ -49,6 +49,7 @@ const NONE_ASIDE: ReadonlySet<string> = new Set();
 
 const GROUPS: readonly (readonly [keyof typeof texts.group, IconName])[] = [
   ['open', 'warning'],
+  ['notReadable', 'warning'],
   ['toTell', 'waiting'],
   ['notDelivered', 'warning'],
   ['refused', 'warning'],
@@ -72,8 +73,11 @@ export function OutcomeList(props: {
   const { elsewhere, title } = endingOf(ended);
   const counted = onlyCounted(ended);
   const isCounted = new Set(counted.map(partOf));
+  const isReadable = ended.folderUnreadable !== true;
   const groups: Readonly<Record<keyof typeof texts.group, readonly NamedLetter[]>> = {
     ...ended,
+    open: isReadable ? ended.open : [],
+    notReadable: isReadable ? [] : ended.open,
     counted,
     went: ended.went.filter((letter) => !isCounted.has(partOf(letter))),
     refused: [...ended.refusedWhenAsked, ...ended.refused],
@@ -193,6 +197,7 @@ export function OutcomePane(props: {
       </div>
 
       <InDoubt
+        key={ended.id}
         person={person}
         ended={ended}
         again={props.again}

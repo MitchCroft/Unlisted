@@ -1,5 +1,5 @@
 import { inspect } from 'node:util';
-import { SERVICE_LOGIN_MS, Secret } from '@unlisted/core';
+import { SERVICE_LOGIN_MS, Secret, type FinishedLogin } from '@unlisted/core';
 import { FakeTokenGenerator, sendJson } from '@unlisted/testing';
 import { allOf, refusalOf } from '@unlisted/testing/service-sign-in-contract';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -199,7 +199,7 @@ describe('[own-password] how long ago they signed in at the service', () => {
   const agoWith = async (
     idToken: Readonly<Record<string, unknown>>,
     userInfo: Readonly<Record<string, unknown>> = {},
-  ): Promise<number | undefined> => {
+  ): Promise<FinishedLogin['signedInAgoMs']> => {
     const { service, provider } = await start();
     Object.assign(service, { idToken, userInfo });
     return (await provider.completeLogin(await its.begin({ fresh: true }))).signedInAgoMs;
@@ -215,9 +215,13 @@ describe('[own-password] how long ago they signed in at the service', () => {
   it('is not known without it, and nothing else counts', async () => {
     expect(await agoWith({ auth_time: undefined })).toBeUndefined();
     expect(await agoWith({ auth_time: undefined }, { auth_time: NOW, iat: NOW })).toBeUndefined();
-    // A time that has not come yet, as with milliseconds in place of seconds.
-    expect(await agoWith({ iat: NOW, auth_time: NOW * 1000 })).toBeUndefined();
-    expect(await agoWith({ iat: NOW, auth_time: NOW + 31 })).toBeUndefined();
+    expect(await agoWith({ auth_time: undefined }, { auth_time: NOW - 3600 })).toBeUndefined();
+  });
+
+  it('[account-link] makes no sense when it has not come yet, which is not the same as not known', async () => {
+    // As with milliseconds in place of seconds.
+    expect(await agoWith({ iat: NOW, auth_time: NOW * 1000 })).toBe('unusable');
+    expect(await agoWith({ iat: NOW, auth_time: NOW + 31 })).toBe('unusable');
     // A service can have several clocks.
     expect(await agoWith({ iat: NOW, auth_time: NOW + 30 })).toBe(0);
   });

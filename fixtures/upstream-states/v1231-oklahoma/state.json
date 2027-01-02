@@ -1,0 +1,196 @@
+{
+ "profile": {
+  "name": "Test Person",
+  "email": "zoe@example.org",
+  "city": "Tulsa",
+  "region": "Oklahoma",
+  "country": "United States",
+  "place": "us_other"
+ },
+ "brokers": {
+  "me-bf2c35d0": {
+   "name": "Alpha Synthetic",
+   "email": "privacy@alpha.example.org",
+   "website": "https://alpha.example.org",
+   "rights_url": "",
+   "source": "added by you"
+  },
+  "me-7470a56d": {
+   "name": "Bravo Synthetic",
+   "email": "privacy@bravo.example.org",
+   "website": "https://bravo.example.org",
+   "rights_url": "",
+   "source": "added by you"
+  },
+  "me-165ae64b": {
+   "name": "Charlie Synthetic",
+   "email": "privacy@charlie.example.org",
+   "website": "https://charlie.example.org",
+   "rights_url": "",
+   "source": "added by you"
+  },
+  "me-54ba061d": {
+   "name": "Delta Synthetic",
+   "email": "privacy@delta.example.org",
+   "website": "https://delta.example.org",
+   "rights_url": "",
+   "source": "added by you"
+  },
+  "me-68880e68": {
+   "name": "Echo Synthetic",
+   "email": "privacy@echo.example.org",
+   "website": "https://echo.example.org",
+   "rights_url": "",
+   "source": "added by you"
+  },
+  "me-39975941": {
+   "name": "Foxtrot Synthetic",
+   "email": "privacy@foxtrot.example.org",
+   "website": "https://foxtrot.example.org",
+   "rights_url": "",
+   "source": "added by you"
+  }
+ },
+ "requests": {
+  "req-c8f18fd0": {
+   "ref": "req-c8f18fd0",
+   "broker": "me-bf2c35d0",
+   "law": "us_other",
+   "state": "sent",
+   "subject": "State privacy law deletion and opt-out request from Test Person [req-c8f18fd0]",
+   "body": "To the privacy contact at Alpha Synthetic,\n\nI am Test Person. This is my own request about my own personal information.\n\nUnder the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined.\n\nThis request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.\n\nDetails, provided only so that you can locate my records:\n  Full legal name: Test Person\n  Email address: zoe@example.org\n  Location (no street address): Tulsa, Oklahoma, United States\n\nPlease reply to this address with confirmation of the action taken and the date it was completed, or the specific reason any part of this request is declined. Please do not use these details for any purpose other than processing this request.\n\nReference req-c8f18fd0.\n\nTest Person",
+   "sent_at": 1798859229,
+   "due_at": 1798772840,
+   "answers": [],
+   "draft": "/tmp/unlisted-home-yv7s2t/person/outbox/req-c8f18fd0-request.eml",
+   "log": [
+    "2027-01-02  Letter written.",
+    "2027-01-02  Sent. They have until 2027-02-16.",
+    "2027-01-02  Reminder written."
+   ],
+   "sent_ids": [
+    "<179885922960.28033.17979073350151786401@example.org>"
+   ],
+   "reminded": 1798859241
+  },
+  "req-5bea6c25": {
+   "ref": "req-5bea6c25",
+   "broker": "me-7470a56d",
+   "law": "us_other",
+   "state": "answered",
+   "subject": "State privacy law deletion and opt-out request from Test Person [req-5bea6c25]",
+   "body": "To the privacy contact at Bravo Synthetic,\n\nI am Test Person. This is my own request about my own personal information.\n\nUnder the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined.\n\nThis request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.\n\nDetails, provided only so that you can locate my records:\n  Full legal name: Test Person\n  Email address: zoe@example.org\n  Location (no street address): Tulsa, Oklahoma, United States\n\nPlease reply to this address with confirmation of the action taken and the date it was completed, or the specific reason any part of this request is declined. Please do not use these details for any purpose other than processing this request.\n\nReference req-5bea6c25.\n\nTest Person",
+   "sent_at": 1798859231,
+   "due_at": 1802747231,
+   "answers": [
+    "wants_id"
+   ],
+   "draft": "/tmp/unlisted-home-yv7s2t/person/outbox/req-5bea6c25-request.eml",
+   "log": [
+    "2027-01-02  Letter written.",
+    "2027-01-02  Sent. They have until 2027-02-16.",
+    "2027-01-02  Reply: wants_id.",
+    "2027-01-02  Answer written (wants_id)."
+   ],
+   "sent_ids": [
+    "<179885923163.28033.4583903509542049853@example.org>"
+   ]
+  },
+  "req-93f971ad": {
+   "ref": "req-93f971ad",
+   "broker": "me-165ae64b",
+   "law": "us_other",
+   "state": "sent",
+   "subject": "State privacy law deletion and opt-out request from Test Person [req-93f971ad]",
+   "body": "To the privacy contact at Charlie Synthetic,\n\nI am Test Person. This is my own request about my own personal information.\n\nUnder the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined.\n\nThis request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.\n\nDetails, provided only so that you can locate my records:\n  Full legal name: Test Person\n  Email address: zoe@example.org\n  Location (no street address): Tulsa, Oklahoma, United States\n\nPlease reply to this address with confirmation of the action taken and the date it was completed, or the specific reason any part of this request is declined. Please do not use these details for any purpose other than processing this request.\n\nReference req-93f971ad.\n\nTest Person",
+   "sent_at": 1798859233,
+   "due_at": 1802747233,
+   "answers": [],
+   "draft": "/tmp/unlisted-home-yv7s2t/person/outbox/req-93f971ad-request.eml",
+   "log": [
+    "2027-01-02  Letter written.",
+    "2027-01-02  Sent. They have until 2027-02-16."
+   ],
+   "sent_ids": [
+    "<179885923365.28033.6628381754179687523@example.org>"
+   ]
+  },
+  "req-94e4dd1a": {
+   "ref": "req-94e4dd1a",
+   "broker": "me-54ba061d",
+   "law": "us_other",
+   "state": "form",
+   "subject": "State privacy law deletion and opt-out request from Test Person [req-94e4dd1a]",
+   "body": "Under the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined. Please locate only records matching me; do not affect people who share my name. Reference req-94e4dd1a. Test Person",
+   "sent_at": 1798859235,
+   "due_at": 1802747235,
+   "answers": [],
+   "draft": "/tmp/unlisted-home-yv7s2t/person/outbox/req-94e4dd1a-request.eml",
+   "log": [
+    "2027-01-02  Letter written.",
+    "2027-01-02  Sent. They have until 2027-02-16.",
+    "2027-01-02  Reply: use_form."
+   ],
+   "sent_ids": [
+    "<179885923567.28033.10566763709878271171@example.org>"
+   ],
+   "email_body": "To the privacy contact at Delta Synthetic,\n\nI am Test Person. This is my own request about my own personal information.\n\nUnder the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined.\n\nThis request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.\n\nDetails, provided only so that you can locate my records:\n  Full legal name: Test Person\n  Email address: zoe@example.org\n  Location (no street address): Tulsa, Oklahoma, United States\n\nPlease reply to this address with confirmation of the action taken and the date it was completed, or the specific reason any part of this request is declined. Please do not use these details for any purpose other than processing this request.\n\nReference req-94e4dd1a.\n\nTest Person",
+   "via": "form"
+  },
+  "req-26dfe779": {
+   "ref": "req-26dfe779",
+   "broker": "me-68880e68",
+   "law": "us_other",
+   "state": "done",
+   "subject": "State privacy law deletion and opt-out request from Test Person [req-26dfe779]",
+   "body": "To the privacy contact at Echo Synthetic,\n\nI am Test Person. This is my own request about my own personal information.\n\nUnder the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined.\n\nThis request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.\n\nDetails, provided only so that you can locate my records:\n  Full legal name: Test Person\n  Email address: zoe@example.org\n  Location (no street address): Tulsa, Oklahoma, United States\n\nPlease reply to this address with confirmation of the action taken and the date it was completed, or the specific reason any part of this request is declined. Please do not use these details for any purpose other than processing this request.\n\nReference req-26dfe779.\n\nTest Person",
+   "sent_at": 1798859237,
+   "due_at": 1802747237,
+   "answers": [],
+   "draft": "/tmp/unlisted-home-yv7s2t/person/outbox/req-26dfe779-request.eml",
+   "log": [
+    "2027-01-02  Letter written.",
+    "2027-01-02  Sent. They have until 2027-02-16.",
+    "2027-01-02  Reply: done."
+   ],
+   "sent_ids": [
+    "<179885923769.28033.7446909356222392960@example.org>"
+   ]
+  },
+  "req-ae9b5182": {
+   "ref": "req-ae9b5182",
+   "broker": "me-39975941",
+   "law": "us_other",
+   "state": "draft",
+   "subject": "State privacy law deletion and opt-out request from Test Person [req-ae9b5182]",
+   "body": "To the privacy contact at Foxtrot Synthetic,\n\nI am Test Person. This is my own request about my own personal information.\n\nUnder the privacy law of my state of residence and your own privacy policy, I request that you delete the personal information you hold about me and opt me out of the sale of personal information, targeted advertising and profiling. Please confirm the action taken or state the specific reason any part of this request is declined.\n\nThis request covers all records you hold about me, not just a single listing. Please locate only records matching me and the details below; do not affect people who share my name. Delete matching personal information, opt me out of its sale or sharing, and keep only the minimum suppression record needed to prevent re-listing. If you hold no matching record, please confirm that.\n\nDetails, provided only so that you can locate my records:\n  Full legal name: Test Person\n  Email address: zoe@example.org\n  Location (no street address): Tulsa, Oklahoma, United States\n\nPlease reply to this address with confirmation of the action taken and the date it was completed, or the specific reason any part of this request is declined. Please do not use these details for any purpose other than processing this request.\n\nReference req-ae9b5182.\n\nTest Person",
+   "sent_at": 0,
+   "due_at": 0,
+   "answers": [],
+   "draft": "/tmp/unlisted-home-yv7s2t/person/outbox/req-ae9b5182-request.eml",
+   "log": [
+    "2027-01-02  Letter written."
+   ]
+  }
+ },
+ "mail": [
+  {
+   "ref": "req-5bea6c25",
+   "label": "answer-wants_id",
+   "subject": "Re: State privacy law deletion and opt-out request from Test Person [req-5bea6c25]",
+   "body": "To the privacy contact at Bravo Synthetic,\n\nThis concerns my privacy request req-5bea6c25 of 2027-01-02.\n\nYou have asked for an identity document. I do not agree to send one. Please verify this request from the details already provided and the information you hold. At the least, act on it as a request to stop publishing, selling and sharing the personal information that matches those details; that part discloses nothing to the requester. If you will not act without a document, reply stating the specific legal requirement you rely on.\n\nTest Person"
+  },
+  {
+   "ref": "req-c8f18fd0",
+   "label": "reminder",
+   "subject": "Re: State privacy law deletion and opt-out request from Test Person [req-c8f18fd0]",
+   "body": "To the privacy contact at Alpha Synthetic,\n\nI sent you a privacy request on 2027-01-02 (reference req-c8f18fd0). That was 1 days ago and I have no answer.\n\nPlease act on it now and confirm the action taken and the date, or state the specific reason any part is declined. If you hold no record matching the details in that request, a reply saying so settles it.\n\nTest Person"
+  }
+ ],
+ "letters_warning_accepted": true,
+ "read": [
+  "<bravo345406@example.com>",
+  "<delta258663@example.com>",
+  "<echo367056@example.com>"
+ ]
+}
