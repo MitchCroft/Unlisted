@@ -224,7 +224,7 @@ describe('[http-messages] the list of routes', () => {
     ]);
   });
 
-  it('is open to strangers only for signing in', () => {
+  it('is open to strangers only for signing in, and for whoever has a link', () => {
     const open = routes.filter(([, { access }]) => access === 'public');
     expect(open.map(([name]) => name)).toEqual([
       'door',
@@ -233,6 +233,8 @@ describe('[http-messages] the list of routes', () => {
       'beginAtService',
       'whoWaits',
       'connectAndSignIn',
+      'lookAtLink',
+      'acceptInvitation',
     ]);
   });
 });
@@ -289,6 +291,14 @@ describe('[isolation-rule-6] nothing secret in any answer', () => {
       AnswerOf<typeof ROUTES.signInSettings>['takesPasswords']
     >().toEqualTypeOf<boolean>();
     expectTypeOf<Secretive<NamesIn<Refusals>>>().toBeNever();
+  });
+
+  it('has a link that lets somebody in only for the admin who has just made it', () => {
+    type WithLink = {
+      [K in keyof typeof ROUTES]: 'link' extends NamesIn<AnswerOf<(typeof ROUTES)[K]>> ? K : never;
+    }[keyof typeof ROUTES];
+    // In the audit trail it is the id of the link, with which nobody gets in.
+    expectTypeOf<WithLink>().toEqualTypeOf<'invite' | 'personTrail' | 'ownTrail'>();
   });
 
   it('would notice one, however deep it is', () => {

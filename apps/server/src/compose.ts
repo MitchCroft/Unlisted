@@ -33,6 +33,7 @@ import {
   LargeRecords,
   OpenQuestions,
   OutsideMessages,
+  Invitations,
   Links,
   OwnPassword,
   PasswordSignIn,
@@ -210,6 +211,7 @@ export interface Container {
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   readonly ownPassword: OwnPassword;
   readonly links: Links;
+  readonly invitations: Invitations;
   /** The next six are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
@@ -386,6 +388,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ...{ repository: adapters.linkRepository, baseUrl: config.baseUrl, ways },
     ...{ tokens, ids, clock, timers, logger },
   });
+  const invitations = new Invitations({ links, hasher, ids, logger, ways });
   const waiting = new ForAWhile<WaitingPerson>(timers);
   const signedInAnew = new ForAWhile<SignedInAnew>(timers);
   const signOutProofs = fromService && new SignOutProofs({ sessions, tokens, timers, logger });
@@ -510,6 +513,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     passwordSignIn,
     ownPassword,
     links,
+    invitations,
     signInService: fromService?.signInService,
     serviceSignIn,
     serviceSignOut,

@@ -10,6 +10,7 @@ import {
   type ServerForPages,
 } from '../../../server/src/server-for-pages.test-helper.js';
 import { App } from '../App.js';
+import { LinkInAddress } from '../links/link-in-address.js';
 import type { Fetch } from '../server/send.js';
 import { NO_OTHER_TABS } from './tabs.js';
 
@@ -69,6 +70,7 @@ function open(address: string): void {
       <App
         fetch={browser}
         tabs={NO_OTHER_TABS}
+        links={new LinkInAddress()}
         leaveTo={(elsewhere) => {
           left.push(elsewhere);
         }}

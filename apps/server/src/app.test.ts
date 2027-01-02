@@ -41,6 +41,8 @@ describe('[endpoint-coverage] routes open to anyone', () => {
       'HEAD /api/oidc/waiting',
       'HEAD /healthz',
       'POST /api/first-admin',
+      'POST /api/links/invitation',
+      'POST /api/links/look',
       'POST /api/oidc/connect',
       'POST /api/oidc/login',
       'POST /api/session',

@@ -18,7 +18,6 @@ import {
   Sessions,
   SignInLimits,
   asAccountId,
-  neverChanged,
 } from '@unlisted/core';
 import type {
   AccountId,
@@ -50,7 +49,7 @@ import {
   FakeSessionRepository,
 } from './fake-account-repository.js';
 import { FakeKnownBrowsers } from './fake-known-browsers.js';
-import { FakeLinkRepository } from './fake-link-repository.js';
+import { FakeLinkRepository, changeAccounts } from './fake-link-repository.js';
 import { FakePasswordHasher } from './fake-password-hasher.js';
 import { FakeTokenGenerator } from './fake-token-generator.js';
 import { SequentialAppIds } from './sequential-app-ids.js';
@@ -86,10 +85,9 @@ export class SignInSetup {
   readonly accountRepository = new FakeAccountRepository(this.data);
   readonly sessionRepository = new FakeSessionRepository(this.data);
   readonly serviceAccountRepository = new FakeServiceAccountRepository(this.data);
-  /** Of an app in which nothing uses a link yet. */
   readonly linkRepository = new FakeLinkRepository<LinkChange, LinkRefusal>(
     this.data,
-    (_, change) => neverChanged(change),
+    changeAccounts,
   );
   readonly hasher = new FakePasswordHasher();
   readonly tokens = new FakeTokenGenerator();

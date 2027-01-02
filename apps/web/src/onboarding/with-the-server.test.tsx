@@ -9,6 +9,7 @@ import {
   type ServerForPages,
 } from '../../../server/src/server-for-pages.test-helper.js';
 import { App } from '../App.js';
+import { LinkInAddress } from '../links/link-in-address.js';
 import { NO_OTHER_TABS } from '../auth/tabs.js';
 
 /** All data is synthetic. */
@@ -36,6 +37,7 @@ describe('[onboarding] the set-up with the real server', { timeout: 60_000 }, ()
         <App
           fetch={server.browserAt(window.location.origin)}
           tabs={NO_OTHER_TABS}
+          links={new LinkInAddress()}
           leaveTo={() => undefined}
         />
       </StrictMode>,

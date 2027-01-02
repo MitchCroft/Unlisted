@@ -26,6 +26,21 @@ describe('[ui-parts] fields', () => {
     );
   });
 
+  it('can only show something, which a password manager still sees', () => {
+    render(
+      <TextField
+        label="Address"
+        hint={hint}
+        value="a@example.org"
+        autoComplete="username"
+        readOnly
+      />,
+    );
+    const field = screen.getByRole('textbox', { name: 'Address' });
+    expect(field).toHaveAttribute('readonly');
+    expect(field).toHaveAttribute('autocomplete', 'username');
+  });
+
   it('have a hint, or a reason why they need none, which is not shown', () => {
     const { container } = render(
       <>

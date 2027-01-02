@@ -36,6 +36,8 @@ export interface Things {
   readonly mailbox: string;
   /** The number of the mail server that an admin allowed, where the mailboxes of all of them are. */
   readonly server: string;
+  /** Somebody whom an admin has invited. They have no account yet, so it is nobody's. */
+  readonly invitation: string;
 }
 
 export const NOW = new Date('2026-12-31T08:00:00Z');
@@ -58,6 +60,7 @@ export const NOTHING: Things = {
   consent: 'f'.repeat(64),
   mailbox: 'f'.repeat(64),
   server: '999',
+  invitation: 'ffffffff-0000-4000-8000-00000000000a',
 };
 
 /** What tells that an answer or a row is about somebody: a mark in each of their texts, and their ids. */
@@ -104,7 +107,10 @@ function household(name: string, digit: string, owner?: AccountId): Household {
   return {
     name,
     accountId,
-    things: { ...ofPerson, account: accountId, channelId, server: '1' },
+    things: {
+      ...{ ...ofPerson, account: accountId, channelId, server: '1' },
+      invitation: `${digit.repeat(8)}-0000-4000-8000-00000000000a`,
+    },
     marks: {
       person: [text, ...Object.values(ofPerson)],
       account: [`mark-of-account-${name}`, accountId],
