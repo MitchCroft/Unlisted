@@ -169,6 +169,37 @@ describe.skipIf(upstreamDirectory === undefined)(
       expect(new Set(acted)).toEqual(new Set([alpha.ref, beta.ref, gamma.ref]));
     });
 
+    it('shows the words that upstream goes by in a page with style sheets, scripts and comments, and no code', async () => {
+      const said = 'We have deleted all personal information that we held about you.';
+      const css =
+        '.a > .b { color: red } @media (max-width: 9px) { .c::before { content: "<b>ID</b>" } } ';
+      const pages = [
+        // Longer than upstream reads of a mail. It had read nothing but the style sheet.
+        `<html><head><style type="text/css">${css.repeat(3_000)}</style></head><body><p>${said}</p></body></html>`,
+        `<div><STYLE>${css}</STYLE ><p>${said}</p><style>${css}</style></div>`,
+        `<!--[if mso]><style>${css}</style><p>Please send us your ID.</p><![endif]--><p>${said}</p>`,
+        `<!--[if !mso]><!--><p>${said}</p><!--<![endif]-->`,
+        `<script type="application/ld+json">{"a": "<b>Please send us your ID.</b>"}</script><p>${said}</p>`,
+        `<style><!-- ${css} --></style><p>${said}</p>`,
+        `<!-- <style> --><p>${said}</p><!-- </style> -->`,
+        `<p>${said}</p><style>${css}</style>`,
+      ];
+      const answer = await upstream.ask(`
+import email, email.policy, json, types
+from fuck_data_brokers import inbound, replies
+reader = types.ModuleType('reader')
+exec(compile(json.loads(${JSON.stringify(JSON.stringify(SCRIPT))}), 'read_replies', 'exec'), reader.__dict__)
+found = []
+for page in json.loads(${JSON.stringify(JSON.stringify(pages))}):
+    raw = ('Subject: Re\\r\\nContent-Type: text/html; charset=utf-8\\r\\n\\r\\n' + page).encode()
+    theirs = inbound.message_text(email.message_from_bytes(raw, policy=email.policy.default))
+    ours = reader.text_of(reader.parsed(raw))[0]
+    found.append([' '.join(theirs.removeprefix('Re').split()), ours, replies.classify(theirs)])
+print(json.dumps(found))
+`);
+      expect(answer).toEqual(pages.map(() => [said, said, 'done']));
+    });
+
     it('agrees on the id and the request of random broken mail', async ({ onTestFinished }) => {
       const zoe = await Person.create(upstream, onTestFinished, { brokers: [ALPHA, BETA] });
       await zoe.sendLetter();

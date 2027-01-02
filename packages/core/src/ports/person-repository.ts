@@ -115,6 +115,13 @@ export interface PersonRepository {
     basedOn?: number,
     countedFrom?: Reach,
   ): Promise<boolean>;
+  /**
+   * Changes only the key of the place in the profile that has the version `basedOn`. For when another version of the
+   * removal tool has a place of its own for where the person lives: they have not moved, and nobody changed what they
+   * said. So the version, the consent and the settings stay, unlike with `changeProfile`. False, with nothing changed,
+   * when there is no such person or their profile has another version by now.
+   */
+  putInPlace(personId: PersonId, basedOn: number, place: string): Promise<boolean>;
   /** Keeps that the set-up is finished (`Person.isSetUp`). False when there is no such person. */
   noteSetUpFinished(personId: PersonId): Promise<boolean>;
   /**

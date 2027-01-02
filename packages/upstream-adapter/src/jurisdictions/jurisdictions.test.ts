@@ -6,6 +6,7 @@ import {
   JURISDICTION_EXPORT,
   firstLetterOf,
   listJurisdictions,
+  placeInUse,
   type Jurisdiction,
 } from './jurisdictions.js';
 
@@ -156,6 +157,8 @@ describe('[jurisdictions] countries and regions', () => {
     ['australia', 'Australia', 'Hong Kong', { outcome: 'stop', reason: 'region-elsewhere' }],
     ['australia', 'Kowloon, Hong Kong', '', { outcome: 'stop', reason: 'country-elsewhere' }],
     ['us_other', 'USA', 'Ohio', { outcome: 'ok' }],
+    ['us_other', 'USA', 'Oklahoma', { outcome: 'stop', suggested: 'oklahoma' }],
+    ['oklahoma', 'USA', 'Tulsa, OK', { outcome: 'ok' }],
     ['quebec', 'Canada', 'QC', { outcome: 'ok' }],
     ['china', 'China', '', { outcome: 'ok' }],
   ])('checks %s with country "%s" and region "%s"', (key, country, region, expected) => {
@@ -206,10 +209,34 @@ describe('[jurisdictions] countries and regions', () => {
   });
 });
 
-describe('[jurisdictions] recorded facts for 1.0.0.post202612311641', () => {
-  it('has 83 places and 75 laws', () => {
-    expect(listJurisdictions()).toHaveLength(83);
-    expect(new Set(listJurisdictions().map((row) => row.law)).size).toBe(75);
+describe('[profile] the place that upstream uses for somebody', () => {
+  it.each([
+    ['us_other', 'Oklahoma', 'United States', 'oklahoma'],
+    ['us_other', ' OK ', undefined, 'oklahoma'],
+    ['us_other', 'us-ok', 'A country that nobody knows', 'oklahoma'],
+    ['us_other', 'Oklahoma', 'США', 'oklahoma'],
+    ['us_other', 'Tulsa, OK', 'United States', 'us_other'],
+    ['us_other', 'Oklahoma', 'Canada', 'us_other'],
+    ['us_other', 'Ohio', 'United States', 'us_other'],
+    ['us_other', undefined, 'United States', 'us_other'],
+    ['texas', 'Oklahoma', 'United States', 'texas'],
+    ['oklahoma', 'Ohio', 'United States', 'oklahoma'],
+  ])(
+    'is for %s with the region "%s" and the country "%s" the place %s',
+    (chosen, region, country, used) => {
+      const address = {
+        ...(region === undefined ? {} : { region }),
+        ...(country === undefined ? {} : { country }),
+      };
+      expect(placeInUse({ place: chosen, ...address })).toBe(used);
+    },
+  );
+});
+
+describe('[jurisdictions] recorded facts for 1.0.0.post202701012339', () => {
+  it('has 84 places and 76 laws', () => {
+    expect(listJurisdictions()).toHaveLength(84);
+    expect(new Set(listJurisdictions().map((row) => row.law)).size).toBe(76);
   });
 
   it('has these deadlines', () => {
@@ -217,7 +244,7 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612311641', () => {
     for (const { deadlineDays } of listJurisdictions()) {
       counts[deadlineDays] = (counts[deadlineDays] ?? 0) + 1;
     }
-    expect(counts).toEqual({ 21: 1, 30: 59, 35: 1, 40: 1, 45: 20, 90: 1 });
+    expect(counts).toEqual({ 21: 1, 30: 59, 35: 1, 40: 1, 45: 21, 90: 1 });
   });
 
   it('knows 250 countries and 52 regions, and 30 countries in the EU choice', () => {
@@ -236,6 +263,7 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612311641', () => {
     expect(numbers('canada_other')).toEqual({ email: 3, form: 1, workContacts: 1 });
     expect(numbers('quebec')).toEqual({ email: 3, form: 1, workContacts: 1 });
     expect(numbers('colorado')).toEqual({ email: 8, form: 18, workContacts: 1 });
+    expect(numbers('oklahoma')).toEqual({ email: 7, form: 19, workContacts: 1 });
     expect(place('india').localBrokers.workContacts).toBe(3);
     const none = keysWhere(({ localBrokers: { email, form, workContacts } }) => {
       return email + form + workContacts === 0;
@@ -264,6 +292,8 @@ describe('[jurisdictions] recorded facts for 1.0.0.post202612311641', () => {
     ['australia', 41, 726, 732],
     ['uk', 44, 758, 766],
     ['california', 53, 746, 750],
+    ['oklahoma', 52, 740, 744],
+    ['us_other', 51, 738, 742],
     ['india', 41, 718, 727],
     ['eu', 43, 814, 832],
     ['germany', 44, 819, 839],

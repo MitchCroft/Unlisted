@@ -9,7 +9,7 @@ Unlisted is a self-hostable web app for families and households. It wraps the op
 ## What it will do
 
 - A guided setup for each person, with plain language throughout and a phone-friendly layout
-- Draft the legal letters for their place (83 jurisdictions at the time of writing) and send them only after review
+- Draft the legal letters for their place (84 jurisdictions at the time of writing) and send them only after review
 - Track every request and show what is waiting on you and what is waiting on the broker
 - Read replies, store them, and turn them into clear action cards
 - Alerts in the app and through ntfy, with room for other channels

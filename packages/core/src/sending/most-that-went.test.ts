@@ -30,8 +30,9 @@ const stopped = (
   letters: readonly SendingLetter[],
   tries: number,
   more: Partial<Parameters<typeof mostThatWent>[0]> = {},
+  of?: Parameters<typeof mostThatWent>[1],
 ): number | undefined =>
-  mostThatWent({ letters, tries, beganAt: NOW, ended: cutOff(NOW, true), ...more });
+  mostThatWent({ letters, tries, beganAt: NOW, ended: cutOff(NOW, true), ...more }, of);
 
 describe('[review-approve] how many letters can have gone at most', () => {
   it('is what was left of the day when the app was stopped', () => {
@@ -84,6 +85,28 @@ describe('[review-approve] how many letters can have gone at most', () => {
     expect(stopped([first(1, WENT), first(2, { state: 'cannot-tell' })], 2)).toBe(0);
   });
 
+  it('is the same for those of which somebody cannot tell, and for these alone', () => {
+    const unsure = { state: 'cannot-tell', said: 'cannot-tell' } as const;
+    const most = (letters: readonly SendingLetter[], tries: number, more = {}) =>
+      stopped(letters, tries, more, 'cannot-tell');
+    // Four could go that day, three are noted.
+    expect(most([...many(3, 1, WENT), ...many(37, 4, unsure)], 4)).toBe(1);
+    expect(most(many(40, 1, unsure), 3)).toBe(3);
+    expect(most(many(4, 1, unsure), 40)).toBe(4);
+    expect(most([reminder(1, unsure), reminder(2, unsure), ...many(5, 3, unsure)], 4)).toBe(4);
+    // What somebody said of the others takes nothing away, and those are not among them.
+    const went = { state: 'to-mark', said: 'went' } as const;
+    expect(most([...many(3, 1, went), ...many(2, 4), ...many(5, 6, unsure)], 3)).toBe(3);
+    expect(most([...many(3, 1), first(4, unsure)], 3)).toBe(1);
+    expect(stopped([...many(3, 1), first(4, unsure)], 3)).toBe(3);
+    expect(most(many(3, 1), 3)).toBe(0);
+    const ended = { at: NOW, mayHaveGone: 'one', stopped: 'server-unreachable' } as const;
+    expect(most(many(2, 1, unsure), 5, { ended })).toBe(1);
+    // Nobody can tell.
+    expect(most([...many(3, 1, WENT), ...many(3, 4, unsure)], 2)).toBeUndefined();
+    expect(most(many(3, 1, unsure), 3, { beganAt: undefined })).toBeUndefined();
+  });
+
   it('counts a letter whose state cannot be read as open', () => {
     expect(stopped([first(1, { state: 'odd' as LetterState }), ...many(2, 2)], 3)).toBe(3);
   });
@@ -105,7 +128,7 @@ describe('[review-approve] how many letters can have gone at most', () => {
    */
   it('is never too small, wherever a send was stopped and whatever somebody said', () => {
     const random = numbers(551);
-    const seen = { exact: 0, more: 0, loses: 0 };
+    const seen = { exact: 0, more: 0, loses: 0, unsure: 0 };
     for (let round = 0; round < 4000; round += 1) {
       const it = stoppedSomewhere(random);
       const most = mostThatWent(it);
@@ -113,12 +136,22 @@ describe('[review-approve] how many letters can have gone at most', () => {
         (each) => each.state === 'open' && it.gone.has(letterName(each)),
       );
       expect(most, JSON.stringify({ round, ...it })).toBeGreaterThanOrEqual(went.length);
+      const unsure = it.letters.filter(
+        (each) => each.state === 'cannot-tell' && it.gone.has(letterName(each)),
+      );
+      expect(mostThatWent(it, 'cannot-tell'), JSON.stringify(it)).toBeGreaterThanOrEqual(
+        unsure.length,
+      );
+      if (unsure.length > 0) seen.unsure += 1;
       if (most === went.length) seen.exact += 1;
       else seen.more += 1;
       if (it.isOneLost) seen.loses += 1;
     }
     // All of these really came up.
-    for (const times of Object.values(seen)) expect(times).toBeGreaterThan(500);
+    const { unsure, ...others } = seen;
+    for (const times of Object.values(others)) expect(times).toBeGreaterThan(500);
+    // Somebody said "I cannot tell" of one that had gone.
+    expect(unsure).toBeGreaterThan(300);
   });
 });
 

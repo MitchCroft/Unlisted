@@ -11,6 +11,7 @@ import {
   withAFailedLook,
   withAForm,
   withAnOpenQuestion,
+  withAnUnsureAnswer,
   withoutTheText,
 } from './stored.test-helper.js';
 
@@ -267,6 +268,13 @@ export const ENTRIES: Entries = {
     before: withAnOpenQuestion,
     body: ({ ref, sendId }) => ({
       ...{ sendId, went: [{ ref, followUp: 'reminder' }], didNotGo: [], cannotTell: [] },
+    }),
+  },
+  'POST /api/people/:personId/letters/open/unsure': {
+    who: 'owner',
+    before: withAnUnsureAnswer,
+    body: ({ ref, sendId }) => ({
+      ...{ sendId, sendAgain: [], countAsSent: [{ ref, followUp: 'reminder' }] },
     }),
   },
   'POST /api/people/:personId/letters/set-aside': {

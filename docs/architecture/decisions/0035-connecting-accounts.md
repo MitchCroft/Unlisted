@@ -23,6 +23,7 @@
 - **Signing out ends it:** the cookie goes, and the server forgets what it has, so a copy of the cookie is no use either. What somebody began under "Your account" belongs to their session as well. So it is also over when that session ends in another way, such as with a new password, or when somebody else signs in.
 - **What a login is for is on the server too,** by the key of that login. So a login that began under "Your account" can connect only that account, and can sign nobody in.
 - **For a login from "Your account", the app asks the service to have somebody sign in anew** (`prompt=login`, and with `max_age` one that is a minute old at most). Otherwise it would be whoever used the service last in this browser. The page shows who it is before it asks for the password.
+- **A sign-in that is known to be too old connects nobody.** The rule is that of [a first password](#a-first-password), in the same code: after they pressed the button, and less than 5 minutes ago when they come back. Nothing waits then, nobody is signed in or out, and the page says what to do. It differs in one thing: **a service that does not say the time is no reason to refuse** (decided by the owner on 2 January 2027, [#567](https://github.com/MitchCroft/Unlisted/issues/567)). Otherwise nobody with such a service could connect an account, and the password of the account is asked for in any case. A time that is there and cannot be, such as one that has not come yet or a word, is refused, and does not count as none.
 
 ## The password
 
@@ -82,11 +83,11 @@ Whoever comes back from the service and has no account is told so 5 times in an 
 
 ## What is noted
 
-The audit trail has `service-connected`, `service-disconnected` and `first-password-chosen`, with the account and nothing from the service. If a connection is refused because of another person or another account, the log has `SIGNIN-16`, once an hour at most. If somebody cannot choose a first password, it has `SIGNIN-17` in the same way. Nothing that was typed and no address is in either.
+The audit trail has `service-connected`, `service-disconnected` and `first-password-chosen`, with the account and nothing from the service. If a connection is refused because of another person, another account or an old sign-in, the log has `SIGNIN-16`, once an hour at most. If somebody cannot choose a first password, it has `SIGNIN-17` in the same way. Nothing that was typed and no address is in either.
 
 **Limits that we know of**
 
-- **For connecting, `prompt=login` is only a request.** A service can ignore it, and the app does not check that there. The page shows the name and the address there, and the password is asked for after that.
+- **For connecting, a service that does not say when somebody signed in can ignore `prompt=login`,** and the app cannot tell. It goes on then. The page shows the name and the address there, and the password is asked for after that.
 - **What counts as signing in is up to the service.** The app sees when it was, and not how: with a password, a passkey or a second factor.
 - **For 5 minutes at most, the browser is enough** after somebody has signed in there for it, and has neither chosen a password nor signed out.
 - **After choosing one, the session began with the password,** so the groups at the service reach it only with the next sign-in there.

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import {
   asPersonId,
   RequestReadModel,
+  type PersonProfile,
   type UpstreamRecord,
   type UpstreamRequest,
 } from '@unlisted/core';
@@ -16,6 +17,7 @@ import {
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
+import { placeInUse } from '../jurisdictions/jurisdictions.js';
 import { installUpstream, Person, type Installation } from '../person.test-helper.js';
 import { fixtureNames, fixtureText, rawFixture } from './fixtures.test-helper.js';
 import { readUpstreamRecord } from './index.js';
@@ -31,6 +33,11 @@ const person = asPersonId('11111111-1111-4111-8111-111111111111');
 
 /** Where a company writes from is what the list says now, so a newer list changes it. */
 const withoutList = (request: UpstreamRequest): object => ({ ...request, answersFrom: undefined });
+/** And without where the person lives, which upstream changes by itself for somebody whose state has a place now. */
+const withoutPlace = ({ details, ...request }: UpstreamRequest): object => ({
+  ...withoutList(request),
+  details: { ...details, now: { ...details?.now, place: undefined, letter: undefined } },
+});
 
 describe.skipIf(upstreamDirectory === undefined)(
   '[state-contract] a record that an older release wrote (skipped unless UNLISTED_UPSTREAM_DIR is set)',
@@ -49,6 +56,8 @@ describe.skipIf(upstreamDirectory === undefined)(
         cleanUp.push(remove);
       });
       const { requests } = rawFixture(name);
+      const { profile } = JSON.parse(fixtureText(name)) as { profile: PersonProfile };
+      const alike = placeInUse(profile) === profile.place ? withoutList : withoutPlace;
       writeFileSync(join(zoe.home, 'state.json'), fixtureText(name));
       const readRecord = async (): Promise<UpstreamRecord> => {
         const record = await readUpstreamRecord(zoe.home);
@@ -82,7 +91,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       await zoe.call('fdb_status');
       await checkRecord();
       const loaded = await readRecord();
-      expect(loaded.requests.map(withoutList)).toEqual(before.requests.map(withoutList));
+      expect(loaded.requests.map(alike)).toEqual(before.requests.map(alike));
       expect(loaded.waiting).toEqual(before.waiting);
 
       const { waiting } = loaded;

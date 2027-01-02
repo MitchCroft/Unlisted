@@ -5,6 +5,7 @@ import { Allowance } from '../../limits/allowance.js';
 import {
   ServiceSignInError,
   type ExternalIdentity,
+  type FinishedLogin,
   type ServiceAnswer,
   type ServiceAuthProvider,
   type ServiceSignInProblem,
@@ -32,8 +33,9 @@ export const LOGINS = { perVisitor: 30, inMs: 15 * 60_000 } as const;
 export const TRIES_WITHOUT_ACCOUNT = { tries: 5, inMs: 60 * 60_000 } as const;
 
 /**
- * Somebody who is to choose a first password signs in at the service for it. That has to be after they pressed
- * the button, and less than `withinMs` ago until the password is there. The service says it in whole seconds.
+ * Somebody who is to choose a first password, or to connect their account, signs in at the service for it. That
+ * has to be after they pressed the button, and less than `withinMs` ago. For a first password, that counts until
+ * the password is there. The service says it in whole seconds.
  */
 export const SIGNED_IN_ANEW = { withinMs: 5 * 60_000, roundedMs: 5_000 } as const;
 
@@ -215,17 +217,28 @@ const WITHOUT_REFRESH_TOKEN = [
   { problemCode: 'SIGNIN-14' satisfies ProblemCode },
 ] as const;
 
-type NotAnew = 'time-unknown' | 'not-anew' | 'another-person';
-/** Why somebody could not choose a first password. None of it names anybody. */
-const NOT_ANEW: Readonly<Record<NotAnew, string>> = {
-  'time-unknown':
+type NotAnew = 'time-unknown' | 'not-anew' | 'another-person' | 'not-anew-to-connect';
+/** Why somebody could not choose a first password, or connect their account. None of it names anybody. */
+const NOT_ANEW: Readonly<Record<NotAnew, readonly [ProblemCode, string]>> = {
+  'time-unknown': [
+    'SIGNIN-17',
     'Somebody could not choose a first password, because the sign-in service does not say when they signed ' +
-    'in there',
-  'not-anew':
+      'in there',
+  ],
+  'not-anew': [
+    'SIGNIN-17',
     'Somebody could not choose a first password, because the sign-in service let them through without ' +
-    'signing in again',
-  'another-person':
+      'signing in again',
+  ],
+  'another-person': [
+    'SIGNIN-17',
     'Somebody could not choose a first password, because somebody else signed in at the service for it',
+  ],
+  'not-anew-to-connect': [
+    'SIGNIN-16',
+    'Somebody could not connect their account, because the sign-in service let them through without ' +
+      'signing in again',
+  ],
 };
 
 /** The code under which the troubleshooting page has what to do. */
@@ -313,7 +326,15 @@ export class ServiceSignIn {
       return result;
     }
     if (own !== undefined) {
-      const { accountId, sessionHash } = own;
+      const { accountId, sessionHash, since } = own;
+      if (signedInAgoMs === 'unusable') {
+        const problem = this.log(new ServiceSignInError('claim-unusable'));
+        return { ok: false, outcome: outcomeOf(problem) };
+      }
+      // Not every service says it, and then it goes on without (decided on #567).
+      if (signedInAgoMs !== undefined && !this.isAnew(signedInAgoMs, since)) {
+        return this.notAnew('not-anew-to-connect');
+      }
       if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
       this.perVisitor.giveBack(visitorOf(from) ?? 'unknown');
       return {
@@ -364,13 +385,12 @@ export class ServiceSignIn {
   private async signedInFor(
     { accountId, sessionHash, since }: OwnLogin,
     who: ExternalIdentity,
-    agoMs: number | undefined,
+    agoMs: FinishedLogin['signedInAgoMs'],
   ): Promise<Extract<ServiceSignInResult, { readonly waiting?: Secret }>> {
     const { accounts, timers, tokens, signedInAnew } = this.parts;
-    const { withinMs, roundedMs } = SIGNED_IN_ANEW;
     const now = timers.now();
-    if (agoMs === undefined) return this.notAnew('time-unknown');
-    if (agoMs >= withinMs || agoMs > now - since + roundedMs) return this.notAnew('not-anew');
+    if (typeof agoMs !== 'number') return this.notAnew('time-unknown');
+    if (!this.isAnew(agoMs, since)) return this.notAnew('not-anew');
     if (!accounts.isUsable(who)) return { ok: false, outcome: 'not-possible' };
     if ((await accounts.accountOf(who)) !== accountId) return this.notAnew('another-person');
     // It is a sign-in like any other, so the groups count, and whoever may not use the app any more is out.
@@ -381,15 +401,22 @@ export class ServiceSignIn {
     }
     if (result.accountId !== accountId) return this.notAnew('another-person');
     const waiting = tokens.newToken();
-    const until = now - agoMs + withinMs;
+    const until = now - agoMs + SIGNED_IN_ANEW.withinMs;
     signedInAnew.keep(waiting, { accountId, sessionHash, subject: who.subject, until });
     return { ok: false, outcome: 'sign-in-anew', waiting };
   }
 
+  /** Whether they signed in there for the login that began at `since`, and not before. */
+  private isAnew(agoMs: number, since: number): boolean {
+    const { withinMs, roundedMs } = SIGNED_IN_ANEW;
+    return agoMs < withinMs && agoMs <= this.parts.timers.now() - since + roundedMs;
+  }
+
   private notAnew(why: NotAnew): { readonly ok: false; readonly outcome: NotAnew } {
+    const [problemCode, message] = NOT_ANEW[why];
     this.onceAnHour(why, () => {
-      this.parts.logger.warn(`${NOT_ANEW[why]}. This is logged once an hour at most`, {
-        problemCode: 'SIGNIN-17' satisfies ProblemCode,
+      this.parts.logger.warn(`${message}. This is logged once an hour at most`, {
+        problemCode,
         why,
       });
     });

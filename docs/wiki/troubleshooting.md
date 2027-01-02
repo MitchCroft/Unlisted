@@ -50,6 +50,8 @@ Some of the fixes below end with a backup. Before you restore one:
 
 **Before you go back to an older version of Unlisted,** with or without a backup: a version from before the removal tool of 31 December 2026 does not know the places Germany, Belgium and Portugal. Let everybody who chose one of them choose "European Union" while the newer version still runs, because otherwise the older one writes no letters and reads no replies for them, and one letter can go twice.
 
+A version from before the removal tool of 1 January 2027 does not know Oklahoma. It does nothing for people who live there, and shows [JOB-09](#job-09-this-version-of-unlisted-does-not-know-the-place-that-somebody-chose). Nothing goes twice. They cannot choose "Another US state" while the newer version runs, because it puts them back. So let them choose it once the older one runs, and agree again. Their choice of companies then starts again with the smallest, so they choose that again too.
+
 Never delete the database to make a message go away.
 
 ## Any part of the app
@@ -1448,6 +1450,8 @@ If `reason` says that the record is gone, another program has probably deleted o
 
 The most usual reasons are a backup that was put back, a power cut in the middle of the work, and a disk that is not connected. `personId` in the entry says who it is. `message` says what is different, and also when the admins of the app could not be told.
 
+If a send of this person was cut off and the folder cannot be read, the page **Check and send** says so, and takes no answer about those letters until it can. Some of them may have gone, and only the folder says which.
+
 **How to check.** Sign in as an admin and open **On hold** in the menu. The page has everybody whose work has stopped, with the reason, the folder, and the day of the newest entry in what is there now. Then look whether you have a newer copy of that folder, for example in another backup. If nothing is there at all, look first whether the disk is connected.
 
 **How to fix it.** It depends on the reason that the page gives:
@@ -1718,7 +1722,7 @@ If people have signed in through the service before, look what has changed in th
 **What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. If the message is about signing out, the address for that (`end_session_endpoint`) cannot be used: the person is signed out of Unlisted, and may still be signed in at the service. `problem` says what it was:
 
 - `no-email`: there is no email address in the answer.
-- `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it.
+- `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it. When somebody connects their account, it can also be the time of their sign-in (`auth_time`): it has not come yet.
 - `proof-not-signed` or `proof-algorithm`: the service signs its answers in a way that Unlisted does not accept.
 - `proof-time`: the clocks of the two computers are more than 30 seconds apart.
 - `code-refused`: the service did not know the code that it had given out a moment before.
@@ -1730,7 +1734,7 @@ If people have signed in through the service before, look what has changed in th
 **How to fix it.** What to do depends on `problem`:
 
 - `no-email`: give the person an address in the service, and have `email` among the scopes. If the address is in another field, name that one in `OIDC_EMAIL_CLAIM`.
-- `claim-unusable`: look at the fields that are set for the email address, the name and the groups.
+- `claim-unusable`: look at the fields that are set for the email address, the name and the groups. If these are right, look whether the clocks of the service are right, and whether it gives `auth_time` in seconds.
 - `proof-not-signed` or `proof-algorithm`: choose a signing key for Unlisted in the service, of the kind RS256 or ES256. Without one, some services sign with the client secret, which Unlisted does not accept.
 - `proof-time`: let both computers set their clocks over the network.
 - For the others, look into the log of the service at the same time.
@@ -1792,14 +1796,17 @@ Then everybody signs in again once. If the service gives a refresh token only fo
 
 ### SIGNIN-16: An account could not be connected with somebody from the sign-in service
 
-**What it means.** Somebody signed in with the service and gave the right password of an account here. But each account goes with one person of the service, and each person with one account. `why` says which of the two stood in the way. Nothing was changed.
+**What it means.** Somebody wanted to connect an account here with the service, and it was refused. Nothing was changed. Each account goes with one person of the service, and each person with one account. Under "Your account", it also takes a new sign-in at the service. `why` says what stood in the way:
 
 - `person-has-account`: whoever signed in at the service has another account here already.
 - `account-has-service`: the account is connected with somebody else of the service already.
+- `not-anew-to-connect`: the service let them through with a sign-in from before, and did not ask them again. So it could have been whoever used the service last in this browser.
 
-**How to check.** Ask them whether they have two accounts here, or two at the service. That is the usual reason.
+**How to check.** `not-anew-to-connect` can happen once to anybody. Let them try again after a minute. For the other two, ask them whether they have two accounts here, or two at the service. That is the usual reason.
 
-**How to fix it.** If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
+**How to fix it.** If `not-anew-to-connect` goes on, they sign out of the service first, and then try again. Look also whether the service has a rule that lets people through without a question. The rest is for the other two.
+
+If the account that is connected now has a password, they sign in to it, open "Your account", and disconnect it there. Then they can connect the other one. Unlisted moves nothing from one account to another.
 
 If it has no password, they [choose one](sign-in-service.md#choose-a-password-for-an-account-from-the-service) first, which needs passwords to be on. It has none when the service made it: the address in the service is another one than in Unlisted, and somebody pressed the button of the service before they had connected their account. Everything in the first account is still there, and its password works.
 

@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import {
+  answersIn,
   canBeSetAside,
   Allowance,
   OneAtATime,
@@ -38,6 +39,7 @@ import {
 import type { HistoryLine } from '@unlisted/upstream-adapter';
 import { isOpen, runAnswer } from '../requests/run-answer.js';
 import type { JobStarts, StartableKind } from '../worker/job-starts.js';
+import type { GoneByFolder, LettersFromJobs } from './gone-by-folder.js';
 import { lastSend, type LastSendParts } from './last-send.js';
 
 export interface LetterDecisionsParts {
@@ -47,6 +49,7 @@ export interface LetterDecisionsParts {
   readonly sendings: LastSendParts['sendings'] & Pick<SendingRepository, 'act'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
+  readonly goneByFolder: Pick<GoneByFolder, 'of'>;
   readonly jobStarts: Pick<JobStarts, 'add'>;
   readonly hash: TextHash;
   readonly readHistoryLine: (line: string) => Pick<HistoryLine, 'isIdDemandOfForm' | 'toldThem'>;
@@ -59,9 +62,9 @@ export interface LetterDecisionsParts {
  */
 export const SENDS = { atOnce: 12, inMs: 60 * 60_000 } as const;
 /**
- * After a send that was cut off, somebody answers for all letters in one list. Of those that they cannot tell, they
- * choose for each one what counts, and a day has about 50. An answer sends nothing, and the job that it starts only
- * reads and writes the folder.
+ * After a send that was cut off, two answers are enough: one list of what went, and one of what counts where
+ * somebody cannot tell. But each letter that the removal tool could not be told of has a question of its own, and a
+ * day has about 50. An answer sends nothing, and the job that it starts only reads and writes the folder.
  */
 export const ANSWERS_ABOUT_LETTERS = { atOnce: 120, inMs: 60 * 60_000 } as const;
 
@@ -72,6 +75,7 @@ export type DecisionRefusal =
       readonly ok: false;
       readonly reason:
         | WhoMayNot
+        | 'folder-unreadable'
         | 'letters-on-their-way'
         | 'letters-changed'
         | 'look-failed'
@@ -163,19 +167,22 @@ export class LetterDecisions {
     actor: Actor,
     personId: PersonId,
     { sendId, ...about }: Omit<Answer, 'at' | 'sendId'> & { readonly sendId: string },
+    fromJobs: LettersFromJobs,
   ): Promise<Decided> {
-    return this.noted(actor, personId, sendId, (its) =>
+    return this.noted(actor, personId, { sendId, letters: about.letters, fromJobs }, (its) =>
       this.parts.decide.answer(actor, personId, { ...about, sendId: its }),
     );
   }
 
-  /** The same for each letter of a list, in one step. It counts as one answer. */
+  /** The same for each letter of a list, or what counts for it, in one step. It counts as one answer. */
   async answerList(
     actor: Actor,
     personId: PersonId,
     { about, sendId }: Pick<AnswerToList, 'about'> & { readonly sendId: string },
+    fromJobs: LettersFromJobs,
   ): Promise<Decided> {
-    return this.noted(actor, personId, sendId, (its) =>
+    const letters = answersIn(about).answers.flatMap((answer) => answer.letters);
+    return this.noted(actor, personId, { sendId, letters, fromJobs }, (its) =>
       this.parts.decide.answerList(actor, personId, { about, sendId: its }),
     );
   }
@@ -183,13 +190,22 @@ export class LetterDecisions {
   private async noted(
     actor: Actor,
     personId: PersonId,
-    sendId: string,
+    {
+      sendId,
+      ...about
+    }: {
+      readonly sendId: string;
+      readonly letters: readonly LetterId[];
+      readonly fromJobs: LettersFromJobs;
+    },
     answer: (sendId: SendId) => Promise<AnswerResponse>,
   ): Promise<Decided> {
     const refusal = await this.unlessOwner(actor, personId);
     if (refusal !== undefined) return refusal;
     if (!CAN_BE_ID.test(sendId)) return LETTERS_CHANGED;
     return this.limited(this.answers, personId, async () => {
+      const noAnswer = await this.unlessKnown(personId, sendId, about);
+      if (noAnswer !== undefined) return noAnswer;
       const result = await answer(asSendId(sendId));
       if (result.ok) return result;
       if (result.reason === 'on-their-way') return ON_THEIR_WAY;
@@ -197,6 +213,28 @@ export class LetterDecisions {
         ? LETTERS_CHANGED
         : { ok: false, reason: result.reason };
     });
+  }
+
+  /**
+   * Nobody is asked about a letter that went for certain, so an answer about one comes from an older page. While the
+   * folder cannot be read, any of them can be one.
+   */
+  private async unlessKnown(
+    personId: PersonId,
+    sendId: string,
+    {
+      fromJobs,
+      letters,
+    }: { readonly letters: readonly LetterId[]; readonly fromJobs: LettersFromJobs },
+  ): Promise<DecisionRefusal | undefined> {
+    const { inDoubt, isAtWork } = await lastSend(this.parts, personId);
+    // The step that saves the answer says so.
+    if (isAtWork) return undefined;
+    const names = new Set(letters.map(letterName));
+    const its = inDoubt.filter((each) => each.sendId === sendId && names.has(letterName(each)));
+    const known = await this.parts.goneByFolder.of(personId, its, fromJobs);
+    if (known === 'unreadable') return { ok: false, reason: 'folder-unreadable' };
+    return its.some((letter) => known.has(letterName(letter))) ? LETTERS_CHANGED : undefined;
   }
 
   /** Leaves these out from now on. Only the owner decides that, as `ActOnLetters` asks once more. */

@@ -1,7 +1,7 @@
 {
-  "upstreamVersion": "1.0.0.post202612311641",
-  "asOf": "2026-12-31",
-  "datesCheckedUntil": "2029-12-30",
+  "upstreamVersion": "1.0.0.post202701012339",
+  "asOf": "2027-01-02",
+  "datesCheckedUntil": "2030-01-01",
   "places": [
     {
       "key": "california",
@@ -326,6 +326,31 @@
         "peopleSearch": 53,
         "all": 741,
         "allWithWorkContacts": 745
+      }
+    },
+    {
+      "key": "oklahoma",
+      "name": "Oklahoma",
+      "law": "ok_75a",
+      "lawName": "Oklahoma data privacy law deletion and opt-out request (75A O.S. section 301)",
+      "lawInEffect": "ok_75a",
+      "deadlineDays": 45,
+      "regulator": "the Oklahoma Attorney General",
+      "regulatorRoute": "The Attorney General has exclusive authority to enforce the law (75A O.S. section 311(A)), and it gives no private right of action (section 313(E)). The Attorney General must post an online mechanism for complaints under this law (section 311(B)(2)), and a company that denies your appeal must give it to you (section 303(B)). If you cannot find it, the Consumer Protection Unit's page, https://oklahoma.gov/oag/about/divisions/cpu.html , has the general consumer complaint form and says how to send it; attach your request and any reply.",
+      "letter": "written",
+      "letterSha256": "0306f2fc5bfcc178dfa2018ca90e2b3271772784396a2d02c335779a5ac311e3",
+      "dateDependent": false,
+      "letterChangesOn": [],
+      "countries": ["US"],
+      "localBrokers": {
+        "email": 7,
+        "form": 19,
+        "workContacts": 1
+      },
+      "companies": {
+        "peopleSearch": 52,
+        "all": 740,
+        "allWithWorkContacts": 744
       }
     },
     {
@@ -3632,7 +3657,7 @@
       "country": "US",
       "code": "OK",
       "name": "Oklahoma",
-      "place": "us_other"
+      "place": "oklahoma"
     },
     {
       "country": "US",
