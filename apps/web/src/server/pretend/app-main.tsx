@@ -13,6 +13,7 @@ import { createRoot } from 'react-dom/client';
 import '../../ui/ui.css';
 import { App } from '../../App.js';
 import { NO_OTHER_TABS } from '../../auth/tabs.js';
+import { LinkInAddress } from '../../links/link-in-address.js';
 import { SIGN_OUT_THERE } from './account-answers.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { giveTrails } from './made-up-trails.js';
@@ -53,6 +54,8 @@ import {
  * `cut-off`, or several with commas between, each of another person.
  * With `accounts`, one more of them is an admin, and there are some of each kind. `group` lets a group of the
  * service say who is an admin.
+ * `invited` has some invitations. One is for `at=/link%23made-up`, which with `out` is the page of somebody who
+ * was invited.
  * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
  * the page with the settings (`/admin/start-check`), and `check=limits` something that could be better, as `check=large` does.
@@ -367,7 +370,9 @@ if (leftOut !== null && zoe !== undefined) {
   const why = leftOut === 'unclear' ? 'unclear' : 'left-out';
   keepRemindersBack(zoe, [{ ref: refOf(10), followUp: 'reminder' }], why);
 }
+if (asked.has('invited')) giveInvitations(pretend.world);
 window.history.replaceState(null, '', asked.get('at') ?? '/');
+const links = new LinkInAddress();
 
 const root = document.getElementById('root');
 if (root === null) throw new Error('Missing #root element');
@@ -380,6 +385,7 @@ const draw = (time: number): void => {
         key={time}
         fetch={pretend.fetch}
         tabs={NO_OTHER_TABS}
+        links={links}
         leaveTo={(address) => {
           // There is no page of a service here, so this is already the way back.
           if (address === SIGN_OUT_THERE.goTo) {
@@ -397,6 +403,16 @@ const draw = (time: number): void => {
   );
 };
 draw(0);
+
+function giveInvitations(world: World): void {
+  const inDays = (days: number) => new Date(Date.now() + days * 86_400_000).toISOString();
+  world.invitations = [
+    { id: 'link-a', email: 'kim@example.org', endsAt: inDays(6.9), isOpen: true, token: 'made-up' },
+    { id: 'link-b', email: 'lee@example.org', endsAt: inDays(0.5), isOpen: true, token: 'b' },
+    { id: 'link-c', email: 'max@example.org', endsAt: inDays(-2), isOpen: false, token: 'c' },
+  ];
+  world.damagedLinks = [{ id: 'link-d' }];
+}
 
 function giveAccounts(world: World): void {
   const more = (

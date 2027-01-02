@@ -20,17 +20,15 @@ import { eq } from 'drizzle-orm';
 import { account, identity, localLogin } from '../schema/sqlite.js';
 import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
-  addedAccount,
-  addedLogin,
   isActiveWithoutWay,
   isOnlyOfOtherServices,
-  isTaken,
   sayNotStarted,
   toAccount,
   toLogin,
   withLogins,
 } from './account-row.js';
 import {
+  addAccount,
   adminsWhoCanSignIn,
   alone,
   answered,
@@ -224,20 +222,10 @@ export class SqliteAccountRepository implements AccountRepository {
     entry: NewAuditEntry,
     evenIfSecond = false,
   ): AccountAdded {
-    const taken = tx
-      .select({ accountId: localLogin.accountId })
-      .from(localLogin)
-      .where(eq(localLogin.loginName, added.loginName))
-      .all();
-    if (taken.length > 0) return 'login-name-taken';
-    if (!evenIfSecond) {
-      const all = tx.select({ id: account.id, email: account.email }).from(account).all();
-      if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
-    }
-    tx.insert(account).values(addedAccount(added, this.clock.now())).run();
-    tx.insert(localLogin).values(addedLogin(added)).run();
-    record(tx, entry, this.clock.now());
-    return 'added';
+    const now = this.clock.now();
+    const answer = addAccount(tx, added, now, evenIfSecond);
+    if (answer === 'added') record(tx, entry, now);
+    return answer;
   }
 
   private change(

@@ -8,6 +8,7 @@ import {
   type ServerForPages,
 } from '../../../server/src/server-for-pages.test-helper.js';
 import { App } from '../App.js';
+import { LinkInAddress } from '../links/link-in-address.js';
 import type { Fetch } from '../server/send.js';
 import { NO_OTHER_TABS } from './tabs.js';
 
@@ -27,7 +28,12 @@ const open = (fetch: Fetch, address = '/') => {
   window.history.replaceState(null, '', address);
   render(
     <StrictMode>
-      <App fetch={fetch} tabs={NO_OTHER_TABS} leaveTo={() => undefined} />
+      <App
+        fetch={fetch}
+        tabs={NO_OTHER_TABS}
+        links={new LinkInAddress()}
+        leaveTo={() => undefined}
+      />
     </StrictMode>,
   );
 };

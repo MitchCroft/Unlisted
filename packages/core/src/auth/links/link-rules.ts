@@ -1,6 +1,9 @@
 import type { WaysToSignIn } from '../../ports/account-repository.js';
 import type { FoundLink } from '../../ports/link-repository.js';
 
+/** The page that every link leads to. The token stands after it, behind a #. */
+export const LINK_ADDRESS = '/link';
+
 const MINUTE_MS = 60_000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;

@@ -4,8 +4,10 @@ import type {
   AllowedServersAnswer,
   ChannelAnswer,
   ConsentAnswer,
+  InvitationsAnswer,
   LetterName,
   LettersToCheck,
+  ListedInvitationAnswer,
   MailboxAnswer,
   MessageAnswer,
   NamedLetter,
@@ -613,6 +615,8 @@ export interface OtherAccount {
   readonly role: WhoIsSignedIn['role'];
   readonly status: 'active' | 'disabled';
   readonly has: AccountAnswer['signsInWith'];
+  /** Made with an invitation since the page was loaded. */
+  readonly isNew?: boolean;
 }
 
 export const NADIA = '00000000-0000-4000-8000-0000000000a1';
@@ -627,6 +631,11 @@ const otherAccounts = (): readonly OtherAccount[] => [
     ...{ status: 'active', has: ['password'] },
   },
 ];
+
+/** With what stands behind the # of its link, which no answer but the first has. */
+export interface PretendInvitation extends ListedInvitationAnswer {
+  readonly token: string;
+}
 
 /** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
 export class World {
@@ -662,8 +671,13 @@ export class World {
   auditKeptForDays: number | undefined;
   accountId = 'account-1';
   displayName = 'Zoe';
+  email = 'zoe@example.org';
   /** Without the one who is signed in. */
   otherAccounts = otherAccounts();
+  /** The newest first. */
+  invitations: readonly PretendInvitation[] = [];
+  /** Links that cannot be read. */
+  damagedLinks: InvitationsAnswer['damaged'] = [];
   /** The group of the sign-in service that says who is an admin. */
   adminGroup: string | undefined;
   role: WhoIsSignedIn['role'] = 'admin';

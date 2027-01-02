@@ -21,17 +21,15 @@ import type { PostgresDatabase } from '../postgres.js';
 import { account, identity, localLogin } from '../schema/postgres.js';
 import { addSession } from '../sessions/postgres-session-steps.js';
 import {
-  addedAccount,
-  addedLogin,
   isActiveWithoutWay,
   isOnlyOfOtherServices,
-  isTaken,
   sayNotStarted,
   toAccount,
   toLogin,
   withLogins,
 } from './account-row.js';
 import {
+  addAccount,
   adminsWhoCanSignIn,
   endLinks,
   endSessions,
@@ -228,19 +226,10 @@ export class PostgresAccountRepository implements AccountRepository {
     entry: NewAuditEntry,
     evenIfSecond = false,
   ): Promise<AccountAdded> {
-    const taken = await tx
-      .select({ accountId: localLogin.accountId })
-      .from(localLogin)
-      .where(eq(localLogin.loginName, added.loginName));
-    if (taken.length > 0) return 'login-name-taken';
-    if (!evenIfSecond) {
-      const all = await tx.select({ id: account.id, email: account.email }).from(account);
-      if (isTaken(added.loginName, all, undefined)) return 'address-has-account';
-    }
-    await tx.insert(account).values(addedAccount(added, this.clock.now()));
-    await tx.insert(localLogin).values(addedLogin(added));
-    await record(tx, entry, this.clock.now());
-    return 'added';
+    const now = this.clock.now();
+    const answer = await addAccount(tx, added, now, evenIfSecond);
+    if (answer === 'added') await record(tx, entry, now);
+    return answer;
   }
 
   private async change(

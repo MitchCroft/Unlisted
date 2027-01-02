@@ -1,6 +1,18 @@
-import { neverChanged, type LinkChange, type LinkRefusal } from '@unlisted/core';
-import type { Transaction as PostgresTransaction } from '../accounts/postgres-account-steps.js';
-import type { Transaction as SqliteTransaction } from '../accounts/sqlite-account-steps.js';
+import type {
+  AccountAdded,
+  AddAccountByLink,
+  LinkChange,
+  LinkRefusal,
+  NewLocalAccount,
+} from '@unlisted/core';
+import {
+  addAccount as addPostgresAccount,
+  type Transaction as PostgresTransaction,
+} from '../accounts/postgres-account-steps.js';
+import {
+  addAccount as addSqliteAccount,
+  type Transaction as SqliteTransaction,
+} from '../accounts/sqlite-account-steps.js';
 
 /**
  * How each database makes a change that a link brings about. It runs inside the step that uses the link up, so
@@ -9,7 +21,9 @@ import type { Transaction as SqliteTransaction } from '../accounts/sqlite-accoun
  *
  * It gives a reason when the change cannot be made. Then everything that it has done in the step is undone, and
  * the link still works. Whatever it throws undoes the step too. It has to end the links of an account that it
- * changes, with `endLinks`, as every other change of an account does.
+ * changes, with `endLinks`, as every other change of an account does. One that gives a new password also has to
+ * end the sessions, with `endSessions`. On Postgres it has to call `hold` first of all, as `setPassword` does, so
+ * that a sign-in with the old password that is going on leaves no session.
  */
 export interface LinkChanges<Change, Refusal extends string> {
   /** Without waiting for anything: SQLite takes no step that waits. */
@@ -21,8 +35,19 @@ export interface LinkChanges<Change, Refusal extends string> {
   ) => Promise<Refusal | undefined>;
 }
 
-/** Those of the app. There is none yet, and this does not compile once `LinkChange` has one. */
+/** One of these does not compile while `LinkChange` has a change that it does not make. */
 export const LINK_CHANGES: LinkChanges<LinkChange, LinkRefusal> = {
-  sqlite: (_tx, change) => neverChanged(change),
-  postgres: (_tx, change) => neverChanged(change),
+  sqlite: (tx, change, now) => whyNot(addSqliteAccount(tx, accountOf(change), now)),
+  postgres: async (tx, change, now) => whyNot(await addPostgresAccount(tx, accountOf(change), now)),
 };
+
+/** What a link adds is never an admin. */
+const accountOf = ({ kind: _, accountId, ...more }: AddAccountByLink): NewLocalAccount => ({
+  ...more,
+  id: accountId,
+  role: 'user',
+});
+
+/** Whoever has the link is told the same, in whichever way the other one signs in. */
+const whyNot = (added: Exclude<AccountAdded, 'has-admin'>): LinkRefusal | undefined =>
+  added === 'added' ? undefined : 'address-has-account';

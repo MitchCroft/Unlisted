@@ -107,6 +107,24 @@ export class FakeAccountData {
     return (password && this.hasPassword(id)) || this.isFrom(id, service);
   }
 
+  /** Why nobody can add this account with a password. */
+  whyNotAdded(
+    { loginName }: Pick<NewLocalAccount, 'loginName'>,
+    evenIfSecond = false,
+  ): 'login-name-taken' | 'address-has-account' | undefined {
+    if (this.logins.has(loginName)) return 'login-name-taken';
+    const isTaken = [...this.accounts.values()].some(
+      ({ email }) => loginNameOf(email) === loginName,
+    );
+    return isTaken && !evenIfSecond ? 'address-has-account' : undefined;
+  }
+
+  /** Call it after `whyNotAdded`. */
+  addAccount({ loginName, passwordHash, ...account }: NewLocalAccount): void {
+    this.accounts.set(account.id, { ...account, status: 'active' });
+    this.logins.set(loginName, { accountId: account.id, passwordHash });
+  }
+
   /** The account, if it is active and this is its password. */
   proven({ accountId, passwordHash }: ProvenAccount): Account | undefined {
     const isProven = [...this.logins.values()].some(
@@ -380,15 +398,10 @@ export class FakeAccountRepository implements AccountRepository {
   }
 
   private insert(added: NewLocalAccount, entry: NewAuditEntry, evenIfSecond = false): AccountAdded {
-    const { loginName, passwordHash, ...account } = added;
-    if (this.data.logins.has(loginName)) return 'login-name-taken';
-    const all = [...this.data.accounts.values()];
-    if (!evenIfSecond && all.some(({ email }) => loginNameOf(email) === loginName)) {
-      return 'address-has-account';
-    }
+    const taken = this.data.whyNotAdded(added, evenIfSecond);
+    if (taken !== undefined) return taken;
     this.data.record(entry);
-    this.data.accounts.set(account.id, { ...account, status: 'active' });
-    this.data.logins.set(loginName, { accountId: account.id, passwordHash });
+    this.data.addAccount(added);
     return 'added';
   }
 }

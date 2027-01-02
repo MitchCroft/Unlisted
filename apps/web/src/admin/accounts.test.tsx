@@ -91,7 +91,12 @@ describe('[admin-role] the list of accounts', () => {
   it('offers nothing that is not there yet, and says nothing about people', async () => {
     for (const at of [LIST, pageOf(NADIA)]) {
       const { unmount } = await open(at);
-      expect(page()).not.toHaveTextContent(/invit|reset|new password|link/i);
+      expect(page()).not.toHaveTextContent(/reset|new password|link/i);
+      // Inviting has a page of its own.
+      const invite = within(page()).queryAllByText(/invit/i);
+      expect(invite.map(({ textContent }) => textContent)).toEqual(
+        at === LIST ? ['Invite somebody'] : [],
+      );
       expect(page()).not.toHaveTextContent(/Ben Example|\d+ (people|person|compan)/);
       unmount();
     }

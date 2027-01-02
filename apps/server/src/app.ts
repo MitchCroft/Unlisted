@@ -10,6 +10,7 @@ import type { Container, JobParts } from './compose.js';
 import { installAccessGate } from './http/access/access-gate.js';
 import { errorReplies } from './http/errors.js';
 import { installSecurityHeaders } from './http/security-headers.js';
+import { installInvitationRoutes } from './auth/invitation-routes.js';
 import { installLettersRoutes } from './letters/letters-routes.js';
 import { installAnswersRoutes } from './replies/answers-routes.js';
 import { installRepliesRoutes } from './replies/replies-routes.js';
@@ -70,6 +71,7 @@ export function buildApp(
   installLettersRoutes(app, container, { holdOf, wentSoFar });
   if (onHold !== undefined) installOnHoldRoutes(app, onHold);
   installAccountRoutes(app, container);
+  installInvitationRoutes(app, container);
   installMailServerRoutes(app, container);
   installRepliesRoutes(app, container);
   installAnswersRoutes(app, container);

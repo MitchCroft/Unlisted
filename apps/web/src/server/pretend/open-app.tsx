@@ -1,5 +1,6 @@
 import { act, render } from '@testing-library/react';
 import { App } from '../../App.js';
+import { LinkInAddress } from '../../links/link-in-address.js';
 import { PretendServer } from './pretend-server.js';
 import { PretendTabs } from './pretend-tabs.js';
 
@@ -32,9 +33,11 @@ export async function openApp(address: string, pretend = new PretendServer()): P
   const tabs = new PretendTabs();
   const left: string[] = [];
   window.history.replaceState(null, '', address);
+  const links = new LinkInAddress();
   const { unmount } = render(
     <App
       tabs={tabs}
+      links={links}
       leaveTo={(elsewhere) => {
         left.push(elsewhere);
       }}
