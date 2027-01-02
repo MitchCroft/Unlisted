@@ -437,6 +437,7 @@ input.ui-input[readonly] {
   border: 1px solid var(--colour-text);
   border-radius: var(--radius);
   background: var(--colour-soft);
+  overflow-wrap: anywhere;
 }
 .ui-note > .ui-icon {
   width: 24px;

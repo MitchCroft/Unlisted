@@ -53,7 +53,9 @@ export const texts = {
 
   test: 'Send a test message',
   testing:
-    'Sending a test message. If it does not arrive, it takes ten seconds until that stands here.',
+    'Sending a test message. If it does not arrive, you will see that after ten seconds. Until then, you cannot change anything here.',
+  changedSince:
+    'This was changed while the test message was on its way. Send another one to see whether it arrives.',
   arrived: 'The ntfy server took the test message. It should be on your phone or computer now.',
   arrivedHint:
     'If it is not there, check in the ntfy app that you have subscribed to this topic on this server.',

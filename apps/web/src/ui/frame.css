@@ -215,6 +215,7 @@
   margin-inline: 0;
 }
 :is(.ui-list, .ui-list-part) > .ui-rows .ui-row,
+.ui-list > .ui-group > .ui-rows .ui-row:not(.ui-row-compact),
 .ui-list > .ui-group > :is(h2, h3) {
   padding-inline: 20px;
 }
@@ -621,6 +622,7 @@
     padding-top: 18px;
   }
   :is(.ui-list, .ui-list-part) > .ui-rows .ui-row,
+  .ui-list > .ui-group > .ui-rows .ui-row:not(.ui-row-compact),
   .ui-list > .ui-group > :is(h2, h3) {
     padding-inline: 16px;
   }

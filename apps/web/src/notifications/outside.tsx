@@ -172,7 +172,11 @@ function OneChannel(props: {
   const [wait, setWait] = useState<number>();
   const [isAsking, setIsAsking] = useState(false);
   const [isChanging, setIsChanging] = useState(false);
+  const [isChanged, setIsChanged] = useState(false);
   const place = useRef<HTMLDivElement>(null);
+  const why = useId();
+  /** What was entered is what is being tried, so it stays until that is over. */
+  const offBecause = testing ? why : undefined;
   const params = { channelId: id };
   const name = nameOf(channel);
 
@@ -181,6 +185,7 @@ function OneChannel(props: {
     setSaid(undefined);
     setHint(undefined);
     setWait(undefined);
+    setIsChanged(false);
   };
   /** Loads the list again in any case: somebody may have changed it in another tab. */
   const after = async (sent: Sent<unknown>) => {
@@ -192,20 +197,21 @@ function OneChannel(props: {
     save(async () => after(await server.send(ROUTES.chooseForChannel, { params, body })));
   };
   const test = () => {
-    begin();
-    setTesting(true);
     save(async () => {
+      begin();
+      setTesting(true);
       const sent = await server.send(ROUTES.testChannel, { params });
+      const reason = sent.ok ? undefined : sent.error?.reason;
+      // Before the page says it, so that it never shows what came of the one before.
+      const failed = reason === 'wait' ? undefined : await after(sent);
       setTesting(false);
-      if (!sent.ok && sent.error?.reason === 'wait') {
-        setWait(sent.error.details.seconds);
-        return undefined;
-      }
+      if (!sent.ok && sent.error?.reason === 'wait') setWait(sent.error.details.seconds);
       if (sent.ok && sent.answer.problem === undefined) {
         setSaid(texts.arrived);
         setHint(texts.arrivedHint);
       }
-      return after(sent);
+      setIsChanged(reason === 'changed-since');
+      return reason === 'changed-since' ? undefined : failed;
     });
   };
   const remove = () => {
@@ -244,7 +250,7 @@ function OneChannel(props: {
           </>
         ) : (
           <>
-            {notArrived === undefined ? null : (
+            {notArrived === undefined || testing ? null : (
               <NotArrived problem={notArrived.problem} when={moment(notArrived.at, now)} />
             )}
             <Switch
@@ -258,7 +264,10 @@ function OneChannel(props: {
             />
             <Kinds channel={channel} saving={saving} onChoose={choose} />
             <Outcome>{said}</Outcome>
-            <SmallText said>{testing ? texts.testing : hint}</SmallText>
+            <div id={why} tabIndex={-1}>
+              <SmallText said>{testing ? texts.testing : hint}</SmallText>
+            </div>
+            {isChanged ? <Note kind="warning">{texts.changedSince}</Note> : null}
             {wait === undefined ? null : <Note kind="warning">{texts.wait(wait)}</Note>}
             {failure === undefined ? null : <Problem failure={failure} />}
             <Buttons>
@@ -266,6 +275,7 @@ function OneChannel(props: {
                 {texts.test} <span className="ui-unseen">{texts.of(name)}</span>
               </Button>
               <Button
+                offBecause={offBecause}
                 onClick={() => {
                   begin();
                   forget();
@@ -275,6 +285,7 @@ function OneChannel(props: {
                 {texts.change} <span className="ui-unseen">{name}</span>
               </Button>
               <Button
+                offBecause={offBecause}
                 onClick={() => {
                   begin();
                   forget();

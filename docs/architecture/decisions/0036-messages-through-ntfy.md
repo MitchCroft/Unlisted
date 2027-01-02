@@ -28,7 +28,8 @@
 **On the page** (added with #22, 2 Jan 2027).
 
 - **The answer of the server about a channel** has its server, what goes there, whether it is on, and the last failure to the minute. Whether there is a token is not said either: nobody can tell without opening the sealed text, which only a job may do.
-- **A test message that fails always takes ten seconds,** and its failure is stored and shown only then. Otherwise a quick "not reached" and a slow one would tell which names and machines there are in the network of the operator. One that arrives is answered at once. When the app stops, a test ends at once and shows nothing.
+- **A test message that fails always takes ten seconds,** and its failure is stored and shown only then. Otherwise a quick "not reached" and a slow one would tell which names and machines there are in the network of the operator. One that arrives is answered at once. When the app stops, an open test gets the five seconds that every open request gets, and then ends and shows nothing.
+- **What came of a message counts only for what it was sent with.** If another address, topic or token was entered while it was on its way, nothing is stored about it, and a test says that the channel was changed. The app compares what it opened for the message with what is there afterwards. In the same tab nobody can change or remove a channel while its test is on.
 - **Limits.** An account has at most five channels, and five test messages an hour. One to a channel that is not there counts too.
 - **The test message goes through the `OutsideMessages` that is running,** so what it finds out also counts for the log, which has one entry for each failure.
 - **The menu asks for the number of unread messages when a page is opened,** and never by itself: that would keep somebody signed in who is not there.

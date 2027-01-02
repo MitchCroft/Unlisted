@@ -59,6 +59,14 @@ export function installChannelRoutes(
         return askToWait(reply, sent.seconds);
       case 'no-such-channel':
         throw withStatus(404);
+      case 'changed':
+        return refuse(reply, {
+          statusCode: 409,
+          message:
+            'The channel was changed in the meantime, so this says nothing about it. Try again',
+          reason: 'changed-since',
+          details: {},
+        });
       case 'stopped':
         return refuse(reply, {
           statusCode: 503,

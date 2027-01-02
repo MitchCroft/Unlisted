@@ -1,5 +1,6 @@
 import type { AccessService, Actor } from '../access/authorise.js';
 import type { CredentialReader } from '../credentials/credential-reader.js';
+import type { OpenedSecret } from '../credentials/open-secret.js';
 import { describeError } from '../errors/describe-error.js';
 import { requestsIn, type AppEvent } from '../events/events.js';
 import type { AccountId, EventId } from '../ids.js';
@@ -35,6 +36,8 @@ export interface OutsideMessagesParts {
 export type TestResult =
   | { readonly ok: true }
   | { readonly ok: false; readonly reason: 'no-such-channel' }
+  /** Something else was entered in the meantime, so what came of it says nothing about the channel. */
+  | { readonly ok: false; readonly reason: 'changed' }
   /** The app is stopping, so nobody can tell whether the channel works. */
   | { readonly ok: false; readonly reason: 'stopped' }
   | { readonly ok: false; readonly reason: 'failed'; readonly problem: DeliveryProblem };
@@ -43,8 +46,16 @@ export type TestResult =
 const WAIT_BEFORE_TRY_MS = [0, 5_000, 15_000] as const;
 const LONGEST_TRY_MS = 10_000;
 
+/** Where a message went, as it was entered at that moment. */
+interface Target {
+  readonly channel: Channel;
+  /** Undefined when nothing is stored, and an error when nobody could tell. */
+  readonly opened: OpenedSecret | ChannelError | undefined;
+}
+
 /** What came of a try. `not-wanted` when it should not go there any more. */
-type Outcome = 'sent' | 'not-wanted' | ChannelError;
+type Outcome =
+  'not-wanted' | { readonly target: Target; readonly failure: ChannelError | undefined };
 
 /**
  * Sends messages to the channels outside the app, for all of them alike. Nothing waits for it: a channel
@@ -85,13 +96,13 @@ export class OutsideMessages {
     const begun = timers.now();
     const channel = await this.find(accountId, channelId);
     if (channel === undefined) return { ok: false, reason: 'no-such-channel' };
+    const target = await this.open(channel);
     const link = `${this.parts.baseUrl}/`;
-    const failure = await failureOf(
-      this.pass(channel, { text: TEST_TEXT, severity: 'info', link }),
-    );
+    const failure = await failureOf(this.pass(target, { text: TEST_TEXT, severity: 'info', link }));
     if (failure !== undefined) await this.wait(begun + LONGEST_TRY_MS - timers.now());
     if (failure !== undefined && this.stopping.aborted) return { ok: false, reason: 'stopped' };
-    await this.note(channel, failure);
+    const noted = await this.note(target, failure);
+    if (noted !== 'noted') return { ok: false, reason: noted };
     return failure === undefined
       ? { ok: true }
       : { ok: false, reason: 'failed', problem: failure.problem };
@@ -147,20 +158,21 @@ export class OutsideMessages {
     actor: Actor,
     channel: Channel,
   ): Promise<void> {
-    let failure: ChannelError | undefined;
+    let last: Exclude<Outcome, 'not-wanted'> | undefined;
     for (const wait of WAIT_BEFORE_TRY_MS) {
       await this.wait(wait);
-      const outcome = await this.tryOnce(event, actor, channel.id);
+      const outcome = await this.tryOnce(event, actor, channel);
       if (outcome === 'not-wanted') return;
-      if (this.stopping.aborted && outcome !== 'sent') {
+      if (this.stopping.aborted && outcome.failure !== undefined) {
         this.unsent += 1;
         return;
       }
-      failure = outcome === 'sent' ? undefined : outcome;
-      if (failure === undefined) break;
+      last = outcome;
+      if (outcome.failure === undefined) break;
     }
+    if (last === undefined) return;
     try {
-      await this.note(channel, failure);
+      await this.note(last.target, last.failure);
       this.reported.delete(OUTCOMES);
     } catch (error) {
       this.report(OUTCOMES, 'unwritable', () => {
@@ -176,11 +188,16 @@ export class OutsideMessages {
   private async tryOnce(
     event: AppEvent & { readonly id: EventId },
     actor: Actor,
-    channelId: string,
+    before: Channel,
   ): Promise<Outcome> {
-    if (this.stopping.aborted) return new ChannelError('other');
+    /** Of a try that did not get as far as the channel. */
+    const notTried = (failure: ChannelError) => ({
+      target: { channel: before, opened: failure },
+      failure,
+    });
+    if (this.stopping.aborted) return notTried(new ChannelError('other'));
     try {
-      const channel = await this.find(actor.accountId, channelId);
+      const channel = await this.find(actor.accountId, before.id);
       if (channel === undefined || !isWanted(channel, event)) return 'not-wanted';
       const account = await this.parts.accounts.find(actor.accountId);
       if (account?.status !== 'active') return 'not-wanted';
@@ -195,18 +212,26 @@ export class OutsideMessages {
         severity: event.severity,
         link: `${this.parts.baseUrl}/messages/${encodeURIComponent(event.id)}`,
       };
-      return (await failureOf(this.pass(channel, message))) ?? 'sent';
+      const target = await this.open(channel);
+      return { target, failure: await failureOf(this.pass(target, message)) };
     } catch (error) {
-      return asChannelError(error);
+      return notTried(asChannelError(error));
     }
   }
 
+  private async open(channel: Channel): Promise<Target> {
+    const opened = await this.parts.secrets
+      .openChannelSecret(channel.accountId, channel.id)
+      .catch(asChannelError);
+    return { channel, opened };
+  }
+
   /** Gives a message to a channel, and waits only so long for it. */
-  private async pass(channel: Channel, message: NotifyMessage): Promise<void> {
-    const { plugins, secrets, timers } = this.parts;
+  private async pass({ channel, opened }: Target, message: NotifyMessage): Promise<void> {
+    const { plugins, timers } = this.parts;
     const plugin = plugins.find(({ kind }) => kind === channel.kind);
     if (plugin === undefined) throw new ChannelError('settings');
-    const opened = await secrets.openChannelSecret(channel.accountId, channel.id);
+    if (opened instanceof ChannelError) throw opened;
     if (opened?.state === 'reconnect') throw new ChannelError('secret');
     const secret = opened?.state === 'stored' ? opened.secret : undefined;
     // From here to `send` nothing waits, so nothing goes out once the app stops.
@@ -253,14 +278,24 @@ export class OutsideMessages {
     });
   }
 
-  /** Saves how the last message went, and puts a failure that is news into the log. */
-  private async note(channel: Channel, failure: ChannelError | undefined): Promise<void> {
+  /**
+   * Saves how the last message went, and puts a failure that is news into the log. It does neither when
+   * something else was entered since, because that has not been tried yet.
+   */
+  private async note(
+    target: Target,
+    failure: ChannelError | undefined,
+  ): Promise<'noted' | 'changed' | 'no-such-channel'> {
     const { channels, clock, logger, plugins } = this.parts;
+    const { channel } = target;
     const { id, accountId } = channel;
+    const now = await this.find(accountId, id);
+    if (now === undefined) return 'no-such-channel';
+    if (!isSame(target, await this.open(now))) return 'changed';
     if (failure === undefined) {
       this.reported.delete(id);
       await channels.saveOutcome(accountId, id, undefined);
-      return;
+      return 'noted';
     }
     const { problem } = failure;
     this.report(id, problem, () => {
@@ -278,6 +313,7 @@ export class OutsideMessages {
       );
     });
     await channels.saveOutcome(accountId, id, { at: clock.now(), problem });
+    return 'noted';
   }
 
   private reportDamaged(accountId: AccountId, damaged: readonly string[]): void {
@@ -309,6 +345,18 @@ const OUTCOMES = 'saving how it went';
 
 const isWanted = ({ isEnabled, kinds }: Channel, { kind }: AppEvent): boolean =>
   isEnabled && kinds.includes(kind);
+
+/** Whether both were entered alike. Where a secret could not be read, only the rest counts. */
+function isSame(one: Target, other: Target): boolean {
+  if (JSON.stringify(one.channel.settings) !== JSON.stringify(other.channel.settings)) return false;
+  const [before, now] = [one.opened, other.opened];
+  if (before instanceof ChannelError || now instanceof ChannelError) return true;
+  return secretOf(before) === secretOf(now);
+}
+
+/** Compared and never shown. What does not open is no secret, and one that is entered later opens. */
+const secretOf = (opened: OpenedSecret | undefined): string | undefined =>
+  opened?.state === 'stored' ? opened.secret.reveal() : undefined;
 
 const asChannelError = (error: unknown): ChannelError =>
   error instanceof ChannelError ? error : new ChannelError('other', { cause: error });
