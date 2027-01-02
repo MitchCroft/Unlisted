@@ -263,6 +263,15 @@ type AnswerName = {
   [K in keyof typeof ROUTES]: NamesIn<AnswerOf<(typeof ROUTES)[K]>>;
 }[keyof typeof ROUTES];
 
+describe('[admin-role] the routes for admins', () => {
+  it('are exactly those below /api/admin/, so an address never says something else than the rule', () => {
+    for (const [name, { url, access }] of routes) {
+      expect(access === 'admin', name).toBe(url.startsWith('/api/admin/'));
+    }
+    expect(routes.some(([, { access }]) => access === 'admin')).toBe(true);
+  });
+});
+
 describe('[isolation-rule-6] nothing secret in any answer', () => {
   it('has no field for a password, a token or a key: the type check fails otherwise', () => {
     // Those say whether the page has a field for it, and whether there is one to change or to choose.

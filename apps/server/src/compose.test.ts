@@ -1,5 +1,6 @@
 import {
   asAccountId,
+  asAuditEntryId,
   asJobId,
   asPersonId,
   asRequestRef,
@@ -99,6 +100,55 @@ describe('[outbound-urls] the mail servers that the app may use', () => {
     const settings = { ...SETTINGS, OUTBOUND_ALLOW: allowed.join() };
     const { mailServers } = compose(loadConfig(settings), adapters);
     expect(await mailServers.check([atHome])).toMatchObject({ usable: false });
+  });
+});
+
+const ADDED = { action: 'login', details: {} } as const;
+
+describe('[admin-role] an admin who switches an account off', () => {
+  it('ends the jobs that wait for it, and the log of the app says so', async () => {
+    const { clock, timers } = { clock: new FakeClock(new Date(0)), timers: new FakeTimers() };
+    const logger = new RecordingLogger();
+    const options = { url: 'sqlite::memory:', appVersion: '0.0.0-test', clock, timers, logger };
+    const repositories = await openRepositories(options);
+    try {
+      const { accountRepository, jobRepository, people } = repositories;
+      const user = asAccountId('aaaaaaaa-0000-4000-8000-000000000002');
+      for (const [id, role] of [
+        [admin.accountId, 'admin'],
+        [user, 'user'],
+      ] as const) {
+        const loginName = `${role}@example.org`;
+        await accountRepository.addLocal(
+          {
+            ...{ id, role, displayName: role, email: loginName, addressKnownBy: 'admin' },
+            ...{ loginName, passwordHash: 'made-up' },
+          },
+          { ...{ id: asAuditEntryId(id), personId: undefined, accountId: undefined }, ...ADDED },
+        );
+      }
+      const zoe = asPersonId('0b7f0c52-9d38-4c3f-8f51-3f1f0d5c9a01');
+      await people.add({
+        ...{ id: zoe, owner: user, consent: undefined },
+        ...{ displayName: 'Zoe', startingSet: 'people-search', workContacts: false },
+        reviewMode: 'every_batch',
+        profile: { name: 'Zoe Example', email: 'zoe@example.org', place: 'uk' },
+      });
+      const id = asJobId('job-1');
+      await jobRepository.add({
+        ...{ id, personId: zoe, kind: 'prepare', arguments: {} },
+        ...{ requestedBy: user, createdAt: clock.now() },
+      });
+      const { accounts } = compose(config, { ...adapters, ...repositories });
+      expect(await accounts.disable(admin, user)).toEqual({ ok: true });
+      expect(await jobRepository.find(zoe, id)).toMatchObject({ failure: 'not-allowed' });
+      expect(logger.entries).toContainEqual({
+        ...{ level: 'warn', fields: { jobs: 1 } },
+        message: 'Jobs did not start: the account that asked for them was switched off',
+      });
+    } finally {
+      await repositories.close();
+    }
   });
 });
 

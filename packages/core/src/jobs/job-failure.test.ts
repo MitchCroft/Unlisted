@@ -18,8 +18,8 @@ describe('[job-cycle] why a job failed', () => {
     expect(Object.fromEntries(JOB_FAILURES.map((each) => [each, whyJobFailed(each)]))).toEqual({
       'not-started': 'This did not start, so nothing was sent. Start it again.',
       'not-allowed':
-        'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
-        'still needed, start it yourself.',
+        'This did not start: whoever asked for it was not allowed to do that for this person at that ' +
+        'moment. If it is still needed, start it yourself.',
       'no-details': 'The details are not complete yet. Fill them in first.',
       'letters-in-doubt':
         'This did not start: nobody has said yet whether some letters were sent. Answer that first, ' +

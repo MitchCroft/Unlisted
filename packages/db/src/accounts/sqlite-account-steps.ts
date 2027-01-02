@@ -9,13 +9,14 @@ import type {
 import { and, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { toRow } from '../audit/audit-row.js';
+import { notAllowed, waitingFor } from '../jobs/job-row.js';
 import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
 import * as schema from '../schema/sqlite.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
-const { account, accountLink, auditEvent, localLogin, session } = schema;
+const { account, accountLink, auditEvent, identity, job, localLogin, session } = schema;
 
 export type Database = BetterSQLite3Database<typeof schema>;
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -44,6 +45,21 @@ export const adminsWhoCanSignIn = (
 export const hasAdmin = (db: Pick<Database, 'select'>): boolean =>
   db.select({ id: account.id }).from(account).where(isActiveAdmin).limit(1).all().length > 0;
 
+export const isActiveAdminNow = (tx: Transaction, accountId: AccountId): boolean =>
+  tx
+    .select({ id: account.id })
+    .from(account)
+    .where(and(eq(account.id, accountId), isActiveAdmin))
+    .all().length > 0;
+
+/** Whether somebody signs in to this account through the service with this issuer. */
+export const isOfService = (tx: Transaction, accountId: AccountId, issuer: string): boolean =>
+  tx
+    .select({ id: identity.id })
+    .from(identity)
+    .where(and(eq(identity.accountId, accountId), eq(identity.issuer, issuer)))
+    .all().length > 0;
+
 /** Whether nobody could manage the app without this account. */
 export function isLastAdmin(tx: Transaction, accountId: AccountId, ways: WaysToSignIn): boolean {
   const admins = adminsWhoCanSignIn(tx, ways);
@@ -68,6 +84,10 @@ export function findProven(
 export function endSessions(tx: Transaction, accountId: AccountId): void {
   tx.delete(session).where(eq(session.accountId, accountId)).run();
 }
+
+/** Ends what this account asked for and what still waits. Gives how many jobs that were. */
+export const endWaitingJobs = (tx: Transaction, accountId: AccountId, now: Date): number =>
+  tx.update(job).set(notAllowed(now)).where(waitingFor(accountId, job)).run().changes;
 
 /** Ends the links that do not count after this change. Call it in the step of every change of an account. */
 export function endLinks(tx: Transaction, accountId: AccountId, change: ChangeOfAccount): void {

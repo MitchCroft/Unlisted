@@ -43,7 +43,7 @@ It does not look at the companies that are chosen. The adapter does that before 
 
 - **Before anything is noted, one question says what follows from it,** with both numbers, also when none or all are ticked. It is about the letters that were there when it was asked, and exactly those are sent. If one of them has an answer by then, nothing is noted.
 - **The same rules as for the first list:** all of it counts or nothing, and only for letters of which somebody has said that they cannot tell. The page says how many of these can have gone at most, and says nothing of it when that cannot be known.
-- **"Counted as sent" is never shown as "went",** not in what is stored, not in the audit trail and not on the pages.
+- **"Counted as sent" and "went" stay apart** in what is stored, in the audit trail and in the result of the send. "Sent letters" and the page of the company do not tell them apart yet: both show such a letter like one that went, with a time limit and a reminder (point 69 of #378, #589).
 - With one letter it stays a question with two buttons.
 - Whoever gives no answer can leave. Nothing goes for this person until there is one.
 

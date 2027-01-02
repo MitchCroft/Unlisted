@@ -1,6 +1,6 @@
 // @vitest-environment page-and-server
 import { FakeOidcService, sendJson } from '@unlisted/testing';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { SERVICE_RETURN_ADDRESS, SIGNED_OUT_ADDRESS } from '@unlisted/core';
@@ -175,6 +175,70 @@ describe('[account-link] the pages with the real server and a service', { timeou
     await heading('Signing in');
   });
 });
+
+describe(
+  '[admin-role] the accounts with the real server and a service',
+  { timeout: 60_000 },
+  () => {
+    it('are switched off and on, and somebody gets the admin right that another one gives up', async () => {
+      const { setupCode, browserAt, log } = await start({ OIDC_AUTO_ACCOUNTS: 'true' });
+      await asDia(setupCode);
+      const [ofDia, ofBob] = [browser, browserAt(window.location.origin)];
+      browser = ofBob;
+      service.person = person('bob');
+      open('/account');
+      await goThere();
+      await heading('Your account');
+      const answerWith = async (name: string) => {
+        const question = await screen.findByRole('dialog');
+        fireEvent.click(within(question).getByRole('button', { name }));
+      };
+
+      browser = ofDia;
+      open('/admin/accounts');
+      fireEvent.click(await screen.findByRole('link', { name: /Dia Example.*Admin, you/ }));
+      await screen.findByText(/You are the last admin who can sign in\. Make somebody else/);
+      open('/admin/accounts');
+      fireEvent.click(await screen.findByRole('link', { name: /bob Example/ }));
+      await heading('bob Example');
+      press('Switch this account off');
+      await answerWith('Switch off');
+      await screen.findByText('The account of bob Example is switched off.');
+
+      browser = ofBob;
+      open('/account');
+      await heading('Sign in');
+      await goThere();
+      await heading('You do not have access');
+
+      browser = ofDia;
+      open('/admin/accounts');
+      fireEvent.click(await screen.findByRole('link', { name: /bob Example.*Switched off/ }));
+      await heading('bob Example');
+      press('Switch this account on');
+      await answerWith('Switch on');
+      await screen.findByText('The account of bob Example is switched on.');
+      press('Make bob Example an admin');
+      await answerWith('Make an admin');
+      await screen.findByText('bob Example is an admin now.');
+      open('/admin/accounts');
+      fireEvent.click(await screen.findByRole('link', { name: /Dia Example.*Admin, you/ }));
+      await heading('Dia Example');
+      press('Give up your admin right');
+      await answerWith('Give it up');
+      await heading('You are no admin any more');
+
+      browser = ofBob;
+      open('/');
+      await heading('Sign in');
+      await goThere();
+      await heading('Set up your requests');
+      open('/admin/accounts');
+      await screen.findByRole('link', { name: /bob Example.*Admin, you/ });
+      expect(log()).not.toMatch(/dia|bob|marker/i);
+    });
+  },
+);
 
 describe('[first-start] the pages with the real server and a service', { timeout: 60_000 }, () => {
   it('group for admins and no passwords: the first of the group becomes the admin, and goes on', async () => {
