@@ -27,6 +27,7 @@ function signal(): { readonly given: Promise<void>; readonly give: () => void } 
   });
   return { given, give };
 }
+const FAILED_TEST_MS = 10_000;
 /** The longest that the tries for one message take. */
 const ALL_TRIES_MS = 60_000;
 
@@ -360,7 +361,9 @@ describe('[notify-contract] a test message', () => {
     await it.connect(olive, 'one', { isEnabled: false, kinds: [] });
     it.channel.fail('sign-in-refused', 1);
     const test = () => it.outside.sendTest(olive.accountId, 'one');
-    expect(await test()).toEqual({ ok: false, reason: 'failed', problem: 'sign-in-refused' });
+    const failed = test();
+    await it.timers.advance(FAILED_TEST_MS);
+    expect(await failed).toEqual({ ok: false, reason: 'failed', problem: 'sign-in-refused' });
     expect(await failureOf(it)).toMatchObject({ problem: 'sign-in-refused' });
     expect(await test()).toEqual({ ok: true });
     expect(it.channel.sent[0]?.message).toEqual({
@@ -378,6 +381,41 @@ describe('[notify-contract] a test message', () => {
     expect(await it.outside.sendTest(manager.accountId, 'one')).toEqual(none);
     expect(await it.outside.sendTest(olive.accountId, 'never-was')).toEqual(none);
     expect(it.channel.tries).toBe(0);
+  });
+});
+
+describe('[outbound-urls] a test message that fails', () => {
+  it.each(['not-reached', 'refused', 'no-answer'] as const)(
+    'takes the same time whatever is wrong, and shows nothing before: %s',
+    async (problem) => {
+      const it = world();
+      await it.connect(olive, 'one');
+      if (problem === 'no-answer') it.channel.hang();
+      else it.channel.fail(problem);
+      let isOver = false;
+      const test = it.outside.sendTest(olive.accountId, 'one').finally(() => (isOver = true));
+      await it.timers.advance(FAILED_TEST_MS - 1);
+      expect(it.channel.tries).toBe(1);
+      expect([isOver, await failureOf(it)]).toEqual([false, undefined]);
+      it.clock.advanceMs(FAILED_TEST_MS);
+      await it.timers.advance(1);
+      expect(await test).toEqual({ ok: false, reason: 'failed', problem });
+      const at = new Date(START.getTime() + FAILED_TEST_MS);
+      expect(await failureOf(it)).toEqual({ problem, at });
+    },
+  );
+
+  it('does not keep the app from stopping, which waits for it', async () => {
+    const it = world();
+    await it.connect(olive, 'one');
+    it.channel.fail('refused');
+    let isOver = false;
+    const test = it.outside.sendTest(olive.accountId, 'one').finally(() => (isOver = true));
+    await it.timers.advance(1);
+    await it.outside.stop();
+    expect(isOver).toBe(true);
+    expect(await test).toEqual({ ok: false, reason: 'stopped' });
+    expect(await failureOf(it)).toBeUndefined();
   });
 });
 

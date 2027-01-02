@@ -665,7 +665,7 @@ describe('[isolation-rule-2] a route added too late is never served', () => {
   it('at any moment while the server is starting', { timeout: 30_000 }, async () => {
     const statuses = new Set<number>();
     // The more routes there are, the longer the start takes.
-    for (let wait = 0; wait < 120; wait += 1) {
+    for (let wait = 0; wait < 150; wait += 1) {
       for (const pause of [
         () => Promise.resolve(),
         () =>
