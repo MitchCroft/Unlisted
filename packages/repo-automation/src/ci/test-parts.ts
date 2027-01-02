@@ -8,45 +8,72 @@ import { BaseSequencer, type TestSpecification } from 'vitest/node';
  *
  * Only files that take more than about 15 seconds are worth a place. A part starts its files in this
  * order, so put the longest first, or the others wait for it at the end. Behind each file is about how
- * many seconds it took on 31 December 2026. The log of a run shows what it takes now.
+ * many seconds it took on 2 January 2027, as the mean of four runs, because one machine of GitHub can be
+ * half as fast again as another. The log of a run shows what it takes now, and has a note when a file
+ * that is on no list has become slow. The last part has a little less to do, because it gets what is new.
  */
 export const TEST_PARTS: readonly (readonly string[])[] = [
   [
-    'packages/upstream-adapter/src/gateway/decisions-live-upstream.test.ts', // 158
-    'packages/upstream-adapter/src/gateway/contract-stopped-send-live-upstream.test.ts', // 142
-    'packages/upstream-adapter/src/jurisdictions/counted-live-upstream.test.ts', // 93
-    'packages/upstream-adapter/src/gateway/contract-companies-live-upstream.test.ts', // 108
-    'packages/upstream-adapter/src/gateway/contract-decisions-live-upstream.test.ts', // 105
-    'packages/upstream-adapter/src/gateway/contract-forms-live-upstream.test.ts', // 90
-    'packages/upstream-adapter/src/gateway/contract-record-live-upstream.test.ts', // 84
-    'apps/server/src/journeys/first-answer-live-upstream.test.ts', // 48
-    'packages/upstream-adapter/src/gateway/contract-prepare-live-upstream.test.ts', // 44
-    'packages/testing/src/server-process/journey-killed-live-upstream.test.ts', // 23
+    'packages/testing/src/server-process/killed-while-sending.test.ts', // 208
+    'packages/upstream-adapter/src/gateway/decisions-live-upstream.test.ts', // 140
+    'packages/upstream-adapter/src/gateway/contract-stopped-send-live-upstream.test.ts', // 127
+    'packages/testing/src/server-process/letters-live-upstream.test.ts', // 127
+    'packages/upstream-adapter/src/gateway/contract-companies-live-upstream.test.ts', // 126
+    'packages/upstream-adapter/src/jurisdictions/counted-live-upstream.test.ts', // 113
+    'packages/upstream-adapter/src/gateway/contract-decisions-live-upstream.test.ts', // 103
+    'packages/upstream-adapter/src/gateway/contract-forms-live-upstream.test.ts', // 93
+    'packages/testing/src/server-process/answers-live-upstream.test.ts', // 93
+    'packages/testing/src/server-process/replies-live-upstream.test.ts', // 75
+    'packages/testing/src/server-process/crash.test.ts', // 73
+    'apps/server/src/journeys/first-answer-live-upstream.test.ts', // 73
+    'packages/upstream-adapter/src/gateway/contract-record-live-upstream.test.ts', // 62
+    'packages/upstream-adapter/src/gateway/contract-prepare-live-upstream.test.ts', // 58
+    'packages/upstream-adapter/src/state/older-copy-live-upstream.test.ts', // 37
+    'packages/testing/src/server-process/journey-killed-live-upstream.test.ts', // 22
   ],
   [
-    'packages/testing/src/server-process/sending-live-upstream.test.ts', // 130
-    'packages/upstream-adapter/src/gateway/mail-refused-live-upstream.test.ts', // 122
-    'packages/upstream-adapter/src/mailbox/live-upstream.test.ts', // 87
-    'packages/upstream-adapter/src/send-path/live-upstream.test.ts', // 84
-    'packages/upstream-adapter/src/gateway/mail-live-upstream.test.ts', // 84
-    'packages/upstream-adapter/src/gateway/contract-mail-live-upstream.test.ts', // 80
-    'packages/upstream-adapter/src/reminders/live-upstream.test.ts', // 74
-    'packages/upstream-adapter/src/gateway/live-upstream.test.ts', // 50
-    'packages/upstream-adapter/src/jurisdictions/live-upstream.test.ts', // 36
-    'packages/upstream-adapter/src/gateway/mail-reading-live-upstream.test.ts', // 35
-    'packages/upstream-adapter/src/state/live-upstream.test.ts', // 21
+    'packages/testing/src/server-process/sending-live-upstream.test.ts', // 375
+    'packages/upstream-adapter/src/gateway/mail-refused-live-upstream.test.ts', // 150
+    'packages/upstream-adapter/src/mailbox/live-upstream.test.ts', // 95
+    'packages/upstream-adapter/src/gateway/contract-mail-live-upstream.test.ts', // 85
+    'packages/upstream-adapter/src/gateway/mail-live-upstream.test.ts', // 79
+    'packages/upstream-adapter/src/send-path/live-upstream.test.ts', // 74
+    'packages/upstream-adapter/src/reply-text/subprocess-reply-text-reader.test.ts', // 71
+    'packages/testing/src/server-process/jobs.test.ts', // 60
+    'packages/db/src/people/taken-back-consents.test.ts', // 55
+    'packages/upstream-adapter/src/reminders/live-upstream.test.ts', // 52
+    'packages/upstream-adapter/src/jurisdictions/live-upstream.test.ts', // 52
+    'packages/upstream-adapter/src/state/older-record-live-upstream.test.ts', // 47
+    'packages/upstream-adapter/src/state/live-upstream.test.ts', // 46
+    'packages/upstream-adapter/src/gateway/live-upstream.test.ts', // 44
+    'packages/upstream-adapter/src/gateway/mail-reading-live-upstream.test.ts', // 39
+    'packages/testing/src/server-process/mailbox.test.ts', // 39
+    'packages/upstream-adapter/src/mcp/live-upstream.test.ts', // 35
+    'packages/jobs/src/runner/every-fault.test.ts', // 31
+    'packages/db/src/sendings/sending-repository.test.ts', // 31
+    'packages/upstream-adapter/src/reply-rules/live-upstream.test.ts', // 28
+    'packages/db/src/replies/reply-repository.test.ts', // 28
+    'packages/upstream-adapter/src/mail-check/subprocess-mail-check.test.ts', // 27
+    'apps/web/src/review/review.test.tsx', // 27
   ],
   [
     // And every file that is not named above.
-    'packages/testing/src/server-process/killed-while-sending.test.ts', // 95
-    'packages/testing/src/server-process/letters-live-upstream.test.ts', // 47
-    'packages/db/src/people/taken-back-consents.test.ts', // 44
-    'packages/upstream-adapter/src/mcp/live-upstream.test.ts', // 39
-    'packages/testing/src/server-process/crash.test.ts', // 30
-    'packages/upstream-adapter/src/state/older-copy-live-upstream.test.ts', // 22
-    'packages/upstream-adapter/src/mail-check/subprocess-mail-check.test.ts', // 14
-    'packages/upstream-adapter/src/reply-rules/live-upstream.test.ts', // 13
-    'packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts', // 10
+    'packages/db/src/replies/stored-replies.test.ts', // 27
+    'packages/upstream-adapter/src/state/new-place-live-upstream.test.ts', // 26
+    'packages/db/src/people/person-repository.test.ts', // 26
+    'packages/db/src/requests/stored-requests.test.ts', // 24
+    'packages/db/src/database-version.test.ts', // 24
+    'apps/server/src/http/isolation/notices.test.ts', // 24
+    'packages/upstream-adapter/src/mailbox/numbers-live-upstream.test.ts', // 22
+    'packages/repo-automation/src/subprocess-imports.test.ts', // 22
+    'packages/db/src/audit/stored-audit.test.ts', // 22
+    'packages/db/src/accounts/stored-accounts.test.ts', // 21
+    'apps/server/src/http/isolation/matrix.test.ts', // 19
+    'apps/server/src/http/errors.test.ts', // 19
+    'packages/upstream-adapter/src/reply-text/reply-text-live-upstream.test.ts', // 18
+    'packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts', // 18
+    'packages/db/src/requests/request-repository.test.ts', // 18
+    'packages/db/src/postgres-errors.test.ts', // 18
   ],
 ];
 
