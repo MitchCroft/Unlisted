@@ -145,6 +145,24 @@ describe('[invitation] an address that got an account in between', () => {
     expect((await accept(token)).ok).toBe(true);
   });
 
+  it('costs a password ten times at most, then a wait, and one line in the log an hour', async () => {
+    const { token } = await invited();
+    await app.addAccount('new@example.org');
+    app.hasher.work = 0;
+    for (let count = 0; count < 10; count += 1) {
+      expect(await accept(token)).toEqual({ ok: false, reason: 'address-has-account' });
+    }
+    const wait = { ok: false, reason: 'wait', seconds: 60 };
+    expect(await accept(token)).toEqual(wait);
+    expect(await invitations.look({ token, from: FROM })).toEqual(wait);
+    expect(app.hasher.work).toBe(10);
+    const lines = () => app.logger.entries.filter(({ message }) => /made no account/.test(message));
+    expect(lines()).toHaveLength(1);
+    await app.timers.advance(60 * 60_000);
+    expect(await accept(token)).toEqual({ ok: false, reason: 'address-has-account' });
+    expect(lines()).toHaveLength(2);
+  });
+
   it('is not taken over either when the account came from the sign-in service', async () => {
     const { token } = await invited();
     const account = app.data.accounts.get(ann);
