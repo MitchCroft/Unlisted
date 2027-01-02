@@ -29,6 +29,7 @@ import {
   serviceAccountsOn,
   session,
 } from './test-support.js';
+import { claimedWhileSwitchedOff } from './waiting-jobs-test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -660,6 +661,19 @@ describe.skipIf(serverUrl === undefined)('real Postgres server', { timeout: 60_0
       await twoProcesses(
         database,
         fork(fileURLToPath(new URL('./admins-in-own-process.ts', import.meta.url)), [url], {
+          execArgv: ['--import', 'tsx'],
+          stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+        }),
+      );
+    });
+  });
+
+  it('[admin-role] either runs a job or ends it, when its account is switched off as it is taken up', async () => {
+    expect.hasAssertions();
+    await withProcesses('read committed', async ({ database }, _two, url) => {
+      await claimedWhileSwitchedOff(
+        database,
+        fork(fileURLToPath(new URL('./claim-in-own-process.ts', import.meta.url)), [url], {
           execArgv: ['--import', 'tsx'],
           stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
         }),

@@ -112,7 +112,7 @@ describe('[admin-role] the page of an account', () => {
         ...['The people in this account stay, with their requests and consents'],
         ...[
           'starts nothing in the name of this account any more',
-          'also letters that are being sent right now',
+          'Work that has begun goes on to its end, but of the letters, only those still go that are being sent right now.',
         ],
         ...['switched on again'],
       ],
@@ -313,6 +313,49 @@ describe('[admin-role] an account whose right the group of the service decides',
       expect(names).toEqual(['Switch this account off']);
     },
   );
+
+  it('is asked about again while somebody is signed in, and the page says so', async () => {
+    await open(pageOf(NADIA), withService, ofService);
+    expect(page()).toHaveTextContent(
+      'Unlisted looks at it each time somebody signs in there, and also while they use Unlisted, usually every 15 minutes.',
+    );
+  });
+
+  it('is no right that a new admin could take, and the question says so', async () => {
+    const { unmount } = await open(pageOf(NADIA), withService);
+    await press('Make Nadia Example an admin');
+    expect(question()).toHaveTextContent(
+      'can switch them off, also yours. Nadia Example can also take the admin right from others, unless the group unlisted-admins at Our home decides about it.',
+    );
+    expect(question()).not.toHaveTextContent('also from you');
+    unmount();
+    // Without a group, nobody is an exception.
+    await open(pageOf(NADIA), withService, (world) => {
+      world.adminGroup = undefined;
+    });
+    await press('Make Nadia Example an admin');
+    expect(question()).toHaveTextContent('also from you');
+    expect(question()).not.toHaveTextContent('unless');
+  });
+
+  it('is why the last admin reads that the next one can also come from the group', async () => {
+    const { unmount } = await open(OWN, withService);
+    const how =
+      'Somebody else has to become an admin first, here or in the group unlisted-admins at Our home';
+    for (const name of ['Give up your admin right', 'Switch this account off']) {
+      expect(button(name)).toHaveAccessibleDescription(
+        new RegExp(`^You are the last admin who can sign in.*${how}`),
+      );
+    }
+    expect(page()).not.toHaveTextContent('Make somebody else an admin first');
+    unmount();
+    await open(OWN, withService, (world) => {
+      world.adminGroup = undefined;
+    });
+    expect(button('Switch this account off')).toHaveAccessibleDescription(
+      /Make somebody else an admin first/,
+    );
+  });
 
   it('can be switched off all the same, unless it is the last one', async () => {
     const { unmount } = await open(pageOf(NADIA), withService, ofService);

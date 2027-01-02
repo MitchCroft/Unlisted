@@ -160,6 +160,19 @@ describe('[admin-role] the list of all accounts', () => {
     });
   });
 
+  it('counts no password while passwords are off', async () => {
+    const ann = await add('ann', 'admin');
+    const ben = addFromService('ben', 'admin');
+    const now = async (ways: WaysToSignIn, { accountId }: Actor) =>
+      of(await list(app.accountsWith(ways, undefined)), accountId);
+    expect(await now(BOTH, ann)).toMatchObject({ canSignIn: true, isLastAdmin: false });
+    expect(await now(BOTH, ben)).toMatchObject({ canSignIn: true, isLastAdmin: false });
+    expect(await now(SERVICE_ONLY, ann)).toMatchObject({
+      ...{ signsInWith: ['password'], canSignIn: false, isLastAdmin: false },
+    });
+    expect(await now(SERVICE_ONLY, ben)).toMatchObject({ canSignIn: true, isLastAdmin: true });
+  });
+
   it.each([
     ['passwords', { password: true, service: undefined }],
     ['both', BOTH],
