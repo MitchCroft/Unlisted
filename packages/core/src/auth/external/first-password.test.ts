@@ -84,6 +84,9 @@ describe('[own-password] the first password of an account from the service', () 
     it('has to be known', async () => {
       provider.signedInAgoMs = undefined;
       expect(await outcome()).toBe('time-unknown');
+      // One that makes no sense says nothing either.
+      provider.signedInAgoMs = 'unusable';
+      expect(await outcome()).toBe('time-unknown');
       expect(app.data.accounts.size).toBe(1);
     });
   });

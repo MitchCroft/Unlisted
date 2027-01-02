@@ -29,6 +29,10 @@ export function DidNotWork(props: {
       const [sentence, text] = texts.notChosen[outcome](service);
       return note('stopped', sentence, 'SIGNIN-17', text);
     }
+    case 'not-anew-to-connect': {
+      const [sentence, text] = texts.notAnewToConnect(service);
+      return note('stopped', sentence, 'SIGNIN-16', text);
+    }
     default:
       // The others are about somebody who is not signed in here.
       return null;

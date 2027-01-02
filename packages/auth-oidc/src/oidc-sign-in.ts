@@ -343,11 +343,12 @@ const givenIn = (answer: TokenEndpointResponse & TokenEndpointResponseHelpers): 
  * Only from the proof, which is signed and for this one login. Both times are of the service, so it does not matter
  * whether its clock is right.
  */
-function signedInAgoMs({ iat, auth_time: signedIn }: Claims = {}): number | undefined {
-  if (typeof iat !== 'number' || typeof signedIn !== 'number') return undefined;
+function signedInAgoMs({ iat, auth_time: signedIn }: Claims = {}): FinishedLogin['signedInAgoMs'] {
+  if (signedIn === undefined) return undefined;
+  if (typeof iat !== 'number' || typeof signedIn !== 'number') return 'unusable';
   const ago = iat - signedIn;
   // A service can have several clocks. What is later than that is no time in seconds.
-  return ago < -CLOCKS_APART_SECONDS ? undefined : Math.max(0, ago) * 1000;
+  return ago < -CLOCKS_APART_SECONDS ? 'unusable' : Math.max(0, ago) * 1000;
 }
 
 /** Only recommended, so a service that says nothing about it may still do it (Discovery 1.0, section 3). */

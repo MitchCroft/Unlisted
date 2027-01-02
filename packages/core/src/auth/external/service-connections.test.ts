@@ -10,6 +10,7 @@ import { TRIES } from '../sign-in-limits.js';
 import type { ConnectAnswer, ServiceConnections } from './service-connections.js';
 import type { ServiceRules } from './service-rules.js';
 import {
+  SIGNED_IN_ANEW,
   TRIES_WITHOUT_ACCOUNT,
   type ServiceSignIn,
   type ServiceSignInResult,
@@ -342,6 +343,78 @@ describe('connecting a password account with the service', () => {
       await visit(ann);
       // No session begins with that one, so it needs nothing to ask the service with later.
       expect(starts.mock.calls).toEqual([[], [{ fresh: true, withoutRefresh: true }]]);
+    });
+
+    describe('when they signed in there', () => {
+      const MINUTE = 60_000;
+      const { withinMs, roundedMs } = SIGNED_IN_ANEW;
+      /** To the service and back. `takesMs` is how long they are there. */
+      const outcome = async (ago: FakeServiceAuthProvider['signedInAgoMs'], takesMs = 0) => {
+        const begun = await signIn.begin(HERE, inSession(ann));
+        if (!begun.ok) throw new Error(begun.reason);
+        provider.signedInAgoMs = ago;
+        await app.timers.advance(takesMs);
+        const returned = provider.visit(begun.redirectUrl);
+        const result = await signIn.finish({
+          ...{ login: begun.login, returned, from: HERE, session: SESSION },
+        });
+        return 'outcome' in result ? [result.outcome, waitingOf(result) !== undefined] : [];
+      };
+      const connects = ['connect', true];
+      const refused = ['not-anew-to-connect', false];
+
+      it('has to be after they pressed the button, however long they take', async () => {
+        expect(await outcome(2 * MINUTE, 3 * MINUTE)).toEqual(connects);
+        expect(await outcome(3 * MINUTE + roundedMs, 3 * MINUTE)).toEqual(connects);
+        expect(await outcome(3 * MINUTE + roundedMs + 1000, 3 * MINUTE)).toEqual(refused);
+        expect(await outcome(20_000)).toEqual(refused);
+      });
+
+      it('has to be less than five minutes ago', async () => {
+        expect(await outcome(withinMs - 1000, 10 * MINUTE)).toEqual(connects);
+        expect(await outcome(withinMs, 10 * MINUTE)).toEqual(refused);
+      });
+
+      it('does not have to be known, because some services do not say it', async () => {
+        expect(await outcome(undefined)).toEqual(connects);
+      });
+
+      it('is refused when it makes no sense, and not taken for one that is not known', async () => {
+        expect(await outcome('unusable')).toEqual(['not-possible', false]);
+        expect(app.logger.entries.map(({ fields }) => fields)).toEqual([
+          { problemCode: 'SIGNIN-11', problem: 'claim-unusable' },
+        ]);
+      });
+
+      it('changes nothing when it is refused, and nobody is signed in by it', async () => {
+        const before = [app.data.accounts.size, app.data.sessions.size, app.audit.written.length];
+        await outcome(20_000);
+        await outcome('unusable');
+        expect(app.data.identities).toEqual([]);
+        expect([app.data.accounts.size, app.data.sessions.size, app.audit.written.length]).toEqual(
+          before,
+        );
+      });
+
+      it('does not count for somebody who signs in', async () => {
+        for (const ago of [6 * MINUTE, 'unusable', undefined] as const) {
+          provider.signedInAgoMs = ago;
+          person({ subject: 'person-8', email: 'ben@example.org' });
+          expect(await visit()).toMatchObject({ ok: true });
+        }
+      });
+
+      it('[problem-codes] tells whoever runs the app, once an hour and without anybody in it', async () => {
+        await outcome(20_000);
+        await outcome(20_000);
+        expect(app.logger.entries.map(({ level, fields }) => ({ level, fields }))).toEqual([
+          {
+            level: 'warn',
+            fields: { problemCode: 'SIGNIN-16', why: 'not-anew-to-connect' },
+          },
+        ]);
+        expect(JSON.stringify(app.logger.entries)).not.toMatch(/person-|example\.org/);
+      });
     });
 
     it('is only for the account that it began with, and for that session', async () => {

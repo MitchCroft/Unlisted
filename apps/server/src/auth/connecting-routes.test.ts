@@ -376,6 +376,44 @@ describe('[account-link] somebody who is signed in with a password', () => {
     expect(await browser.status()).toBe(200);
   });
 
+  const NOW = Math.floor(Date.now() / 1000);
+  it.each([
+    ['from before the button', { iat: NOW, auth_time: NOW - 20 }, 'not-anew-to-connect'],
+    ['from long ago', { iat: NOW, auth_time: NOW - 6 * 60 }, 'not-anew-to-connect'],
+    ['that is still to come', { iat: NOW, auth_time: NOW + 60 }, 'not-possible'],
+    ['in milliseconds', { iat: NOW, auth_time: NOW * 1000 }, 'not-possible'],
+    ['in words', { auth_time: 'a minute ago' }, 'not-possible'],
+    ['that is empty', { auth_time: null }, 'not-possible'],
+  ])('is not connected by a sign-in there with a time %s', async (_what, idToken, word) => {
+    const its = await world();
+    const { browser, service, setup, accountId } = its;
+    await browser.signIn(ADA, setup.password);
+    service.idToken = idToken;
+    expect(sentTo(await goToConnect(service, browser))).toEqual([303, `/?service=${word}`]);
+    expect(browser.cookies.has(WAITING_COOKIE)).toBe(false);
+    expect(await inBrowser(browser).service()).toEqual({ name: 'Our home', canDisconnect: false });
+    expect(refusedWith(await inBrowser(browser).connect())).toEqual([409, 'nothing-to-connect']);
+    expect(setup.data.identities).toEqual([]);
+    // Nobody was signed in or out by it.
+    expect(await whoIs(browser)).toMatchObject({ id: accountId, signedInWith: 'local' });
+    expect([accountsIn(its), setup.data.sessions.size]).toEqual([1, 1]);
+    // The next try works, once the service has them sign in.
+    service.idToken = {};
+    expect(sentTo(await goToConnect(service, browser))).toEqual([303, '/account']);
+    expect((await inBrowser(browser).connect()).statusCode).toBe(204);
+  });
+
+  it('is connected as before when the service does not say when they signed in', async () => {
+    const { browser, service, setup, accountId } = await world();
+    await browser.signIn(ADA, setup.password);
+    service.idToken = { auth_time: undefined };
+    // What it did not sign counts for nothing, also when it is an old time.
+    service.userInfo = { auth_time: NOW - 3600, iat: NOW };
+    expect(sentTo(await goToConnect(service, browser))).toEqual([303, '/account']);
+    expect((await inBrowser(browser).connect()).statusCode).toBe(204);
+    expect(setup.data.identities).toEqual([expect.objectContaining({ accountId })]);
+  });
+
   it('changes nothing with an address alone, or from another website', async () => {
     const { browser, service, setup } = await world();
     await browser.signIn(ADA, setup.password);
