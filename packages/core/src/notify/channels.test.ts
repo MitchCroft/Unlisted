@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { CredentialReader } from '../credentials/credential-reader.js';
 import { CredentialStore } from '../credentials/credential-store.js';
 import { KINDS_SENT_OUTSIDE } from '../events/events.js';
-import { Channels } from './channels.js';
+import { Channels, MOST_CHANNELS } from './channels.js';
 
 const { MARKER, START, manager, olive } = messagesCast;
 const box = {
@@ -72,6 +72,20 @@ describe('[notify-settings] a new channel', () => {
       reason: 'no-such-kind',
     });
     expect(await its()).toEqual([]);
+  });
+
+  it('is not added to as many as an account can have, also not when several come at the same time', async () => {
+    const { channels, its, repository } = world();
+    const wanted = Array.from({ length: MOST_CHANNELS + 2 }, () =>
+      channels.add(olive.accountId, 'fake', { address }),
+    );
+    const added = await Promise.all(wanted);
+    const tooMany = { ok: false, reason: 'too-many', most: MOST_CHANNELS };
+    expect(added.filter(({ ok }) => !ok)).toEqual([tooMany, tooMany]);
+    expect(await its()).toHaveLength(MOST_CHANNELS);
+    expect(await channels.add(manager.accountId, 'fake', { address })).toMatchObject({ ok: true });
+    await repository.remove(olive.accountId, 'id-1');
+    expect(await channels.add(olive.accountId, 'fake', { address })).toMatchObject({ ok: true });
   });
 
   it('is not left behind without its secret when that cannot be saved', async () => {

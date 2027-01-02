@@ -9,6 +9,7 @@ import { texts as authTexts } from '../auth/texts.js';
 import { OwnSessionContext, SignedOutContext, useWho } from '../auth/use-who.js';
 import type { LinkInAddress } from '../links/link-in-address.js';
 import { LinkPage } from '../links/link-page.js';
+import { useUnread } from '../notifications/unread.js';
 import type { Fetch } from '../server/send.js';
 import { ServerContext, useAnswer } from '../server/use-server.js';
 import { WhenLoaded } from '../server/when-loaded.js';
@@ -98,10 +99,14 @@ function WithPeople(props: {
   readonly children: ReactNode;
 }): ReactElement {
   const people = useAnswer(ROUTES.people, {});
+  const messages = useUnread();
   if (people.state === 'there') {
     return (
       <AccountContext
-        value={{ who: props.who, ...people.answer, peopleChanged: () => void people.again() }}
+        value={{
+          ...{ who: props.who, ...people.answer, ...messages },
+          peopleChanged: () => void people.again(),
+        }}
       >
         {props.children}
       </AccountContext>

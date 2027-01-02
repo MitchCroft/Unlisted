@@ -186,9 +186,10 @@ describe('[isolation-rule-7] the message to the admins when the work for somebod
     expect(page?.messages).toMatchObject([{ kind: 'work_on_hold', personId: ann, payload: {} }]);
     const [message] = page?.messages ?? [];
     if (message === undefined) throw new Error('Expected a message');
-    expect(await its.messages.open(admin, message.id)).toMatchObject({ ok: true });
-    // Whoever is no admin any more does not see it any more.
+    // Whoever is no admin any more does not see it any more, and the menu does not count it.
     const before = { ...admin, role: 'user' } as const;
+    expect([await its.messages.unread(admin), await its.messages.unread(before)]).toEqual([1, 0]);
+    expect(await its.messages.open(admin, message.id)).toMatchObject({ ok: true });
     expect((await its.messages.list(before))?.messages).toEqual([]);
     expect(await its.messages.open(before, message.id)).toMatchObject({ ok: false });
   });

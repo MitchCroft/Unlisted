@@ -3,9 +3,10 @@ import type { Secret } from '../credentials/secret.js';
 import { KINDS_SENT_OUTSIDE } from '../events/events.js';
 import type { FieldProblem } from '../http/shape.js';
 import type { AccountId } from '../ids.js';
+import { OneAtATime } from '../limits/one-at-a-time.js';
 import type { ChannelRepository } from '../ports/channel-repository.js';
 import type { IdGenerator } from '../ports/id-generator.js';
-import type { NotifyChannel, TypedFields } from '../ports/notify-channel.js';
+import type { NotifyChannel, PreparedChannel, TypedFields } from '../ports/notify-channel.js';
 
 export interface ChannelsParts {
   readonly repository: ChannelRepository;
@@ -14,6 +15,9 @@ export interface ChannelsParts {
   readonly store: Pick<CredentialStore, 'saveChannelSecret' | 'changeChannel'>;
   readonly ids: IdGenerator;
 }
+
+/** More than anybody needs. Each one is asked for every message, so nobody can have any number of them. */
+export const MOST_CHANNELS = 5;
 
 export type SavedChannel =
   | {
@@ -25,6 +29,8 @@ export type SavedChannel =
   | { readonly ok: false; readonly reason: 'problems'; readonly problems: readonly FieldProblem[] }
   /** This version of the app has no such channel. */
   | { readonly ok: false; readonly reason: 'no-such-kind' }
+  /** One has to go before another one can come. */
+  | { readonly ok: false; readonly reason: 'too-many'; readonly most: number }
   /** Also when it is somebody else's. */
   | { readonly ok: false; readonly reason: 'no-such-channel' };
 
@@ -35,18 +41,34 @@ export type SavedChannel =
  * Methods throw only the errors of the database.
  */
 export class Channels {
+  /** So that two at the same moment cannot both be the last one. */
+  private readonly adding = new OneAtATime<AccountId>();
+
   constructor(private readonly parts: ChannelsParts) {}
 
   async add(accountId: AccountId, kind: string, typed: TypedFields): Promise<SavedChannel> {
-    const { ids, plugins, repository, store } = this.parts;
+    const { plugins } = this.parts;
     const plugin = plugins.find((each) => each.kind === kind);
     if (plugin === undefined) return { ok: false, reason: 'no-such-kind' };
     const prepared = plugin.prepare(typed, 'new');
     if (!prepared.ok) return { ok: false, reason: 'problems', problems: prepared.problems };
-    const { made, secret, settings } = prepared;
+    return this.adding.run(accountId, () => this.save(accountId, plugin.kind, prepared));
+  }
+
+  private async save(
+    accountId: AccountId,
+    kind: string,
+    { made, secret, settings }: PreparedChannel & { readonly ok: true },
+  ): Promise<SavedChannel> {
+    const { ids, repository, store } = this.parts;
+    // One that cannot be read does not count, because nobody can remove it.
+    const { channels } = await repository.list(accountId);
+    if (channels.length >= MOST_CHANNELS) {
+      return { ok: false, reason: 'too-many', most: MOST_CHANNELS };
+    }
     const id = ids.newId();
     const choice = { isEnabled: true, kinds: KINDS_SENT_OUTSIDE };
-    await repository.add({ id, accountId, kind: plugin.kind, settings, ...choice });
+    await repository.add({ id, accountId, kind, settings, ...choice });
     try {
       if (secret !== undefined) await store.saveChannelSecret(accountId, id, secret);
     } catch (error) {
@@ -74,3 +96,10 @@ export class Channels {
     return isThere ? { ok: true, id, made } : { ok: false, reason: 'no-such-channel' };
   }
 }
+
+/**
+ * The topic that the app has made up for a channel, for the one answer that shows it. It takes only what `add`
+ * or `change` has just given back, so nothing that is stored can come out of here.
+ */
+export const madeTopicOf = ({ made }: SavedChannel & { readonly ok: true }): string | undefined =>
+  made['topic']?.reveal();

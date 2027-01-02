@@ -1103,9 +1103,9 @@ describe('[notify-ntfy] a message outside the app', () => {
     const names = new FakeNameLookup().set('localhost', ['127.0.0.1']);
     const start = () => its.start({ ...its.parts, names });
     const server = await start();
-    const { channels } = server.container;
+    const { channelAnswers } = server.container;
     const typed = { server: ntfy.address, topic, token };
-    const added = await channels.add(owner.accountId, 'ntfy', typed);
+    const added = await channelAnswers.add(owner.accountId, 'ntfy', typed);
     if (!added.ok) throw new Error(`Refused: ${added.reason}`);
     const failureOf = async () => {
       const [channel] = (await its.database.channels.list(owner.accountId)).channels;
@@ -1147,6 +1147,35 @@ describe('[notify-ntfy] a message outside the app', () => {
     const stored = await database.channels.list(owner.accountId);
     const written = JSON.stringify([stored, logger.entries]);
     for (const secret of [topic, token]) expect(written).not.toContain(secret);
+  });
+
+  it('[notify-inbox] reaches the message centre and the channel, and both are the same one', async () => {
+    const { failJob, ntfy, server } = await withChannel();
+    await failJob();
+    await vi.waitFor(() => {
+      expect(ntfy.messages).toHaveLength(1);
+    });
+    const { messageAnswers } = server.container;
+    const inbox = await messageAnswers.list(owner, {});
+    expect(inbox).toMatchObject({
+      messages: [{ kind: 'job_failed', personId: ann, personName: 'Ann', isRead: false }],
+      unread: 1,
+    });
+    const id = String(inbox?.messages[0]?.id);
+    expect(ntfy.messages[0]?.['click']).toBe(`http://localhost:3000/messages/${id}`);
+    expect(await messageAnswers.list(admin, {})).toMatchObject({ messages: [], unread: 0 });
+  });
+
+  it('[notify-settings] can be tried out on the running server', async () => {
+    const server = await (await world()).start();
+    const ask = (path: string) =>
+      fetch(server.address + path, {
+        method: 'POST',
+        headers: { origin: 'http://localhost:3000' },
+      });
+    // It is there, and not for somebody who is not signed in.
+    expect((await ask('/api/channels/made-up/test')).status).toBe(401);
+    expect((await ask('/api/channels/made-up/no-such-thing')).status).toBe(404);
   });
 
   it('leaves a note on a channel that refuses it, and a code in the log, and disturbs no job', async () => {

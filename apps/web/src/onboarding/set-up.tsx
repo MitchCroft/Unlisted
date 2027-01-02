@@ -99,7 +99,8 @@ const NO_WORDING: ConsentWording = { id: '', points: [], yes: '' };
 /**
  * One page with all parts of the set-up, and beside it the letter that comes out of them. A part is a
  * `StepPart` and a line in `steps`. The first two are one form. Each of the others saves by itself, for
- * somebody whose details are saved. #22 adds the messages outside the app.
+ * somebody whose details are saved. The part about messages outside the app
+ * is still to come (#177).
  */
 function SetUp(props: {
   /** Undefined for somebody new. */

@@ -1,8 +1,16 @@
-import { Secret, checkAllowable, checkNewLogin, passwordProblems } from '@unlisted/core';
+import {
+  KINDS_SENT_OUTSIDE,
+  MOST_CHANNELS,
+  Secret,
+  checkAllowable,
+  checkNewLogin,
+  passwordProblems,
+} from '@unlisted/core';
 import type { AccountAnswer, ChannelAnswer, MessageAnswer, WhoIsSignedIn } from '@unlisted/core';
 import type { Answers } from './answers.js';
 import { Refused, refuse } from './refused.js';
 import {
+  NOW,
   pointsWith,
   trailPage,
   type OtherAccount,
@@ -86,6 +94,31 @@ function channel(world: World, id: string): ChannelAnswer {
   const found = world.channels.find((one) => one.id === id);
   if (found === undefined) throw new Refused(404);
   return found;
+}
+
+const MESSAGES_ON_A_PAGE = 20;
+/** What the app makes up in the place of a topic that nobody typed. */
+export const MADE_TOPIC = 'made-up-topic-that-nobody-can-guess-0001';
+
+/** Some of what the server refuses, in its words. */
+function checkTarget({
+  server,
+  topic,
+}: {
+  readonly server?: string | undefined;
+  readonly topic?: string;
+}): void {
+  const problems = [
+    ...(server === undefined
+      ? [{ field: 'server', message: 'is missing. Enter the address of your ntfy server' }]
+      : server.startsWith('https://')
+        ? []
+        : [{ field: 'server', message: 'has to begin with https' }]),
+    ...(topic === undefined || /^[-_A-Za-z0-9]{1,64}$/.test(topic)
+      ? []
+      : [{ field: 'topic', message: 'can have only letters from a to z, digits, - and _' }]),
+  ];
+  if (problems.length > 0) throw new Refused(400, { problems });
 }
 
 function connect(
@@ -188,11 +221,13 @@ export const accountAnswers: Answers<
   | 'beginFirstPassword'
   | 'chooseFirstPassword'
   | 'messages'
+  | 'unreadMessages'
   | 'openMessage'
   | 'markMessage'
   | 'markAllMessages'
   | 'channels'
   | 'addChannel'
+  | 'changeChannel'
   | 'chooseForChannel'
   | 'removeChannel'
   | 'testChannel'
@@ -483,15 +518,26 @@ export const accountAnswers: Answers<
   },
 
   messages: ({ world, asks: { query } }) => {
-    const [newest] = world.messages;
+    const all = world.messages.filter(({ isRead }) => query?.show !== 'unread' || !isRead);
+    const last = query?.after;
+    const from = last === undefined ? 0 : world.messages.findIndex(({ id }) => id === last) + 1;
+    if (last !== undefined && from === 0) throw refuse('changed-since');
+    const older = all.filter((message) => world.messages.indexOf(message) >= from);
+    const messages = older.slice(0, MESSAGES_ON_A_PAGE);
+    const [newest] = messages;
+    const end = older.length > messages.length ? messages.at(-1) : undefined;
     return {
-      messages: world.messages.filter(({ isRead }) => query?.show !== 'unread' || !isRead),
+      messages,
       unread: world.messages.filter(({ isRead }) => !isRead).length,
-      damaged: 0,
+      damaged: world.damagedMessages,
       newest: newest && { id: newest.id, at: newest.at },
-      after: undefined,
+      after: end && { id: end.id, at: end.at },
     };
   },
+
+  unreadMessages: ({ world }) => ({
+    unread: world.messages.filter(({ isRead }) => !isRead).length,
+  }),
 
   openMessage: ({ world, asks: { params } }) => changeMessage(world, params.messageId, true),
 
@@ -507,23 +553,42 @@ export const accountAnswers: Answers<
     return undefined;
   },
 
-  channels: ({ world }) => ({ channels: world.channels, appServer: world.appServer, damaged: 0 }),
+  channels: ({ world }) => ({
+    channels: world.channels,
+    appServer: world.appServer,
+    damaged: world.damagedChannels,
+  }),
 
   addChannel: ({ world, asks: { body } }) => {
     const server = body.server ?? world.appServer;
-    if (server === undefined) throw refuse('no-channel-server');
+    if (world.channels.length >= MOST_CHANNELS) {
+      const details = { most: MOST_CHANNELS };
+      throw new Refused(409, { refusal: { reason: 'too-many-channels', details } });
+    }
+    checkTarget({ ...body, server });
     const added: ChannelAnswer = {
       id: world.newId('channel'),
       kind: body.kind,
       isEnabled: true,
-      kinds: ['action_needed'],
+      kinds: KINDS_SENT_OUTSIDE,
       server,
-      topic: body.topic ?? 'made-up-topic',
-      signsIn: body.token !== undefined,
       failure: undefined,
     };
     world.channels = [...world.channels, added];
-    return added;
+    return { channel: added, madeTopic: body.topic === undefined ? MADE_TOPIC : undefined };
+  },
+
+  changeChannel: ({ world, asks: { params, body } }) => {
+    const found = channel(world, params.channelId);
+    checkTarget(body);
+    if (body.topic === undefined) {
+      throw new Refused(400, {
+        problems: [{ field: 'topic', message: 'has to be entered again' }],
+      });
+    }
+    const changed = { ...found, server: body.server, failure: undefined };
+    world.channels = world.channels.map((one) => (one === found ? changed : one));
+    return changed;
   },
 
   chooseForChannel: ({ world, asks: { params, body } }) => {
@@ -539,7 +604,15 @@ export const accountAnswers: Answers<
     return undefined;
   },
 
-  testChannel: ({ world, asks: { params } }) => ({
-    problem: channel(world, params.channelId).failure?.problem,
-  }),
+  testChannel: ({ world, asks: { params } }) => {
+    const found = channel(world, params.channelId);
+    world.testMessages += 1;
+    if (world.testMessages > 5) {
+      throw new Refused(429, { refusal: { reason: 'wait', details: { seconds: 1800 } } });
+    }
+    const problem = world.testFails;
+    const failure = problem && { at: NOW, problem };
+    world.channels = world.channels.map((one) => (one === found ? { ...found, failure } : one));
+    return { problem };
+  },
 };

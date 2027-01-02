@@ -26,12 +26,14 @@ import { FakeAllowedMailServers } from '../fake-allowed-mail-servers.js';
 import { FakeNameLookup } from '../fake-name-lookup.js';
 import { FakeRecordSizes } from '../fake-record-sizes.js';
 import { stepsAround } from '../kill-steps.js';
+import { LooksOften } from './looks-often.test-helper.js';
 import { textsOnDisk, ToolOnDisk } from './tool-on-disk.test-helper.js';
 
 /**
  * Test helper: the part of the server that does the jobs, in a process of its own, put together as the app
- * does it. Two things differ: mail servers on this machine are allowed, and it can end at any step of
- * sending, of setting letters aside and marking them, or of looking for replies. Without `end` it goes on until it is told to stop.
+ * does it. Three things differ: mail servers on this machine are allowed, it looks for jobs more often, and it
+ * can end at any step of sending, of setting letters aside and marking them, or of looking for replies.
+ * Without `end` it goes on until it is told to stop.
  */
 export interface SendingProcess {
   readonly settings: Readonly<Record<string, string>>;
@@ -88,7 +90,7 @@ async function step(name: string): Promise<void> {
   appendFileSync(notes, `${name}\n`);
 }
 
-/** The app looks for a new job every 2 seconds. A test with hundreds of processes has no time for that. */
+/** A test with hundreds of processes has no time for the waits of the app. */
 const fourTimesAsFast = (timers: Timers): Timers => ({
   now: () => timers.now() * 4,
   after: (milliseconds, callback) => timers.after(milliseconds / 4, callback),
@@ -108,6 +110,7 @@ const withSteps = (repositories: Repositories): Repositories => ({
 async function main(): Promise<void> {
   const clock = new SystemClock();
   const timers = deliverTo === undefined ? new NodeTimers() : fourTimesAsFast(new NodeTimers());
+  const looksOften = new LooksOften(timers);
   const config = loadConfig(settings);
   const logger = new ConsoleLogger('info', clock, (line) => {
     process.stdout.write(`${line}\n`);
@@ -134,7 +137,7 @@ async function main(): Promise<void> {
     // Nobody has a channel outside the app.
     notifyChannels: [],
     baseUrl: config.baseUrl,
-    ...{ clock, timers, logger },
+    ...{ clock, timers: looksOften, logger },
     ids: new RandomUuidGenerator(),
     access: new AccessService(database.accessRepository),
     largeRecords: new LargeRecords({
@@ -154,6 +157,7 @@ async function main(): Promise<void> {
   });
   // The same order as in the server.
   stop = async () => {
+    looksOften.appStops();
     await worker.stop();
     await database.close();
     process.exit(0);

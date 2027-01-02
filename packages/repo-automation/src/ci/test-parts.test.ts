@@ -3,7 +3,7 @@ import { basename, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { createVitest } from 'vitest/node';
-import { inOrderOfPart, partOf, TEST_PARTS } from './test-parts.js';
+import { inOrderOfPart, noteOnSlowFiles, partOf, SlowFileNote, TEST_PARTS } from './test-parts.js';
 
 const repoRoot = fileURLToPath(new URL('../../../../', import.meta.url));
 
@@ -93,6 +93,50 @@ describe('[repo-automation] the parts in which GitHub runs the tests', () => {
       'b.test.ts',
       'a.test.ts',
     ]);
+  });
+
+  it('name the slow files that are on no list, the longest first, and no others', () => {
+    const files = [
+      { name: 'listed.test.ts', seconds: 300 },
+      { name: 'quick.test.ts', seconds: 59 },
+      { name: 'slow.test.ts', seconds: 61.4 },
+      { name: 'slower.test.ts', seconds: 200 },
+    ];
+    const note = noteOnSlowFiles(files, [['listed.test.ts'], []]);
+    expect(note).toMatch(/^::notice /);
+    expect(note).toContain('slower.test.ts (200 s), slow.test.ts (61 s)');
+    expect(note).not.toMatch(/listed\.test|quick|\n/);
+    expect(noteOnSlowFiles(files.slice(0, 2), [['listed.test.ts'], []])).toBeUndefined();
+  });
+
+  it('say so at the end of a run in parts, beside what Vitest itself prints', async () => {
+    for (const shard of [undefined, '3/3']) {
+      const vitest = await createVitest({ root: repoRoot, watch: false, ...(shard && { shard }) });
+      try {
+        const { reporters } = vitest.config;
+        expect(reporters.length).toBeGreaterThan(1);
+        // By name, because Vitest loads the configuration apart from this test.
+        expect(reporters.map((each) => (each as object).constructor.name)).toContain(
+          SlowFileNote.name,
+        );
+        const printed: string[] = [];
+        const reporter = new SlowFileNote((line) => printed.push(line));
+        reporter.onInit(vitest);
+        reporter.onTestRunEnd([
+          {
+            moduleId: join(repoRoot, 'packages/made-up/src/slow.test.ts'),
+            diagnostic: () => ({ duration: 90_000 }),
+          },
+        ]);
+        expect(printed).toEqual(
+          shard === undefined
+            ? []
+            : [expect.stringContaining('packages/made-up/src/slow.test.ts (90 s)')],
+        );
+      } finally {
+        await vitest.close();
+      }
+    }
   });
 
   // The job with the real servers picks its files by this name. Elsewhere their tests are skipped, so

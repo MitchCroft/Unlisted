@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { NtfyChannel } from '@unlisted/notify-ntfy';
 import { openDatabase, type DatabaseOptions, type SqliteAppDatabase } from '@unlisted/db';
 import {
   FakeClock,
@@ -9,6 +10,7 @@ import {
   FakePasswordHasher,
   FakeReplyTextReader,
   FakeTimers,
+  FakeTokenGenerator,
   FakeUpstreamGateway,
   RecordingLogger,
 } from '@unlisted/testing';
@@ -185,20 +187,22 @@ async function openServer(
   // Put together as the server does it, with real sessions. Only the hashes of the passwords are fake.
   const config = configFor(folder);
   const folders = jobAdaptersFor(config).createFolders(repositories.knownPeople);
+  // A mailbox that somebody saves is looked up, and no test asks a real name server.
+  const names = new FakeNameLookup()
+    .set('smtp.example.org', ['198.17.0.1'])
+    .set('imap.example.org', ['198.17.0.2']);
   const container = compose(config, {
     ...options,
     ...repositories,
     folders,
     ids: new RandomUuidGenerator(),
     passwordHasher,
-    // A mailbox that somebody saves is looked up, and no test asks a real name server.
-    names: new FakeNameLookup()
-      .set('smtp.example.org', ['198.17.0.1'])
-      .set('imap.example.org', ['198.17.0.2']),
+    names,
+    notifyChannels: [withoutSending(names)],
   });
   // A connection of its own, so that it sees everything, whatever the app says.
   const database = await openSqlite(folder);
-  const { onHold, worker } = composeWorker({
+  const { onHold, outside, worker } = composeWorker({
     ...options,
     access: container.access,
     largeRecords: container.largeRecords,
@@ -225,7 +229,7 @@ async function openServer(
     findJobLimits: () => Promise.resolve({ kind: 'full' }),
     checkUpstream: () => Promise.resolve(),
   });
-  const app = buildApp(container, { onHold, startCheck });
+  const app = buildApp(container, { onHold, outside, startCheck });
   addRoutes(app, { container, repositories, database });
   await app.ready();
   return {
@@ -238,6 +242,16 @@ async function openServer(
     },
   };
 }
+
+/** The real channel, except that each message arrives without going anywhere. */
+const withoutSending = (names: FakeNameLookup): NtfyChannel =>
+  Object.assign(
+    new NtfyChannel({
+      ...{ names, timers: new FakeTimers(), tokens: new FakeTokenGenerator() },
+      ...{ appServer: undefined, allowed: [] },
+    }),
+    { send: () => Promise.resolve() },
+  );
 
 async function rowsOf({ db, schema }: SqliteAppDatabase): Promise<readonly string[]> {
   const rows: string[] = [];

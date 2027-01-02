@@ -140,7 +140,7 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     recordSizes: new FakeRecordSizes(),
     pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
-    events: new FakeEventRepository(people, []),
+    events: new FakeEventRepository(people, [owner, manager, viewer, stranger, admin]),
     sendings: new FakeSendingRepository({
       people,
       jobs: jobRepository,
