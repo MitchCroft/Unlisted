@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "a45b06aa-ce20-46b3-9f55-a5c72fba870f",
+  "id": "0386ff09-b505-4b5f-8869-56b394c6a7a4",
   "prevId": "bb2101f3-d1c2-4732-9319-4350103a60ba",
   "tables": {
     "account": {
@@ -1524,6 +1524,14 @@
           "autoincrement": false,
           "default": "'read-by-the-app'"
         },
+        "reply_texts_kept_for": {
+          "name": "reply_texts_kept_for",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false,
+          "default": 365
+        },
         "review_mode": {
           "name": "review_mode",
           "type": "text",
@@ -2161,13 +2169,6 @@
         },
         "last_letter_id": {
           "name": "last_letter_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "not_sent": {
-          "name": "not_sent",
           "type": "text",
           "primaryKey": false,
           "notNull": false,

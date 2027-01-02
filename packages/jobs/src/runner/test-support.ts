@@ -193,6 +193,7 @@ export class AppProcess {
         findOwner: (person) => call('findOwner', () => world.rights.findOwner(person)),
         findGrant: (person, account) =>
           call('findGrant', () => world.rights.findGrant(person, account)),
+        isActive: (account) => call('isActive', () => world.rights.isActive(account)),
       },
       events: { raise: (...given) => call('raise', () => world.events.raise(...given)) },
     };

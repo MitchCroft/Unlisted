@@ -6,11 +6,11 @@
 
 **Decision.** The owner of a person chooses how the text of what companies write gets into the app (`person.reply_texts`):
 
-| Way                         | Who reads the text in the mailbox | What the app keeps                                     |
-| --------------------------- | --------------------------------- | ------------------------------------------------------ |
-| `read-by-the-app` (default) | The app                           | The text beside its request, for 12 months             |
-| `pasted`                    | The person                        | Only what they paste, and the texts that are there     |
-| `nothing`                   | The person                        | No text. Those that are there are deleted, after a yes |
+| Way                         | Who reads the text in the mailbox | What the app keeps                                                                                                       |
+| --------------------------- | --------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `read-by-the-app` (default) | The app                           | The text beside its request, for the time that the person chooses, 12 months by default ([0013](0013-stored-replies.md)) |
+| `pasted`                    | The person                        | Only what they paste, and the texts that are there                                                                       |
+| `nothing`                   | The person                        | No text. Those that are there are deleted, after a yes                                                                   |
 
 - **It is about the texts only.** Upstream looks into the mailbox in all three ways, because it has to know who answered. That a company answered, and what upstream took it to mean, stays as well ([0013](0013-stored-replies.md)).
 - **The server decides, and not the page.** Whatever stores or fetches a text asks for the way as it is at that moment, so a job that was queued before the change keeps to the new one.

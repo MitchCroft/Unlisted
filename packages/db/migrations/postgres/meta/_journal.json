@@ -159,8 +159,15 @@
     {
       "idx": 22,
       "version": "7",
-      "when": 1798838588687,
-      "tag": "0022_letters_not_sent",
+      "when": 1798828917002,
+      "tag": "0022_reply_texts_kept_for",
+      "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "7",
+      "when": 1798847754045,
+      "tag": "0023_letters_not_sent",
       "breakpoints": true
     }
   ]

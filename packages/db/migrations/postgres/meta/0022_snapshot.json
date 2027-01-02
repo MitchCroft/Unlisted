@@ -1,5 +1,5 @@
 {
-  "id": "cf98e57d-9600-4fd1-8949-60e2013ba9ee",
+  "id": "fbea1796-951b-487d-8008-2e60c30cdcf7",
   "prevId": "a1946406-927d-40a8-a338-13d3c6fe55ff",
   "version": "7",
   "dialect": "postgresql",
@@ -1708,6 +1708,13 @@
           "notNull": true,
           "default": "'read-by-the-app'"
         },
+        "reply_texts_kept_for": {
+          "name": "reply_texts_kept_for",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "default": 365
+        },
         "review_mode": {
           "name": "review_mode",
           "type": "text",
@@ -2364,12 +2371,6 @@
         "last_letter_id": {
           "name": "last_letter_id",
           "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "not_sent": {
-          "name": "not_sent",
-          "type": "jsonb",
           "primaryKey": false,
           "notNull": false
         },

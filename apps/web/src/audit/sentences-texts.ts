@@ -5,6 +5,7 @@ import type {
   ShownDetails,
   ShownRequest,
 } from '@unlisted/core';
+import { time } from '../replies/texts.js';
 import { capital } from '../time/dates.js';
 
 /*
@@ -238,6 +239,13 @@ export const SENTENCES: {
     `${whoDid(by)} said that a reminder${toCompany(request)} may go again.`,
   'reply-storing-switched': ({ texts: kept, deleted }, by) =>
     `${whoDid(by)} ${REPLY_TEXTS[kept]}.${deleted === 0 ? '' : ` ${count(deleted, 'text')} went with that.`}`,
+  'reply-texts-time-chosen': ({ keep, days, texts: older }, by) => {
+    const chose = `${whoDid(by)} chose to keep the texts of replies`;
+    if (keep === 'until-deleted') return `${chose} without a limit.`;
+    const were = older === 1 ? 'was' : 'were';
+    const some = older === 0 ? '' : ` ${count(older, 'text')} ${were} older than that.`;
+    return `${chose} for ${time(days)}.${some}`;
+  },
   'autopilot-switched': ({ on }, by) => `${whoDid(by)} switched autopilot ${on ? 'on' : 'off'}.`,
   'sharing-granted': ({ account }, by) => `${whoDid(by)} gave ${whom(account)} access.`,
   'sharing-revoked': ({ account }, by) =>

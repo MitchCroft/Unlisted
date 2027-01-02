@@ -1,12 +1,23 @@
-import { MOST_TRIES, UnreadableReplyError, retentionStep } from '@unlisted/core';
+import {
+  DEFAULT_KEPT_FOR_DAYS,
+  KEPT_FOR_PLACE,
+  MOST_TRIES,
+  UnreadableReplyError,
+  lookAt,
+  olderThan,
+  retentionStep,
+} from '@unlisted/core';
 import type {
+  ChosenKeptFor,
   ChosenReplyTexts,
   FetchedTexts,
+  KeptFor,
   NewReply,
   NoContentBecause,
   PasteResult,
   PersonId,
   ReadInLook,
+  RemovedOld,
   Reply,
   ReplyContent,
   ReplyDamage,
@@ -17,7 +28,6 @@ import type {
   ReplyTexts,
   ReplyWithoutText,
   RequestRef,
-  RetentionLook,
   SeenMail,
 } from '@unlisted/core';
 
@@ -45,6 +55,7 @@ export class FakeReplyRepository implements ReplyRepository {
   private readonly lookedAt = new Map<PersonId, ReadonlyMap<string, Asked>>();
   private readonly doubted = new Map<PersonId, ReadonlySet<RequestRef>>();
   private readonly texts = new Map<PersonId, ReplyTexts | 'damaged'>();
+  private readonly times = new Map<PersonId, KeptFor | 'damaged'>();
   private readonly people: ReadonlySet<PersonId> | undefined;
   private readonly deleted = new Set<PersonId>();
 
@@ -64,6 +75,12 @@ export class FakeReplyRepository implements ReplyRepository {
   /** From now on nobody can tell what the person chose about the texts, until somebody chooses again. */
   damageChoice(personId: PersonId): this {
     this.texts.set(personId, 'damaged');
+    return this;
+  }
+
+  /** From now on nobody can tell how long the texts of the person are kept, until somebody chooses again. */
+  damageKeptFor(personId: PersonId): this {
+    this.times.set(personId, 'damaged');
     return this;
   }
 
@@ -264,10 +281,43 @@ export class FakeReplyRepository implements ReplyRepository {
     return Promise.resolve({ chosen: true, before, deleted: its.length });
   }
 
-  removeOld(look: RetentionLook): Promise<number> {
+  keptFor(personId: PersonId): Promise<KeptFor | undefined> {
+    if (!this.isThere(personId)) return Promise.resolve(undefined);
+    const keptFor = this.timeOf(personId);
+    return keptFor === undefined
+      ? Promise.reject(new UnreadableReplyError(personId, KEPT_FOR_PLACE))
+      : Promise.resolve(keptFor);
+  }
+
+  chooseKeptFor(
+    personId: PersonId,
+    keptFor: KeptFor,
+    now: Date,
+    atMost: number,
+  ): Promise<ChosenKeptFor | undefined> {
+    if (!this.isThere(personId)) return Promise.resolve(undefined);
+    const before = this.timeOf(personId);
+    const old = new Set(
+      this.of(personId).flatMap(([id, { reply, storedAt }]) => {
+        if (keptFor === 'until-deleted') return [];
+        const its = olderThan(keptFor, now);
+        return isContent(reply) && storedAt >= its.from && storedAt < its.before ? [id] : [];
+      }),
+    );
+    if (before === keptFor) return Promise.resolve({ chosen: true, before, old: old.size });
+    if (old.size > atMost) return Promise.resolve({ chosen: false, replies: old.size });
+    this.times.set(personId, keptFor);
+    for (const [id, stored] of this.of(personId)) {
+      this.stored.set(id, { ...stored, notedAt: old.has(id) ? now : undefined });
+    }
+    return Promise.resolve({ chosen: true, before, old: old.size });
+  }
+
+  removeOld(now: Date): Promise<RemovedOld> {
     let removed = 0;
     for (const [id, stored] of this.stored) {
       if (!isContent(stored.reply)) continue;
+      const look = lookAt(now, this.timeOf(stored.personId) ?? 'until-deleted');
       switch (retentionStep(stored, look)) {
         case 'delete':
           this.stored.set(id, without(stored, 'too-old'));
@@ -284,7 +334,16 @@ export class FakeReplyRepository implements ReplyRepository {
           break;
       }
     }
-    return Promise.resolve(removed);
+    const damaged = [...this.times].flatMap(([personId, time]) =>
+      time === 'damaged' && this.isThere(personId) ? [personId] : [],
+    );
+    return Promise.resolve({ replies: removed, damaged });
+  }
+
+  /** Undefined when nobody can tell. */
+  private timeOf(personId: PersonId): KeptFor | undefined {
+    const time = this.times.get(personId) ?? DEFAULT_KEPT_FOR_DAYS;
+    return time === 'damaged' ? undefined : time;
   }
 
   private isThere(personId: PersonId): boolean {

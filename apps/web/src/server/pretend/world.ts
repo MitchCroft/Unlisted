@@ -102,7 +102,10 @@ export interface PersonWorld {
   /** Who did what, the newest first. */
   trail: readonly TrailLine[];
   /** What the overview says of the work, apart from what follows from the rest. */
-  work?: Pick<Partial<Overview>, 'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies'>;
+  work?: Pick<
+    Partial<Overview>,
+    'running' | 'stuck' | 'hold' | 'damaged' | 'damagedReplies' | 'isHistoryLarge'
+  >;
 }
 
 const COMPANIES = [
@@ -309,6 +312,7 @@ const zoe = (): PersonWorld => ({
     workContacts: false,
     hasLetters: true,
     replyTexts: 'read-by-the-app',
+    textsKeptFor: 365,
   },
   consents: [
     {
@@ -381,6 +385,7 @@ export function newPerson(id: string, displayName: string): PersonWorld {
       workContacts: false,
       hasLetters: true,
       replyTexts: 'read-by-the-app',
+      textsKeptFor: 365,
     },
     consents: [],
     mailbox: { state: 'none', settings: undefined, test: { state: 'never' } },

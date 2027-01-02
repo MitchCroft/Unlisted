@@ -407,6 +407,7 @@ describe('[dashboard] the overview of a person', () => {
       damaged: 0,
       damagedReplies: 0,
       canFindReplies: false,
+      isHistoryLarge: false,
     });
   });
 
@@ -424,6 +425,20 @@ describe('[dashboard] the overview of a person', () => {
     const noMailbox = await world();
     await noMailbox.addPerson(ZOE);
     expect(await canFind(noMailbox, [request('b')])).toBe(false);
+  });
+
+  it('[record-size-warning] says that the history gets very large, to everybody who can see the person', async () => {
+    const it = await ready();
+    it.recordSizes.set(ZOE, 16 * 1024 * 1024);
+    await it.largeRecords.look();
+    for (const who of [owner, manager, viewer]) {
+      expect(await overview(it, who)).toMatchObject({ isHistoryLarge: true });
+    }
+    for (const who of [stranger, admin]) {
+      const { statusCode, body } = await it.ask(who, 'GET', page('overview'));
+      expect(statusCode).toBe(404);
+      expect(body).not.toContain('istoryLarge');
+    }
   });
 
   it('shows what is at work, or what comes next', async () => {

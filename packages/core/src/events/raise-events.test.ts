@@ -96,6 +96,8 @@ describe('[notify-routing] who is told of an event', () => {
     await events.raise(ann, jobOne, [{ kind: 'job_failed', payload: {} }]);
     await outside.settled();
     expect(channel.sent).toEqual([]);
+    expect(await inboxOf(olive)).toEqual([]);
+    setStatus(olive, 'active');
     expect(await inboxOf(olive)).toEqual(['id-1']);
   });
 

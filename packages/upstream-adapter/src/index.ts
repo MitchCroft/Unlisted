@@ -7,5 +7,6 @@ export { UpstreamMcpClient, upstreamMcpCommand } from './mcp/index.js';
 export * from './reply-text/index.js';
 export * from './sandbox/index.js';
 export * from './state/history-line.js';
+export * from './state/record-sizes.js';
 export * from './supported-versions.js';
 export * from './subprocess-upstream-gateway.js';

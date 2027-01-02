@@ -135,6 +135,11 @@ export interface Overview {
    * find a reply, so do not say that there was none lately.
    */
   readonly canFindReplies: boolean;
+  /**
+   * The record of these requests gets so large that the app will not read it some day (RECORD-03). Nothing
+   * has stopped because of it yet. Only whoever runs the app can do something about it.
+   */
+  readonly isHistoryLarge: boolean;
 }
 
 export interface RequestsAnswer {
