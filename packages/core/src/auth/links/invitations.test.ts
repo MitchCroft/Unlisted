@@ -6,6 +6,7 @@ import type { AccountId } from '../../ids.js';
 import type { WaysToSignIn } from '../../ports/account-repository.js';
 import { Invitations } from './invitations.js';
 import { Links } from './links.js';
+import { showLink } from './shown-link.js';
 
 const DAY = 86_400_000;
 const OVER = { ok: false, reason: 'link-over' };
@@ -21,14 +22,19 @@ let app: SignInSetup;
 let repository: SignInSetup['linkRepository'];
 let links: Links;
 let invitations: Invitations;
+let ways: WaysToSignIn;
 let admin: Actor;
 let ann: AccountId;
 
-function appWith(ways: WaysToSignIn): { links: Links; invitations: Invitations } {
+function appWith(these: WaysToSignIn): { links: Links; invitations: Invitations } {
+  ways = these;
   const { tokens, ids, clock, timers, logger, hasher } = app;
   const baseUrl = 'https://unlisted.example.org';
   const made = new Links({ repository, tokens, ids, clock, timers, logger, ways, baseUrl });
-  return { links: made, invitations: new Invitations({ links: made, hasher, ids, logger, ways }) };
+  return {
+    links: made,
+    invitations: new Invitations({ links: made, hasher, ids, logger, timers, ways }),
+  };
 }
 
 async function invited(email = NEW) {
@@ -41,6 +47,7 @@ const accept = (token: Secret, more: { displayName?: string; password?: string }
     ...{ token, from: FROM, displayName: more.displayName ?? ' Nele Example ' },
     password: new Secret(more.password ?? PASSWORD),
   });
+const look = (token: Secret) => showLink({ links, ways }, { token, from: FROM });
 const accounts = () => [...app.data.accounts.values()];
 const everything = () =>
   JSON.stringify([accounts(), [...app.data.logins], app.data.entries, [...app.data.links]]);
@@ -96,7 +103,7 @@ describe('[invitation] an account from a link', () => {
     expect(accounts()).toHaveLength(3);
     const before = everything();
     expect(await accept(token)).toEqual(OVER);
-    expect(await invitations.look({ token, from: FROM })).toEqual(OVER);
+    expect(await look(token)).toEqual(OVER);
     expect(everything()).toBe(before);
   });
 
@@ -137,12 +144,32 @@ describe('[invitation] an address that got an account in between', () => {
     expect(app.logger.entries).toContainEqual({
       level: 'info',
       message:
-        'An invitation made no account: one with its address is there already. Nothing was changed',
+        'An invitation made no account: one with its address is there already. Nothing was changed. ' +
+        'This is logged once an hour at most',
       fields: {},
     });
     app.data.logins.clear();
     app.data.accounts.delete(other);
     expect((await accept(token)).ok).toBe(true);
+  });
+
+  it('costs a password ten times at most, then a wait, and one line in the log an hour', async () => {
+    const { token } = await invited();
+    await app.addAccount('new@example.org');
+    app.hasher.work = 0;
+    for (let count = 0; count < 10; count += 1) {
+      expect(await accept(token)).toEqual({ ok: false, reason: 'address-has-account' });
+    }
+    const wait = { ok: false, reason: 'wait', seconds: 60 };
+    expect(await accept(token)).toEqual(wait);
+    expect(await look(token)).toEqual(wait);
+    expect(app.hasher.work).toBe(10);
+    const lines = () =>
+      app.logger.entries.filter(({ message }) => message.includes('made no account'));
+    expect(lines()).toHaveLength(1);
+    await app.timers.advance(60 * 60_000);
+    expect(await accept(token)).toEqual({ ok: false, reason: 'address-has-account' });
+    expect(lines()).toHaveLength(2);
   });
 
   it('is not taken over either when the account came from the sign-in service', async () => {
@@ -193,7 +220,7 @@ describe('[invitation] a link that does nothing', () => {
     await end(token);
     app.hasher.work = 0;
     const before = accounts().length;
-    expect(await invitations.look({ token, from: FROM })).toEqual(OVER);
+    expect(await look(token)).toEqual(OVER);
     expect(await accept(token)).toEqual(OVER);
     // What was typed along with it says nothing either.
     expect(await accept(token, { displayName: '', password: 'x' })).toEqual(OVER);
@@ -207,7 +234,6 @@ describe('[invitation] a link that does nothing', () => {
     });
     if (!made.ok) throw new Error(made.reason);
     const token = new Secret(made.link.reveal().split('#')[1] ?? '');
-    expect(await invitations.look({ token, from: FROM })).toEqual(OVER);
     expect(await accept(token)).toEqual(OVER);
     expect(accounts()).toHaveLength(2);
   });
@@ -216,13 +242,13 @@ describe('[invitation] a link that does nothing', () => {
     const wrong = new Secret('marker-of-a-stranger');
     for (let count = 0; count < 5; count += 1) {
       expect(await accept(wrong)).toEqual(OVER);
-      expect(await invitations.look({ token: wrong, from: FROM })).toEqual(OVER);
+      expect(await look(wrong)).toEqual(OVER);
     }
     const wait = { ok: false, reason: 'wait', seconds: 60 };
     expect(await accept(wrong)).toEqual(wait);
     const { token } = await invited();
     expect(await accept(token)).toEqual(wait);
-    expect(await invitations.look({ token, from: FROM })).toEqual(wait);
+    expect(await look(token)).toEqual(wait);
     expect(app.logger.contains('marker')).toBe(false);
   });
 });
@@ -234,7 +260,7 @@ describe('[invitation] while nobody signs in with a password', () => {
     const before = everything();
     repository.find = () => Promise.reject(new Error('Nothing was to be looked up'));
     expect(await invitations.make(admin, 'other@example.org')).toEqual(NO_PASSWORDS);
-    expect(await invitations.look({ token, from: FROM })).toEqual(NO_PASSWORDS);
+    expect(await look(token)).toEqual(NO_PASSWORDS);
     expect(await accept(token)).toEqual(NO_PASSWORDS);
     expect(await accept(new Secret('never'))).toEqual(NO_PASSWORDS);
     expect(app.hasher.work).toBe(2);
@@ -247,7 +273,9 @@ describe('[invitation] looking at a link', () => {
     const { token } = await invited();
     const before = everything();
     for (let count = 0; count < 30; count += 1) {
-      expect(await invitations.look({ token, from: FROM })).toEqual({ ok: true, email: NEW });
+      expect(await look(token)).toEqual({
+        ...{ ok: true, link: { purpose: 'invitation', email: NEW } },
+      });
     }
     expect(everything()).toBe(before);
     expect(app.logger.entries).toEqual([]);
@@ -293,7 +321,7 @@ describe('[invitation] the list for admins', () => {
     }
     expect(await invitations.list({ accountId: ann, role: 'user' })).toEqual(NOT_ALLOWED);
     expect(everything()).toBe(before);
-    expect((await invitations.look({ token, from: FROM })).ok).toBe(true);
+    expect((await look(token)).ok).toBe(true);
   });
 
   it('says what is wrong with an address, and that it has an account', async () => {

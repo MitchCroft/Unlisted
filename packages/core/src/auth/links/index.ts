@@ -10,3 +10,5 @@ export {
   type LinkPurpose,
 } from './link-rules.js';
 export * from './links.js';
+export { showLink, type LinkToShow, type ShowsLinks, type LinkOnPage } from './shown-link.js';
+export * from './password-links.js';

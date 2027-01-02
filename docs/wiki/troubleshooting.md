@@ -1832,15 +1832,15 @@ To spare others that: **if the address in the service is another one, sign in wi
 
 ### SIGNIN-18: A link from Unlisted does not work, or not any more
 
-**What it means.** Somebody opened a link from Unlisted, for example an invitation, and it does nothing. Each link works once, and only for some time: an invitation for 7 days. It also ends when an admin withdraws it or makes a newer one for the same address, and when the admin who made it is no admin any more or is switched off. The page does not say which of these it was, because whoever opened it may be a stranger. Nothing was changed.
+**What it means.** Somebody opened a link from Unlisted, for example an invitation or one for a new password, and it does nothing. Each link works once, and only for some time: an invitation for 7 days, and one for a new password for 24 hours. It also ends when an admin withdraws it or makes a newer one for the same address or account, and when the admin who made it is no admin any more or is switched off. One for a new password also ends when the password is changed in another way, when its account is switched off, and when its account gets the admin right. The page does not say which of these it was, because whoever opened it may be a stranger. Nothing was changed.
 
 The entry in the log comes once an hour at most, and never has the link in it.
 
-**How to check.** As an admin, open "Accounts" and then "Invite somebody". The list there has every invitation with how long it still works. If it is not in the list, it was used or withdrawn. If it was used, there is an account with that address in the list of accounts.
+**How to check.** As an admin, open "Accounts" and then "Invite somebody". The list there has every invitation with how long it still works. If it is not in the list, it was used or withdrawn. If it was used, there is an account with that address in the list of accounts. Whether a link for a new password is open, and until when, is on the page of that account.
 
 Look also at the link itself. Some programs cut a long link off where a line ends, so copy all of it, with everything behind the `#`. Opening a link uses nothing up: only the button on the page does.
 
-**How to fix it.** Make a new link for the same address, and pass that on. If the link was used and nobody knows by whom, switch that account off in the list of accounts.
+**How to fix it.** Make a new link for the same address or account, and pass that on. If the link was used and nobody knows by whom, switch that account off in the list of accounts. If that was one for a new password, somebody else may have seen everything in the account. Switching it off signs them out at once. Then switch it on again and give the owner a new link right away: with it, the password that the other one chose stops working.
 
 If there are many of these entries, somebody may be trying out links. They cannot be guessed, and after ten that do not work, everybody from the same address has to wait.
 

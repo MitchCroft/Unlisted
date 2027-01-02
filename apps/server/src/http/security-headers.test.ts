@@ -139,9 +139,10 @@ describe('[isolation-rule-2] what is open to anybody', () => {
         `GET ${ROUTES.whoWaits.url}`,
         `HEAD ${ROUTES.whoWaits.url}`,
         `POST ${ROUTES.connectAndSignIn.url}`,
-        // Whoever has a link, who has no account yet.
+        // Whoever has a link, and is not signed in.
         `POST ${ROUTES.lookAtLink.url}`,
         `POST ${ROUTES.acceptInvitation.url}`,
+        `POST ${ROUTES.usePasswordLink.url}`,
       ].sort(),
     );
     // What no route has: the page or a file for a GET, and otherwise nothing.

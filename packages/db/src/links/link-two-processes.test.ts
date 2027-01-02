@@ -7,9 +7,9 @@ import { createAccountRepository } from '../accounts/index.js';
 import { ann, ben, cas, entry, local } from '../accounts/test-support.js';
 import { openSqlite } from '../sqlite.js';
 import { APP, withTempFolder } from '../test-support.js';
-import { linkRepositoryWith } from './index.js';
+import { createLinkRepository, linkRepositoryWith } from './index.js';
 import { TEST_CHANGES } from './test-change.js';
-import { newLink, usesOnce } from './test-support.js';
+import { hashIn, newLink, passwordLinksOn, usesOnce } from './test-support.js';
 
 const ROUNDS = 60;
 
@@ -20,6 +20,7 @@ describe('[links] two processes on one SQLite file', { timeout: 60_000 }, () => 
     run: (parts: {
       readonly accounts: ReturnType<typeof createAccountRepository>;
       readonly links: ReturnType<typeof repositoryOn>;
+      readonly passwordLinks: ReturnType<typeof passwordLinksOn>;
       /** Sends it, waits a moment that depends on the round, and gives what both came to. */
       readonly both: <Here>(
         message: string,
@@ -45,6 +46,7 @@ describe('[links] two processes on one SQLite file', { timeout: 60_000 }, () => 
         await run({
           accounts,
           links: repositoryOn(database),
+          passwordLinks: passwordLinksOn(createLinkRepository(database, APP.clock), APP.clock),
           async both(message, round, here) {
             const answered = once(child, 'message');
             child.send(message);
@@ -99,6 +101,23 @@ describe('[links] two processes on one SQLite file', { timeout: 60_000 }, () => 
       }
       // To see that each of them was first at times.
       expect(made).toEqual(new Set([undefined, 'not-allowed']));
+    });
+  });
+
+  it('[reset-link] set one new password with one link', async () => {
+    await withOther(async ({ accounts, passwordLinks, both }) => {
+      const winners = new Set<unknown>();
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const token = await passwordLinks.make();
+        const mine = `a long password ${String(round)}`;
+        const answers = await both(`token ${token}`, round, () => passwordLinks.use(token, mine));
+        expect(answers.toSorted()).toEqual(['link-over', 'used']);
+        const winner = answers[0] === 'used' ? mine : 'a long password from there';
+        winners.add(answers[0]);
+        expect((await accounts.findLogin('ben@example.org'))?.passwordHash).toBe(hashIn(winner));
+      }
+      // To see that they met at all.
+      expect(winners.size).toBe(2);
     });
   });
 });

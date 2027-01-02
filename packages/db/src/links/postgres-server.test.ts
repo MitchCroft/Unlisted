@@ -6,17 +6,19 @@ import {
   type LinkChange,
   type LinkRefusal,
   type LinkRepository,
+  type SessionRepository,
 } from '@unlisted/core';
 import { RecordingLogger } from '@unlisted/testing';
 import pg from 'pg';
 import { describe, expect, it } from 'vitest';
 import { createAccountRepository } from '../accounts/index.js';
-import { PASSWORD_ONLY, ann, ben, cas, entry, local } from '../accounts/test-support.js';
+import { PASSWORD_ONLY, ann, ben, cas, entry, local, session } from '../accounts/test-support.js';
 import { connectPostgres, preparePostgres } from '../postgres.js';
 import { APP } from '../test-support.js';
+import { createSessionRepository } from '../sessions/index.js';
 import { createLinkRepository, linkRepositoryWith } from './index.js';
 import { TEST_CHANGES, type TestChange, type TestRefusal } from './test-change.js';
-import { newLink, usesOnce } from './test-support.js';
+import { hashIn, newLink, passwordLinksOn, usesOnce } from './test-support.js';
 
 /**
  * Opt-in, as `../postgres-server.test.ts` says. The in-process Postgres of the other tests has one
@@ -26,6 +28,7 @@ const serverUrl = process.env['UNLISTED_TEST_POSTGRES_URL'];
 
 interface App {
   readonly accounts: AccountRepository;
+  readonly sessions: SessionRepository;
   readonly links: LinkRepository<TestChange, TestRefusal>;
   /** What the app itself does with a link. */
   readonly ownLinks: LinkRepository<LinkChange, LinkRefusal>;
@@ -53,6 +56,7 @@ async function withProcesses(
     return {
       database,
       accounts: createAccountRepository(database, APP.clock),
+      sessions: createSessionRepository(database, APP.clock),
       links: linkRepositoryWith(database, APP.clock, TEST_CHANGES),
       ownLinks: createLinkRepository(database, APP.clock),
     };
@@ -170,6 +174,115 @@ describe
           expect(await one.links.list()).toEqual(NONE);
           expect((await nameOf(two, ben)) === hash).toBe(used === 'used');
         }
+      });
+    });
+
+    /** What came of a use of a link for Ben, while something else happened to the account. */
+    const withAUse = (during: (it: During) => Promise<void>) =>
+      withProcesses(isolation, async (one, two) => {
+        const links = [one, two].map(({ ownLinks }) => passwordLinksOn(ownLinks, APP.clock));
+        const [here, there] = links;
+        if (here === undefined || there === undefined) throw new Error('No links');
+        await two.accounts.setPassword(ben, hashIn('old'), entry());
+        for (const word of rounds) {
+          const before = (await one.accounts.findLogin(BEN))?.passwordHash ?? '';
+          const token = await here.make();
+          await one.sessions.add(session(`${word}-before`, ben), entry());
+          const now = async () => (await two.accounts.findLogin(BEN))?.passwordHash;
+          await during({ one, two, here, there, word, token, before, now });
+          expect(await one.sessions.find(`${word}-before`)).toBeUndefined();
+          const left = (await one.ownLinks.list()).links;
+          expect(left.filter(({ link }) => link.accountId === ben)).toEqual([]);
+        }
+      });
+    interface During {
+      readonly one: App;
+      readonly two: App;
+      readonly here: ReturnType<typeof passwordLinksOn>;
+      readonly there: ReturnType<typeof passwordLinksOn>;
+      readonly word: string;
+      readonly token: string;
+      /** The hash of the password until then. */
+      readonly before: string;
+      /** And the one that it is afterwards. */
+      readonly now: () => Promise<string | undefined>;
+    }
+    const BEN = 'ben@example.org';
+    const long = (word: string) => `a long password ${word}`;
+
+    it('[reset-link] sets one password when many use the link at the same moment', async () => {
+      await withAUse(async ({ here, there, word, token, now }) => {
+        const words = ['a', 'b', 'c', 'd', 'e', 'f'].map((letter) => long(`${letter} ${word}`));
+        const answers = await Promise.all(
+          words.map((each, index) => (index % 2 ? here : there).use(token, each)),
+        );
+        expect(answers.toSorted()).toEqual([...(Array(5).fill('link-over') as string[]), 'used']);
+        expect(await now()).toBe(hashIn(words[answers.indexOf('used')] ?? ''));
+      });
+    });
+
+    it('[reset-link] leaves no session of a sign-in with the old password', async () => {
+      await withAUse(async ({ one, two, here, word, token, before, now }) => {
+        const during = session(`${word}-during`, ben);
+        const [used] = await Promise.all([
+          here.use(token, long(word)),
+          two.sessions.add(during, entry(), before),
+        ]);
+        expect(used).toBe('used');
+        expect(await now()).toBe(hashIn(long(word)));
+        expect(await one.sessions.find(during.tokenHash)).toBeUndefined();
+      });
+    });
+
+    it('[reset-link] sets it, or whoever has the account does, and never both', async () => {
+      await withAUse(async ({ one, two, here, word, token, before, now }) => {
+        const own = session(`${word}-own`, ben);
+        const [used, changed] = await Promise.all([
+          here.use(token, long(word)),
+          two.accounts.changePassword({
+            proven: { accountId: ben, passwordHash: before },
+            ...{ passwordHash: hashIn(`own ${word}`), entry: entry() },
+            session: { session: own, entry: entry(), over: undefined },
+          }),
+        ]);
+        expect([used, changed]).toEqual(changed ? ['link-over', true] : ['used', false]);
+        expect(await now()).toBe(hashIn(changed ? `own ${word}` : long(word)));
+        expect((await one.sessions.find(own.tokenHash)) !== undefined).toBe(changed);
+      });
+    });
+
+    it('[reset-link] sets it before the account is switched off, or not at all', async () => {
+      await withAUse(async ({ two, here, word, token, before, now }) => {
+        const [used, disabled] = await Promise.all([
+          here.use(token, long(word)),
+          two.accounts.disable(ben, PASSWORD_ONLY, entry()),
+        ]);
+        expect(disabled).toBe('changed');
+        expect(['used', 'link-over']).toContain(used);
+        expect(await now()).toBe(used === 'used' ? hashIn(long(word)) : before);
+        expect(await two.accounts.find(ben)).toMatchObject({ status: 'disabled', role: 'user' });
+        await two.accounts.enable(ben, entry());
+      });
+    });
+
+    it('[reset-link] sets it before the account gets the admin right, or not at all', async () => {
+      await withAUse(async ({ one, two, here, word, token, before, now }) => {
+        const [used, given] = await Promise.all([
+          here.use(token, long(word)),
+          two.accounts.setRole(ben, 'admin', PASSWORD_ONLY, entry()),
+        ]);
+        expect(given).toBe('changed');
+        expect(['used', 'link-over']).toContain(used);
+        expect(await now()).toBe(used === 'used' ? hashIn(long(word)) : before);
+        expect(await one.accounts.find(ben)).toMatchObject({ role: 'admin', status: 'active' });
+        // The other way round, a link of an admin keeps working. The right stays lost.
+        const token2 = await here.make();
+        const [used2] = await Promise.all([
+          here.use(token2, long(`${word} 2`)),
+          two.accounts.setRole(ben, 'user', PASSWORD_ONLY, entry()),
+        ]);
+        expect(used2).toBe('used');
+        expect(await one.accounts.find(ben)).toMatchObject({ role: 'user', status: 'active' });
       });
     });
   },

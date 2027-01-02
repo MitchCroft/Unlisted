@@ -5,6 +5,8 @@ import type {
   AccountRepository,
   AuditEntry,
   FirstPasswordToAdd,
+  LinkChange,
+  LinkRefusal,
   LinkRepository,
   NewAuditEntry,
   NewLocalAccount,
@@ -25,9 +27,10 @@ import {
   FakeTimers,
   RecordingLogger,
   SERVICE,
+  changeAccounts,
 } from '@unlisted/testing';
 import { entry as auditEntry, idOf } from '../audit/audit-repository-contract.js';
-import { linkRepositoryWith } from '../links/index.js';
+import { createLinkRepository, linkRepositoryWith } from '../links/index.js';
 import {
   TEST_CHANGES,
   outcomeOf,
@@ -48,6 +51,8 @@ export interface AccountHarness {
   readonly serviceAccounts: ServiceAccountRepository;
   /** With a change that only tests have. */
   readonly links: LinkRepository<TestChange, TestRefusal>;
+  /** The same links, with what the app itself does with one. */
+  readonly ownLinks: LinkRepository<LinkChange, LinkRefusal>;
   /** The one that all use. It begins at `START`. */
   readonly clock: FakeClock;
   /** What stands in the audit trail, the oldest first. */
@@ -171,6 +176,7 @@ async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarn
     sessions: createSessionRepository(database, clock),
     serviceAccounts,
     links: linkRepositoryWith(database, clock, TEST_CHANGES),
+    ownLinks: createLinkRepository(database, clock),
     clock,
     withRules: (rules, ways) => serviceAccountsOn(serviceAccounts, rules, ways),
     connect: (accountId, subject) => connect(accountId, subject, SERVICE),
@@ -219,6 +225,7 @@ function fakeHarness(): AccountHarness {
       }
       return refused;
     }),
+    ownLinks: new FakeLinkRepository<LinkChange, LinkRefusal>(data, changeAccounts),
     clock,
     withRules: (rules, ways) => serviceAccountsOn(serviceAccounts, rules, ways),
     connect: (accountId, subject) => {

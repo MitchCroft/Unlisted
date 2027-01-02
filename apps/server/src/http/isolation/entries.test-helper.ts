@@ -6,6 +6,7 @@ import {
   afterTheSetUp,
   formOf,
   invitationTokenOf,
+  accountLinkTokenOf,
   withAComplaint,
   withAReminderLeftOut,
   withAFailedLook,
@@ -69,6 +70,8 @@ export const ENTRIES: Entries = {
   'GET /api/admin/invitations': { who: 'admin' },
   'POST /api/admin/invitations': { who: 'admin', body: { email: 'zoe@example.org' } },
   'POST /api/admin/invitations/:invitation/withdraw': { who: 'admin' },
+  'POST /api/admin/accounts/:account/password-link': { who: 'admin' },
+  'POST /api/admin/password-links/:link/withdraw': { who: 'admin' },
   'POST /api/links/look': {
     who: 'anyone',
     body: { token: invitationTokenOf(ANN.things) },
@@ -81,6 +84,11 @@ export const ENTRIES: Entries = {
       displayName: 'Zoe Example',
       password: 'a long enough password',
     },
+  },
+  'POST /api/links/password': {
+    who: 'anyone',
+    body: { token: accountLinkTokenOf(ANN.things), password: 'a long enough password' },
+    newPasswordOfAnn: 'Whoever has the link chooses it, and nobody knows who that is',
   },
 
   'GET /api/admin/mail-servers': { who: 'admin' },

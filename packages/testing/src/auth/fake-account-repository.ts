@@ -125,6 +125,16 @@ export class FakeAccountData {
     this.logins.set(loginName, { accountId: account.id, passwordHash });
   }
 
+  /** Replaces the password, and ends what ends with the old one. False if there is none. */
+  setPassword(accountId: AccountId, passwordHash: string): boolean {
+    const [loginName] = [...this.logins].find(([, login]) => login.accountId === accountId) ?? [];
+    if (loginName === undefined) return false;
+    this.logins.set(loginName, { accountId, passwordHash });
+    this.endLinks(accountId, { hasNewPassword: true });
+    this.endSessions(accountId);
+    return true;
+  }
+
   /** The account, if it is active and this is its password. */
   proven({ accountId, passwordHash }: ProvenAccount): Account | undefined {
     const isProven = [...this.logins.values()].some(
@@ -364,14 +374,9 @@ export class FakeAccountRepository implements AccountRepository {
 
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean> {
     return later(() => {
-      const { logins } = this.data;
-      const [loginName] = [...logins].find(([, login]) => login.accountId === accountId) ?? [];
-      if (loginName === undefined) return false;
+      if (!this.data.hasPassword(accountId)) return false;
       this.data.record(entry);
-      logins.set(loginName, { accountId, passwordHash });
-      this.data.endLinks(accountId, { hasNewPassword: true });
-      this.data.endSessions(accountId);
-      return true;
+      return this.data.setPassword(accountId, passwordHash);
     });
   }
 
@@ -381,17 +386,12 @@ export class FakeAccountRepository implements AccountRepository {
 
   changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
     return later(() => {
-      const { logins } = this.data;
-      const { accountId } = proven;
-      const [loginName] = [...logins].find(([, login]) => login.accountId === accountId) ?? [];
-      if (this.data.proven(proven) === undefined || loginName === undefined) return false;
+      if (this.data.proven(proven) === undefined) return false;
       // Both are looked at before the first one is kept.
       checkAuditEntry(entry);
       checkAuditEntry(session.entry);
       this.data.record(entry);
-      logins.set(loginName, { accountId, passwordHash });
-      this.data.endLinks(accountId, { hasNewPassword: true });
-      this.data.endSessions(accountId);
+      this.data.setPassword(proven.accountId, passwordHash);
       this.data.addSession(session);
       return true;
     });

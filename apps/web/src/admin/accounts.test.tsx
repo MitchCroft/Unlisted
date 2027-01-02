@@ -88,10 +88,9 @@ describe('[admin-role] the list of accounts', () => {
     },
   );
 
-  it('offers nothing that is not there yet, and says nothing about people', async () => {
+  it('says nothing about people', async () => {
     for (const at of [LIST, pageOf(NADIA)]) {
       const { unmount } = await open(at);
-      expect(page()).not.toHaveTextContent(/reset|new password|link/i);
       // Inviting has a page of its own.
       const invite = within(page()).queryAllByText(/invit/i);
       expect(invite.map(({ textContent }) => textContent)).toEqual(
@@ -143,9 +142,8 @@ describe('[admin-role] the page of an account', () => {
     await press(name);
     await answer(yes);
     expect(changes()).toEqual([{ method: 'POST', url: `/api${pageOf(NADIA)}/${url}`, body }]);
-    const said = within(page()).getByRole('status');
-    expect(said).toHaveTextContent(then);
-    expect(said.parentElement).toHaveFocus();
+    const said = within(page()).getByText(then).closest('[role=status]');
+    expect(said?.parentElement).toHaveFocus();
     expect(button(next)).toBeEnabled();
   });
 

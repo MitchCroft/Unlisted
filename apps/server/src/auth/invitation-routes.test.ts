@@ -1,7 +1,7 @@
 import {
   ROUTES,
   Secret,
-  type InvitationAnswer,
+  type NewLinkAnswer,
   type InvitationsAnswer,
   type LinkLookedAt,
 } from '@unlisted/core';
@@ -39,7 +39,7 @@ async function world(settings: Record<string, string> = {}) {
   };
   const [ann, ben] = [await signIn('ann@example.org'), await signIn('ben@example.org')];
   const stranger = new FakeBrowser(app, origin, '192.0.2.7');
-  const invite = async (email = NEW): Promise<InvitationAnswer> => {
+  const invite = async (email = NEW): Promise<NewLinkAnswer> => {
     const made = await ann.ask('POST', LIST, { email });
     expect(made.statusCode).toBe(200);
     return made.json();

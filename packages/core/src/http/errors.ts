@@ -141,6 +141,8 @@ const REASONS: Readonly<Record<Reason, true>> = {
   'address-taken': true,
   'link-over': true,
   'address-has-account': true,
+  'account-not-active': true,
+  'own-account': true,
   'page-out-of-date': true,
   'no-channel-server': true,
   'changed-since': true,

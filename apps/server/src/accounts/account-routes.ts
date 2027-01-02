@@ -2,53 +2,46 @@ import {
   ROUTES,
   asAccountId,
   type AccountAnswer,
-  type AccountId,
   type AccountsAnswer,
   type ChangeAccountResult,
   type ListedAccount,
+  type OpenPasswordLink,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Container } from '../compose.js';
-import { addRoute, refuse, withStatus, type HttpRefusal } from '../http/shared-route.js';
+import { addRoute, idIn, refuse, withStatus, type HttpRefusal } from '../http/shared-route.js';
 
 /** The page "Accounts" of the admins. */
 export function installAccountRoutes(
   app: FastifyInstance,
-  { accounts, config }: Pick<Container, 'accounts' | 'config'>,
+  { accounts, passwordLinks, config }: Pick<Container, 'accounts' | 'passwordLinks' | 'config'>,
 ): void {
   const { service, waysToSignIn } = config;
 
   addRoute(app, ROUTES.accounts, async ({ actor }): Promise<AccountsAnswer> => {
     const found = await accounts.list(actor);
-    if (!found.ok) throw withStatus(403);
+    const open = await passwordLinks.open(actor);
+    if (!found.ok || !open.ok) throw withStatus(403);
     return {
-      accounts: found.accounts.map(toAnswer),
+      accounts: found.accounts.map((its) => toAnswer(its, open.of.get(its.id))),
       takesPasswords: waysToSignIn.password,
       service: service && { name: service.name, adminGroup: service.rules.adminGroup },
     };
   });
 
   addRoute(app, ROUTES.disableAccount, async ({ actor, params, reply }) =>
-    say(reply, await accounts.disable(actor, idIn(params))),
+    say(reply, await accounts.disable(actor, asAccountId(idIn(params.account)))),
   );
   addRoute(app, ROUTES.enableAccount, async ({ actor, params, reply }) =>
-    say(reply, await accounts.enable(actor, idIn(params))),
+    say(reply, await accounts.enable(actor, asAccountId(idIn(params.account)))),
   );
   addRoute(app, ROUTES.setRole, async ({ actor, params, body, reply }) =>
-    say(reply, await accounts.setRole(actor, idIn(params), body.role)),
+    say(reply, await accounts.setRole(actor, asAccountId(idIn(params.account)), body.role)),
   );
-}
-
-const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-
-/** Any other text is the id of no account, and a database must not be asked about it. */
-function idIn({ account = '' }: { readonly account?: string }): AccountId {
-  if (!ID.test(account)) throw withStatus(404);
-  return asAccountId(account);
 }
 
 /** Field by field, so that nothing new in it is sent without somebody deciding that. */
-const toAnswer = (its: ListedAccount): AccountAnswer => ({
+const toAnswer = (its: ListedAccount, link: OpenPasswordLink | undefined): AccountAnswer => ({
   id: its.id,
   displayName: its.displayName,
   email: its.email,
@@ -58,6 +51,7 @@ const toAnswer = (its: ListedAccount): AccountAnswer => ({
   canSignIn: its.canSignIn,
   isLastAdmin: its.isLastAdmin,
   serviceDecides: its.serviceDecides,
+  passwordLink: link && { id: link.id, endsAt: link.endsAt.toISOString() },
 });
 
 const REFUSALS = {

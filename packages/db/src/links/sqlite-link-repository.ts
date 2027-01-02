@@ -24,7 +24,7 @@ import {
   type Database,
   type Transaction,
 } from '../accounts/sqlite-account-steps.js';
-import { account, accountLink } from '../schema/sqlite.js';
+import { account, accountLink, localLogin } from '../schema/sqlite.js';
 import type { LinkChanges } from './link-changes.js';
 import { addedLink, endedByNew, readableOf, toFound, toLink, toList } from './link-row.js';
 import { Refused, unlessRefused } from './refused.js';
@@ -47,12 +47,12 @@ export class SqliteLinkRepository<Change, Refusal extends string> implements Lin
     return alone(this.db, (tx) => {
       const { accountId, email, purpose } = link;
       const all = allAccounts(tx);
-      const { account: own, isMakerAdmin } = toFound(link, all);
+      const { account: own, hasPassword, isMakerAdmin } = toFound(link, all, withPassword(tx));
       const loginName = loginNameOf(email ?? '');
       const isAddressTaken =
         loginName !== undefined &&
         (isTaken(loginName, all, accountId) || isLoginTaken(tx, loginName, accountId));
-      const reason = whyNot({ account: own, isMakerAdmin, isAddressTaken });
+      const reason = whyNot({ account: own, hasPassword, isMakerAdmin, isAddressTaken });
       if (reason !== undefined) return reason;
       const others = tx
         .select(PART)
@@ -110,7 +110,7 @@ export class SqliteLinkRepository<Change, Refusal extends string> implements Lin
     // One step, so that no account changes between the two.
     return answered(() =>
       this.db.transaction((tx) => {
-        const accounts = allAccounts(tx);
+        const [accounts, have] = [allAccounts(tx), withPassword(tx)];
         const newest = [desc(accountLink.madeAt), desc(accountLink.id)];
         const all = tx
           .select({ id: accountLink.id, rowid })
@@ -121,7 +121,7 @@ export class SqliteLinkRepository<Change, Refusal extends string> implements Lin
         return toList(
           all.map(({ id, rowid: row }) => ({
             id,
-            read: () => toFound(toLink(rowOf(tx, sql`rowid = ${row}`)), accounts),
+            read: () => toFound(toLink(rowOf(tx, sql`rowid = ${row}`)), accounts, have),
           })),
         );
       }),
@@ -160,11 +160,21 @@ const accountsOf = (db: Reader, ids: readonly AccountId[]): readonly Account[] =
     .all()
     .map(toAccount);
 
+/** Those who have a password: of all, or only this one if it does. */
+const withPassword = (db: Reader, only?: AccountId): readonly string[] =>
+  db
+    .select({ accountId: localLogin.accountId })
+    .from(localLogin)
+    .where(only && eq(localLogin.accountId, only))
+    .all()
+    .map(({ accountId }) => accountId);
+
 function findLink(db: Reader, tokenHash: string): FoundLink | undefined {
   const row = db.select().from(accountLink).where(eq(accountLink.tokenHash, tokenHash)).get();
   if (row === undefined) return undefined;
   const link = toLink(row);
-  return toFound(link, accountsOf(db, [link.accountId, link.madeBy].filter(isGiven)));
+  const accounts = accountsOf(db, [link.accountId, link.madeBy].filter(isGiven));
+  return toFound(link, accounts, withPassword(db, link.accountId));
 }
 
 const isGiven = (id: AccountId | undefined): id is AccountId => id !== undefined;
