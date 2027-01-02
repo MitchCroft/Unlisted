@@ -1,6 +1,6 @@
 # 0037. Links that work once
 
-**Status:** accepted, 2 Jan 2027 (#78). The owner said yes to the [plan for accounts](https://github.com/MitchCroft/Unlisted/issues/78#issuecomment-8281769859), and its second section is what this page keeps. What goes further than the plan is marked with "Further than the plan". [Invitations](#invitations) and [new passwords](#new-passwords) use one. The other pages come one after the other.
+**Status:** accepted, 2 Jan 2027 (#78). The owner said yes to the [plan for accounts](https://github.com/MitchCroft/Unlisted/issues/78#issuecomment-8281769859), and its second section is what this page keeps. What goes further than the plan is marked with "Further than the plan". [Invitations](#invitations), [new passwords](#new-passwords) and [the command for an admin](#the-way-back-in-for-an-admin) use one. The other pages come one after the other.
 
 **The problem.** Accounts need links: an invitation, a new password, a first password, a move to another sign-in service, and the confirmation of an address. Whoever has such a link gets into an account with everything in it, or makes one. If each part of the app stored and ended its links itself, one of them would forget a case.
 
@@ -77,9 +77,19 @@ A password link by email lets in whoever reads that mailbox. So it goes only to 
 - **One step in both databases:** the link is used up, the new password counts, and all sessions and all other links of the account end, or nothing happens. It is the same step as for every other new password (`setPassword` beside each repository). On Postgres it holds the account first, so that a sign-in with the old password that is going on leaves no session. Of a link and its owner who changes the password at the same moment, one gets through.
 - **Nothing else of the account changes,** and nobody is signed in, also not by the page: it says that the password is saved and leads to the page to sign in. So somebody who is signed in with another account in that browser stays signed in there.
 - **It is for other admins too,** as the owner decided. The link ends when its account gets the admin right, so an old one never becomes worth more.
-- **Nobody makes one for their own account** (`own-account`). Further than the plan: a password of one's own is changed with the old one, so that a browser that somebody has left open is not enough to keep them out of their account ([#439](https://github.com/MitchCroft/Unlisted/issues/439)). Another admin can make one, or the one-time code.
+- **Nobody makes one for their own account** (`own-account`). Further than the plan: a password of one's own is changed with the old one, so that a browser that somebody has left open is not enough to keep them out of their account ([#439](https://github.com/MitchCroft/Unlisted/issues/439)). Another admin can make one. If there is none, [the command](#the-way-back-in-for-an-admin) does. The one-time code from the log does not help there, because it exists only while no active admin has a password.
 - **The list of accounts says that a link is open and until when,** never the link itself. There is never more than one for an account.
 - **Invitations and new passwords share their code:** `showLink` says what the page of a link may say, and the card with the link and the page to choose a password are the same.
+
+## The way back in for an admin
+
+The only admin who does not know the password has nobody who could make a link. So a command on the computer that runs Unlisted makes one (`apps/server/src/way-back`, and [the guide](../../install.md#when-you-are-the-only-admin-and-do-not-know-your-password)). Whoever can start it there can read the database and its key already, so it gives nobody more than they have.
+
+- **It shows the link only in the terminal.** It is in no log, audit entry or file. The audit trail says that the command made it, and names nobody. With `docker compose run` the terminal would be the log of a container too, so the command looks for that and makes none.
+- **Only for an active admin with a password,** which `make` looks at in the step that stores the link (`no-admin`). An admin helps everybody else.
+- **It uses the database as it is.** `openExistingDatabase` makes no database, takes no lock of a start, and refuses one that the app would still have to bring up to date, or that a newer app has used. Between the question and the answer the database is closed, so nobody waits for somebody who thinks.
+- **On SQLite it runs only as the owner of the file.** SQLite makes files beside the database, and those of another user would lock the app out. Further than the plan: the command refuses that before it opens anything, also for root.
+- **No password and no secret stands on the command line.** An address can, when there are several admins.
 
 ## In the audit trail
 
@@ -87,8 +97,8 @@ A password link by email lets in whoever reads that mailbox. So it goes only to 
 
 ## What it does not do
 
-- **Whoever gets hold of a link for a password gets into the account.** They cannot do it unnoticed: the password of the owner stops working, and all sessions end. That can be the admin who made the link, and nothing can prevent it ([trust model](../../design.md#trust-model)).
+- **Whoever gets hold of a link for a password gets into the account.** They cannot do it unnoticed: the password of the owner stops working, and all sessions end. An owner who signs in only through the service notices less: they are signed out once, and only "Your sign-ins" says why. That can be the admin who made the link, and nothing can prevent it ([trust model](../../design.md#trust-model)).
 - **An invitation that was made twice for two spellings of an address is one,** but an address that the mail server treats as the same, such as with a dot more, is another one.
-- **Somebody who knows an address can end the link that an admin has just passed on,** by asking for one by email, because the newer one counts. That can happen only once asking by email exists, and 3 times an hour at most. What should happen then is open ([#379](https://github.com/MitchCroft/Unlisted/issues/379)).
+- **Somebody who knows an address can end the link that an admin has just passed on,** by asking for one by email, because the newer one counts. That can happen only once asking by email exists, and 3 times an hour at most. It will not stay like that: the owner decided on 2 January 2027 that both work then until their own time is over, and that using one ends the other. That comes together with asking by email (part 12 of the plan).
 - **The list of visited pages that a browser keeps has the whole link, until somebody clears it.** The browser writes the address down before any page can do something about it, and no page can take it out again. Chromium 159 was tried (2 January 2027). After the link is used, that entry is worth nothing. Until then, whoever uses the same browser could find it.
 - **Two processes count the limits by themselves,** and a restart clears them.

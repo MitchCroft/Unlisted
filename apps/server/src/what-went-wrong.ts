@@ -15,3 +15,26 @@ export function whatWentWrong(error: unknown): Readonly<Record<string, string>> 
   }
   return { ...describeError(error), problemCode: problemCodeOf(error) };
 }
+
+/**
+ * The database layer marks what it writes for the operator, and that is repeated. Errors from the
+ * system, a driver or a query can hold the address, a path or a stored value, so of those only
+ * the class and the code are told.
+ */
+export function whyUnavailable(error: unknown): ProblemError {
+  if (error instanceof ProblemError) {
+    const message = `The database cannot be opened: ${error.message}`;
+    return new ProblemError(error.problemCode, message, error.origin);
+  }
+  const origin = describeError(error);
+  return new ProblemError(
+    'START-09',
+    `The database cannot be opened${inBrackets(origin.code)}. ` +
+      'Check DATABASE_URL, and that the user the server runs as can reach and change the database.',
+    origin,
+  );
+}
+
+/** A code behind some words, if there is one. */
+export const inBrackets = (code: string | undefined): string =>
+  code === undefined ? '' : ` (${code})`;

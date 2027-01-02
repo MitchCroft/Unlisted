@@ -881,6 +881,8 @@ psql "postgres://user@127.0.0.1:5432/unlisted" -c "select 1"
 
 The second command asks for the password.
 
+If the message is from [the command for a new password](../install.md#when-you-are-the-only-admin-and-do-not-know-your-password), the app itself may run well. The command needs the same settings and the same user as the app, and never makes a database. As another user it could leave files that the app cannot use, so it stops. In Docker, take the command as it stands in the guide, without `--user`.
+
 **How to fix it.** Correct `DATABASE_URL`, the owner of the folder, or the user and the password in Postgres. These need something else:
 
 - In a container, `127.0.0.1` and `localhost` are the container itself. If Postgres is in the same compose file, use the name of its service as the host.
@@ -909,6 +911,7 @@ The tables of Unlisted have names such as `account`, `person` and `database_vers
 
 **How to fix it.** `reason` ends with advice for your case. Mostly it is one of these:
 
+- If [the command for a new password](../install.md#when-you-are-the-only-admin-and-do-not-know-your-password) says that the database has another version, or no tables of Unlisted, start Unlisted first. Only the app makes the tables and brings them up to date.
 - If another program uses the database, give Unlisted one of its own. For SQLite, name another file in `DATABASE_URL`. For Postgres, an administrator makes one, and you put its name at the end of `DATABASE_URL`:
 
   ```sql
@@ -1621,12 +1624,12 @@ These are about people who sign in through a service such as Authentik. Nobody g
 
 **How to check.** Look who in the service has the same address as an account in Unlisted. Two people in the service can also share one.
 
-**How to fix it.** If the account is theirs, they enter its password on that page. Then it is connected, and the service leads to it from then on. If they do not know the password, or never had one, Unlisted cannot give them a new one yet. If two people share an address, give each of them one of their own in the service.
+**How to fix it.** If the account is theirs, they enter its password on that page. Then it is connected, and the service leads to it from then on. If they do not know the password, an admin gives them [a link for a new one](../install.md#when-somebody-does-not-know-their-password). If the account never had one, Unlisted cannot give it one from here yet. If two people share an address, give each of them one of their own in the service.
 
 While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admin. The way back in:
 
 1. Take `PASSWORD_SIGN_IN` out of the settings, and start Unlisted again.
-2. Sign in with the password.
+2. Sign in with the password. If you do not know it, [a command on the computer that runs Unlisted](../install.md#when-you-are-the-only-admin-and-do-not-know-your-password) makes a link for a new one.
 3. If no admin has a password, the log of that start shows a code. Open Unlisted, choose **I have the code from the log** if it does not ask for the code at once, and make an admin with it.
 
 ### SIGNIN-04: The only admin is not in the group for admins any more
@@ -1832,7 +1835,7 @@ To spare others that: **if the address in the service is another one, sign in wi
 
 ### SIGNIN-18: A link from Unlisted does not work, or not any more
 
-**What it means.** Somebody opened a link from Unlisted, for example an invitation or one for a new password, and it does nothing. Each link works once, and only for some time: an invitation for 7 days, and one for a new password for 24 hours. It also ends when an admin withdraws it or makes a newer one for the same address or account, and when the admin who made it is no admin any more or is switched off. One for a new password also ends when the password is changed in another way, when its account is switched off, and when its account gets the admin right. The page does not say which of these it was, because whoever opened it may be a stranger. Nothing was changed.
+**What it means.** Somebody opened a link from Unlisted, for example an invitation or one for a new password, and it does nothing. Each link works once, and only for some time: an invitation for 7 days, and one for a new password for 24 hours, or for 1 hour if the command on the computer that runs Unlisted made it. It also ends when an admin withdraws it or makes a newer one for the same address or account, and when the admin who made it is no admin any more or is switched off. One for a new password also ends when the password is changed in another way, when its account is switched off, and when its account gets the admin right. The page does not say which of these it was, because whoever opened it may be a stranger. Nothing was changed.
 
 The entry in the log comes once an hour at most, and never has the link in it.
 
@@ -1842,7 +1845,26 @@ Look also at the link itself. Some programs cut a long link off where a line end
 
 **How to fix it.** Make a new link for the same address or account, and pass that on. If the link was used and nobody knows by whom, switch that account off in the list of accounts. If that was one for a new password, somebody else may have seen everything in the account. Switching it off signs them out at once. Then switch it on again and give the owner a new link right away: with it, the password that the other one chose stops working.
 
+If you are the only admin and the link was for your own account, [run the command again](../install.md#when-you-are-the-only-admin-and-do-not-know-your-password).
+
 If there are many of these entries, somebody may be trying out links. They cannot be guessed, and after ten that do not work, everybody from the same address has to wait.
+
+### SIGNIN-19: The command for a new password made no link
+
+**What it means.** With [a command on the computer that runs Unlisted](../install.md#when-you-are-the-only-admin-and-do-not-know-your-password), an admin who does not know the password gets a link for a new one. This time it made none, and it says why. Nothing was changed. This code is only in the terminal, never in the log.
+
+**How to check.** The words before the code say which of the cases below it is. Somebody who is still signed in as an admin sees on "Accounts" who is an admin, and how each of them signs in.
+
+**How to fix it.** What to do depends on what it says:
+
+- `Signing in with a password is switched off`: sign in with the sign-in service. If no admin gets in there, take `PASSWORD_SIGN_IN` out of the settings, start Unlisted again, and run the command once more.
+- `No active admin has a password`: start Unlisted again. The log of that start has a one-time code. Open Unlisted, choose **I have the code from the log** if it does not ask for the code at once, and make an admin with it. If you have set `SETUP_TOKEN`, that is the code, and the log has none.
+- `Several admins have a password`: the command has no terminal in which it could ask. Write the address of one of them behind it.
+- `There is no active admin with a password who has this address`: it lists the addresses that it can make a link for. For anybody else, an admin makes the link on the page of the account.
+- `It would be in the log of this container`: with `docker compose run`, others could read the link in the log. Start Unlisted, and use `docker compose exec`, as in the guide.
+- `This account has changed in the meantime`: somebody switched it off or took its admin right away at that moment. Run the command again.
+
+If the container does not stay up, the command has nothing to run in, and the link would lead to nothing. Then look in the log of the app first for what keeps it from starting.
 
 ## Messages outside Unlisted
 

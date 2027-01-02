@@ -6,8 +6,14 @@ import {
   type ProblemCode,
   type Timers,
 } from '@unlisted/core';
-import { connectPostgres, preparePostgres, type PostgresAppDatabase } from './postgres.js';
-import { openSqlite, type SqliteAppDatabase } from './sqlite.js';
+import {
+  connectPostgres,
+  openExistingPostgres,
+  preparePostgres,
+  type PostgresAppDatabase,
+  type PostgresConnection,
+} from './postgres.js';
+import { openExistingSqlite, openSqlite, type SqliteAppDatabase } from './sqlite.js';
 
 export type { PostgresAppDatabase, SqliteAppDatabase };
 
@@ -43,14 +49,42 @@ export async function openDatabase(options: DatabaseOptions): Promise<AppDatabas
       ...(options.backupPostgres === undefined ? {} : { backup: options.backupPostgres }),
     });
   } catch (error) {
-    // Not awaited: the caller has to hear why, also if the driver never finishes closing.
-    void connection.close().catch((second: unknown) => {
-      const problemCode: ProblemCode = 'APP-02';
-      const message = 'Could not close the database after a failed start';
-      logger.warn(message, { ...describeError(second), problemCode });
-    });
+    closeAfterFailure(connection, logger);
     throw error;
   }
+}
+
+export interface ExistingDatabaseOptions extends Pick<DatabaseOptions, 'url' | 'logger'> {
+  /** The user that this program runs as, from `process.geteuid`. Windows has none. */
+  readonly userId: number | undefined;
+}
+
+/**
+ * Opens the database that the app uses, for another program of Unlisted. It never makes or migrates one, and
+ * refuses one that has another version. For the composition root only.
+ */
+export async function openExistingDatabase(options: ExistingDatabaseOptions): Promise<AppDatabase> {
+  const target = parseDatabaseUrl(options.url);
+  const { logger, userId } = options;
+  if (target.dialect === 'sqlite') {
+    return openExistingSqlite({ path: target.path, logger, userId });
+  }
+  const connection = connectPostgres(target.connectionString, logger);
+  try {
+    return await openExistingPostgres(connection);
+  } catch (error) {
+    closeAfterFailure(connection, logger);
+    throw error;
+  }
+}
+
+/** Not awaited: the caller has to hear why, also if the driver never finishes closing. */
+function closeAfterFailure(connection: PostgresConnection, logger: Logger): void {
+  void connection.close().catch((second: unknown) => {
+    const problemCode: ProblemCode = 'APP-02';
+    const message = 'Could not close the database after a failed start';
+    logger.warn(message, { ...describeError(second), problemCode });
+  });
 }
 
 export type DatabaseTarget =

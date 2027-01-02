@@ -134,6 +134,7 @@ export const PROBLEM_CODES = {
   'SIGNIN-16': 'An account could not be connected with somebody from the sign-in service',
   'SIGNIN-17': 'Somebody could not choose a first password',
   'SIGNIN-18': 'A link from Unlisted does not work, or not any more',
+  'SIGNIN-19': 'The command for a new password made no link',
 
   // Messages outside the app.
   'MESSAGES-01': 'Messages do not get through to a channel outside the app',

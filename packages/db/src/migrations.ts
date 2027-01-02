@@ -260,6 +260,23 @@ function newNames(applied: readonly MigrationStep[], pending: readonly Migration
   return found;
 }
 
+/**
+ * For a program that only uses a database, which the app itself makes and brings up to date. It refuses the
+ * one that the app would still have to change.
+ */
+export function refuseUnlessUpToDate({ version, pending }: MigrationPlan): void {
+  if (pending.length === 0) return;
+  throw new ProblemError(
+    'START-10',
+    version === 0
+      ? 'There are no tables of Unlisted in this database. Nothing was changed. Use the settings of ' +
+          'the app. If it has never run yet, start it: it makes them'
+      : `This database is version ${String(version)}, and this version of Unlisted uses version ` +
+          `${String(version + pending.length)}. Nothing was changed. Start this version of Unlisted, ` +
+          'which brings the database up to date, and wait until it runs',
+  );
+}
+
 /** The rows to add to `database_version` in the transaction that runs the plan. */
 export function versionRows(
   { version, pending }: MigrationPlan,

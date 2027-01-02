@@ -115,13 +115,16 @@ export function NewPassword(props: {
 
   const inside = () => {
     if (isYou) {
-      const { before, link, after } = texts.own;
+      const { before, link, after, unknown } = texts.own;
       return (
-        <p>
-          {before}
-          <AppLink href={ACCOUNT}>{link}</AppLink>
-          {after}
-        </p>
+        <>
+          <p>
+            {before}
+            <AppLink href={ACCOUNT}>{link}</AppLink>
+            {after}
+          </p>
+          <p>{unknown}</p>
+        </>
       );
     }
     if (!hasPassword) return <p>{texts.none(name)}</p>;
