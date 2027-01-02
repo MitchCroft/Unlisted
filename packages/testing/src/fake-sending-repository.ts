@@ -3,6 +3,7 @@ import {
   asRequestRef,
   changesAtEnd,
   changesByAnswer,
+  changesByList,
   changesBySettling,
   checkAuditEntry,
   cutOff,
@@ -18,7 +19,9 @@ import {
 } from '@unlisted/core';
 import type {
   Answer,
+  AnswerChanges,
   AnswerResult,
+  AnswerToList,
   Approval,
   ApproveResult,
   AuditRepository,
@@ -268,27 +271,51 @@ export class FakeSendingRepository implements SendingRepository {
 
   answer(
     personId: PersonId,
-    { at, letters, said, sendId }: Answer,
+    { letters, said, ...about }: Answer,
     job: JobToQueue,
     auditEntry: NewAuditEntry,
+  ): Promise<AnswerResult> {
+    return this.saveAnswers(personId, about, job, [auditEntry], (stored) => {
+      const changes = changesByAnswer(stored, letters, said);
+      return changes && [{ said, changes }];
+    });
+  }
+
+  answerList(
+    personId: PersonId,
+    { about, ...send }: AnswerToList,
+    job: JobToQueue,
+    entries: readonly NewAuditEntry[],
+  ): Promise<AnswerResult> {
+    return this.saveAnswers(personId, send, job, entries, (stored) => changesByList(stored, about));
+  }
+
+  private saveAnswers(
+    personId: PersonId,
+    { at, sendId }: Pick<Answer, 'at' | 'sendId'>,
+    job: JobToQueue,
+    entries: readonly NewAuditEntry[],
+    decide: (
+      letters: readonly SendingLetter[],
+    ) => readonly AnswerChanges<SendingLetter>[] | undefined,
   ): Promise<AnswerResult> {
     return this.alone(async () => {
       const entry = this.entry(personId, sendId);
       if (entry === undefined) return 'look-again';
       if (await this.isJobOpen(entry.sending)) return 'on-their-way';
-      const changes = changesByAnswer(lettersOf(entry), letters, said);
-      if (changes === undefined) return 'look-again';
+      const answers = decide(lettersOf(entry));
+      if (answers === undefined) return 'look-again';
       const isTelling = await this.parts.jobs.hasOpenJobs(personId, 'act');
-      if (said === 'close-anyway' && isTelling) return 'still-telling';
-      checkAuditEntry(auditEntry);
+      if (answers.some(({ said }) => said === 'close-anyway') && isTelling) return 'still-telling';
+      entries.forEach(checkAuditEntry);
       if (entry.sending.ended === undefined) giveUp(entry, at);
       entry.isDamaged = false;
-      this.save(entry, changes, undefined, said);
-      if (changes.some(({ state }) => state === 'to-mark')) {
+      for (const { said, changes } of answers) this.save(entry, changes, undefined, said);
+      if (answers.some(({ changes }) => changes.some(({ state }) => state === 'to-mark'))) {
         const about = { action: 'mark-sent' } as const;
         await this.parts.jobs.add({ ...job, personId, kind: 'act', arguments: about });
       }
-      await this.parts.audit.add(auditEntry);
+      for (const each of entries) await this.parts.audit.add(each);
       return 'answered';
     });
   }

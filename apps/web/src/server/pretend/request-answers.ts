@@ -265,6 +265,7 @@ export const requestAnswers: Answers<
   | 'sendLetters'
   | 'sending'
   | 'sayWhatWent'
+  | 'sayWhichWent'
   | 'setAsideLetters'
   | 'markLetterSent'
   | 'takeOutNotChosen'
@@ -447,7 +448,8 @@ export const requestAnswers: Answers<
       const gone = [...result.went, ...result.setAside, ...(result.notDelivered ?? [])];
       of.sent = [...list.filter((one) => isAmong(result.went, one)).map(sentLine), ...of.sent];
       takeOut(of, gone);
-      ended.set(of, result.stopped === undefined ? { ...result, ...noTurn } : result);
+      const whole = { ...result, ...openOf(result, list, todayOf(of).left) };
+      ended.set(of, result.stopped === undefined ? { ...whole, ...noTurn } : whole);
     } else {
       keepRemindersBack(of, setAside);
       of.sent = [...list.filter((one) => isAmong(went, one)).map(sentLine), ...of.sent];
@@ -469,6 +471,7 @@ export const requestAnswers: Answers<
       of.sending = {
         state: 'ended',
         id: of.sending.id,
+        beganAt: NOW,
         at: NOW,
         notDelivered: [],
         doubtful: [],
@@ -553,6 +556,37 @@ export const requestAnswers: Answers<
           canCloseAnyway: toTell.length > names.length,
         };
     }
+    return of.sending;
+  },
+
+  sayWhichWent: ({ world, of, asks: { body } }) => {
+    const { cannotTell, didNotGo, sendId, went } = body;
+    if (of.sending.state !== 'ended' || of.sending.id !== sendId) throw refuse('letters-changed');
+    const { open, stillWait, toTell } = of.sending;
+    const named = [...went, ...didNotGo, ...cannotTell];
+    const asked = open.filter((letter) => letter.said === 'nothing' && isAmong(named, letter));
+    // Each of them once, and nobody has said anything about any of them.
+    if (named.length === 0 || asked.length !== named.length) throw refuse('letters-changed');
+    const those = (names: readonly LetterName[]) =>
+      asked.filter((letter) => isAmong(names, letter)).map(nameOf);
+    if (went.length > 0) start(world, of, 'act');
+    note(of, those(went), 'went');
+    const left = open
+      .filter((letter) => !isAmong([...went, ...didNotGo], letter))
+      .map((letter) =>
+        isAmong(cannotTell, letter) ? { ...letter, said: 'cannot-tell' as const } : letter,
+      );
+    const { openAtMost, ...rest } = of.sending;
+    const stillAsked = left.filter(({ said }) => said === 'nothing').length;
+    of.sending = {
+      ...rest,
+      open: left,
+      toTell: answersAbout(of, [...toTell, ...those(went)]),
+      stillWait: [...stillWait, ...those(didNotGo)],
+      ...(openAtMost === undefined || stillAsked === 0
+        ? {}
+        : { openAtMost: Math.min(openAtMost, stillAsked) }),
+    };
     return of.sending;
   },
 
@@ -708,6 +742,30 @@ const answersAbout = (
   { answers = [] }: PersonWorld,
   letters: readonly LetterName[],
 ): readonly SaidToHaveGone[] => answers.filter((one) => isAmong(letters, one));
+
+/**
+ * Those of which nobody knows, with what helps to find them, and how many can have gone: every answer and
+ * reminder, and as many first letters as the day had room for.
+ */
+function openOf(
+  result: Partial<SendingEnded>,
+  letters: PersonWorld['letters'],
+  roomForFirst: number,
+): Pick<SendingEnded, 'open' | 'openAtMost'> | undefined {
+  const { mayHaveGone, open = [], went = [] } = result;
+  if (open.length === 0) return undefined;
+  const isFirst = ({ followUp }: LetterName) => followUp === undefined;
+  const first = open.filter(isFirst).length;
+  const firstLeft = Math.max(0, roomForFirst - went.filter(isFirst).length);
+  return {
+    openAtMost: mayHaveGone === 'one' ? 1 : open.length - first + Math.min(first, firstLeft),
+    ...result,
+    open: open.map((one) => {
+      const its = letters.find((letter) => sameLetter(letter, one));
+      return its === undefined ? one : { ...one, to: its.to, subject: its.subject };
+    }),
+  };
+}
 
 /** The last send, without the letters that somebody has taken out since. */
 function onlyWaiting({ letters, sending }: PersonWorld): PersonWorld['sending'] {

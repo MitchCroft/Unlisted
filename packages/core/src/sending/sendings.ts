@@ -1,5 +1,5 @@
 import type { AccessService, Actor } from '../access/authorise.js';
-import { asAuditEntryId } from '../audit/audit-entry.js';
+import { asAuditEntryId, type NewAuditEntry } from '../audit/audit-entry.js';
 import type { MailConnection } from '../credentials/credential-store.js';
 import { asJobId, asSendId, type PersonId, type SendId } from '../ids.js';
 import { connectedSettings } from '../mailbox/connected-mailbox.js';
@@ -10,6 +10,7 @@ import type { RequestRepository } from '../ports/request-repository.js';
 import type {
   Answer,
   AnswerResult,
+  AnswerToList,
   ApproveResult,
   JobToQueue,
   SendingRepository,
@@ -29,7 +30,13 @@ import {
 } from './fingerprints.js';
 import { canBeSetAside } from './goes-again.js';
 import { idOf } from './end-of-send.js';
-import { letterName, type ApprovedLetter, type LetterPart } from './sending.js';
+import {
+  FIRST_ANSWERS,
+  letterName,
+  type ApprovedLetter,
+  type LetterPart,
+  type Said,
+} from './sending.js';
 import { isAbout, listVersionShown } from './undone-decisions.js';
 
 export interface SendingsParts {
@@ -42,7 +49,10 @@ export interface SendingsParts {
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly remindersWait: Pick<RemindersWait, 'of'>;
   readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
-  readonly sendings: Pick<SendingRepository, 'approve' | 'answer' | 'find' | 'listUndone'>;
+  readonly sendings: Pick<
+    SendingRepository,
+    'approve' | 'answer' | 'answerList' | 'find' | 'listUndone'
+  >;
   readonly hash: TextHash;
   readonly clock: Clock;
   readonly ids: IdGenerator;
@@ -219,7 +229,7 @@ export class Sendings {
     personId: PersonId,
     { sendId, letters, said }: Omit<Answer, 'at'>,
   ): Promise<AnswerResponse> {
-    const { clock, ids, sendings } = this.parts;
+    const { clock, sendings } = this.parts;
     const refusal = await this.refusal(actor, personId);
     if (refusal !== undefined) return { ok: false, reason: refusal };
     const names = new Set(letters.map(letterName));
@@ -227,15 +237,55 @@ export class Sendings {
       personId,
       { sendId, letters: letters.map(idOf), said, at: clock.now() },
       this.newJob(actor),
-      {
-        id: asAuditEntryId(ids.newId()),
-        personId,
-        accountId: actor.accountId,
-        action: 'letters-in-doubt-answered',
-        details: { said, letters: names.size },
-      },
+      this.answeredEntry(actor, personId, said, names.size),
     );
     return result === 'answered' ? { ok: true } : { ok: false, reason: result };
+  }
+
+  /**
+   * What became of each letter of a list that nobody has said anything about yet: all of it counts, or nothing.
+   * Throws only the errors of the database.
+   */
+  async answerList(
+    actor: Actor,
+    personId: PersonId,
+    { sendId, about }: Omit<AnswerToList, 'at'>,
+  ): Promise<AnswerResponse> {
+    const refusal = await this.refusal(actor, personId);
+    if (refusal !== undefined) return { ok: false, reason: refusal };
+    const result = await this.parts.sendings.answerList(
+      personId,
+      {
+        sendId,
+        about: {
+          went: about.went.map(idOf),
+          'did-not-go': about['did-not-go'].map(idOf),
+          'cannot-tell': about['cannot-tell'].map(idOf),
+        },
+        at: this.parts.clock.now(),
+      },
+      this.newJob(actor),
+      FIRST_ANSWERS.filter((said) => about[said].length > 0).map((said) =>
+        this.answeredEntry(actor, personId, said, about[said].length),
+      ),
+    );
+    return result === 'answered' ? { ok: true } : { ok: false, reason: result };
+  }
+
+  /** Says nothing about the letters but how many there are. */
+  private answeredEntry(
+    { accountId }: Actor,
+    personId: PersonId,
+    said: Said,
+    letters: number,
+  ): NewAuditEntry {
+    return {
+      id: asAuditEntryId(this.parts.ids.newId()),
+      personId,
+      accountId,
+      action: 'letters-in-doubt-answered',
+      details: { said, letters },
+    };
   }
 
   /** The one that was shown. Undefined when it is not there any more, or is another one by now. */

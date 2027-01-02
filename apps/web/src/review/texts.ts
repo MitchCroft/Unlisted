@@ -1,4 +1,4 @@
-import type { RequestLine, SendStop, WhyNotSend } from '@unlisted/core';
+import type { OpenLetter, RequestLine, SendStop, WhyNotSend } from '@unlisted/core';
 import { texts as letterTexts, type LetterKind } from '../letters/texts.js';
 
 const { letters, companies } = letterTexts;
@@ -8,6 +8,9 @@ const these = (count: number) =>
 const NUMBERS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 /** At the start of a title. */
 const inWords = (count: number) => NUMBERS[count] ?? String(count);
+
+/** What helps to find a letter in a mailbox. Left out where it cannot be read. */
+type Findable = Pick<OpenLetter, 'to' | 'subject'>;
 
 /** What can be done about it, so that the page can lead there. */
 export type Way = 'mailbox' | 'details' | 'all-the-same' | 'take-out' | 'overview';
@@ -414,11 +417,22 @@ export const texts = {
   tryLater: 'Try again in a moment.',
 
   didItGo: (what: string) => `Did ${what} go?`,
-  didItGoText: 'Sending stopped before Unlisted could note whether it went.',
+  didItGoText: (count: number) =>
+    `Sending stopped before Unlisted could note whether ${count === 1 ? 'it' : 'they'} went.`,
   didItGoNoAnswer: 'The mail server stopped answering in the middle of it.',
   lookIntoSent: 'Look into the folder “Sent” of your mailbox.',
   ifThere:
     'If the letter is there, it went. If you send it again although it went, the company gets it twice.',
+  /** `at`: when sending began. */
+  itWasToGo: ({ to, subject }: Findable, at: string | undefined) =>
+    [
+      to === undefined
+        ? 'Its address cannot be read any more.'
+        : `It was to go to ${to}${subject === undefined ? '' : ` with the subject “${subject}”`}.`,
+      ...(at === undefined ? [] : [`Sending began ${at}.`]),
+    ].join(' '),
+  itCannot: 'By what Unlisted has noted, it cannot have gone.',
+  itWentAfterAll: 'Did it go all the same?',
   itWent: 'It went',
   itDidNot: 'It did not go',
   cannotTell: 'I cannot tell',
@@ -439,9 +453,88 @@ export const texts = {
       `Noted: the question about ${name} is closed. The letter comes up again to check.`,
   },
   notNoted: 'Your answer was not noted',
+  maybeNoted: 'Unlisted did not say whether your answer was noted',
+  maybeNotedNow: 'What you see now is up to date, so look at it before you answer once more.',
+  maybeNotedLater: 'Answer once more when there is a connection again. No answer counts twice.',
   onlyOwnerSays: 'Only whoever added this person can say so.',
 
+  // Several at once
+  whichWent: 'Which of these are in the folder “Sent” of your mailbox?',
+  /** For somebody who cannot answer. */
+  didTheyGo: (count: number) => `Did these ${String(count)} letters go?`,
+  /** `most`: undefined when nobody can tell. */
+  atMost: (most: number | undefined, count: number) =>
+    most === undefined
+      ? 'Unlisted cannot tell how many of them can have gone.'
+      : most === 0
+        ? 'By what Unlisted has noted, none of them can have gone. Look all the same.'
+        : most < count
+          ? `At most ${String(most)} of them can have gone.`
+          : count === 2
+            ? 'Both can have gone.'
+            : `All ${String(count)} can have gone.`,
+  tickThose: (since: string | undefined) =>
+    `Look there${since === undefined ? '' : ` at the letters from ${since} or later`}, and tick each one that you find. With one press, Unlisted notes that those went and the others did not.`,
+  inOrder:
+    'They stand here in the order in which they were to go. Most mailboxes show the newest first, so there it is the other way round.',
+  /** `company` got a letter for certain with the same send. */
+  noCopies: (company: string | undefined, count: number) =>
+    [
+      `Some mail providers keep no copy there of letters that a program sends, so ${count === 1 ? 'it' : 'one'} can have gone although it is not there.`,
+      company === undefined
+        ? 'If no letter from Unlisted is there at all, the folder cannot tell you.'
+        : `If the letter to ${company}, which went for certain, is not there either, the folder cannot tell you.`,
+      count === 1 ? 'Then say that you cannot tell.' : 'Then say that you are not sure.',
+    ].join(' '),
+  findIt: (kind: string, { to, subject }: Findable) =>
+    to === undefined && subject === undefined
+      ? `${kind}. Its address and subject cannot be read any more.`
+      : [
+          `${kind}${to === undefined ? '' : ` to ${to}`}.`,
+          ...(subject === undefined ? [] : [`Subject: ${subject}`]),
+        ].join(' '),
+  someUnsure: 'I am not sure about some of them',
+  othersUnsure: 'I am not sure about the others',
+  notSureAbout: (company: string) => `Not sure about ${company}`,
+  whenUnsure:
+    'A letter that you are not sure about goes nowhere by itself. You choose next what counts for it, and no other letter goes before that.',
+  noneWentAsk: 'None of them went…',
+  noteThem: (went: number, not: number, unsure: number) =>
+    `Note: ${[
+      ...(went === 0 ? [] : [`${String(went)} went`]),
+      ...(not === 0 ? [] : [`${String(not)} did not go`]),
+      ...(unsure === 0 ? [] : [`${String(unsure)} not sure`]),
+    ].join(', ')}`,
+  notedThem: (went: number, not: number, unsure: number) => {
+    const waits = not === 1 ? 'did not go and waits' : 'did not go and wait';
+    const all = [
+      ...(went === 0 ? [] : [`${letters(went)} went`]),
+      ...(not === 0 ? [] : [`${went === 0 ? letters(not) : String(not)} ${waits} with the others`]),
+      ...(unsure === 0 ? [] : [`you are not sure about ${String(unsure)}`]),
+    ];
+    return `Noted: ${[all.slice(0, -1).join(', '), ...all.slice(-1)].filter((part) => part !== '').join(', and ')}.`;
+  },
+  lookAgain: 'Look again',
+  noneWentTitle: (isUnsure: boolean) =>
+    isUnsure ? 'None of the others went?' : 'None of them went?',
+  noneWentYes: (isUnsure: boolean) => (isUnsure ? 'None of the others went' : 'None of them went'),
+  noneWentText: (count: number) =>
+    count === 1
+      ? 'It waits with the others, and goes when somebody presses Send the next time and says yes. If it went after all, the company gets it twice.'
+      : 'They wait with the others, and go when somebody presses Send the next time and says yes. If one of them went after all, the company gets it twice.',
+  /** `company` as for `noCopies`. */
+  noneWentNoCopies: (company: string | undefined) =>
+    `If ${company === undefined ? 'there is no letter from Unlisted in the folder “Sent” at all' : `the letter to ${company}, which went for certain, is not in the folder “Sent” either`}, look again and say that you are not sure. Your mail provider may keep no copies there.`,
+  moreThanCan: (count: number) => `Did ${String(count)} of them go?`,
+  moreThanCanText: (most: number) =>
+    most === 0
+      ? 'By what Unlisted has noted, none of them can have gone.'
+      : `By what Unlisted has noted, at most ${String(most)} of them can have gone.`,
+  maybeEarlier:
+    'You may see an earlier letter to the same company, so look at the day and the time. If you are sure, your answer counts.',
+
   telling: (name: string) => `Noting that the letter to ${name} went`,
+  tellingMany: (count: number) => `Noting that ${letters(count)} went`,
   tellingText: 'This takes a moment. Nothing else goes before it is done.',
   notTold: (name: string) => `Unlisted could not note that the letter to ${name} went`,
   notToldText:

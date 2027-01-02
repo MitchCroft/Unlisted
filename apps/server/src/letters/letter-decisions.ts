@@ -13,6 +13,8 @@ import {
   type AccessService,
   type Actor,
   type Answer,
+  type AnswerResponse,
+  type AnswerToList,
   type FormProblem,
   type Job,
   type JobArguments,
@@ -25,6 +27,7 @@ import {
   type RequestRepository,
   type RunAnswer,
   type SameTextBefore,
+  type SendId,
   type SendingRepository,
   type Sendings,
   type ShownOnPage,
@@ -40,7 +43,7 @@ import { lastSend, type LastSendParts } from './last-send.js';
 export interface LetterDecisionsParts {
   readonly access: Pick<AccessService, 'authorise'>;
   /** The only way to approve and to answer. */
-  readonly decide: Pick<Sendings, 'approve' | 'answer'>;
+  readonly decide: Pick<Sendings, 'approve' | 'answer' | 'answerList'>;
   readonly sendings: LastSendParts['sendings'] & Pick<SendingRepository, 'act'>;
   readonly requests: Pick<RequestRepository, 'load'>;
   readonly jobs: Pick<JobRepository, 'find' | 'listNewest'>;
@@ -56,8 +59,9 @@ export interface LetterDecisionsParts {
  */
 export const SENDS = { atOnce: 12, inMs: 60 * 60_000 } as const;
 /**
- * After a send that was cut off, somebody may have to answer for each letter by itself, and a day has about
- * 50. An answer sends nothing, and the job that it starts only reads and writes the folder.
+ * After a send that was cut off, somebody answers for all letters in one list. Of those that they cannot tell, they
+ * choose for each one what counts, and a day has about 50. An answer sends nothing, and the job that it starts only
+ * reads and writes the folder.
  */
 export const ANSWERS_ABOUT_LETTERS = { atOnce: 120, inMs: 60 * 60_000 } as const;
 
@@ -160,12 +164,33 @@ export class LetterDecisions {
     personId: PersonId,
     { sendId, ...about }: Omit<Answer, 'at' | 'sendId'> & { readonly sendId: string },
   ): Promise<Decided> {
+    return this.noted(actor, personId, sendId, (its) =>
+      this.parts.decide.answer(actor, personId, { ...about, sendId: its }),
+    );
+  }
+
+  /** The same for each letter of a list, in one step. It counts as one answer. */
+  async answerList(
+    actor: Actor,
+    personId: PersonId,
+    { about, sendId }: Pick<AnswerToList, 'about'> & { readonly sendId: string },
+  ): Promise<Decided> {
+    return this.noted(actor, personId, sendId, (its) =>
+      this.parts.decide.answerList(actor, personId, { about, sendId: its }),
+    );
+  }
+
+  private async noted(
+    actor: Actor,
+    personId: PersonId,
+    sendId: string,
+    answer: (sendId: SendId) => Promise<AnswerResponse>,
+  ): Promise<Decided> {
     const refusal = await this.unlessOwner(actor, personId);
     if (refusal !== undefined) return refusal;
     if (!CAN_BE_ID.test(sendId)) return LETTERS_CHANGED;
     return this.limited(this.answers, personId, async () => {
-      const given = { ...about, sendId: asSendId(sendId) };
-      const result = await this.parts.decide.answer(actor, personId, given);
+      const result = await answer(asSendId(sendId));
       if (result.ok) return result;
       if (result.reason === 'on-their-way') return ON_THEIR_WAY;
       return result.reason === 'look-again'

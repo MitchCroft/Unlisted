@@ -612,7 +612,7 @@ If it comes back, or more than one person has it, something else changed the dat
 
 If `reason` says that the mail server hung up during the sign-in, the most likely reason is a wrong password. Gmail does that on port 587. Port 465 was not tried. Unlisted cannot be sure, because a connection that breaks at that moment looks the same. Go to MAILBOX-02 first. In all other cases, this problem says nothing about the password.
 
-If a connection was lost while a letter was on its way, nobody knows whether that letter went. Unlisted then names the letter. Look into the folder of sent mail before you send it again.
+If a connection was lost while a letter was on its way, nobody knows whether that letter went. Unlisted then names the letter under "Check and send", with its address and subject. Look into the folder "Sent" of the mailbox before you answer. Some mail providers keep no copy there of letters that a program sends. If you know of one that went for certain and it is not there either, the folder cannot tell you: say that you cannot tell.
 
 **How to check.** Run this on the computer with Unlisted, with the server and port from the settings of the mailbox. For port 465 or 993, leave out `-starttls smtp`. Press Ctrl and C to end it.
 

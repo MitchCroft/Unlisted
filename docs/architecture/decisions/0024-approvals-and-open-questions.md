@@ -32,6 +32,13 @@ It does not look at the companies that are chosen. The adapter does that before 
 
 **If a letter is still open, the person is asked:** "It went", "It did not go" or "I cannot tell". After "I cannot tell" they choose: send it again, or count it as sent. That choice is not offered first, so that nobody takes it without having looked.
 
+**About several letters there is one question** (the owner's decision of 2 January 2027, #551): "Which of these are in the folder “Sent” of your mailbox?" Nothing is ticked before. One press notes those that are ticked as gone and the others as not gone. If none is ticked, the page asks once more. A letter that somebody says they are not sure about gets "I cannot tell", and then its own choice.
+
+- **All of it counts, or nothing** (`answerList`, `changesByList`). Each letter that the answer names has to be one that nobody has said anything about. Otherwise another window, another person or an earlier press was faster, nothing is saved, and the page says so and shows the newest state. A letter that the answer does not name stays open: the page leaves out those that upstream has recorded as sent while the folder is on hold.
+- **The page says how many of them can have gone at most** (`mostThatWent`): each answer and reminder, and as many first letters as the day had room for, less those that upstream has recorded. It is never too small as far as the app knows. What somebody only said, and what the mail server refused, takes nothing away from it. Where the stored numbers do not fit together, the page says that it cannot tell, and names no number.
+- **Somebody who ticks more than that is asked once more, and then believed.** What they see in their mailbox counts for more than a number of the app, which can be wrong after a restore.
+- They stand in the order in which upstream sends. So those that went are the first ones, apart from first letters for which the day had no room.
+
 | What is known                              | Writing letters, looking for replies                                       | Sending, changing the details, everything else |
 | ------------------------------------------ | -------------------------------------------------------------------------- | ---------------------------------------------- |
 | Nobody has said anything                   | stops                                                                      | stops                                          |
@@ -67,7 +74,8 @@ The text of a letter in doubt is deleted from `sending_letter` as soon as it is 
 
 ## What it costs
 
-- After a crash in the middle of a send, the person is asked about every letter of it that the record does not settle, not only about those of one batch.
+- After a crash in the middle of a send, the person is asked about every letter of it that the record does not settle, not only about those of one batch. They answer for all in one list.
+- The list is as good as the folder “Sent”. Some mail providers keep no copy there of letters that a program sends. The page says so, and names a letter that went for certain to compare with. Whoever cannot tell then chooses for each letter by itself.
 - Whoever has a letter in doubt cannot change their details at upstream until they have said something. New letters wait then too, because they would have the old details.
 - After a crash, two things have to be said: an admin says that the folder can be used ([0012](0012-no-job-on-another-copy.md)), and the owner of the person says what became of the letters.
 - A damaged row of a send stops the jobs of this person until it is repaired.
