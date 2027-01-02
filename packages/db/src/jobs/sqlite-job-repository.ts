@@ -12,7 +12,7 @@ import type {
   UntoldJob,
 } from '@unlisted/core';
 import { UnreadableJobError, asJobFailure, asJobId, asPersonId } from '@unlisted/core';
-import { and, eq, sql, type Column, type SQL } from 'drizzle-orm';
+import { and, desc, eq, sql, type Column, type SQL } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import * as schema from '../schema/sqlite.js';
 import { SqliteQueryError, damagedPlace } from '../sqlite-errors.js';
@@ -25,6 +25,8 @@ import {
   oneMore,
   queued,
   started,
+  toldOf,
+  toOrigin,
   unchanged,
   untold,
 } from './job-row.js';
@@ -141,15 +143,31 @@ export class SqliteJobRepository implements JobRepository {
 
   async listUntold(): Promise<readonly UntoldJob[]> {
     const rows = await this.db
-      .select({ id: readable(job.id), personId: job.personId, failure: readable(job.failure) })
+      .select({
+        id: readable(job.id),
+        personId: job.personId,
+        failure: readable(job.failure),
+        origin: readable(job.origin),
+      })
       .from(job)
       .where(untold(job))
       .orderBy(job.finishedAt);
-    return rows.map(({ id, personId, failure }) => ({
+    return rows.map(({ id, personId, failure, origin }) => ({
       id: asJobId(id),
       personId: asPersonId(personId),
       failure: asJobFailure(failure),
+      ...toOrigin(origin),
     }));
+  }
+
+  async lastTold(personId: PersonId, failure: JobFailure, now: Date): Promise<Date | undefined> {
+    const [row] = await this.db
+      .select({ at: job.toldAt })
+      .from(job)
+      .where(toldOf(personId, failure, now, job))
+      .orderBy(desc(job.toldAt))
+      .limit(1);
+    return row?.at ?? undefined;
   }
 
   async markTold(jobId: JobId, at: Date): Promise<void> {

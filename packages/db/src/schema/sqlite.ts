@@ -17,9 +17,11 @@ import type {
   DeliveryProblem,
   EventKind,
   EventSeverity,
+  HowOften,
   JobArguments,
   JobFailure,
   JobKind,
+  JobOrigin,
   JobState,
   News,
   LetterPart,
@@ -430,6 +432,8 @@ export const job = sqliteTable(
     state: text('state').$type<JobState>().notNull(),
     /** What the job is about: references and fingerprints, never text or personal data. */
     arguments: json('arguments').$type<JobArguments>().notNull().default({}),
+    /** `person`, or `schedule` for a job of the daily round. Any other word counts as `schedule`. */
+    origin: text('origin').$type<JobOrigin | 'person'>().notNull().default('person'),
     /** Null when the account has since been deleted. Such a job does not run. */
     requestedBy: text('requested_by').references(() => account.id, { onDelete: 'set null' }),
     createdAt: time('created_at').notNull(),
@@ -463,6 +467,10 @@ export const job = sqliteTable(
     uniqueIndex('job_one_running_per_person')
       .on(table.personId)
       .where(sql`${table.state} = 'running'`),
+    /** So nobody waits behind the rounds of others, whatever process asks. */
+    uniqueIndex('job_one_open_of_schedule')
+      .on(table.origin)
+      .where(sql`${table.origin} = 'schedule' and ${table.state} in ('queued', 'running')`),
   ],
 );
 
@@ -844,6 +852,52 @@ export const mailboxLook = sqliteTable('mailbox_look', {
   /** When the owner said that they looked themselves. The next look empties it. */
   lookedMyselfAt: time('looked_myself_at'),
 });
+
+/** Where the daily round of a person stands (`Round` in core). Only `ScheduleRepository` uses it. */
+export const personSchedule = sqliteTable('person_schedule', {
+  personId: text('person_id')
+    .primaryKey()
+    .references(() => person.id, { onDelete: 'cascade' }),
+  /** The minute of the day at which it begins. Drawn once. */
+  minute: integer('minute').notNull(),
+  /** Days such as `2026-12-29`, where the app runs. */
+  begunOn: text('begun_on').notNull(),
+  begunThatDay: integer('begun_that_day').notNull(),
+  wroteNewOn: text('wrote_new_on').notNull(),
+  /** The job that it is at. No foreign key: a round whose job is gone is over. */
+  jobId: text('job_id'),
+  /** Since when the clock is behind `begunOn`. */
+  behindSince: text('behind_since'),
+  /** One more with each change, so that two processes never both begin a round. */
+  version: integer('version').notNull(),
+});
+
+/** What an admin chose for the whole app. It has one row at most, with the id `app`. */
+export const appSetting = sqliteTable('app_setting', {
+  id: text('id').primaryKey(),
+  /** How often the daily round comes. Nobody can change it yet (#24). */
+  howOften: text('how_often').$type<HowOften>().notNull(),
+});
+
+/**
+ * Requests about which the removal tool named a mail that it did not act on. A later look does not name it again,
+ * so this is kept from the first one on, and nothing takes it away yet (#24).
+ */
+export const requestDoubt = sqliteTable(
+  'request_doubt',
+  {
+    personId: text('person_id')
+      .notNull()
+      .references(() => person.id, { onDelete: 'cascade' }),
+    /** Upstream's reference. No foreign key, because the stored requests are replaced after each job. */
+    requestRef: text('request_ref').notNull(),
+    /** When the look began that named the first one. */
+    since: time('since').notNull(),
+  },
+  (table) => [
+    primaryKey({ name: 'request_doubt_pk', columns: [table.personId, table.requestRef] }),
+  ],
+);
 
 /** An answer that somebody pasted, until its job has given it to upstream. The job only names the id. */
 export const pastedReply = sqliteTable(

@@ -165,9 +165,9 @@ export const texts = {
   // Without a mailbox, because somebody chose that
   byHand: {
     owner:
-      'You send every letter yourself. So Unlisted reads no replies, and writes no reminders by itself. When a company answers, add the answer to its request.',
+      'You send every letter yourself, so Unlisted reads no replies. When a company answers, add the answer to its request. Otherwise Unlisted writes a reminder after some weeks, which you send too.',
     others:
-      'Every letter is sent by hand here. So Unlisted reads no replies, and writes no reminders by itself.',
+      'Every letter is sent by hand here, so Unlisted reads no replies. It writes a reminder when no answer was added after some weeks.',
     onlyOwner: (name: string) => `Only whoever added ${name} can change that.`,
     change: 'Change how letters go',
   },
@@ -179,6 +179,10 @@ export const texts = {
     {
       first: 'The companies answer.',
       rest: 'Many take weeks. The answers come to your mail, and you add each of them to its request.',
+    },
+    {
+      first: 'If a company says nothing,',
+      rest: 'a reminder is written after some weeks. You check it, and send it too.',
     },
   ],
 

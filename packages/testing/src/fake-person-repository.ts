@@ -115,6 +115,13 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     return Promise.resolve(structuredClone({ ...known.person, consent: thatCounts(known) }));
   }
 
+  /** Everybody whose set-up is finished, in the order of their ids. */
+  listSetUp(): readonly { readonly id: PersonId; readonly owner: AccountId }[] {
+    return [...this.people]
+      .flatMap(([id, { owner, person }]) => (person.isSetUp ? [{ id, owner }] : []))
+      .sort((a, b) => (a.id < b.id ? -1 : 1));
+  }
+
   listFor(accountId: AccountId): Promise<ListedPeople> {
     const ids = this.idsWhere(
       ({ owner }, id) => owner === accountId || this.grants.has(`${id}|${accountId}`),

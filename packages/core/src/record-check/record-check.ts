@@ -196,6 +196,7 @@ export class RecordCheck {
         },
         failAbandoned: (job, at, failure) => queue.failAbandoned(job, at, failure),
         listUntold: () => queue.listUntold(),
+        lastTold: (personId, failure, now) => queue.lastTold(personId, failure, now),
         markTold: (jobId, at) => queue.markTold(jobId, at),
       },
     };

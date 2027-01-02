@@ -58,6 +58,8 @@ export class FakeReplyRepository implements ReplyRepository {
   private readonly stored = new Map<ReplyId, Stored>();
   private readonly lookedAt = new Map<PersonId, ReadonlyMap<string, Asked>>();
   private readonly doubted = new Map<PersonId, ReadonlySet<RequestRef>>();
+  /** As `request_doubt`, where a doubt stays. */
+  private readonly doubts = new Map<PersonId, Map<RequestRef, Date>>();
   private readonly texts = new Map<PersonId, ReplyTexts | 'damaged'>();
   private readonly times = new Map<PersonId, KeptFor | 'damaged'>();
   private readonly people: ReadonlySet<PersonId> | undefined;
@@ -72,6 +74,7 @@ export class FakeReplyRepository implements ReplyRepository {
     this.deleted.add(personId);
     this.lookedAt.delete(personId);
     this.doubted.delete(personId);
+    this.doubts.delete(personId);
     for (const [id] of this.of(personId)) this.stored.delete(id);
     return this;
   }
@@ -212,11 +215,20 @@ export class FakeReplyRepository implements ReplyRepository {
     for (const [id, stored] of added) this.stored.set(id, stored);
     const doubted = new Set([...(this.doubted.get(personId) ?? []), ...(read?.doubted ?? [])]);
     this.doubted.set(personId, doubted);
+    const doubts = this.doubts.get(personId) ?? new Map<RequestRef, Date>();
+    if (read !== undefined) {
+      for (const ref of read.doubted) if (!doubts.has(ref)) doubts.set(ref, read.at);
+    }
+    this.doubts.set(personId, doubts);
     const why = this.texts.get(personId) === 'nothing' ? OFF : 'not-fetched';
     for (const its of this.waiting(personId)) {
       if (doubted.has(its.reply.ref)) this.stored.set(its.reply.id, without(its, why));
     }
     return [...added.keys()];
+  }
+
+  listDoubts(personId: PersonId): Promise<ReadonlyMap<RequestRef, Date>> {
+    return Promise.resolve(new Map(this.doubts.get(personId)));
   }
 
   listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {

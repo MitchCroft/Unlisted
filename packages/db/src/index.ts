@@ -12,5 +12,6 @@ export * from './people/index.js';
 export * from './reading/index.js';
 export * from './replies/index.js';
 export * from './requests/index.js';
+export * from './schedule/index.js';
 export * from './sendings/index.js';
 export * from './sessions/index.js';

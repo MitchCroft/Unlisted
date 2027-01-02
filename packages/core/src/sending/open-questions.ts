@@ -17,8 +17,10 @@ const FAILED: JobResult = { outcome: 'failed', failure: 'letters-in-doubt' };
 
 /** What keeps each job from starting. A kind that is not here is kept by every letter in doubt. */
 const KEPT_BY: Readonly<Partial<Record<Job['kind'], readonly InDoubt[]>>> = {
-  // These may go on once the person has said something. `prepare` is told which letters may have gone.
+  // These may go on once the person has said something. `prepare` is told which letters may have gone,
+  // and `chase` writes no letter that waited before.
   prepare: ['open'],
+  chase: ['open'],
   read_replies: ['open'],
 };
 const ALL: readonly InDoubt[] = ['open', 'cannot-tell', 'to-mark'];

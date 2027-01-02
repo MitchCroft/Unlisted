@@ -1,6 +1,15 @@
 import { asAccountId, asJobFailure, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
-import type { AccountId, Job, JobClaim, JobEnd, JobFailure, NewJob } from '@unlisted/core';
-import { and, desc, eq, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
+import type {
+  AccountId,
+  Job,
+  JobClaim,
+  JobEnd,
+  JobFailure,
+  JobOrigin,
+  NewJob,
+  PersonId,
+} from '@unlisted/core';
+import { and, between, desc, eq, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
@@ -57,10 +66,24 @@ export const nextInTurn = (except: readonly string[], lock?: SQL): SQL => sql`(
   ${lock}
 )`;
 
+/** What `job.origin` holds. */
+export type StoredOrigin = JobOrigin | 'person';
+
+/**
+ * Whatever is not known to come from a person counts as from the schedule, which may do less: a word that is
+ * damaged must not let more happen.
+ */
+export const toOrigin = (stored: unknown): Pick<Job, 'origin'> =>
+  stored === 'person' ? {} : { origin: 'schedule' };
+
 /** Every new row comes from here, so nothing is saved that `checkJobArguments` refuses. */
-export function queued(job: NewJob): NewJob & { state: 'queued'; sequence: SQL<number> } {
+export function queued({ origin, ...job }: NewJob): Omit<NewJob, 'origin'> & {
+  origin: StoredOrigin;
+  state: 'queued';
+  sequence: SQL<number>;
+} {
   checkJobArguments(job.arguments);
-  return { ...job, state: 'queued', sequence: nextSequence };
+  return { ...job, origin: origin ?? 'person', state: 'queued', sequence: nextSequence };
 }
 
 /** Both databases write the row again, also when no value in it changes. */
@@ -107,6 +130,20 @@ export const untold = ({
 }: Readonly<Record<'failure' | 'toldAt', Column>>): SQL | undefined =>
   and(isNotNull(failure), isNull(toldAt));
 
+/** The jobs of `JobRepository.lastTold`. SQLite sorts a text behind every number, so a damaged time is not in it. */
+export const toldOf = (
+  personId: PersonId,
+  failure: JobFailure,
+  now: Date,
+  its: Readonly<Record<'personId' | 'origin' | 'failure' | 'toldAt', Column>>,
+): SQL | undefined =>
+  and(
+    eq(its.personId, personId),
+    eq(its.origin, 'schedule'),
+    eq(its.failure, failure),
+    between(its.toldAt, new Date(0), now),
+  );
+
 /** The newest first. What was asked for at the same moment is in the order in which it goes. */
 export const newestFirst = ({
   createdAt,
@@ -125,6 +162,7 @@ export function fromRow(row: Row): Job {
     kind: row.kind,
     state: row.state,
     arguments: row.arguments,
+    ...toOrigin(row.origin),
     requestedBy: row.requestedBy === null ? undefined : asAccountId(row.requestedBy),
     createdAt: row.createdAt,
     startedAt: row.startedAt ?? undefined,

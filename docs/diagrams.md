@@ -26,6 +26,39 @@ flowchart TD
   upstream --> folders
 ```
 
+## The daily round
+
+What the app does by itself for each person, as far as it goes today. Nothing in it sends. The rules are in [design.md](design.md#3-job-cycle).
+
+```mermaid
+flowchart TD
+  due["The minute of the person has come,<br/>or a round was missed"]
+  may{"May the owner manage the person,<br/>no letter in doubt, not on hold?"}
+  wait["Wait, and look again in 10 minutes"]
+  mailbox{"Mailbox connected?"}
+  look["Look for replies"]
+  over["The round is over until the next day"]
+  agreed{"Agreed to the details?"}
+  week{"A week since the last<br/>letters to new companies?"}
+  new["Write letters to new companies,<br/>and reminders if the look got to its end<br/>or the person sends by hand"]
+  remind["Write the reminders that are due"]
+  check["All of it waits for a yes"]
+  due --> may
+  may -- no --> wait
+  may -- yes --> mailbox
+  mailbox -- yes --> look
+  look -- "got to its end, or only the mailbox was the reason" --> agreed
+  look -- "failed or cut off" --> over
+  mailbox -- no --> agreed
+  agreed -- no --> over
+  agreed -- yes --> week
+  week -- yes --> new
+  week -- "no, and the look got to its end or the person sends by hand" --> remind
+  week -- "no, and the mailbox could not be read" --> over
+  new --> check
+  remind --> check
+```
+
 ## Request lifecycle
 
 State names in brackets are upstream's; the labels are what people see. The full table, with the note that each waiting request carries, is in [design.md](design.md#state-mapping).

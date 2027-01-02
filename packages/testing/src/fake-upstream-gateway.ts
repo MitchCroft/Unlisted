@@ -27,6 +27,7 @@ import {
   type PrepareResult,
   type ReadRepliesResult,
   type ReminderProgress,
+  type RemindersToWrite,
   type RequestRef,
   type SendOptions,
   type SendResult,
@@ -40,6 +41,8 @@ import {
   type WaitingForm,
   type WaitingLetter,
   type WentLine,
+  type WrittenReminders,
+  whyKeptBack,
 } from '@unlisted/core';
 import { FakeClock } from './fake-clock.js';
 
@@ -211,6 +214,24 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       takenOut: takenOut.length,
       notTakenOut: inDoubt.map(({ ref }) => ref),
     };
+  }
+
+  async writeReminders(
+    personId: PersonId,
+    { keptBack }: RemindersToWrite,
+    stop: StopSignal,
+  ): Promise<WrittenReminders> {
+    const person = await this.begin('writeReminders', personId, stop);
+    profileOf(person);
+    const now = this.clock.now();
+    const late = person.requests.filter(
+      (request) => isLate(request, now) && whyKeptBack(keptBack, request.ref) === undefined,
+    );
+    for (const request of late) remind(person, request, now);
+    for (const letter of person.followUps.filter((each) => isKeptBack(keptBack, each))) {
+      setAside(person, letter);
+    }
+    return { reminders: late.length };
   }
 
   /** Upstream takes a broker back by a part of the name, so this one can have to stay left out. */

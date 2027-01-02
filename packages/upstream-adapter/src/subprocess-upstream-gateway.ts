@@ -11,6 +11,7 @@ import type {
   PrepareOptions,
   PrepareResult,
   ReadRepliesResult,
+  RemindersToWrite,
   RequestRef,
   SendOptions,
   SendResult,
@@ -19,10 +20,11 @@ import type {
   UpstreamGateway,
   UpstreamRecord,
   WaitingForm,
+  WrittenReminders,
 } from '@unlisted/core';
 import { addReply, listForms, markSent, reportForm, setAside } from './gateway/decisions.js';
 import { OpenedFolder, PersonJob, type GatewayParts } from './gateway/job.js';
-import { prepare } from './gateway/prepare.js';
+import { prepare, writeReminders } from './gateway/prepare.js';
 import { readRecord } from './gateway/read-record.js';
 import { readReplies } from './gateway/read-replies.js';
 import { sendQueued } from './gateway/send.js';
@@ -54,6 +56,13 @@ export class SubprocessUpstreamGateway implements UpstreamGateway {
     onWritten?: LettersWritten,
   ): Promise<PrepareResult> {
     return prepare(await this.jobFor(personId, stop), what, onWritten);
+  }
+  async writeReminders(
+    personId: PersonId,
+    what: RemindersToWrite,
+    stop: StopSignal,
+  ): Promise<WrittenReminders> {
+    return writeReminders(await this.jobFor(personId, stop), what);
   }
   async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {
     return setAside(await this.jobFor(personId, stop), shown);

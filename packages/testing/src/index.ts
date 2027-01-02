@@ -18,6 +18,7 @@ export * from './fake-reply-text-reader.js';
 export * from './fake-request-repository.js';
 export * from './fake-sending-repository.js';
 export * from './fake-timers.js';
+export * from './fake-schedule-repository.js';
 export * from './fake-waiting-form-repository.js';
 export * from './kill-steps.js';
 export * as mailboxWorld from './mailbox-world.js';

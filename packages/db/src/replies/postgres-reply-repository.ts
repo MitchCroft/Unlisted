@@ -53,6 +53,7 @@ import {
   keptForColumn,
   keptForIn,
   marksOf,
+  doubtRows,
   marksToKeep,
   notDone,
   replyRows,
@@ -64,11 +65,12 @@ import {
   toReplyTexts,
   whatToPaste,
   whatToSave,
+  toDoubts,
   withDoubt,
   withoutText,
 } from './reply-row.js';
 
-const { person, reply, seenMail } = schema;
+const { person, reply, requestDoubt, seenMail } = schema;
 
 const CONTENT = sql`(${reply.sender} is not null or ${reply.subject} is not null or ${reply.text} is not null)`;
 const SUMMARY = {
@@ -141,6 +143,9 @@ export class PostgresReplyRepository implements ReplyRepository {
           .values(marks.map((mail) => ({ personId, mail, ...notDone })))
           .onConflictDoNothing();
       }
+      for (const rows of inPortions(doubtRows(personId, read))) {
+        await tx.insert(requestDoubt).values(rows).onConflictDoNothing();
+      }
       const [last] = await tx
         .select({ number: sql<number | null>`max(${reply.number})` })
         .from(reply)
@@ -169,6 +174,14 @@ export class PostgresReplyRepository implements ReplyRepository {
       }
       return added;
     }, COMMITTED);
+  }
+
+  async listDoubts(personId: PersonId): Promise<ReadonlyMap<RequestRef, Date>> {
+    const rows = await this.db
+      .select({ requestRef: requestDoubt.requestRef, since: requestDoubt.since })
+      .from(requestDoubt)
+      .where(eq(requestDoubt.personId, personId));
+    return toDoubts(rows);
   }
 
   async listWithoutText(personId: PersonId): Promise<readonly ReplyWithoutText[]> {

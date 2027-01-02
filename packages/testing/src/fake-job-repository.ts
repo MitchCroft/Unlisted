@@ -24,7 +24,7 @@ interface Entry {
   mark: string;
   beat: number;
   /** Somebody was told that it failed. */
-  isTold: boolean;
+  toldAt: Date | undefined;
 }
 
 /**
@@ -77,7 +77,7 @@ export class FakeJobRepository implements JobRepository, OpenJobs {
       failure: undefined,
     };
     const sequence = this.nextSequence();
-    this.entries.set(job.id, { job: waiting, sequence, mark: '', beat: 0, isTold: false });
+    this.entries.set(job.id, { job: waiting, sequence, mark: '', beat: 0, toldAt: undefined });
     await Promise.resolve();
   }
 
@@ -160,18 +160,35 @@ export class FakeJobRepository implements JobRepository, OpenJobs {
     const endOf = ({ finishedAt }: Job): number => finishedAt?.getTime() ?? 0;
     return Promise.resolve(
       [...this.entries.values()]
-        .filter(({ isTold }) => !isTold)
+        .filter(({ toldAt }) => toldAt === undefined)
         .map(({ job }) => job)
         .sort((a, b) => endOf(a) - endOf(b))
-        .flatMap(({ id, personId, failure }) =>
-          failure === undefined ? [] : [{ id, personId, failure }],
+        .flatMap(({ id, personId, failure, origin }) =>
+          failure === undefined
+            ? []
+            : [{ id, personId, failure, ...(origin === undefined ? {} : { origin }) }],
         ),
     );
   }
 
-  markTold(jobId: JobId): Promise<void> {
+  lastTold(personId: PersonId, failure: JobFailure, now: Date): Promise<Date | undefined> {
+    const times = this.entriesOf(personId)
+      .filter(({ job }) => job.origin === 'schedule' && job.failure === failure)
+      .flatMap(({ toldAt }) => (toldAt === undefined || toldAt > now ? [] : [toldAt]));
+    return Promise.resolve(times.sort((a, b) => b.getTime() - a.getTime())[0]);
+  }
+
+  /** What the database refuses: a second job of the schedule that waits or runs, whoever it is for. */
+  hasOpenOfSchedule(): boolean {
+    return [...this.entries.values()].some(
+      ({ job: { origin, state } }) =>
+        origin === 'schedule' && (state === 'queued' || state === 'running'),
+    );
+  }
+
+  markTold(jobId: JobId, at: Date): Promise<void> {
     const entry = this.entries.get(jobId);
-    if (entry !== undefined) entry.isTold = true;
+    if (entry !== undefined) entry.toldAt ??= at;
     return Promise.resolve();
   }
 

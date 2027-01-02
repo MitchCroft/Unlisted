@@ -12,7 +12,7 @@ import type {
   UntoldJob,
 } from '@unlisted/core';
 import { asJobFailure, asJobId, asPersonId } from '@unlisted/core';
-import { and, eq, sql, type SQL } from 'drizzle-orm';
+import { and, desc, eq, sql, type SQL } from 'drizzle-orm';
 import { PostgresQueryError } from '../postgres-errors.js';
 import type { PostgresDatabase } from '../postgres.js';
 import * as schema from '../schema/postgres.js';
@@ -25,6 +25,8 @@ import {
   oneMore,
   queued,
   started,
+  toldOf,
+  toOrigin,
   unchanged,
   untold,
 } from './job-row.js';
@@ -114,15 +116,26 @@ export class PostgresJobRepository implements JobRepository {
 
   async listUntold(): Promise<readonly UntoldJob[]> {
     const rows = await this.db
-      .select({ id: job.id, personId: job.personId, failure: job.failure })
+      .select({ id: job.id, personId: job.personId, failure: job.failure, origin: job.origin })
       .from(job)
       .where(untold(job))
       .orderBy(job.finishedAt);
-    return rows.map(({ id, personId, failure }) => ({
+    return rows.map(({ id, personId, failure, origin }) => ({
       id: asJobId(id),
       personId: asPersonId(personId),
       failure: asJobFailure(failure),
+      ...toOrigin(origin),
     }));
+  }
+
+  async lastTold(personId: PersonId, failure: JobFailure, now: Date): Promise<Date | undefined> {
+    const [row] = await this.db
+      .select({ at: job.toldAt })
+      .from(job)
+      .where(toldOf(personId, failure, now, job))
+      .orderBy(desc(job.toldAt))
+      .limit(1);
+    return row?.at ?? undefined;
   }
 
   async markTold(jobId: JobId, at: Date): Promise<void> {

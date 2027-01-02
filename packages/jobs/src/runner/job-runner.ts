@@ -1,4 +1,4 @@
-import { UnreadableJobError, checkJobArguments, jobFailureOf } from '@unlisted/core';
+import { UnreadableJobError, checkJobArguments, isInARound, jobFailureOf } from '@unlisted/core';
 import type {
   AccessDecision,
   AccessService,
@@ -336,6 +336,10 @@ export class JobRunner {
       return this.notStarted(held, 'an earlier job of the same person goes on in this app');
     }
     if (this.stopping) return this.notStarted(held, 'the app is stopping');
+    // Whatever is stored, the app sends nothing by itself.
+    if (job.origin !== undefined && !isInARound(job.kind)) {
+      return this.notStarted(held, 'nobody asked for it, and the app does not do that by itself');
+    }
     const handler = Object.hasOwn(handlers, job.kind) ? handlers[job.kind] : undefined;
     if (handler === undefined) {
       return this.notStarted(held, 'this version of the app has no handler for its kind');

@@ -17,6 +17,7 @@ import {
   type UpstreamGateway,
   type UpstreamRecord,
   type WaitingForm,
+  type WrittenReminders,
 } from '@unlisted/core';
 import { SUPPORTED_UPSTREAM_VERSIONS, isSupportedUpstreamVersion } from '../supported-versions.js';
 import type { InstalledVersionReader } from './installed-version.js';
@@ -66,6 +67,14 @@ export class VersionCheckedGateway implements UpstreamGateway {
     const [, , stop] = given;
     await this.requireSupportedVersion(stop);
     return this.inner.prepare(...given);
+  }
+
+  async writeReminders(
+    ...given: Parameters<UpstreamGateway['writeReminders']>
+  ): Promise<WrittenReminders> {
+    const [, , stop] = given;
+    await this.requireSupportedVersion(stop);
+    return this.inner.writeReminders(...given);
   }
 
   async setAside(personId: PersonId, shown: ShownLetter, stop: StopSignal): Promise<void> {

@@ -49,6 +49,15 @@ For somebody who runs the app at home, with Docker. A longer guide for beginners
 
 The usual settings are in `.env`, and `.env.example` explains them. After a change, run `docker compose up -d` again.
 
+## What Unlisted does by itself each day
+
+Once a day, and for each person at another time between 8:00 and 20:00, Unlisted looks for replies and writes the reminders that are due. Once a week it also writes to companies that got no letter yet. **It sends none of them by itself:** they wait until somebody has checked them.
+
+- It goes by the time zone in `UNLISTED_TIME_ZONE` in `.env`, for example `Europe/London`. Without that, it is UTC.
+- After you switch on a version with this for the first time, the first round comes the next day.
+- If the app was off for days, one round comes at once. Keep the app on during the day, otherwise some days have none.
+- The log says with each step which person it was, by their id, and why a round waits or ended. If something is wrong, it has the code [JOB-12](wiki/troubleshooting.md#job-12-the-daily-round-does-not-come-or-cannot-go-on).
+
 ## Let others in
 
 Everybody gets an account of their own. Unlisted shows nobody the letters and replies of others, also not an admin. An admin could still get into an account with [a link for a new password](#when-somebody-does-not-know-their-password), and its owner would notice. So make only those an admin whom all of you trust.

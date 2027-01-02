@@ -128,6 +128,7 @@ export class ReadReplies implements JobHandler {
       this.repliesIn(record, stopped === undefined ? 'later' : undefined),
       stopped === undefined
         ? {
+            at: startedAt,
             toFetch: record.mailRead.filter((mailId) => !isOld.has(mailId)),
             doubted: unconfirmed.flatMap(({ ref }) => (ref === undefined ? [] : [ref])),
           }

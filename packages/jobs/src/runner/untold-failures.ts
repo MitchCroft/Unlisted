@@ -1,15 +1,31 @@
-import type { Clock, Events, JobId, JobRepository, Logger, UntoldJob } from '@unlisted/core';
+import type {
+  Clock,
+  EventPayload,
+  Events,
+  JobId,
+  JobRepository,
+  Logger,
+  PersonId,
+  UntoldJob,
+} from '@unlisted/core';
 import type { AnswerLimit } from './answer-limit.js';
 import { describeError } from './describe-error.js';
 
 /** Who is near the person, whose they are, what each of them may do, and the message. */
 const QUESTIONS = 4;
 
+/**
+ * A failed job of the daily round is told of once in a week, for each person and each reason: a mail server that
+ * is away for some days would bring the same message every day. A little less, because a round does not begin at
+ * exactly the same moment each time.
+ */
+const SAME_AGAIN_AFTER_MS = (7 * 24 - 12) * 60 * 60_000;
+
 /** With SQLite each one keeps the whole app waiting for some milliseconds. */
 const AT_MOST_IN_A_ROUND = 100;
 
 /**
- * Raises `job_failed` for every failed job, however it ended and whichever process ended it. The database
+ * Raises `job_failed` for every failed job (of the daily round, once a week for the same reason), however it ended and whichever process ended it. The database
  * remembers for which jobs that is still to do, so a crash or an outage in between loses none. It has only
  * one message for each job, so two processes can do this at the same moment, and it can be done again after
  * an answer was lost (docs/architecture/decisions/0023-why-a-job-failed.md).
@@ -24,7 +40,7 @@ export class UntoldFailures {
   private readonly wentWrong = new Set<JobId>();
 
   constructor(
-    private readonly repository: Pick<JobRepository, 'listUntold' | 'markTold'>,
+    private readonly repository: Pick<JobRepository, 'listUntold' | 'lastTold' | 'markTold'>,
     private readonly events: Pick<Events, 'raise'>,
     private readonly clock: Clock,
     private readonly logger: Logger,
@@ -61,12 +77,31 @@ export class UntoldFailures {
     return [...untold.filter(({ id }) => !this.wentWrong.has(id)), ...again];
   }
 
-  private async tellOf({ id, personId, failure }: UntoldJob): Promise<void> {
+  private async tellOf({ id, origin, personId, failure }: UntoldJob): Promise<void> {
+    const before = origin && (await this.toldLately(personId, failure));
+    if (before !== undefined) {
+      // That message stands for this job too. With its time, and not with this one, the next comes after a week.
+      await this.answers.ask(() => this.repository.markTold(id, before));
+      return;
+    }
+    const payload: EventPayload<'job_failed'> = {
+      reason: failure,
+      ...(origin === undefined ? {} : { byItself: true }),
+    };
     await this.answers.ask(
-      () => this.events.raise(personId, id, [{ kind: 'job_failed', payload: { reason: failure } }]),
+      () => this.events.raise(personId, id, [{ kind: 'job_failed', payload }]),
       QUESTIONS,
     );
     await this.answers.ask(() => this.repository.markTold(id, this.clock.now()));
+  }
+
+  private async toldLately(
+    personId: PersonId,
+    failure: UntoldJob['failure'],
+  ): Promise<Date | undefined> {
+    const now = this.clock.now();
+    const last = await this.answers.ask(() => this.repository.lastTold(personId, failure, now));
+    return last && now.getTime() - last.getTime() < SAME_AGAIN_AFTER_MS ? last : undefined;
   }
 
   private report(what: string, error: unknown, about: Readonly<Record<string, string>> = {}): void {
