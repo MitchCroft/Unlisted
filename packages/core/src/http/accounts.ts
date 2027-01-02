@@ -3,7 +3,9 @@ import { route } from './route.js';
 import { object, oneOf } from './shape.js';
 
 /** One account, for an admin. Whom it looks after is not said, and not how many they are. */
-export type AccountAnswer = ListedAccount;
+export interface AccountAnswer extends Omit<ListedAccount, 'id'> {
+  readonly id: string;
+}
 
 export interface AccountsAnswer {
   /** The one who asks is among them. In no order. */

@@ -56,6 +56,7 @@ export function placesOf({ id }: PersonLine, known?: Known): readonly Place[] {
 export const nameOfGroup = (group: Group): string =>
   group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
+export const ACCOUNTS = '/admin/accounts';
 export const ON_HOLD = '/admin/on-hold';
 export const SIGN_IN = '/admin/sign-in';
 export const SERVERS = '/admin/servers';
@@ -66,6 +67,7 @@ export const START_CHECK = '/admin/start-check';
 export const footOf = ({ role }: WhoIsSignedIn): readonly Place[] => [
   ...(role === 'admin'
     ? ([
+        { href: ACCOUNTS, label: texts.accounts, icon: 'people', top: true },
         { href: SIGN_IN, label: texts.signingIn, icon: 'key', top: true },
         { href: SERVERS, label: texts.servers, icon: 'server', top: true },
         { href: ON_HOLD, label: texts.onHold, icon: 'stopped', top: true },

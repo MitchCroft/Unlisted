@@ -24,6 +24,7 @@ export const texts = {
   companies: 'Companies',
   unknownGroup: 'State not known',
   start: 'Start',
+  accounts: 'Accounts',
   onHold: 'On hold',
   signingIn: 'Signing in',
   servers: 'Servers',

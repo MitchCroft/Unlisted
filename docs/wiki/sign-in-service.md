@@ -134,7 +134,7 @@ An account that somebody got by signing in with the service has no password here
 
 They press "Choose a password", sign in at the service once more, and choose one within 5 minutes. They are signed out everywhere else by that. Unlisted takes the password only if the service says that the same person has just signed in. So it is not enough to find an open browser.
 
-**Somebody who is taken out of a group at the service can go on with such a password.** Disable their account in Unlisted as well. If the service alone is to decide, set `PASSWORD_SIGN_IN` to `false`. Then nobody can choose one.
+**Somebody who is taken out of a group at the service can go on with such a password.** Disable their account in Unlisted as well: an admin opens **Accounts**, chooses it, and presses **Switch this account off**. If the service alone is to decide, set `PASSWORD_SIGN_IN` to `false`. Then nobody can choose one.
 
 If it does not work, the page shows the code `SIGNIN-17`, and [the page about problems](troubleshooting.md#signin-17-somebody-could-not-choose-a-first-password) says what to do. Some services do not say when somebody signed in, and then it cannot work.
 

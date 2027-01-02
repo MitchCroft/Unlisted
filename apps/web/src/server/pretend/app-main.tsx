@@ -32,6 +32,7 @@ import {
   run,
   waitingLetter,
   type PersonWorld,
+  type World,
 } from './world.js';
 
 /*
@@ -50,6 +51,8 @@ import {
  * `companies=900` gives Zoe so many, none of them with `companies=0`. `work` is `running`, `held`, or a
  * reason why nothing goes on, such as `no-mailbox`. `on-hold` is the reason on the page of the admins, such as
  * `cut-off`, or several with commas between, each of another person.
+ * With `accounts`, one more of them is an admin, and there are some of each kind. `group` lets a group of the
+ * service say who is an admin.
  * `servers` has some mail servers that an admin allowed, one of which cannot be read.
  * `written=44` says how many letters there are while `work=running`. `check=data` has something wrong there on
  * the page with the settings (`/admin/start-check`), and `check=limits` something that could be better, as `check=large` does.
@@ -187,6 +190,8 @@ if (reasons !== null) {
     });
   });
 }
+if (asked.has('group')) pretend.world.adminGroup = 'unlisted-admins';
+if (asked.has('accounts')) giveAccounts(pretend.world);
 if (asked.has('servers')) {
   const host = 'mail.example.org';
   pretend.world.allowedServers = {
@@ -390,6 +395,21 @@ const draw = (time: number): void => {
   );
 };
 draw(0);
+
+function giveAccounts(world: World): void {
+  const more = (
+    [
+      ['Alexandra Constantinopoulos-Example', 'admin', 'active', ['password', 'service']],
+      ['Mia Example', 'user', 'active', ['service']],
+      ['Omar Example', 'admin', 'disabled', ['service']],
+      ['Paul Example', 'user', 'active', ['another-service']],
+    ] as const
+  ).map(([displayName, role, status, has], at) => ({
+    ...{ id: `00000000-0000-4000-8000-0000000000b${String(at)}`, displayName, role, status, has },
+    email: `${displayName.toLowerCase().replaceAll(' ', '.')}@example.org`,
+  }));
+  world.otherAccounts = [...world.otherAccounts, ...more];
+}
 
 function workLike(work: string, isFirst: boolean): NonNullable<PersonWorld['work']> {
   if (work === 'running') {

@@ -55,6 +55,9 @@ type NotSaid = Known<
   // The page "On hold" of the admins
   | 'work-not-over'
   | 'folder-unreadable'
+  // The page "Accounts" of the admins
+  | 'last-admin'
+  | 'service-decides'
   // The page "Servers" of the admins
   | 'confirm-take-back'
 >;
