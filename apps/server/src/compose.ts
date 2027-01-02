@@ -28,6 +28,7 @@ import {
   MailboxTests,
   Mailboxes,
   NewPersonFolders,
+  PlacesInUse,
   KeptBackReminders,
   LargeRecords,
   OpenQuestions,
@@ -147,6 +148,7 @@ import {
   upstreamMcpCommand,
   VersionCheckedGateway,
   checkInstalledVersion,
+  placeInUse,
   type SandboxedUpstream,
 } from '@unlisted/upstream-adapter';
 import { AuditAnswers } from './audit/audit-answers.js';
@@ -979,6 +981,10 @@ function composeMailboxTests(
     store: new CredentialStore(credentialRepository, secretBox, ids),
   });
 }
+
+/** Keeps the place of each person as the pinned removal tool has it. For every start. */
+export const composePlacesInUse = (people: PersonRepository, logger: Logger): PlacesInUse =>
+  new PlacesInUse(people, placeInUse, logger);
 
 /** What the app does by itself once a day. `keeper` is the one of the jobs. */
 export function composeDailyLook(

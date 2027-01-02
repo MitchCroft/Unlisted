@@ -4,7 +4,7 @@ What was learned by cloning and running the upstream tool, [gary23w/f-ck_data_br
 
 **Snapshot:** git commit `e60a35a` (28 Dec 2026, 14:15 UTC). PyPI release `1.0.0.post202612281558`, compared file for file with that commit: only `__init__.py` differs (the version stamp), and the bundled data files are identical.
 
-**Now pinned:** `1.0.0.post202612311641` (31 Dec 2026). What changed is in [section 13](#13-what-changed-with-the-release-of-31-december), and what the one before it changed in [section 12](#12-what-changed-with-the-release-of-30-december). "The pinned release" means this one wherever a test is named, because every test that runs upstream runs this one. A point that was only read, tried by hand or measured, and has no other release beside it, was seen on `1.0.0.post202612281558`. Each difference from one pinned release to the next was read in full, and the points here that it changes are changed.
+**Now pinned:** `1.0.0.post202701012339` (1 Jan 2027). What changed is in [section 14](#14-what-changed-with-the-release-of-1-january), and what the two before it changed in [section 13](#13-what-changed-with-the-release-of-31-december) and [section 12](#12-what-changed-with-the-release-of-30-december). "The pinned release" means this one wherever a test is named, because every test that runs upstream runs this one. A point that was only read, tried by hand or measured, and has no other release beside it, was seen on `1.0.0.post202612281558`. Each difference from one pinned release to the next was read in full, and the points here that it changes are changed.
 
 How each fact was established is in [method-and-lab.md](method-and-lab.md). Anything not tested is listed in [Not verified](#not-verified) and must be treated as unknown.
 
@@ -173,16 +173,16 @@ What the app has to know before it changes one letter. Covered by the contract s
 What `business on` and `fdb_business` do. Covered by `packages/upstream-adapter/src/profile/work-contacts-live-upstream.test.ts`, except where it says "read" or "measured".
 
 - **Off by default.** Upstream writes to such a company only when somebody asked for that, or named that one company in full (read).
-- **It adds few companies, and in four places all brokers are none.** Counted for all 83 places with the release of 31 December, letters and forms together (measured):
+- **It adds few companies, and in four places all brokers are none.** Counted for all 84 places with the release of 1 January, letters and forms together (measured):
 
   | Places                          | People-search sites | All brokers | The switch adds |
   | ------------------------------- | ------------------- | ----------- | --------------- |
   | China, Hong Kong, Macao, Taiwan | 0                   | 0           | 6 to 8          |
-  | The other 79                    | 39 to 53            | 713 to 819  | 3 to 20         |
+  | The other 80                    | 39 to 53            | 713 to 819  | 3 to 20         |
 
-  Going from people-search sites to all brokers adds 674 to 775. That number depends on the switch: in the UK it is 714, and 722 with the switch on. Of the 3,403 pairs of places, 229 have the same three numbers.
+  Going from people-search sites to all brokers adds 674 to 775. That number depends on the switch: in the UK it is 714, and 722 with the switch on. Of the 3,486 pairs of places, 233 have the same three numbers.
 
-- **The three numbers of each place are in `jurisdictions.generated.json`, under `companies`.** Upstream's own check for first letters (`tracker.eligible_first`) counts them, for a person who gives only the place. `jurisdictions/counted-live-upstream.test.ts` compares them for ten places with the letters and forms that upstream really writes. On 30 December 2026 all 77 places of the release before were equal (measured).
+- **The three numbers of each place are in `jurisdictions.generated.json`, under `companies`.** Upstream's own check for first letters (`tracker.eligible_first`) counts them, for a person who gives only the place. `jurisdictions/counted-live-upstream.test.ts` compares them for eleven places with the letters and forms that upstream really writes. On 30 December 2026 all 77 places of the release before were equal (measured).
 - **With a full address they are a few off.** Upstream holds some brokers back until it knows the country or the state. Counted for 304 addresses, a choice reaches at most 6 companies more than the number of the place, or 1 fewer. A change of the choice adds at most 5 more than the difference, or 2 fewer. Only "Anywhere else", "Another US state" and the EU choice are affected (measured).
 - **The number that `fdb_business` gives is not that number.** Its `companies` counts the sellers of all places together, 29 to 32 of them, and most do not apply to the person. So the app cannot show it as "how many more".
 - **With people-search sites only, it adds nobody.** `fdb_write_letters` with `type` `people-search` leaves these companies out, whatever was chosen. The type `work-contacts` writes to them, and to more than 100 others as well (measured).
@@ -218,7 +218,7 @@ Tested in `decisions-live-upstream.test.ts` in `packages/upstream-adapter/src/ga
 - `replies.classify(text)` is regex-based. Sample results seen: "government-issued photo ID" gave `wants_id` and queued an answer; "verification link" gave `unclear`; "unsubscribed" gave `unclear`; "driver licence" gave `unclear`; an out-of-office message gave `received`. 6 of 10 sample texts gave the expected class. A misread is therefore normal, which is why answers are held for review.
 - **The reply corpus** ([../../fixtures/reply-corpus](../../fixtures/reply-corpus/README.md)) holds 923 texts with the class the pinned version gives each. A test replays them and reports each change. The points below come from it and from reading `replies.classify`.
 - **There are twelve classes.** The first research missed `suppressed`: the broker reports an opt-out, and deletion is unconfirmed.
-- **The misreads found so far all come back as `unclear`.** Of 40 replies in ordinary wording, 21 were read as a careful reader would and 19 came back `unclear`. That is the same with the releases of 30 and 31 December. None was read as a wrong class. The 40 were chosen to look for gaps, so this is not an error rate.
+- **The misreads found so far all come back as `unclear`.** Of 40 replies in ordinary wording, 21 were read as a careful reader would and 19 came back `unclear`. That is the same with the releases of 30 and 31 December and 1 January. None was read as a wrong class. The 40 were chosen to look for gaps, so this is not an error rate.
 - **An ID demand that names only a "driver licence", "driving licence" or "driver license" is `unclear`,** so no refusal is drafted. The rule needs the "s" of "driver's licence". This is the usual Australian and British wording. "Identity card" is not matched either.
 - **The `unclear` seen for "verification link" could not be reproduced.** The exact text of the first research was not kept, and the six sentences tried since (four of them with those words) are all `click_link`. A bare "you have been unsubscribed" is still `unclear`, in line with upstream's own tests, which say that coming off a mailing list is not a deletion.
 - **An out-of-office reply is `unclear` by itself.** It is `received` when its text also has receipt wording, such as "thank you for your email". An "Out of office:" or "Automatic reply:" subject does not make it `received`: "Automatic reply: I am out of the office until Monday" is `unclear`. Such a subject at the start of the text, or a mail marked as automatic by its headers, does one thing only: a reply that would be `refused` becomes `received`.
@@ -419,10 +419,10 @@ What follows from it:
 
 ## 10. Jurisdictions and Australia
 
-- `laws.PLACES` has 83 keys (20 on 3 Dec, 77 on 28 Dec, 80 on 30 Dec), with 75 distinct laws. Upstream waits 30 days before a reminder for 59 places and 45 days for 20. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands, 19 US states, with the release of 30 December Sweden, France and Vietnam, and with that of 31 December Germany, Belgium and Portugal. **Those five countries of the EU were part of the EU choice, and still are:** a person who has that keeps it, and the app now suggests the own choice. `--language de` produces German letters.
+- `laws.PLACES` has 84 keys (20 on 3 Dec, 77 on 28 Dec, 80 on 30 Dec, 83 on 31 Dec), with 76 distinct laws. Upstream waits 30 days before a reminder for 59 places and 45 days for 21. 9 places have no named regulator, including `other`. `DEADLINE_DAYS`, `REGULATOR` and `LAW_NAME` are exportable constants. Additions since 3 Dec include South Korea, New Zealand, the Philippines, Thailand, the Netherlands, 19 US states, with the release of 30 December Sweden, France and Vietnam, with that of 31 December Germany, Belgium and Portugal, and with that of 1 January Oklahoma. **Those five countries of the EU were part of the EU choice, and still are:** a person who has that keeps it, and the app now suggests the own choice. **Oklahoma is different:** upstream moves people there by itself ([section 14](#a-place-that-changes-by-itself)). `--language de` produces German letters.
 - The Australian key is `au_privacy`. There are **12 entries restricted to Australia**: 8 by email (Cotality, Equifax Australia Marketing Services, Lead Lists, List Factory, Reverse Australia, Conexum, Data Solutions Australia, Thryv Australia) and 4 by form (Experian Australia, smrtr, iD4me, Person Lookup). CompanyData.com was moved to `left_out` because it holds no matchable consumer records. About 724 of 903 brokers with an email address are eligible for an Australian profile.
 - The design needs no per-jurisdiction instructions of its own. The person picks from a list built from upstream's data. Every place, with its law, waiting time, regulator and whether a letter is written, is in [jurisdiction-coverage.md](jurisdiction-coverage.md), with notes on the letters.
-- **Four places get no ordinary letters.** `fdb_write_letters` writes none for `china`, `hong_kong`, `macao` and `taiwan`, and at least one for each of the other 79. Those four go through upstream's regional batch (`fdb_optout_all`).
+- **Four places get no ordinary letters.** `fdb_write_letters` writes none for `china`, `hong_kong`, `macao` and `taiwan`, and at least one for each of the other 80. Those four go through upstream's regional batch (`fdb_optout_all`).
 - **Some letters depend on the date.** Paraguay's law (`ley_7593`) is used from 27 November 2027; until then `laws.applicable` turns it into `policy`, which has no regulator, and a request keeps the law it was written under. India's letter cites its Act from 13 May 2027 and the broker's own policy before that. Montenegro's letter stops citing its current Act on 19 March 2027.
 - **Chile's law changes and this version does not follow it.** Upstream's own comment in `laws.py` says Law 21.719 replaces Law 19.628 on 15 October 2027, but the letter has no switch for that date and keeps citing Law 19.628. The export therefore shows Chile as not date dependent. Check that a later upstream version has the new text before then.
 - `DEADLINE_DAYS` is a waiting time before a reminder. For New Zealand the 35 days are counted without the summer break (25 December to 15 January).
@@ -484,6 +484,48 @@ What follows from it:
 - **A company that changed its number in the register keeps its request.** Upstream recognises it by `same_as`, and writes no second letter. One that somebody left out stays left out (read).
 - **What waits is brought up to date.** 27 letters that waited now have another address, with the same text. One was dropped, to a company that is in the list under another number. The app compares what a person was shown with the record before it sends, as after each update of the lists.
 - **Going back works, except for the three new places.** The older release opens a record of the newer one, and writes and sends as before. But for somebody who chose Germany, Belgium or Portugal it writes no letters ("It failed: 'germany'") and cannot read replies, and a send stops after the first letter without recording it ("It failed: 'de_gdpr'"). That letter went and still waits, so **it can go twice**. With the newer release all works again. **So before going back, each of them has to choose the European Union, while the newer release still runs.** That also changes the requests that went. Chosen only afterwards, letters go again, but the earlier requests keep their law. A look for replies with the older release then counts an answer to one of them as read without noting it, and the newer release does not note it afterwards either (tried with the UK, the EU and Austria, with Germany chosen again after it). Such an answer has to be added by hand. From #536 on, the app starts nothing for a person whose place it does not know, and no send and no look for replies while a request that matters there has a law that it does not know (`packages/upstream-adapter/src/gateway/unknown-law-contract.ts`). Also tried then, on the older release: writing letters ends with an error although the new letters are there, and a pasted answer to such a request is not noted.
+
+## 14. What changed with the release of 1 January
+
+`1.0.0.post202701012339` against `1.0.0.post202612311641`, with the two releases between them, read in full ([#580](https://github.com/MitchCroft/Unlisted/issues/580)). `install/cli.ts classify` says `code`. It starts no program in any command that the app uses, needs no new folder or package, asks no other server, and it signs in, sends and reads the mailbox as before. It has no new MCP tool and writes no new key for the app.
+
+| What                                                                 | For the app                                                                                                                      |
+| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Oklahoma has a law and a letter of its own, `oklahoma` with `ok_75a` | Another place to choose. 45 days before a reminder, and the Attorney General for a complaint                                     |
+| "Another US state" with Oklahoma becomes `oklahoma` by itself        | The app does the same in its database ([below](#a-place-that-changes-by-itself))                                                 |
+| The text of an HTML mail is without style sheets, scripts, comments  | `reply-text/read_replies.py` left them out already. Both now find the same words (`reply-text/reply-text-live-upstream.test.ts`) |
+| More ways to say "done" and "only opted out" are recognised          | See below                                                                                                                        |
+| A form that was named after the reminder went                        | The text of the letter that went is kept (read)                                                                                  |
+| Letters to politicians, `advocacy`                                   | A command that the app never calls. Without it the record has no `advocacy`, and replies are matched as before (read)            |
+| SimpleLogin with a mailbox that is not the default one               | The app does not use it (read)                                                                                                   |
+| Sending servers for more free mailboxes, such as `hotmail.de`        | The app always names the server itself (read)                                                                                    |
+| The lists of companies                                               | The same 1,052. 7 by email and 19 by form name Oklahoma now                                                                      |
+| 923 texts of the reply corpus                                        | None is read differently                                                                                                         |
+
+### A place that changes by itself
+
+Tested in `jurisdictions/place-in-use-live-upstream.test.ts` and `state/new-place-live-upstream.test.ts`.
+
+- **When upstream loads a record, it changes the place `us_other` to `oklahoma`** if the region is Oklahoma: `OK`, `Oklahoma` or `US-OK`, in any spelling of capitals, spaces and points. The country has to be the United States, or empty, or one that upstream does not know (`storage.moved_place`). The next save keeps it. "Tulsa, OK" in the field of the region is not recognised, and that person stays with "Another US state".
+- **Nothing is written again for it.** A letter that waits keeps its general text, and a request its law, its date and its reminder. Only letters that are written from then on name the law of Oklahoma. `fdb_setup` rewrites the letters of which nothing has gone, as with every change of the details.
+- **"Another US state" with the state named, and the state's own choice, count as one home** (`coverage.same_home`). So requests from before are followed up, and nobody gets a second letter.
+- **Setting the old place again does not last.** `fdb_setup` with `us_other` and Oklahoma is accepted, writes the waiting letters with the general text, and the next load changes the place again.
+- **So the app changes the place in its database too, at every start, before the first request and the first job** (`PlacesInUse` in `packages/core`, with the rule of upstream in `placeInUse`). The version of the details stays, and so do the consent, the choice of companies and what was approved ([decision 0010](../architecture/decisions/0010-people-and-consent.md)).
+- **The mark "written with other details"** compares the letter that waits with what the record says now. The place alone is no other detail there, because nobody changed one.
+
+### Replies that are read differently
+
+- **Of 3,554 texts in upstream's own tests, 18 are read differently** (read by both releases, without running the tests). Each was looked at by hand, and none closes a request that was open by mistake.
+- **"Your request has been completed" closes more often now,** and "we have completed our review" on its own no longer does. A company that says it put somebody on its suppression list is `suppressed` more often, and no longer `done`.
+
+### What somebody with a record of the older release notices
+
+Tried by hand on 2 January 2027 with both releases, with half of the letters marked as sent, for California, the UK, Australia, Germany, and Ohio and Oklahoma under "Another US state":
+
+- **Nobody is written to twice, and nothing new is written.** All 704 to 792 requests are there, and the next writing made none. What went is unchanged to the last character.
+- **What waits is unchanged too:** the same companies, addresses and texts, in all six.
+- **The choice of Oklahoma has two companies more than "Another US state",** 740 and 738, counted for somebody who gives only the place. With the state named, upstream had written to them before, so nothing is added.
+- **Going back works, except for people in Oklahoma.** The older app starts nothing for them, because it does not know the place, and says so (JOB-09). After they choose "Another US state", their letters and reminders go, and replies are read. Once a letter under the law of Oklahoma went, no replies are read until the newer version runs again. Nothing went twice in either case.
 
 ## Not verified
 

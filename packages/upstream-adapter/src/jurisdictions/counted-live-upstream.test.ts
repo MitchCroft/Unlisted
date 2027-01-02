@@ -17,6 +17,7 @@ const COUNTED = [
   'california',
   'colorado',
   'us_other',
+  'oklahoma',
   'canada_other',
   'eu',
   'germany',
