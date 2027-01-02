@@ -120,6 +120,11 @@ export interface SessionRepository {
    * Whether the session that began last at the service has no refresh token although the app had asked for one.
    */
   cameWithoutRefreshToken(): Promise<boolean>;
+  /**
+   * Which of these are there and not `over`. An account that is disabled has none any more. Is no use of them, and
+   * removes none.
+   */
+  whichGoOn(tokenHashes: readonly string[], over: SessionsOver): Promise<ReadonlySet<string>>;
   /** Writes down that it is in use now. Does nothing when it has ended. */
   touch(tokenHash: string): Promise<void>;
   remove(tokenHash: string): Promise<void>;

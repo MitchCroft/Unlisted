@@ -99,6 +99,7 @@ describe('[own-password] the first password of an account from the service', () 
       completeLogin: (answer) => provider.completeLogin(answer),
       askAgain: (token, subject) => provider.askAgain(token, subject),
       check: () => provider.check(),
+      signOutAddress: (proof) => provider.signOutAddress(proof),
     };
     ({ signIn, firstPassword } = app.serviceWith(listening));
     await signedIn();

@@ -27,6 +27,7 @@ import type {
   SentLine,
   SignInMethod,
   SignInSettingsAnswer,
+  SignOutAtService,
   StartCheckPoint,
   StatusView,
   TrailAnswer,
@@ -622,6 +623,8 @@ export class World {
   hasSignedInAnew = false;
   /** Whoever waits is in no group for admins at the service. */
   losesAdminRight = false;
+  /** What somebody gets who signs out and came through the service. */
+  signOutAtService: SignOutAtService | undefined;
   /** For the page of the admins. */
   signInSettings: SignInSettingsAnswer = { takesPasswords: true };
   needsHttps = false;

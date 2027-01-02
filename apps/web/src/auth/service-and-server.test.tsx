@@ -3,7 +3,7 @@ import { FakeOidcService, sendJson } from '@unlisted/testing';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { StrictMode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { SERVICE_RETURN_ADDRESS } from '@unlisted/core';
+import { SERVICE_RETURN_ADDRESS, SIGNED_OUT_ADDRESS } from '@unlisted/core';
 // Only here: the web app itself knows the server through `@unlisted/core` alone.
 import {
   serverForPages,
@@ -31,7 +31,10 @@ let left: string[];
 
 beforeEach(async () => {
   const { origin } = window.location;
-  service = await FakeOidcService.start({ redirectUri: `${origin}${SERVICE_RETURN_ADDRESS}` });
+  service = await FakeOidcService.start({
+    redirectUri: `${origin}${SERVICE_RETURN_ADDRESS}`,
+    signedOutUri: `${origin}${SIGNED_OUT_ADDRESS}`,
+  });
   window.sessionStorage.clear();
 });
 afterEach(async () => {
@@ -292,5 +295,85 @@ describe('[first-start] the pages with the real server and a service', { timeout
     );
     expect(left).toEqual([]);
     expect(log()).toContain('SIGNIN-07');
+  });
+});
+
+describe('[oidc-sign-out] signing out there too, with the real server', { timeout: 60_000 }, () => {
+  /** Signs in through the service, and out again on the page of the account. */
+  const signInAndOut = async (): Promise<void> => {
+    service.person = person('ada', 'unlisted-admins');
+    open('/');
+    await goThere();
+    await heading('Everything is ready');
+    open('/account');
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await heading('Sign in');
+  };
+  const SETTINGS = { ...ADMINS, ...NO_PASSWORDS };
+  const MAY_STILL = /you may still be signed in there/;
+
+  /** What a browser does with an address at the service, until it stands still on a page there. */
+  const pageThere = async (): Promise<URL> => new URL((await fetch(left[0] ?? '')).url);
+
+  it('ends here, then there, and the page says that the service has answered', async () => {
+    service.hasDetailsInProof = false;
+    const { log } = await start(SETTINGS);
+    await signInAndOut();
+    expect(document.body).toHaveTextContent(MAY_STILL);
+    expect(left).toHaveLength(1);
+    const { searchParams: asked } = await pageThere();
+    expect(service.signedOut).toHaveLength(1);
+    // The script of that page goes on, so all of its address stays in the history of the browser.
+    const [back, state] = [asked.get('post_logout_redirect_uri'), asked.get('state')];
+    for (const text of ['ada', 'Ada', 'unlisted-admins']) {
+      const proof = Buffer.from(asked.get('id_token_hint')?.split('.')[1] ?? '', 'base64url');
+      expect(proof.toString()).not.toContain(text);
+    }
+    expect(new URL(back ?? '').pathname).toBe('/signed-out');
+    open(`${String(back)}?state=${String(state)}`);
+    await heading('Sign in');
+    expect(screen.getByRole('status')).toHaveTextContent(`${NAME} says that it signed you out too`);
+    expect(left).toEqual([]);
+    for (const secret of service.secrets) expect(log()).not.toContain(secret);
+  });
+
+  it('ends there without a way back when the service has signed personal details', async () => {
+    await start(SETTINGS);
+    await signInAndOut();
+    const { pathname, search } = await pageThere();
+    // It stays there, and nothing about the person is in the address.
+    expect(pathname).toMatch(/\/end-session$/);
+    expect(search).toBe(`?client_id=${service.clientId}`);
+    expect(service.signedOut).toHaveLength(1);
+    // With "back", or when they open Unlisted again.
+    open('/');
+    await heading('Sign in');
+    expect(document.body).toHaveTextContent(MAY_STILL);
+  });
+
+  it('ends here only when the service has gone in the meantime, and nobody is sent there', async () => {
+    await start(SETTINGS);
+    service.person = person('ada', 'unlisted-admins');
+    open('/');
+    await goThere();
+    await heading('Everything is ready');
+    await service.stop();
+    open('/account');
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    await heading('Sign in');
+    await waitFor(() => {
+      expect(screen.getByRole('status')).toHaveTextContent(MAY_STILL);
+    });
+    expect(left).toEqual([]);
+  });
+
+  it('ends here also when the service names no address for it', async () => {
+    service.metadata = { end_session_endpoint: undefined };
+    await start(SETTINGS);
+    await signInAndOut();
+    expect(left).toEqual([]);
+    expect(screen.getByRole('status')).toHaveTextContent(MAY_STILL);
+    open('/account');
+    await heading('Sign in');
   });
 });

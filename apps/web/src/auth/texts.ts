@@ -70,7 +70,9 @@ export const texts = {
   serviceGone: 'The sign-in service was taken out of the settings',
   serviceGoneText: 'Sign in another way, or ask your admin.',
   leftAtService: (service: string) =>
-    `If you signed in with ${service}, you are still signed in there. On a computer that others use, sign out there too.`,
+    `If you signed in with ${service}, you may still be signed in there. On a computer that others use, sign out there too.`,
+  leftThereToo: (service: string) =>
+    `${upper(service)} says that it signed you out too. Depending on how it is set up, that can be for Unlisted alone. On a computer that others use, look there to be sure.`,
   haveCode: 'I have the code from the log',
   backToSignIn: 'Back to signing in',
   adminByService: (service: string) =>
@@ -268,6 +270,7 @@ export const texts = {
   } satisfies Record<string, (service: string) => readonly [string, string]>,
 
   signOut: 'Sign out',
+  signingOut: 'Signing out...',
   notOut: 'You are not signed out yet',
   toStart: 'Go to the start page',
 } as const;

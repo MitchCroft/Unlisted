@@ -10,9 +10,11 @@ import {
   type OwnPassword,
   type PasswordAuthProvider,
   type ServiceSignIn,
+  type ServiceSignOut,
   type Sessions,
   type SignInMethod,
   type SignInRequest,
+  type SignOutAtService,
   type WhoIsSignedIn,
 } from '@unlisted/core';
 import type { FastifyInstance, FastifyReply } from 'fastify';
@@ -24,12 +26,14 @@ import type { SignInCookies } from './sign-in-cookies.js';
 
 export interface SignInRoutesDependencies {
   readonly accounts: Pick<Accounts, 'find'>;
-  readonly sessions: Pick<Sessions, 'end' | 'find'>;
+  readonly sessions: Pick<Sessions, 'end' | 'find' | 'look'>;
   readonly firstAdmin: FirstAdmin;
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   /** Undefined when nobody signs in through a service. */
   readonly serviceSignIn: Pick<ServiceSignIn, 'forgetWaiting'> | undefined;
+  /** As `serviceSignIn`. */
+  readonly serviceSignOut: Pick<ServiceSignOut, 'addressFor'> | undefined;
   readonly ownPassword: Pick<OwnPassword, 'canChange'>;
   readonly signInCookies: SignInCookies;
   readonly config: Pick<AppConfig, 'baseUrl' | 'service'>;
@@ -79,7 +83,7 @@ export function installSignInRoutes(
 ): void {
   const { accounts, sessions, firstAdmin, passwordSignIn, serviceSignIn, ownPassword } =
     dependencies;
-  const { signInCookies, sessionActors, config } = dependencies;
+  const { serviceSignOut, signInCookies, sessionActors, config } = dependencies;
 
   app.route({
     ...optionsOf(ROUTES.door),
@@ -135,14 +139,23 @@ export function installSignInRoutes(
 
   app.route({
     ...optionsOf(ROUTES.signOut),
-    handler: async (request, reply) => {
+    handler: async (request, reply): Promise<SignOutAtService | typeof reply> => {
       const token = signInCookies.sessionOf(request);
+      // It does not say any more how it began when it is over. Asks nobody, also when the service is away.
+      const session = token && (await sessions.look(token));
       if (token !== undefined) await sessions.end(token);
       // Whoever signs in here next must not go on with it, and neither must a copy of the cookie.
       serviceSignIn?.forgetWaiting(signInCookies.waitingOf(request));
       signInCookies.dropWaiting(reply);
       signInCookies.dropSession(reply);
-      return reply.code(204).send();
+      // Only now, so that the session is over whatever the service does.
+      const atService =
+        token && session?.method === 'service'
+          ? await serviceSignOut?.addressFor(token)
+          : undefined;
+      if (atService === undefined) return reply.code(204).send();
+      const { redirectUrl: goTo, sentBackWith } = atService;
+      return { goTo, sentBackWith };
     },
   });
 

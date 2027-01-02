@@ -259,7 +259,7 @@ describe('choosing a first password', () => {
     await comeIn(its, other);
     other.cookies.set(WAITING_COOKIE, waiting);
     expect(refusedWith(await choose(other))).toEqual([409, 'sign-in-again']);
-    expect((await browser.ask('DELETE', ROUTES.signOut.url)).statusCode).toBe(204);
+    expect((await browser.ask('DELETE', ROUTES.signOut.url)).statusCode).toBe(200);
     expect(browser.cookies.has(WAITING_COOKIE)).toBe(false);
     await comeIn(its, browser);
     for (const each of [browser, other]) {

@@ -1,5 +1,6 @@
 import {
   REPLY_DAMAGED,
+  SIGNED_OUT_ADDRESS,
   mailProblemCode,
   type MailProblem,
   type OnHoldAnswer,
@@ -12,6 +13,7 @@ import { createRoot } from 'react-dom/client';
 import '../../ui/ui.css';
 import { App } from '../../App.js';
 import { NO_OTHER_TABS } from '../../auth/tabs.js';
+import { SIGN_OUT_THERE } from './account-answers.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { giveTrails } from './made-up-trails.js';
 import { ENDS } from './made-up-sends.js';
@@ -38,7 +40,8 @@ import {
  * `out` begins signed out, and `first` before there is an admin. Any password and code but "wrong" is right.
  * `with=Our home` has a sign-in service of that name, and `with` one without a name. `only` has no passwords, and
  * `code` takes the code although there is an admin. `second=ann@example.org` is the address of an account from the
- * service, so an admin made with it is a second account. Its button signs somebody in at once. `at=/?service=denied`
+ * service, so an admin made with it is a second account. Its button signs somebody in at once, and whoever came in
+ * like this also signs out there at once. `at=/?service=denied`
  * comes back from it, with one of the words in `SERVICE_OUTCOMES`, and `away` has a service that is not there.
  * With `waits`, whoever is there is to be connected with an account, and with `waits=unconfirmed` the service does
  * not vouch for the address. `loses` takes the right of an admin from that account, `connected` has one that is
@@ -82,6 +85,7 @@ const pretend = new PretendServer();
 if (asked.has('new')) pretend.world.people.clear();
 if (asked.has('out')) pretend.world.signedIn = false;
 if (asked.has('first')) Object.assign(pretend.world, { signedIn: false, needsFirstAdmin: true });
+pretend.world.signOutAtService = SIGN_OUT_THERE;
 const service = asked.get('with');
 if (service !== null) pretend.world.service = service === '' ? {} : { name: service };
 if (asked.has('only')) pretend.world.takesPasswords = false;
@@ -106,6 +110,7 @@ if (asked.has('others')) {
       ...{ accountsOfOthers: Number(asked.get('others')), name: service ?? undefined },
       ...{ address: 'https://auth.example.org/application/o/unlisted/', clientId: 'unlisted' },
       returnAddress: 'https://unlisted.example.org/api/oidc/callback',
+      signedOutAddress: 'https://unlisted.example.org/signed-out',
       scopes: ['openid', 'profile', 'email'],
       fields: { email: 'email', emailVerified: 'email_verified', name: 'name', groups: 'groups' },
       ...{ adminGroup: 'unlisted-admins', makesAccounts: true },
@@ -368,11 +373,16 @@ const draw = (time: number): void => {
         key={time}
         fetch={pretend.fetch}
         tabs={NO_OTHER_TABS}
-        leaveTo={() => {
+        leaveTo={(address) => {
           // There is no page of a service here, so this is already the way back.
-          Object.assign(pretend.world, {
-            ...{ signedIn: true, signedInWith: 'service', hasSignedInAnew: true },
-          });
+          if (address === SIGN_OUT_THERE.goTo) {
+            const back = `${SIGNED_OUT_ADDRESS}?state=${SIGN_OUT_THERE.sentBackWith}`;
+            window.history.replaceState(null, '', back);
+          } else {
+            Object.assign(pretend.world, {
+              ...{ signedIn: true, signedInWith: 'service', hasSignedInAnew: true },
+            });
+          }
           draw(time + 1);
         }}
       />

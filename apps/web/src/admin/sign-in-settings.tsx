@@ -105,6 +105,11 @@ function WithService(props: {
               hint: texts.returnAddressHint,
               value: service.returnAddress,
             },
+            {
+              name: texts.signedOutAddress,
+              hint: texts.signedOutAddressHint,
+              value: service.signedOutAddress,
+            },
             { name: texts.scopes, value: service.scopes.join(', ') },
             { name: texts.fields, value: texts.fieldsAre(service.fields) },
             ...(service.allowsHttp

@@ -66,6 +66,9 @@ export const texts = {
   secretIsSet: 'It is set, and never shown',
   returnAddress: 'Return address',
   returnAddressHint: 'Register exactly this address at the service.',
+  signedOutAddress: 'Address after signing out',
+  signedOutAddressHint:
+    'Register this one at the service too, as the way back after signing out. Without it, people stay at the service then, or see an error there. They stay there as well when the ID token of the service has personal details in it. The guide says what to set.',
   scopes: 'Asks for',
   fields: 'Fields of its answer',
   fieldsAre: (fields: {

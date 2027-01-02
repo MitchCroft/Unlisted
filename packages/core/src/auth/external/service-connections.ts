@@ -16,6 +16,7 @@ import type { ForAWhile } from './for-a-while.js';
 import type { RefreshTokens } from './refresh-tokens.js';
 import type { ServiceAccounts } from './service-accounts.js';
 import type { InSession, ServiceSignIn, WaitingPerson } from './service-sign-in.js';
+import type { SignOutProofs } from './sign-out-proofs.js';
 
 /** What the page shows of somebody whom the service has just proven. */
 export interface WhoWaits {
@@ -88,6 +89,8 @@ export interface ServiceConnectionsParts extends PasswordCheckParts {
   readonly refreshTokens: Pick<RefreshTokens, 'sealInto'>;
   readonly signIn: Pick<ServiceSignIn, 'hasAccountNow'>;
   /** The same one as that of `ServiceSignIn`. */
+  readonly proofs: Pick<SignOutProofs, 'keep'>;
+  /** The same one as that of `ServiceSignIn`. */
   readonly waiting: ForAWhile<WaitingPerson>;
   readonly tokens: Pick<TokenGenerator, 'hashOf'>;
   readonly ways: WaysToSignIn;
@@ -129,7 +132,7 @@ export class ServiceConnections {
     const { waiting, accountId, withoutAdminRight, session, ...typed } = asks;
     const person = this.find(waiting, accountId, session);
     if (waiting === undefined || person === undefined) return NOTHING_WAITS;
-    const { service, sessions, signIn } = this.parts;
+    const { service, sessions, signIn, proofs } = this.parts;
     const { who } = person;
     const begins =
       person.of === 'sign-in'
@@ -156,6 +159,10 @@ export class ServiceConnections {
     if (checked.value.ok) {
       this.parts.waiting.forget(waiting);
       signIn.hasAccountNow(who);
+      const { signedIn } = checked.value;
+      if (signedIn !== undefined && person.of === 'sign-in') {
+        await proofs.keep(signedIn.token, signedIn.accountId, person.proof);
+      }
     }
     return checked.value;
   }

@@ -9,7 +9,7 @@ import type {
   StoredSession,
   WaysToSignIn,
 } from '@unlisted/core';
-import { and, desc, eq, inArray, lt, lte, not, or } from 'drizzle-orm';
+import { and, desc, eq, gt, inArray, lt, lte, not, or } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
 import { account, localLogin, session } from '../schema/postgres.js';
 import { addSession, isAskedWith, isAsRead } from './postgres-session-steps.js';
@@ -106,6 +106,24 @@ export class PostgresSessionRepository implements SessionRepository {
       .orderBy(desc(session.startedAt), desc(session.tokenHash))
       .limit(1);
     return last?.token === null && last.answeredAt !== null;
+  }
+
+  async whichGoOn(
+    tokenHashes: readonly string[],
+    over: SessionsOver,
+  ): Promise<ReadonlySet<string>> {
+    const found = await this.db
+      .select({ tokenHash: session.tokenHash })
+      .from(session)
+      .where(
+        and(
+          inArray(session.tokenHash, [...tokenHashes]),
+          gt(session.startedAt, over.startedBefore),
+          gt(session.lastSeenAt, over.seenBefore),
+          over.ways && not(beganInAnotherWay(over.ways)),
+        ),
+      );
+    return new Set(found.map(({ tokenHash }) => tokenHash));
   }
 
   async touch(tokenHash: string): Promise<void> {

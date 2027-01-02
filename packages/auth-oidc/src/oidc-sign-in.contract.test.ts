@@ -17,6 +17,9 @@ describeServiceSignInContract('OidcSignIn', async () => {
       };
     },
     visit: (redirectUrl) => Promise.resolve(service.visit(redirectUrl)),
+    keepDetailsOutOfProof: () => {
+      service.hasDetailsInProof = false;
+    },
     refuse: () => {
       service.refusesWith = 'access_denied';
     },
