@@ -1,7 +1,12 @@
+import { randomUUID } from 'node:crypto';
 import {
+  AccessService,
+  ActOnLetters,
   asAuditEntryId,
   asJobId,
   asReplyId,
+  fingerprintOf,
+  whatToAct,
   type Actor,
   type KnownRequest,
   type MeaningAnswer,
@@ -13,7 +18,9 @@ import {
   type ReplyAnswer,
   type WaitingLetter,
 } from '@unlisted/core';
+import { HELD } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
+import { NodeTextHash } from '../infrastructure/node-text-hash.js';
 import { at, ready, ref, request, store, waits } from '../letters/letters-world.test-helper.js';
 import {
   ZOE,
@@ -242,6 +249,148 @@ describe('[reply-classes] somebody says what an answer means', () => {
       expect(await one(it)).toMatchObject({ said: { meaning: 'details' } });
     },
   );
+});
+
+/** What the removal tool has, and the real job that tells it something. */
+function jobsOf(it: World, waiting: readonly WaitingLetter[] = []) {
+  let written = 0;
+  const no = () => Promise.reject(new Error('Nothing else is asked'));
+  const answersFrom = { address: 'privacy@company-1.example.org', ownDomains: [], domains: [] };
+  const handler = new ActOnLetters({
+    ...{ sendings: it.sendings, requests: it.requests, audit: it.audit, logger: it.logger },
+    access: new AccessService(it.people),
+    gateway: {
+      markSent: no,
+      readRecord: () =>
+        Promise.resolve({
+          ...{ fingerprint: 'record-1', mailRead: [], waiting },
+          requests: [{ ...answered(), answersFrom }],
+        }),
+      setAside: (_personId, letter) => {
+        const followUp = 'kind' in letter ? letter.followUp : undefined;
+        waiting = waiting.filter((each) => each.followUp !== followUp);
+        return Promise.resolve();
+      },
+      reportForm: () => {
+        written += 1;
+        waiting = [...waiting, DECLINE];
+        return Promise.resolve();
+      },
+    },
+    ...{ answers: { run: no }, hash: new NodeTextHash(), ids: { newId: () => randomUUID() } },
+  });
+  return {
+    /** The one whose turn it is. False when none waits. */
+    runNext: async (): Promise<boolean> => {
+      const { jobRepository } = it;
+      const claim = { mark: 'mark', startedAt: at(7), except: [] };
+      const job = await jobRepository.claimNext(claim);
+      if (job === undefined) return false;
+      const { failure = 'other', outcome, saveFirst } = await handler.run(job, HELD);
+      await saveFirst?.();
+      await store(it, waiting, { changed: [answered()] });
+      const end = { exitCode: 0, finishedAt: at(7) };
+      await jobRepository.finish(
+        { id: job.id, mark: 'mark' },
+        outcome === 'done' ? { ...end, state: 'done' } : { ...end, state: 'failed', failure },
+      );
+      expect(outcome).toBe('done');
+      return true;
+    },
+    inTool: () => waiting.map(({ followUp }) => followUp),
+    written: () => written,
+  };
+}
+
+describe('[reply-classes] what was said last is what the removal tool ends up with', () => {
+  /** `.` is a job that runs. At the end, all that are left do. */
+  it.each([
+    ['details . not-sure details', 1],
+    ['details . deleted details', 1],
+    ['details . not-sure . details', 1],
+    ['details . not-sure details .', 1],
+    ['details . not-sure details not-sure', 0],
+    ['details . not-sure details not-sure details', 1],
+    ['details . not-sure details . not-sure details', 1],
+    ['details . deleted details refused details . details', 1],
+    ['details not-sure details not-sure details', 1],
+    ['details deleted . details', 1],
+    ['details . details nothing . . details', 1],
+    ['details . not-sure details . . deleted details . deleted', 0],
+  ] as const)('%s', async (steps, letters) => {
+    const it = await unclear();
+    const jobs = jobsOf(it);
+    for (const step of steps.split(' ')) {
+      if (step === '.') await jobs.runNext();
+      else await say(it, step as MeaningWord);
+    }
+    while (await jobs.runNext());
+    const waiting = letters === 1 ? [DECLINE.followUp] : [];
+    expect(jobs.inTool()).toEqual(waiting);
+    // The page has it as well.
+    expect((await one(it)).waiting.map(({ followUp }) => followUp)).toEqual(waiting);
+  });
+
+  it('names the job that writes the answer again, so that the page can say what becomes of it', async () => {
+    const it = await unclear();
+    const jobs = jobsOf(it);
+    await say(it, 'details');
+    await jobs.runNext();
+    await say(it, 'not-sure');
+    const { noAnswerBecause, run } = await say(it, 'details');
+    expect([noAnswerBecause, run?.state]).toEqual([undefined, 'queued']);
+    expect(acts(it).map(([action]) => action)).toEqual([
+      'decline-details',
+      'set-aside',
+      'decline-details',
+    ]);
+    // The same again asks for nothing more.
+    expect((await say(it, 'details')).run).toEqual(run);
+    expect(acts(it)).toHaveLength(3);
+    while (await jobs.runNext());
+    expect(jobs.written()).toBe(2);
+    expect(await say(it, 'details')).not.toHaveProperty('run');
+  });
+});
+
+describe('[reply-classes] the answer that declines, while the owner leaves it out on the page of letters', () => {
+  it.each([
+    ['after it was said again', ['set-aside'], 0],
+    ['before that', ['set-aside', 'details'], 1],
+    ['between two', ['details', 'set-aside', 'details', 'details'], 1],
+  ] as const)('%s', async (_name, steps, letters) => {
+    const it = await unclear();
+    const jobs = jobsOf(it);
+    await say(it, 'details');
+    await jobs.runNext();
+    let number = 0;
+    for (const step of steps) {
+      if (step === 'details') {
+        await say(it, step);
+        continue;
+      }
+      const shown = [{ ...DECLINE, fingerprint: fingerprintOf(DECLINE, new NodeTextHash()) }];
+      const id = asJobId(`00000001-0000-4000-8000-0000000000b${String((number += 1))}`);
+      const job = { id, requestedBy: owner.accountId, createdAt: at(7) };
+      expect(await it.sendings.act(ZOE, whatToAct('set-aside', shown), job)).toBe('queued');
+    }
+    while (await jobs.runNext());
+    expect(jobs.inTool()).toHaveLength(letters);
+  });
+});
+
+describe('[reply-classes] what was said last, while another answer is about to be taken out', () => {
+  it('has the answer that declines written after it, and the page is not told that the other one waits', async () => {
+    const other = waits('1', { kind: 'answer', followUp: 'answer-wants_id' });
+    const it = await unclear({ waiting: [other] });
+    const jobs = jobsOf(it, [other]);
+    expect((await shown(it)).canSayMeaning?.noAnswerBecause).toBe('another-waits');
+    await say(it, 'deleted');
+    expect((await shown(it)).canSayMeaning).not.toHaveProperty('noAnswerBecause');
+    expect(await say(it, 'details')).not.toHaveProperty('noAnswerBecause');
+    while (await jobs.runNext());
+    expect(jobs.inTool()).toEqual([DECLINE.followUp]);
+  });
 });
 
 describe('[reply-classes] a press that is about something else by now', () => {

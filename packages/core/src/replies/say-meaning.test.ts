@@ -4,6 +4,7 @@ import { MEANING_WORDS, type MeaningWord } from './meaning.js';
 import { asReplyId } from './reply.js';
 import {
   decideMeaning,
+  isFor,
   isLastSaid,
   isRequestOpen,
   isTellingAbout,
@@ -82,14 +83,14 @@ describe('[reply-classes] whether what somebody says about an answer counts', ()
   });
 
   it('ends a send that has not begun and has a letter for this request, and no other', () => {
-    const send = { isBegun: false, hasItsLetter: true };
+    const send = { isAtWork: false, hasItsLetter: true };
     expect(decideMeaning(before({ send }), press())).toEqual({ result: 'said', endsSend: true });
     const other = { ...send, hasItsLetter: false };
     expect(decideMeaning(before({ send: other }), press()).endsSend).toBe(false);
   });
 
-  it('waits while a letter of this request can be on its way, or the tool has something to do', () => {
-    const send = { isBegun: true, hasItsLetter: true };
+  it('waits while the job for a letter of this request is at work, or the tool has something to do', () => {
+    const send = { isAtWork: true, hasItsLetter: true };
     expect(result(before({ send }), press())).toBe('on-their-way');
     const other = { ...send, hasItsLetter: false };
     expect(result(before({ send: other }), press())).toBe('said');
@@ -132,6 +133,13 @@ describe('[reply-classes] whether the removal tool is asked for its answer that 
 });
 
 describe('[reply-classes] what is asked around it', () => {
+  it('takes every letter of an approval to this company for one, also when it was left out', () => {
+    for (const part of ['send', 'set-aside', 'by-hand'] as const) {
+      expect([{ ref, part }].some(isFor(ref))).toBe(true);
+      expect([{ ref, part }].some(isFor(asRequestRef('req-00000002')))).toBe(false);
+    }
+  });
+
   it('is open only until the company has settled it, and only once it was sent', () => {
     for (const state of ['sent', 'answered', 'form_followup', 'suppressed'] as const) {
       expect(isRequestOpen({ state, sentAt: AT })).toBe(true);

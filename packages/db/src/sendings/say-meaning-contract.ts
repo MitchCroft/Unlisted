@@ -1,4 +1,13 @@
-import { asAuditEntryId, asReplyId, asRequestRef, whatToAct } from '@unlisted/core';
+import {
+  KeptBackReminders,
+  SendApproved,
+  asAuditEntryId,
+  asJobId,
+  asReplyId,
+  asRequestRef,
+  letterName,
+  whatToAct,
+} from '@unlisted/core';
 import type {
   AuditRepository,
   JobRepository,
@@ -6,18 +15,24 @@ import type {
   MeaningWord,
   NewAuditEntry,
   NewReply,
+  Person,
   ReplyId,
   ReplyRepository,
   RequestRef,
   RequestRepository,
+  SendResult,
   SendingRepository,
   WaitingLetter,
 } from '@unlisted/core';
+import { FakeClock, HELD, RecordingLogger, testHash } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { at, changes, storedOf } from '../requests/request-repository-contract.js';
 import {
+  CONSENT,
+  LEFT_OUT,
   REMINDER,
   TO_SEND,
+  VERSION,
   WAITING,
   ann,
   approvalOf,
@@ -58,6 +73,67 @@ const entry = (now: MeaningWord, ref: RequestRef = ALPHA, personId = ann): NewAu
   ...{ personId, accountId: owner, action: 'answer-meaning-said' },
   details: { request: ref, before: 'nobody-said', now },
 });
+
+const names = (letters: readonly WaitingLetter[]): readonly string[] => letters.map(letterName);
+
+/**
+ * Runs the job that sends, with everything but the database made up, and the removal tool and the mail server as
+ * they would be. `whileLeavingOut` is what somebody does meanwhile.
+ */
+async function sendApproved(
+  { jobs, requests, sendings }: SayMeaningHarness,
+  whileLeavingOut: () => Promise<unknown> = () => Promise.resolve(),
+) {
+  const job = await jobs.claimNext({ mark: 'mark', startedAt: at(6), except: [] });
+  if (job?.kind !== 'send_approved') throw new Error('No approval waits');
+  const person = { profileVersion: VERSION, consent: CONSENT, workContacts: false };
+  let waiting: readonly WaitingLetter[] = WAITING;
+  const delivered: WaitingLetter[] = [];
+  const logger = new RecordingLogger();
+  const result = await new SendApproved({
+    ...{ requests, sendings, logger, hash: testHash, clock: new FakeClock(at(6)) },
+    people: { find: () => Promise.resolve(person as unknown as Person) },
+    access: { authorise: () => Promise.resolve({ allowed: true, via: 'owner' }) },
+    folderDetails: { versionIn: () => Promise.resolve(VERSION) },
+    mailboxes: {
+      open: (_personId, fingerprint) =>
+        Promise.resolve({ fingerprint, login: {} as SendLogin }),
+    },
+    remindersWait: { of: () => Promise.resolve(false) },
+    keptBackReminders: new KeptBackReminders({ repository: requests, logger }),
+    gateway: {
+      readRecord: () =>
+        Promise.resolve({ fingerprint: 'record-1', requests: [], mailRead: [], waiting }),
+      setAside: async (_personId, shown) => {
+        waiting = waiting.filter(({ ref }) => ref !== shown.ref);
+        await whileLeavingOut();
+      },
+      sendQueued: (_personId, _login, { approved }): Promise<SendResult> => {
+        delivered.push(...approved.filter(({ byHandOnly }) => !byHandOnly));
+        const sent = delivered.map(({ ref, followUp }) => ({
+          ref,
+          ...(followUp === undefined ? {} : { followUp }),
+        }));
+        const none = { bounced: [], doubtfulBounces: [], refused: [], heldForConsent: 0 };
+        return Promise.resolve({ ...none, sent, mayHaveGone: 'none' });
+      },
+    },
+    daily: { letters: 50, timeZone: 'Etc/UTC' },
+    ids: { newId: () => entry('deleted').id },
+  }).run(job, HELD);
+  await result.saveFirst?.();
+  const end = { exitCode: undefined, finishedAt: at(7) };
+  await jobs.finish(
+    { id: job.id, mark: 'mark' },
+    result.outcome === 'done'
+      ? { ...end, state: 'done' }
+      : { ...end, state: 'failed', failure: result.failure ?? 'other' },
+  );
+  return { delivered: names(delivered), outcome: result.outcome };
+}
+type SendLogin = Parameters<
+  ConstructorParameters<typeof SendApproved>[0]['gateway']['sendQueued']
+>[1];
 
 /** The behaviour every `SendingRepository` must have when somebody says what an answer means. */
 export function describeSayMeaningContract(
@@ -289,20 +365,84 @@ export function describeSayMeaningContract(
         const begin = await beginOf(harness.sendings, 1, { jobId: jobOf(1).id });
         expect(await say('deleted')).toBe('said');
         expect((await harness.sendings.find(ann, send(1)))?.ended).toEqual({
-          ...{ at: at(5), stopped: 'letters-differ', mayHaveGone: 'none' },
+          ...{ at: at(5), stopped: 'answer-said', mayHaveGone: 'none' },
         });
         await startJob();
         expect(await harness.sendings.begin(ann, send(1), begin)).toBe(false);
         expect(await harness.sendings.listInDoubt(ann)).toEqual([]);
       });
 
-      it('go when none of them is to this company', async () => {
+      it('go when none of them is to this company, whatever somebody says about it', async () => {
+        const about = { replyId: R2, ref: BRAVO };
+        await add(answer(R2, BRAVO));
+        await approve(1);
+        const version = await list();
+        const job = { ...jobOf(2), createdAt: at(8) };
+        const act = { about: { action: 'decline-details', letters: [BRAVO], reply: R2 }, job } as const;
+        for (const meaning of ['deleted', 'refused', 'nothing', 'not-sure'] as const) {
+          expect(await say(meaning, about)).toBe('said');
+        }
+        expect(await say('details', { ...about, act })).toBe('said');
+        // So it can still be approved with a page from before, too.
+        expect(await list()).toBe(version);
+        expect(await sendApproved(harness)).toEqual({
+          delivered: names(TO_SEND),
+          outcome: 'done',
+        });
+        const { ended, letters } = (await harness.sendings.find(ann, send(1))) ?? {};
+        expect(ended).not.toHaveProperty('stopped');
+        expect(letters?.filter(({ state }) => state === 'went')).toHaveLength(3);
+      });
+
+      it('go not at all when one to this company was left out, because the choice can need that one', async () => {
         await approve(
           1,
           TO_SEND.filter((each) => each !== REMINDER),
         );
+        expect(await say('details')).toBe('said');
+        expect((await harness.sendings.find(ann, send(1)))?.ended).toMatchObject({
+          stopped: 'answer-said',
+        });
+        expect(await sendApproved(harness)).toEqual({ delivered: [], outcome: 'failed' });
+      });
+
+      it('go not at all when a reminder waits that they did not see, and that somebody lets go now', async () => {
+        const waiting = WAITING.filter((each) => each !== REMINDER);
+        await say('deleted');
+        const letters = approvalOf(1, '').letters.filter(({ ref }) => ref !== ALPHA);
+        expect(waiting).toHaveLength(letters.length);
+        const approval = approvalOf(1, await list(), { letters });
+        await harness.sendings.approve(approval, jobOf(1), approvedEntry());
+        expect(await say('not-sure')).toBe('said');
+        expect(await sendApproved(harness)).toEqual({ delivered: [], outcome: 'failed' });
+      });
+
+      it('are not stopped while their job leaves letters out, and what it left out is written down', async () => {
+        await approve(1);
+        const said: string[] = [];
+        const sent = await sendApproved(harness, async () => said.push(await say('deleted')));
+        expect([said, sent.outcome]).toEqual([['on-their-way'], 'done']);
+        expect(sent.delivered).toEqual(names(TO_SEND));
+        expect(await saidOf()).toBeUndefined();
+        const { letters } = (await harness.sendings.find(ann, send(1))) ?? {};
+        expect(letters?.find(({ ref }) => ref === LEFT_OUT.ref)?.state).toBe('set-aside');
+        const { entries: trail } = await harness.audit.list(ann);
+        expect(trail.filter(({ action }) => action === 'letter-skipped')).toMatchObject([
+          { details: { request: LEFT_OUT.ref } },
+        ]);
+        // Once it is over, the choice counts.
         expect(await say('deleted')).toBe('said');
-        expect((await harness.sendings.find(ann, send(1)))?.ended).toBeUndefined();
+      });
+
+      it('[failure-contract] do not keep anybody from saying it once their job has died', async () => {
+        await approve(1);
+        await startJob();
+        expect(await say('deleted')).toBe('on-their-way');
+        const [running] = await harness.jobs.listRunning();
+        if (running === undefined) throw new Error('No job runs');
+        expect(await harness.jobs.failAbandoned(running, at(9), 'cut-off')).toBe(true);
+        expect(await say('deleted')).toBe('said');
+        expect(await keptBack()).toEqual([`${ALPHA} said`]);
       });
 
       it('are not stopped once they began, and nothing is saved', async () => {
