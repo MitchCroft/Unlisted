@@ -84,7 +84,7 @@ export const texts = {
   byHandHint: 'They are not part of what you send here. Each has its own steps.',
   notCovered: 'These do not go now',
   notCoveredHint:
-    'The removal tool has no checked way to reach these companies for this place. If it gets one, they go with the next letters that you send.',
+    'The removal tool has no checked way to reach these companies for this place, or at the address that they gave. If it gets one, they go with the next letters that you send.',
   lastTime: 'What came of the last letters',
   damaged: (count: number) =>
     count === 1
@@ -236,6 +236,10 @@ export const texts = {
       ? 'Read the answer, and check whether the reminder is still right.'
       : 'Read the answers, and check whether the reminders are still right.',
   waits: 'What waits',
+  notCoveredToo: (count: number) =>
+    count === 1
+      ? '1 more letter waits for a company that the removal tool has no checked way to reach. You approve it too, for this send only: it goes if the tool gets a way before then. If not, it stays here, and does not go later without another approval.'
+      : `${String(count)} more letters wait for companies that the removal tool has no checked way to reach. You approve them too, for this send only: they go if it gets a way before then. If not, they stay here, and none goes later without another approval.`,
   noWayBack: 'No way back',
   noWayBackText: 'Once sending starts, nobody can stop it, and no letter can be called back.',
   yesSend: (count: number, to: number) => `Send ${letters(count)} to ${companies(to)}`,

@@ -38,12 +38,16 @@ describe('[reply-classes] what somebody said that an answer means', () => {
   });
 
   it('ends with any newer answer that the app can tell the meaning of', () => {
-    for (const kind of ['done', 'refused', 'wants_id', 'no_record', 'use_form']) {
+    const wants = { refused: 'refused', wants_id: 'more', wants_details: 'more' };
+    for (const [kind, its] of [
+      ...['done', 'no_record', 'use_form'].map((kind) => [kind, undefined] as const),
+      ...Object.entries(wants),
+    ]) {
       const now = standing(['unclear', say('deleted')], [kind]);
       expect([kind, now.keptBack, now.last]).toEqual([
         kind,
         undefined,
-        { id: 'reply-1', isClear: true },
+        { id: 'reply-1', isClear: true, ...(its === undefined ? {} : { wants: its }) },
       ]);
     }
   });

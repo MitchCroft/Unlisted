@@ -1,5 +1,6 @@
 import { CONSENT_WORDINGS, PROBLEM_CODES, REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
+  NoLongerHandled,
   AccountAnswer,
   AllowedServersAnswer,
   ChannelAnswer,
@@ -66,6 +67,8 @@ export interface PersonWorld {
   /** Goes up whenever the list of letters is another one. */
   listVersion: number;
   letters: readonly WaitingLetterAnswer[];
+  /** The requests for which the removal tool writes nothing more, as far as an unclear answer is concerned. */
+  noLongerHandled?: ReadonlyMap<string, NoLongerHandled>;
   /** Those of them whose company is not chosen any more. A send finds out. */
   notChosen?: readonly LetterName[];
   /** Those of them that somebody said went, and closed. They need a yes before they go again. */

@@ -221,8 +221,9 @@ export class RequestAnswers {
     // Some settle a request with an opt-out, and nobody is reminded of that. Nor does anything go to a company
     // that the removal tool writes nothing more to.
     const isOver =
-      line.status.kind === 'mapped' &&
-      (line.status.bucket === 'they_say_resolved' || line.status.bucket === 'closed');
+      request.notCovered === true ||
+      (line.status.kind === 'mapped' &&
+        (line.status.bucket === 'they_say_resolved' || line.status.bucket === 'closed'));
     const keptBack = isOver ? undefined : keptBackFor(request, context);
     const hasForm = whyNoLongerHandled(request) === undefined;
     return {

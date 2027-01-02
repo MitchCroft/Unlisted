@@ -1014,7 +1014,7 @@ describe('[status-mapping] requests for which the removal tool writes nothing mo
   it('says that no complaint is offered when nobody knows whether the letter went', () => {
     const facts = { ...base, reminder: 'sent', remindedAt: REMINDED_AT } as const;
     const late = { ...facts, now: later(15 * DAY), noLongerHandled: 'not-covered' } as const;
-    const counted = { isOnly: true, isAnswer: false, isReminder: false };
+    const counted = { isOnly: true } as const;
     expect(mapStatus({ ...late, counted })).toEqual({
       ...NOT_COVERED,
       note: `Unlisted offers no complaint yet, because nobody knows whether anything went to this company. ${NOT_COVERED.note}`,
@@ -1047,6 +1047,30 @@ describe('[status-mapping] requests for which the removal tool writes nothing mo
       bucket: 'needs_escalation',
       note: `${asked} no answer went from here. ${COMPLAIN} ${NOT_COVERED.note}`,
     });
+  });
+
+  it('says it also of a reply that came when no answer could be written any more', () => {
+    // The removal tool notes such a reply, and leaves the request as it was.
+    const SAYS = {
+      refused: 'The company refused, and no answer went from here.',
+      more: `The company asked for something, and no answer went from here.`,
+    };
+    for (const wants of ['refused', 'more'] as const) {
+      for (const upstreamState of ['sent', 'acknowledged']) {
+        const facts = { ...base, upstreamState, wants } as const;
+        expect(mapStatus({ ...facts, noLongerHandled: 'not-covered' })).toEqual({
+          ...NOT_COVERED,
+          note: `${SAYS[wants]} ${NOT_COVERED.note}`,
+        });
+        const off = { ...facts, reminder: 'none', noLongerHandled: 'off-the-list' } as const;
+        expect(mapStatus(off)).toMatchObject({
+          bucket: 'waiting_on_broker',
+          note: `${SAYS[wants]} No reminder will go to this company.`,
+        });
+        // While there is a way, the removal tool writes an answer.
+        expect(mapStatus(facts)).toMatchObject({ note: WAIT });
+      }
+    }
   });
 
   it('says it also when somebody here said that they want more, in their name', () => {

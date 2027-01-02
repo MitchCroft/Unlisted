@@ -52,13 +52,14 @@ export function whatHappened(
     if (!isNews(now.ref)) continue;
     tellOfRequest(news, known.get(now.ref), now, keptBack, isNotCovered(now.ref));
   }
-  for (const { ref } of after.requests) {
+  for (const { noLongerHandled, ref } of after.requests) {
     if (!isNews(ref)) continue;
     const seen = known.get(ref)?.log.length ?? 0;
     const kinds = (after.replied.get(ref) ?? []).flatMap(({ line, kind }) =>
       line >= seen ? [kind] : [],
     );
-    tellOfReplies(news, ref, kinds);
+    const isGone = isNotCovered(ref) || noLongerHandled === 'off-the-list';
+    tellOfReplies(news, ref, kinds, isGone);
   }
   for (const { ref } of after.requests) {
     const went = after.went.get(ref);
@@ -72,11 +73,28 @@ export function whatHappened(
   return news.all();
 }
 
+/** What a reply asks for that gets an answer of the removal tool, as far as one goes. */
+const ASKS = new Map([
+  ['refused', 'unclear'],
+  ['wants_id', 'identity'],
+  ['wants_details', 'details'],
+] as const);
+
 /** After everything else that the same replies led to. */
-function tellOfReplies(news: News, ref: RequestRef, kinds: readonly string[]): void {
+function tellOfReplies(
+  news: News,
+  ref: RequestRef,
+  kinds: readonly string[],
+  /** Nothing goes to the company any more. */
+  isGone: boolean,
+): void {
   const needs = new Set(kinds.map(whatReplyNeeds));
   if (needs.has('link')) news.add('action_needed', 'links', ref);
   if (needs.has('reading')) news.add('action_needed', 'unclear', ref);
+  // No answer goes, so it is for the person, unless it is told already that the company refused twice.
+  const asked =
+    isGone && !news.isAbout(ref) ? [...ASKS].filter(([kind]) => kinds.includes(kind)) : [];
+  for (const [, name] of asked) news.add('action_needed', name, ref);
   if (kinds.length > 0 && !news.isAbout(ref)) news.add('reply_received', 'requests', ref);
 }
 

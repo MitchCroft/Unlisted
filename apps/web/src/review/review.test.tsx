@@ -281,6 +281,20 @@ describe('[status-mapping] letters that the removal tool has no checked way for'
     expect(of.letters.map(({ notCovered }) => notCovered)).toEqual([true, true]);
   });
 
+  it('are not approved when they go only by hand', async () => {
+    const { pretend, of } = without();
+    of.letters = of.letters.map((letter) =>
+      letter.ref === of.letters.at(-1)?.ref ? { ...letter, byHandOnly: true } : letter,
+    );
+    const app = await openApp(page(), pretend);
+    expect(rows(/^These do not go now/)).toHaveLength(1);
+    await press('Send all 10 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent('1 more letter waits for a company');
+    await answer(/^Send/);
+    await later(2);
+    expect(sentBody(app)?.letters).toHaveLength(11);
+  });
+
   it('leave nothing to send when they are the only ones', async () => {
     const { pretend } = without(4, 4);
     await openApp(page(), pretend);

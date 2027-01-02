@@ -267,7 +267,10 @@ describe('[reply-classes] [status-mapping] an unclear answer of a company for wh
     expect(answer).not.toHaveProperty('run');
     expect(acts(it)).toEqual([]);
     expect(await one(it)).toMatchObject({
-      status: { bucket: 'closed', note: expect.stringContaining('no answer went') as string },
+      status: {
+        bucket: 'closed',
+        note: expect.stringContaining('details. No answer went') as string,
+      },
       said: { meaning: 'details' },
     });
     await say(it, 'refused');

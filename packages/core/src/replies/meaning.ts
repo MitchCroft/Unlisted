@@ -36,11 +36,21 @@ export interface AnswerInTurn {
   readonly said: SaidMeaning | 'damaged' | undefined;
 }
 
+/** The company refuses, or wants more before it does anything. The removal tool answers both, while it can. */
+export type Wants = 'refused' | 'more';
+const WANTS: ReadonlyMap<string, Wants> = new Map([
+  ['refused', 'refused'],
+  ['wants_id', 'more'],
+  ['wants_details', 'more'],
+]);
+
 /** The newest answer of a request that is more than a receipt. Only about this one can somebody say something. */
 export interface LastAnswer {
   readonly id: ReplyId;
   /** The app can tell what it means. */
   readonly isClear: boolean;
+  /** What a clear one wants that is no result. */
+  readonly wants?: Wants;
   /** What somebody said that it means, and did not take back. */
   readonly said?: SaidMeaning & { readonly meaning: Meaning };
 }
@@ -81,7 +91,9 @@ export function standingOf(answers: readonly AnswerInTurn[]): Standing {
       // Nobody can have said something about one of this kind, so the kind is damaged.
       standing = { ...standing, keptBack: keptBackBy(said, standing) };
     } else if (kind !== undefined && isClear(kind)) {
-      standing = { last: { id, isClear: true }, keptBack: undefined };
+      const wants = WANTS.get(kind);
+      const last = { id, isClear: true, ...(wants === undefined ? {} : { wants }) };
+      standing = { last, keptBack: undefined };
     }
   }
   return standing;

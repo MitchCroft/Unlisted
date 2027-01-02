@@ -9,6 +9,7 @@ import {
   nameInJob,
   whatToAct,
   whyNoAnswer,
+  whyNoLongerHandled,
   withoutKeptBack,
   type AccessService,
   type Actor,
@@ -35,6 +36,7 @@ import {
   type TextHash,
   type Unreadable,
   type WaitingLetter,
+  type NoLongerHandled,
   type WhyNoAnswer,
 } from '@unlisted/core';
 import type { HistoryLine } from '@unlisted/upstream-adapter';
@@ -86,6 +88,7 @@ interface Sayable {
   readonly lettersVersion: string;
   readonly mark: string;
   readonly noAnswerBecause: WhyNoAnswer | undefined;
+  readonly noLongerHandled: NoLongerHandled | undefined;
   /** The answer that declines waits, and no job is about to take it out. */
   readonly declineStays: boolean;
 }
@@ -135,7 +138,7 @@ export class ReplyMeanings {
     if (isOwner === undefined || !canRead(reply, isOwner)) return undefined;
     const sayable = await this.sayable(personId, reply);
     if (sayable === undefined) return undefined;
-    const { mark, noAnswerBecause, waiting } = sayable;
+    const { mark, noAnswerBecause, noLongerHandled, waiting } = sayable;
     return {
       mark,
       takesOut: waiting.map(({ brokerName: company, followUp, kind, ref }) => ({
@@ -143,6 +146,7 @@ export class ReplyMeanings {
         ...(followUp === undefined ? {} : { followUp }),
       })),
       ...(noAnswerBecause === undefined ? {} : { noAnswerBecause }),
+      ...(noLongerHandled === undefined ? {} : { noLongerHandled }),
     };
   }
 
@@ -322,13 +326,23 @@ export class ReplyMeanings {
     const leaving = waiting.length === 0 ? [] : await this.leaving(personId);
     const staying = waiting.filter((letter) => !leaving.includes(nameInJob(letter)));
     const went = request.log.some((line) => readHistoryLine(line).toldThem === 'asks-for-more');
+    const noLongerHandled = whyNoLongerHandled({
+      ...request,
+      ...(stored.notCovered?.has(reply.ref) === true ? { notCovered: true } : {}),
+    });
+    const isDeclining = waiting.some(isDecline);
+    // What waits for a company that is left out still goes.
+    const nothingGoes =
+      noLongerHandled !== undefined && !(noLongerHandled === 'left-out' && isDeclining);
     return {
-      ...{ reply, request, waiting, lettersVersion: stored.lettersVersion },
-      noAnswerBecause: waiting.some(isDecline)
-        ? undefined
-        : went
-          ? 'went-before'
-          : whyNoAnswer(request, staying),
+      ...{ reply, request, waiting, lettersVersion: stored.lettersVersion, noLongerHandled },
+      noAnswerBecause: nothingGoes
+        ? 'nothing-goes'
+        : isDeclining
+          ? undefined
+          : went
+            ? 'went-before'
+            : whyNoAnswer(request, staying),
       declineStays: staying.some(isDecline),
       mark: markOfAnswer(reply, request, waiting, hash),
     };

@@ -40,7 +40,10 @@ export function canSay(of: PersonWorld, reply: ReplyAnswer): CanSayMeaning | und
   );
   if (last?.id !== reply.id || !canHaveMeaning(reply.kind)) return undefined;
   const { waiting } = request;
-  const noAnswerBecause = whyNoAnswer(request);
+  const noLongerHandled = of.noLongerHandled?.get(request.ref);
+  const isGoing =
+    noLongerHandled === undefined || (noLongerHandled === 'left-out' && waiting.some(isDecline));
+  const noAnswerBecause = isGoing ? whyNoAnswer(request) : 'nothing-goes';
   return {
     mark: markOf(
       JSON.stringify([
@@ -51,6 +54,7 @@ export function canSay(of: PersonWorld, reply: ReplyAnswer): CanSayMeaning | und
     ),
     takesOut: waiting.map(nameOf),
     ...(noAnswerBecause === undefined ? {} : { noAnswerBecause }),
+    ...(noLongerHandled === undefined ? {} : { noLongerHandled }),
   };
 }
 

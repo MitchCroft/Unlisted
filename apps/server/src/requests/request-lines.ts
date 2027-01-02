@@ -103,7 +103,9 @@ export function lineOf(
   const counted = context.counted.get(ref);
   const answered = replies.map(({ receivedAt }) => receivedAt.getTime());
   const hasReminded = reminder === 'sent' || reminder === 'no_further';
-  const toDo = first?.toDo ?? toDoOf(request, facts, waiting);
+  // Nobody has to check a letter that does not go.
+  const toCheck = request.notCovered === true ? [] : waiting;
+  const toDo = first?.toDo ?? toDoOf(request, facts, toCheck);
   const before = toDo === 'complain' ? putAway.get(ref) : undefined;
   const isPutAway =
     before !== undefined && !hasNews(before, complaintOf(request, replies, damagedReplies));

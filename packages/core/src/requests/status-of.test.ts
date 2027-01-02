@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { NOTHING_KEPT_BACK, type KeptBack } from './kept-back.js';
 import type { CountedRequest } from './counted-as-sent.js';
 import type { RequestSummary } from './request.js';
+import { asReplyId } from '../replies/reply.js';
 import { statusOf, type StatusContext } from './status-of.js';
 import { ref } from './test-support.js';
 
@@ -282,6 +283,15 @@ describe('[status-mapping] the status of a request that the removal tool does no
     });
     expect(statusOf({ ...reminded, notCovered: true }, context())).toMatchObject({
       label: 'No checked way to reach them',
+    });
+  });
+
+  it('says what the last reply wanted, when no answer to it could be written', () => {
+    const last = { id: asReplyId('reply-1'), isClear: true, wants: 'more' } as const;
+    const keptBack = { ...NOTHING_KEPT_BACK, answers: new Map([[reminded.ref, last]]) };
+    const gone = { ...reminded, answer: 'not_sent', notCovered: true } as const;
+    expect(statusOf(gone, { ...context(), keptBack })).toMatchObject({
+      note: expect.stringContaining('The company asked for something, and no answer') as string,
     });
   });
 

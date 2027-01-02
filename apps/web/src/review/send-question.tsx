@@ -16,6 +16,8 @@ export function SendQuestion(props: {
   /** How many of those that are set aside say something else since. */
   readonly reworded: number;
   readonly today: LettersToCheck['today'];
+  /** How many wait that the removal tool has no checked way for. They are approved too. */
+  readonly notCovered: number;
   readonly person: PersonAnswer;
   /** Without asking the mail server first. */
   readonly allTheSame: boolean;
@@ -23,7 +25,7 @@ export function SendQuestion(props: {
   readonly onYes: () => void;
   readonly onClose: () => void;
 }): ReactElement {
-  const { plan, reworded, today, person, allTheSame, busy, onYes, onClose } = props;
+  const { plan, reworded, today, notCovered, person, allTheSame, busy, onYes, onClose } = props;
   const { aside, companies, firstTime, goes, kinds, stay } = plan;
   const { displayName, details } = person;
   const toNewAddress = stay.filter((letter) => !canBeLeftOut(letter));
@@ -199,6 +201,9 @@ export function SendQuestion(props: {
                   ].join(' '),
                 },
               ]),
+          ...(notCovered === 0
+            ? []
+            : [{ name: texts.notCovered, value: texts.notCoveredToo(notCovered) }]),
           { name: texts.noWayBack, value: texts.noWayBackText },
         ]}
       />

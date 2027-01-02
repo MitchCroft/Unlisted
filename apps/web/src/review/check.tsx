@@ -822,6 +822,7 @@ function Whole(props: {
           plan={planOf(asking.list, asideIn(aside, asking.list.letters))}
           reworded={rewordedIn(aside, asking.list.letters).size}
           today={asking.list.today}
+          notCovered={notCoveredIn(asking.list.letters).length}
           person={person}
           allTheSame={asking.allTheSame}
           busy={saving}

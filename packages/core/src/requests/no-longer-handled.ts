@@ -22,10 +22,11 @@ export const whyNoLongerHandled = ({
 const FORM_STATES: readonly string[] = ['form', 'form_blocked', 'form_followup'];
 /** The states in which the company has settled nothing, and has the letter. */
 const WAITS_FOR_THEM: readonly string[] = ['sent', 'acknowledged', 'answered'];
+export const hasTheLetter = (state: string): boolean => WAITS_FOR_THEM.includes(state);
 
 /**
- * Why nobody has to do anything about a request any more, although it has no result: the tool never sends what
- * is written for it, or has left its form out. Undefined where the request goes on, or the company settled it.
+ * Why the tool does nothing more about a request, although it has no result: it never sends what is written for
+ * it, or has left its form out. So nobody has to do anything, but they can still complain. Undefined where the request goes on, or the company settled it.
  */
 export function whyNothingToDo(
   request: Pick<RequestSummary, 'state' | 'via' | 'answer'>,
@@ -37,7 +38,7 @@ export function whyNothingToDo(
     // An answer goes all the same.
     'left-out': isForm && answer !== 'queued',
     'off-the-list': isForm || state === 'draft',
-    'not-covered': isForm || state === 'draft' || WAITS_FOR_THEM.includes(state),
+    'not-covered': isForm || state === 'draft' || hasTheLetter(state),
   };
   return why !== undefined && isOver[why] ? why : undefined;
 }

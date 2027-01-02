@@ -103,6 +103,33 @@ describe
         expect(await ask()).toEqual([]);
       });
 
+      it('notes a demand that comes when there is no way, and writes no answer', async (test) => {
+        const zoe = await create(test, { brokers: [ALPHA] });
+        const [letter] = (await zoe.recordLetters()) as [Letter];
+        const { ask, gateway } = asked(zoe);
+        const moveTo = (place: string) => {
+          const details = { name: 'Zoë Example', email: 'zoe@example.org', place };
+          return gateway.setProfile(person, details, HELD.stop);
+        };
+        const text = 'We need a copy of your passport to confirm your identity.';
+        await moveTo('hong_kong');
+        await zoe.call('fdb_read_reply', { ref: letter.ref, text });
+        const after = await gateway.readRecord(person);
+        expect(after.requests).toMatchObject([{ state: 'sent', answer: 'not_sent' }]);
+        expect(after.requests[0]?.log.at(-1)).toContain('Reply: wants_id.');
+        expect(after.waiting).toEqual([]);
+
+        // With a way, it writes one. The next move has that one set aside.
+        await moveTo('australia');
+        await zoe.call('fdb_read_reply', { ref: letter.ref, text });
+        expect((await gateway.readRecord(person)).waiting).toHaveLength(1);
+        await moveTo('hong_kong');
+        const { requests, waiting } = await gateway.readRecord(person);
+        expect(requests).toMatchObject([{ state: 'answered', answer: 'set_aside' }]);
+        expect(waiting).toEqual([]);
+        expect(await ask()).toEqual(refsOf([letter]));
+      });
+
       it('finds each of more than fit on one page, and nobody else', async (test) => {
         const zoe = await create(test, { brokers: [ALPHA, BRAVO] });
         const [, covered] = await zoe.recordLetters();

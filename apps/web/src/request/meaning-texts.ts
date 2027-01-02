@@ -58,6 +58,8 @@ export const texts = {
     `An answer that declines is written. It waits for ${check} before it goes.`,
   notWritten: 'No answer that declines is written.',
   noAnswer: {
+    'nothing-goes': (mailbox) =>
+      `The removal tool writes nothing more to this company, so Unlisted writes no answer, and this is only noted. You can answer them from ${mailbox}.`,
     'went-before': () =>
       'An answer that declines went to them already, or counts as sent. Unlisted writes it only once, so this is only noted.',
     'another-waits': (_, letters, count) =>
@@ -71,8 +73,8 @@ export const texts = {
   cannotCallBack: 'What went to them cannot be taken back.',
   takenBack: 'What you said is taken back.',
   takenBackOther: (who: string) => `What ${who} said is taken back.`,
-  forElse: (mailbox: string) =>
-    `For anything else, such as a receipt. The request stays open. If they want something, answer them from ${mailbox}.`,
+  forElse: (mailbox: string, staysOpen: boolean) =>
+    `For anything else, such as a receipt. ${staysOpen ? 'The request stays open. ' : ''}If they want something, answer them from ${mailbox}.`,
   reminder: {
     usual: 'The reminder comes as usual.',
     stays: (check: string) => `The reminder that waits stays here, and goes only after ${check}.`,
@@ -81,6 +83,7 @@ export const texts = {
     wasOne: 'No other reminder comes, because there was one.',
     leftOut: 'No reminder goes, because it was set aside.',
     damaged: 'No reminder goes, because what is stored about that is damaged.',
+    nothingGoes: 'No reminder goes, because the removal tool writes nothing more to this company.',
     earlier: 'No reminder goes, because of what was said about an earlier answer.',
   },
   yourCheck: 'your check',
@@ -164,7 +167,7 @@ export const saidText = (said: SaidAnswer): string =>
 
 /** Everything that the words about a button depend on. */
 export interface About {
-  readonly can: Pick<CanSayMeaning, 'takesOut' | 'noAnswerBecause'>;
+  readonly can: Pick<CanSayMeaning, 'takesOut' | 'noAnswerBecause' | 'noLongerHandled'>;
   readonly request: Pick<
     RequestAnswer,
     'remindedAt' | 'reminderKeptBack' | 'said' | 'via' | 'waiting'
@@ -212,14 +215,15 @@ export function whatItDoes(meaning: MeaningWord, about: About): string {
 
 /** What "Mark as read" does: everything stays as it is. */
 export const whatReadingDoes = (about: About): string =>
-  `${texts.forElse(about.mailbox)} ${
+  `${texts.forElse(about.mailbox, about.can.noLongerHandled === undefined)} ${
     about.request.reminderKeptBack === 'said' ? texts.reminder.earlier : reminderAfter(about)
   }`;
 
 /** How it is with the answer that declines, once somebody said that they want more. */
 export function answerOf({ can, check, mailbox }: About): string {
   const { noAnswerBecause, takesOut } = can;
-  if (takesOut.some(isDecline)) return texts.isWritten(check);
+  // One that is written does not go then.
+  if (noAnswerBecause !== 'nothing-goes' && takesOut.some(isDecline)) return texts.isWritten(check);
   if (noAnswerBecause === undefined) return texts.notWritten;
   // A reminder is no reason: the tool takes it out by itself.
   const others = takesOut.filter(({ kind }) => kind !== 'reminder');
@@ -230,8 +234,12 @@ export function answerOf({ can, check, mailbox }: About): string {
 export function reminderAfter({ can, request, check }: About): string {
   const { remindedAt, reminderKeptBack } = request;
   const { reminder } = texts;
+  const { noLongerHandled } = can;
+  // What waits for a company that is left out still goes.
+  if (noLongerHandled !== undefined && noLongerHandled !== 'left-out') return reminder.nothingGoes;
   if (can.takesOut.some(({ kind }) => kind === 'reminder')) return reminder.stays(check);
   if (remindedAt !== undefined) return reminder.wasOne;
+  if (noLongerHandled !== undefined) return reminder.nothingGoes;
   if (reminderKeptBack === 'left-out') return reminder.leftOut;
   if (reminderKeptBack === 'unclear') return reminder.damaged;
   return reminderKeptBack === 'said' ? reminder.again(check) : reminder.usual;

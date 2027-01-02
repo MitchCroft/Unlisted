@@ -52,6 +52,7 @@ export function statusOf(request: RequestSummary, context: StatusContext): Statu
     reminderAfterDays: request.reminderAfterDays,
     regulator: request.law === undefined ? null : regulatorOf(request.law),
     noLongerHandled: whyNoLongerHandled(request),
+    wants: context.keptBack.answers?.get(request.ref)?.wants,
   });
 }
 

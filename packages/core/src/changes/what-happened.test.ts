@@ -445,8 +445,13 @@ describe('[events] a request that the removal tool does nothing more for', () =>
     ['wants_details', 'details'],
   ])('never says that a reply needs nothing when it is %s, as no answer goes', (kind, name) => {
     for (const reply of [[kind], ['received', kind]]) {
-      const now = stored([replied(sent(A), reply, { state: 'answered', answer: 'not_sent' })]);
+      // The removal tool leaves the request as it was.
+      const now = stored([replied(sent(A), reply)]);
       expect(from(waiting, now)).toEqual([`action_needed.${name}: req-${A}`]);
+      const off = { noLongerHandled: 'off-the-list' } as const;
+      expect(told(waiting, stored([replied(sent(A, off), reply)]))).toEqual([
+        `action_needed.${name}: req-${A}`,
+      ]);
       // With a way, the answer that waits is the news.
       expect(told(waiting, stored([replied(sent(A), reply)]))).toEqual([
         `reply_received.requests: req-${A}`,
