@@ -275,11 +275,13 @@ describe
           const lines = isRoute ? [expect.stringContaining(route) as string] : [];
           const law = isRoute ? anew?.law : then.law;
           expect(law === then.law).toBe(!isRoute);
-          // The text is the same one. The details are those that upstream has now, with the law of the request.
+          // The text and the subject are the same ones. The details are those that upstream has now, with the law of the request.
           const details = {
             texts: had.texts,
+            subject: had.subject,
             now: { ...has.now, law: isRoute ? has.now.law : had.now.law },
           };
+          expect(had.subject).toBeDefined();
           expect(now).toEqual({ ...then, law, log: [...then.log, ...lines], details });
           const { place: placeNow, letter: letterNow, law: lawNow, ...others } = details.now;
           expect(had.now).toMatchObject(others);
