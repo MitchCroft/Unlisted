@@ -115,7 +115,10 @@ describe('[repo-automation] the parts in which GitHub runs the tests', () => {
       try {
         const { reporters } = vitest.config;
         expect(reporters.length).toBeGreaterThan(1);
-        expect(reporters.some((each) => each instanceof SlowFileNote)).toBe(true);
+        // By name, because Vitest loads the configuration apart from this test.
+        expect(reporters.map((each) => (each as object).constructor.name)).toContain(
+          SlowFileNote.name,
+        );
         const printed: string[] = [];
         const reporter = new SlowFileNote((line) => printed.push(line));
         reporter.onInit(vitest);

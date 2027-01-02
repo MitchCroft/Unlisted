@@ -1,5 +1,5 @@
 import { relative } from 'node:path';
-import { BaseSequencer, type TestSpecification } from 'vitest/node';
+import { BaseSequencer, type Reporter, type TestSpecification, type Vitest } from 'vitest/node';
 
 /**
  * How `.github/workflows/ci.yml` shares out the test files. Each part runs on a machine of its own, so
@@ -97,6 +97,55 @@ export function inOrderOfPart<File>(
   return [...files].sort((a, b) => place(a) - place(b));
 }
 
+/** Well above the files that are left out of the lists, also on a slow machine. */
+const SLOW_SECONDS = 60;
+
+/** One line that GitHub shows on the page of the run, or nothing when there is nothing to do. */
+export function noteOnSlowFiles(
+  files: readonly { readonly name: string; readonly seconds: number }[],
+  parts: readonly (readonly string[])[] = TEST_PARTS,
+): string | undefined {
+  const listed = parts.flat();
+  const slow = files
+    .filter(({ name, seconds }) => seconds >= SLOW_SECONDS && !listed.includes(name))
+    .sort((a, b) => b.seconds - a.seconds)
+    .map(({ name, seconds }) => `${name} (${seconds.toFixed(0)} s)`);
+  if (slow.length === 0) return undefined;
+  return `::notice title=Slow test files::These are on no list in packages/repo-automation/src/ci/test-parts.ts, so they all run in the last part. Give them a place in the part that ends first: ${slow.join(', ')}`;
+}
+
+/** Prints that note at the end of a run in parts. It fails nothing. */
+export class SlowFileNote implements Reporter {
+  private vitest: Vitest | undefined;
+
+  constructor(private readonly print: (line: string) => void = console.log) {}
+
+  onInit(vitest: Vitest): void {
+    this.vitest = vitest;
+  }
+
+  onTestRunEnd(
+    files: readonly {
+      readonly moduleId: string;
+      readonly diagnostic: () => { readonly duration: number };
+    }[],
+  ): void {
+    if (this.vitest?.config.shard === undefined) return;
+    const { root } = this.vitest.config;
+    const note = noteOnSlowFiles(
+      files.map((file) => ({
+        name: nameIn(root, file.moduleId),
+        seconds: file.diagnostic().duration / 1000,
+      })),
+    );
+    if (note !== undefined) this.print(note);
+  }
+}
+
+function nameIn(root: string, file: string): string {
+  return relative(root, file).replaceAll('\\', '/');
+}
+
 /** Makes `vitest run --shard=1/3` run the first of the parts above, instead of any third of the files. */
 export class PartSequencer extends BaseSequencer {
   override shard(files: TestSpecification[]): Promise<TestSpecification[]> {
@@ -119,6 +168,6 @@ export class PartSequencer extends BaseSequencer {
   }
 
   private nameOf(file: TestSpecification): string {
-    return relative(this.ctx.config.root, file.moduleId).replaceAll('\\', '/');
+    return nameIn(this.ctx.config.root, file.moduleId);
   }
 }
