@@ -130,6 +130,7 @@ describe('[isolation-rule-5] what the jobs are started with', () => {
       'sendQueued',
       'setAside',
       'setProfile',
+      'writeReminders',
     ]);
   });
 

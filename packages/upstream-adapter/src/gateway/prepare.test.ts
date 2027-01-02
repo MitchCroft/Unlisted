@@ -1,4 +1,4 @@
-import { problemCodeOf, type PrepareOptions } from '@unlisted/core';
+import { problemCodeOf, type KeptBack, type PrepareOptions } from '@unlisted/core';
 import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { UpstreamMcpError } from '../mcp/index.js';
@@ -206,6 +206,42 @@ describe('[job-cycle] prepare', () => {
     expect(error).toMatchObject({ problem: 'disk' });
     expect(String(error)).not.toContain('MARKER');
     expect(upstream.calls).toHaveLength(1);
+  });
+});
+
+describe('[schedule] writeReminders', () => {
+  const NOW = new Date('2027-03-01T09:00:00Z');
+  const reminded = { fdb_chase: answers({ reminders: [{ ref: 'req-4c443394' }], complaints: [] }) };
+  /** One letter went, and the time for an answer is over on this day. */
+  const dueOn = (day: string): ScriptedUpstream => {
+    const upstream = new ScriptedUpstream(onTestFinished, {
+      fdb_status: answers({}),
+      ...reminded,
+    });
+    const seconds = (at: string): number => Date.parse(at) / 1000;
+    upstream.edit(({ requests }) => {
+      for (const request of Object.values(requests)) request['reminded'] = 1;
+      const [first] = Object.values(requests);
+      if (first === undefined) throw new Error('No request in the recorded folder');
+      const times = { sent_at: seconds('2027-01-02T09:00:00Z'), due_at: seconds(day) };
+      Object.assign(first, { state: 'sent', reminded: 0, channel: 'email', ...times });
+    });
+    return upstream;
+  };
+  const keptBack: KeptBack = { requests: new Map(), damaged: [] };
+  const write = ({ gateway }: ScriptedUpstream) =>
+    gateway.writeReminders(person, { keptBack, now: NOW }, NEVER_STOPS);
+
+  it('asks for the reminders when one is due, and never for the list or for letters', async () => {
+    const upstream = dueOn('2027-02-28T09:00:00Z');
+    await write(upstream);
+    expect(upstream.toolsCalled).toEqual(['fdb_status', 'fdb_chase']);
+  });
+
+  it('does not ask for them when none is due, or the history would grow each day', async () => {
+    const upstream = dueOn('2027-03-02T09:00:00Z');
+    expect(await write(upstream)).toEqual({ reminders: 0 });
+    expect(upstream.toolsCalled).toEqual(['fdb_status']);
   });
 });
 

@@ -34,6 +34,7 @@ const KNOWN = [
   'JOB-09: This version of Unlisted does not know the place that somebody chose',
   'JOB-10: Unlisted cannot tell which reminders somebody set aside',
   'JOB-11: Unlisted cannot tell for how long it keeps the texts of replies',
+  'JOB-12: The daily round does not come, or cannot go on',
   'MAILBOX-01: The port of a mail server is one that Unlisted or its database uses',
   'MAILBOX-02: The mail server does not accept the username and password',
   'MAILBOX-03: The mail server cannot be reached, or does not offer what Unlisted needs',

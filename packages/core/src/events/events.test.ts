@@ -83,6 +83,7 @@ describe('[notify-privacy] what an event can hold', () => {
   it('is why a job failed, in a word from the list', () => {
     expect(() => {
       for (const reason of JOB_FAILURES) checkEvent(eventWith('job_failed', { reason }));
+      checkEvent(eventWith('job_failed', { reason: 'cut-off', byItself: true }));
     }).not.toThrow();
   });
 
@@ -108,6 +109,9 @@ describe('[notify-privacy] what an event can hold', () => {
     ['that a hold is not over', 'work_on_hold', { over: false }],
     ['a hold with text', 'work_on_hold', { over: true, text: 'Dear Ann' }],
     ['an end of another kind', 'job_failed', { over: true }],
+    ['a word for what came by itself', 'job_failed', { reason: 'cut-off', byItself: 'Dear Ann' }],
+    ['no to what came by itself', 'job_failed', { reason: 'cut-off', byItself: false }],
+    ['another kind that came by itself', 'credentials_failed', { byItself: true }],
     ['a reason of another kind', 'reply_received', { requests: [one], reason: 'cut-off' }],
   ])('is not %s', (_what, kind, payload) => {
     let thrown: unknown;
@@ -154,6 +158,10 @@ describe('[notify-dedup] payloads of the same kind', () => {
     expect(joinPayloads('job_failed', first, {})).toEqual({ payload: first, hasMore: false });
     expect(joinPayloads('job_failed', {}, later)).toEqual({ payload: later, hasMore: true });
     expect(joinPayloads('job_failed', {}, {})).toEqual({ payload: {}, hasMore: false });
+    const byItself = { ...first, byItself: true } as const;
+    expect(joinPayloads('job_failed', byItself, first)).toEqual({
+      ...{ payload: byItself, hasMore: false },
+    });
   });
 });
 
@@ -170,6 +178,11 @@ describe('[data-model] a stored payload', () => {
 
   it('can say why a job failed, and need not', () => {
     expect(readPayload('job_failed', { reason: 'cut-off' })).toEqual({ reason: 'cut-off' });
+    const byItself = { reason: 'cut-off', byItself: true } as const;
+    expect(readPayload('job_failed', byItself)).toEqual(byItself);
+    expect(readPayload('job_failed', { ...byItself, byItself: 'yes' })).toEqual({
+      reason: 'cut-off',
+    });
     expect(readPayload('job_failed', {})).toEqual({});
     // Of another version, or damaged. The message is worth more than its reason.
     for (const reason of ['a new reason', 5, null]) {

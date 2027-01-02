@@ -222,7 +222,8 @@ export async function runWithFaults({
     });
   };
 
-  await world.queue('job-1', ann);
+  // One of the daily round asks one question more before people are told.
+  await world.queue('job-1', ann, firstFails ? { origin: 'schedule' } : {});
   await world.queue('job-2', ann);
   await world.queue('job-3', ben);
   startApp();

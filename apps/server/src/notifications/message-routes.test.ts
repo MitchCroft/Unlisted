@@ -99,6 +99,15 @@ describe('[notify-inbox] the message centre over HTTP', () => {
     expect(its?.why).not.toBe(without?.why);
   });
 
+  it('[schedule] asks nobody to start again what the app began by itself', async () => {
+    await tell(1, 'job_failed', { reason: 'cut-off' });
+    await tell(2, 'job_failed', { reason: 'cut-off', byItself: true });
+    const [round, its] = (await list()).messages;
+    expect(its?.why).toContain('Start it again');
+    expect(round?.why).toContain('daily round');
+    expect(round?.why).not.toContain('Start it again');
+  });
+
   it('comes 20 at a time, newest first, with the number of all that nobody has read', async () => {
     for (let number = 1; number <= 23; number += 1) await tell(number, 'credentials_failed');
     const first = await list();

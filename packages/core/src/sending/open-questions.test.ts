@@ -147,7 +147,7 @@ describe('[review-approve] while nobody knows whether letters went', () => {
   it('after "I cannot tell", letters are written with a word about these, and nothing is sent', async () => {
     const it = await afterCrash();
     await it.say('cannot-tell', [FIRST, SECOND, REMINDER]);
-    expect(await it.kindsThatRun()).toEqual(['prepare', 'read_replies']);
+    expect(await it.kindsThatRun()).toEqual(['prepare', 'read_replies', 'chase']);
     expect(await it.questions.mayHaveGone(zoe)).toEqual([FIRST.ref, SECOND.ref, REMINDER.ref]);
     await it.say('send-again', [FIRST, SECOND, REMINDER]);
     expect(await it.kindsThatRun()).toEqual([...JOB_KINDS]);
@@ -158,7 +158,7 @@ describe('[review-approve] while nobody knows whether letters went', () => {
     const it = await afterCrash();
     await it.say('did-not-go', [SECOND, REMINDER]);
     await it.say('went', [FIRST]);
-    expect(await it.kindsThatRun()).toEqual(['prepare', 'read_replies']);
+    expect(await it.kindsThatRun()).toEqual(['prepare', 'read_replies', 'chase']);
     it.inFolder.record = record(
       [sentOf(FIRST), requestOf(SECOND), reminded(), requestOf(BY_HAND)],
       [SECOND, REMINDER, BY_HAND],

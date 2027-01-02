@@ -11,6 +11,7 @@ import {
   FakeReplyRepository,
   FakeRequestRepository,
   FakeSendingRepository,
+  FakeScheduleRepository,
   FakeWaitingFormRepository,
   SignInSetup,
 } from '@unlisted/testing';
@@ -52,6 +53,7 @@ export function fakeRepositories(
     channels,
     pastedAnswers,
     waitingForms: new FakeWaitingFormRepository(),
+    schedule: new FakeScheduleRepository({ people, jobs }),
     close,
   };
 }

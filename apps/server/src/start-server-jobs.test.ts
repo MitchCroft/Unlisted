@@ -132,8 +132,9 @@ async function world(settings: Environment = {}) {
     profile: { name: 'Ann', email: 'ann@example.org', place: 'uk' },
     consent: undefined,
   });
+  const clock = new FakeClock();
   const [upstream, timers, logger] = [
-    new FakeUpstreamGateway(),
+    new FakeUpstreamGateway(undefined, clock),
     new FakeTimers(),
     new RecordingLogger(),
   ];
@@ -151,7 +152,7 @@ async function world(settings: Environment = {}) {
     port: 0,
   };
   const parts: ServerParts = {
-    clock: new FakeClock(),
+    clock,
     timers,
     logger,
     alwaysLogger: logger,
@@ -182,6 +183,7 @@ async function world(settings: Environment = {}) {
       return Object.assign(Object.create(upstream) as FakeUpstreamGateway, {
         setProfile: (id, ...rest) => telling(id, () => upstream.setProfile(id, ...rest)),
         prepare: (id, ...rest) => telling(id, () => upstream.prepare(id, ...rest)),
+        writeReminders: (id, ...rest) => telling(id, () => upstream.writeReminders(id, ...rest)),
         setAside: (id, ...rest) => telling(id, () => upstream.setAside(id, ...rest)),
         markSent: (id, ...rest) => telling(id, () => upstream.markSent(id, ...rest)),
         sendQueued: (id, ...rest) => telling(id, () => upstream.sendQueued(id, ...rest)),
@@ -231,6 +233,7 @@ async function world(settings: Environment = {}) {
     return { hasBegun, end };
   };
   return {
+    clock,
     config,
     database,
     folders,
@@ -416,19 +419,21 @@ describe('[job-cycle] the server does the jobs in the queue', () => {
       await start();
       await timers.advance(JOB_KINDS.length * POLL_MS);
       for (const [kind, stateOf] of states) {
-        const isWriting = kind === 'prepare' || kind === 'update_profile';
+        const isWriting = ['prepare', 'chase', 'update_profile'].includes(kind);
         expect([kind, await stateOf()]).toEqual([kind, isWriting ? 'done' : 'failed']);
       }
       const called = new Set(upstream.calls.map(({ method }) => method));
       // The forms that wait are listed at the end of a job, which sends nothing either.
-      expect([...called].sort()).toEqual(['listForms', 'prepare', 'readRecord', 'setProfile']);
+      expect([...called].sort()).toEqual([
+        ...['listForms', 'prepare', 'readRecord', 'setProfile', 'writeReminders'],
+      ]);
       expect(upstream.delivered).toEqual([]);
     },
   );
 
   it('tells the owner once why a job failed, and what one did that is done', async () => {
     const { messages, queue, start, timers } = await world();
-    await queue('chase');
+    await queue('act');
     await queue('prepare');
     await start();
     await timers.advance(60_000);
@@ -724,6 +729,50 @@ describe('[review-approve] a server with letters that somebody approved', () => 
     expect(started).toMatchObject({ queued: true });
     await timers.advance(POLL_MS);
     expect(upstream.calls.map(({ method }) => method)).not.toContain('markSent');
+  });
+
+  it('[schedule] goes on each day: an answer is found, a reminder is written, and nothing goes out', async () => {
+    const { approve, clock, database, messages, timers, upstream, waiting } = await withLetters();
+    await database.people.noteSetUpFinished(ann);
+    await approve();
+    await timers.advance(2 * POLL_MS);
+    const [first, second] = upstream.delivered.map(({ letter }) => letter.ref);
+    if (first === undefined || second === undefined) throw new Error('Two letters have to be gone');
+    /** So many days on, in the evening, and long enough for a round. */
+    const after = async (days: number): Promise<void> => {
+      clock.advanceMs(days * 24 * 60 * 60_000);
+      await timers.advance(60_000);
+    };
+    const kinds = async () =>
+      (await database.jobRepository.listNewest(ann, 50))
+        .filter(({ origin }) => origin === 'schedule')
+        .map(({ kind }) => kind)
+        .reverse();
+    clock.advanceMs(20 * 60 * 60_000);
+    await after(0);
+    expect(await kinds()).toEqual([]);
+
+    // One company asks for more the day after, and the other one says nothing for a month.
+    upstream.receive(ann, { ref: first, kind: 'wants_id' });
+    await after(1);
+    expect(await kinds()).toEqual(['read_replies', 'chase']);
+    const states = async () =>
+      new Map((await upstream.readRecord(ann)).requests.map(({ ref, state }) => [ref, state]));
+    expect((await states()).get(first)).not.toBe('sent');
+    const sent = upstream.delivered.length;
+    await after(40);
+    expect((await kinds()).slice(2)).toEqual(['read_replies', 'prepare']);
+    expect(await waiting()).toContainEqual(
+      expect.objectContaining({ ref: second, followUp: 'reminder' }),
+    );
+    for (let day = 0; day < 3; day += 1) await after(1);
+    expect((await waiting()).filter(({ ref }) => ref === second)).toHaveLength(1);
+
+    // All of that waits for a yes, and people heard of the reminder once.
+    expect(upstream.delivered).toHaveLength(sent);
+    const told = (await messages()).map((each) => (each as readonly unknown[])[0]);
+    expect(told.filter((kind) => kind === 'request_overdue')).toHaveLength(1);
+    expect(told).not.toContain('job_failed');
   });
 });
 
@@ -1114,7 +1163,7 @@ describe('[notify-ntfy] a message outside the app', () => {
     /** A job fails, and the server has been asked to pass on that it did. */
     const failJob = async (): Promise<void> => {
       const isAsked = ntfy.isAsked();
-      await its.queue('chase');
+      await its.queue('act');
       for (let tries = 0; tries < 30 && (await its.messages()).length === 0; tries += 1) {
         await its.timers.advance(POLL_MS);
       }

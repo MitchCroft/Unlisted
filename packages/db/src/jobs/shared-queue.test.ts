@@ -145,6 +145,7 @@ describe('[job-cycle] a database that answers what only reads, and holds up ever
         finish: (start, result) => held(real.finish(start, result)),
         failAbandoned: (job, at, failure) => held(real.failAbandoned(job, at, failure)),
         listUntold: () => real.listUntold(),
+        lastTold: (personId, failure, now) => real.lastTold(personId, failure, now),
         markTold: (id, at) => held(real.markTold(id, at)),
       },
       release: () => (isHeldUp = false),

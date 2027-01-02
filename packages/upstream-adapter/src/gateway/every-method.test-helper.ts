@@ -1,5 +1,6 @@
 import {
   asRequestRef,
+  NOTHING_KEPT_BACK,
   Secret,
   type JobHold,
   type PersonId,
@@ -29,6 +30,8 @@ const CALLS: Readonly<Record<keyof UpstreamGateway, Call>> = {
     ),
   prepare: (gateway, personId, { stop }) =>
     gateway.prepare(personId, { brokers: 'all', workContacts: false, mayHaveGone: [] }, stop),
+  writeReminders: (gateway, personId, { stop }) =>
+    gateway.writeReminders(personId, { keptBack: NOTHING_KEPT_BACK, now: new Date(0) }, stop),
   setAside: (gateway, personId, { stop }) =>
     gateway.setAside(personId, { ref, formText: '' }, stop),
   markSent: (gateway, personId, { stop }) =>

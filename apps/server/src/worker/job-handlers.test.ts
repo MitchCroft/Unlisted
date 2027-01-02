@@ -17,9 +17,11 @@ import {
   type PersonProfile,
   type PrepareOptions,
   type PrepareResult,
+  type RemindersToWrite,
   type RequestRef,
 } from '@unlisted/core';
 import {
+  FakeClock,
   FakeFolderDetails,
   FakeMailboxLookRepository,
   FakePersonRepository,
@@ -38,6 +40,7 @@ const owner = asAccountId('account-owner');
 /** Stands for everything that the app knows about her. */
 const MARKER = 'made-up-marker';
 const PROFILE = { name: MARKER, email: `${MARKER}@example.org`, place: 'uk' } as const;
+const NOW = new Date('2027-03-02T10:00:00Z');
 const RESULT: PrepareResult = {
   letters: 3,
   forms: 2,
@@ -85,6 +88,11 @@ async function world() {
       await during.prepare?.();
       return RESULT;
     },
+    writeReminders: (_id: unknown, what: RemindersToWrite, stop: unknown) => {
+      asked.push(['writeReminders', what]);
+      signals.push(stop);
+      return Promise.resolve({ reminders: 2 });
+    },
   };
   const inDoubt: RequestRef[] = [];
   const questions = { mayHaveGone: () => Promise.resolve(inDoubt) };
@@ -97,17 +105,38 @@ async function world() {
   const requests = new FakeRequestRepository();
   const keptBackReminders = new KeptBackReminders({ repository: requests, logger });
   const lettersSoFar = new LettersSoFar();
+  /** Who was asked about for a job that nobody asked for, and what the answer is. */
+  const byItself = { asked: [] as unknown[], mayRemind: true };
+  const mayRemind = {
+    of: ({ id }: { readonly id: unknown }) => {
+      byItself.asked.push(id);
+      return Promise.resolve(byItself.mayRemind);
+    },
+  };
   const handlers = createWritingHandlers({
     ...{ people, folderDetails, gateway, questions, remindersWait, lettersSoFar, logger },
-    keptBackReminders,
+    ...{ keptBackReminders, mayRemind, clock: new FakeClock(NOW) },
   });
   const run = (
-    kind: 'update_profile' | 'prepare',
+    kind: 'update_profile' | 'prepare' | 'chase',
     hold: JobHold = HELD,
     about: JobArguments = {},
-  ) => handlers[kind].run(jobOf(kind, about), hold);
+    origin?: 'schedule',
+  ) =>
+    handlers[kind].run(
+      { ...jobOf(kind, about), ...(origin === undefined ? {} : { origin }) },
+      hold,
+    );
   return {
     ...{ people, folderDetails, logger, asked, signals, during, inDoubt, handlers, run },
+    byItself,
+    /** She agreed to her details, and the set-up is finished. */
+    agree: async () => {
+      const given = { givenBy: owner, givenAt: NOW, givenFor: 'self' } as const;
+      await people.addConsent(ann, 1, { ...given, wording: 'Yes' });
+      await people.noteSetUpFinished(ann);
+      await folderDetails.noteVersion(ann, (await people.find(ann))?.profileVersion);
+    },
     ...{ lettersSoFar, looks, mailboxes, requests },
   };
 }
@@ -138,18 +167,18 @@ const EVERYBODY = {
   keptBack: NOTHING_KEPT_BACK,
 };
 
-const both = ['update_profile', 'prepare'] as const;
+const all = ['update_profile', 'prepare', 'chase'] as const;
 
 describe('[job-cycle] the jobs that write', () => {
-  it('are only these two: neither of them sends a letter or looks into a mailbox', async () => {
+  it('are only these three: none of them sends a letter or looks into a mailbox', async () => {
     const { handlers } = await world();
-    expect(Object.keys(handlers).sort()).toEqual(['prepare', 'update_profile']);
+    expect(Object.keys(handlers).sort()).toEqual(['chase', 'prepare', 'update_profile']);
     const without = JOB_KINDS.filter((kind) => !Object.hasOwn(handlers, kind));
     // The worker adds the last one, which only signs in: see `MailboxTests`.
-    expect(without).toEqual(['send_approved', 'read_replies', 'chase', 'act', 'test_mailbox']);
+    expect(without).toEqual(['send_approved', 'read_replies', 'act', 'test_mailbox']);
   });
 
-  it.each(both)('%s fails for somebody whose details nobody has filled in', async (kind) => {
+  it.each(all)('%s fails for somebody whose details nobody has filled in', async (kind) => {
     const { people, asked, logger, run } = await world();
     people.addWithoutProfile(ann, owner);
     expect(await run(kind)).toEqual({ outcome: 'failed', failure: 'no-details' });
@@ -163,7 +192,7 @@ describe('[job-cycle] the jobs that write', () => {
     ]);
   });
 
-  it.each(both)('%s fails for somebody who is not there any more', async (kind) => {
+  it.each(all)('%s fails for somebody who is not there any more', async (kind) => {
     const { people, asked, logger, run } = await world();
     await people.removeWithoutFolder(ann);
     expect(await run(kind)).toEqual({ outcome: 'failed' });
@@ -173,14 +202,14 @@ describe('[job-cycle] the jobs that write', () => {
     ]);
   });
 
-  it.each(both)('%s passes on that the record of the person is damaged', async (kind) => {
+  it.each(all)('%s passes on that the record of the person is damaged', async (kind) => {
     const { people, asked, run } = await world();
     people.makeUnreadable(ann);
     await expect(run(kind)).rejects.toThrow(UnreadablePersonError);
     expect(asked).toEqual([]);
   });
 
-  it.each(both)('%s gives upstream the signal to stop', async (kind) => {
+  it.each(all)('%s gives upstream the signal to stop', async (kind) => {
     const { signals, run } = await world();
     const { signal } = new AbortController();
     await run(kind, heldUntil(signal));
@@ -188,7 +217,7 @@ describe('[job-cycle] the jobs that write', () => {
     for (const given of signals) expect(given).toBe(signal);
   });
 
-  it.each(both)('%s writes nothing about the person into the log', async (kind) => {
+  it.each(all)('%s writes nothing about the person into the log', async (kind) => {
     const { logger, run } = await world();
     await run(kind);
     expect(logger.contains(MARKER)).toBe(false);
@@ -390,5 +419,83 @@ describe('[job-cycle] prepare', () => {
     const { asked, run } = await world();
     expect(await run('prepare', yesTimes(times))).toEqual({ outcome: 'failed' });
     expect(asked.map(([name]) => name)).toEqual(calls);
+  });
+});
+
+describe('[schedule] the reminders that are due', () => {
+  it('are written with what somebody left out, and the log says how many', async () => {
+    const { asked, folderDetails, logger, requests, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    const ref = asRequestRef('req-00000001');
+    requests.keepBack(ann, [ref], new Date(1));
+    expect(await run('chase')).toEqual({ outcome: 'done' });
+    const kept = new Map([[ref, { reason: 'left-out', since: new Date(1) }]]);
+    const what = { keptBack: { requests: kept, damaged: [] }, now: NOW };
+    expect(asked).toEqual([['writeReminders', what]]);
+    expect(logger.entries).toEqual([
+      {
+        level: 'info',
+        message: 'Wrote reminders. They wait until somebody has looked at them',
+        fields: { jobId: 'job-1', reminders: 2 },
+      },
+    ]);
+  });
+
+  it('are not written when the replies were not read, and the job is done', async () => {
+    const { agree, asked, byItself, logger, run } = await world();
+    await agree();
+    byItself.mayRemind = false;
+    expect(await run('chase', HELD, {}, 'schedule')).toEqual({ outcome: 'done' });
+    expect(asked).toEqual([]);
+    expect(logger.entries).toMatchObject([
+      { level: 'info', message: expect.stringContaining('No reminders were written') as string },
+    ]);
+  });
+
+  it('first get the details that the person has now', async () => {
+    const { asked, folderDetails, run } = await world();
+    await folderDetails.noteVersion(ann, undefined);
+    await run('chase');
+    expect(asked.map(([name]) => name)).toEqual(['setProfile', 'writeReminders']);
+  });
+
+  it('are not written once the job has lost its person', async () => {
+    const { asked, folderDetails, run } = await world();
+    await folderDetails.noteVersion(ann, 1);
+    expect(await run('chase', yesTimes(0))).toEqual({ outcome: 'failed' });
+    expect(asked).toEqual([]);
+  });
+});
+
+describe('[schedule] a job that nobody asked for', () => {
+  it.each(['chase', 'prepare'] as const)(
+    'writes nothing with %s once the consent is gone, and nobody is told of a failure',
+    async (kind) => {
+      const { asked, logger, run } = await world();
+      expect(await run(kind, HELD, {}, 'schedule')).toEqual({ outcome: 'done' });
+      expect(asked).toEqual([]);
+      expect(logger.entries).toMatchObject([
+        { level: 'info', message: expect.stringContaining('nobody has agreed') as string },
+      ]);
+      // Somebody who presses the button can still do it.
+      await run(kind);
+      expect(asked.length).toBeGreaterThan(0);
+    },
+  );
+
+  it('writes to new companies without reminders when the replies were not read just before that', async () => {
+    const { agree, asked, byItself, looks, run } = await world();
+    await agree();
+    byItself.mayRemind = false;
+    await run('prepare', HELD, {}, 'schedule');
+    expect(asked.at(-1)).toMatchObject(['prepare', { withoutReminders: true }]);
+    byItself.mayRemind = true;
+    await run('prepare', HELD, {}, 'schedule');
+    expect(asked.at(-1)?.[1]).not.toHaveProperty('withoutReminders');
+    expect(byItself.asked).toEqual([ann, ann]);
+    // The question for somebody who pressed a button is another one.
+    expect(await looks.find(ann)).toBeUndefined();
+    await run('prepare');
+    expect(byItself.asked).toEqual([ann, ann]);
   });
 });

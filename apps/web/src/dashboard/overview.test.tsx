@@ -469,14 +469,16 @@ describe('[overview] somebody who chose to send every letter by hand', () => {
     return pretend;
   };
   const main = () => screen.getByRole('main');
-  const CALM = /You send every letter yourself\. So Unlisted reads no replies/;
+  const CALM = /You send every letter yourself, so Unlisted reads no replies/;
 
   it('is not warned about a mailbox, and reads what does not happen and how to change it', async () => {
     await openApp(`/people/${ZOE}`, byHand());
     expect(main()).not.toHaveTextContent(/No mailbox is connected/);
     expect(screen.queryByRole('link', { name: 'Connect a mailbox' })).toBeNull();
     expect(main()).toHaveTextContent(CALM);
-    expect(main()).toHaveTextContent(/and writes no reminders by itself/);
+    expect(main()).toHaveTextContent(
+      'Otherwise Unlisted writes a reminder after some weeks, which you send too.',
+    );
     expect(within(main()).getByRole('link', { name: 'Change how letters go' })).toHaveAttribute(
       'href',
       `/people/${ZOE}/set-up#your-mailbox`,
@@ -502,13 +504,15 @@ describe('[overview] somebody who chose to send every letter by hand', () => {
     expect(main()).toHaveTextContent(CALM);
   });
 
-  it('is promised no replies and no reminders before the first letter', async () => {
+  it('is promised no replies before the first letter, and reminders that they send too', async () => {
     const pretend = byHand();
     pretend.world.of(ZOE).requests = [];
     await openApp(`/people/${ZOE}`, pretend);
     expect(heading('What happens then', 2)).toBeInTheDocument();
     expect(main()).not.toHaveTextContent('Unlisted reads the replies');
-    expect(main()).not.toHaveTextContent('a reminder is written');
+    expect(main()).toHaveTextContent(
+      'a reminder is written after some weeks. You check it, and send',
+    );
     expect(main()).toHaveTextContent('You send them from your own mail');
   });
 
@@ -516,7 +520,7 @@ describe('[overview] somebody who chose to send every letter by hand', () => {
     const pretend = byHand();
     pretend.world.of(ZOE).person.mayDo = 'manage';
     await openApp(`/people/${ZOE}`, pretend);
-    expect(main()).toHaveTextContent('Every letter is sent by hand here. So Unlisted reads no');
+    expect(main()).toHaveTextContent('Every letter is sent by hand here, so Unlisted reads no');
     expect(screen.queryByRole('link', { name: 'Change how letters go' })).toBeNull();
     expect(main()).toHaveTextContent('Only whoever added Zoe Example can change that.');
   });

@@ -5,6 +5,7 @@ import {
   asJobId,
   type JobArguments,
   type JobFailure,
+  type NewJob,
 } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import {
@@ -394,9 +395,12 @@ describe('[isolation-rule-6] the reason of a failed job', () => {
 
 describe('[job-cycle] telling people of a failed job when something goes wrong', () => {
   /** A world with an app in which Ann's job has just failed, and nobody was told yet. */
-  async function justFailed(telling: Interference): Promise<{ world: World; app: AppProcess }> {
+  async function justFailed(
+    telling: Interference,
+    more: Partial<NewJob> = {},
+  ): Promise<{ world: World; app: AppProcess }> {
     const world = new World();
-    await world.queue('job-1', ann);
+    await world.queue('job-1', ann, more);
     const app = world.startApp();
     await world.pass(0);
     app.whenTelling = telling;
@@ -412,10 +416,13 @@ describe('[job-cycle] telling people of a failed job when something goes wrong',
 
   it.each<[Method, string]>([
     ['listUntold', 'The app could not look for failed jobs of which nobody was told yet'],
+    ['lastTold', 'Nobody could be told yet that a job failed'],
     ['raise', 'Nobody could be told yet that a job failed'],
   ])('is tried until it works when %s fails, and is in the log once', async (method, what) => {
     const cause = Object.assign(new Error('marker'), { code: 'ECONNREFUSED' });
-    const { world, app } = await justFailed(at([method], refused(cause)));
+    const { world, app } = await justFailed(at([method], refused(cause)), {
+      origin: 'schedule',
+    });
     await world.pass(LONG);
     expect(world.raised).toEqual([]);
     expect(entriesOf(world)).toEqual([
@@ -423,7 +430,7 @@ describe('[job-cycle] telling people of a failed job when something goes wrong',
         level: 'warn',
         message: `${what}. Trying again`,
         fields: {
-          ...(method === 'raise' ? { jobId: 'job-1' } : {}),
+          ...(method === 'listUntold' ? {} : { jobId: 'job-1' }),
           error: 'Error',
           code: 'ECONNREFUSED',
         },
@@ -436,7 +443,7 @@ describe('[job-cycle] telling people of a failed job when something goes wrong',
     expect(await world.reasons('job-1')).toEqual(about);
     // The next time is another one.
     app.whenTelling = at([method], refused(cause));
-    await world.queue('job-2', ann);
+    await world.queue('job-2', ann, { origin: 'schedule' });
     await world.pass(5 * SECOND);
     world.handler.of('job-2').end({ outcome: 'failed' });
     await world.pass(LONG);
@@ -564,6 +571,8 @@ describe('[job-cycle] telling people of a failed job when something goes wrong',
           most = Math.max(most, out);
           return new Promise(() => undefined);
         }),
+        // So that each of the calls is made.
+        { origin: 'schedule' },
       );
       await world.queue('job-2', ann);
       await world.queue('job-3', ben);

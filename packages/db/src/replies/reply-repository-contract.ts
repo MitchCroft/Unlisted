@@ -98,6 +98,9 @@ const stored = (its: NewReply): Reply => ({
 const id = asReplyId;
 const ref = asRequestRef;
 
+/** When the look began that brought a mail. */
+const LOOKED = new Date('2026-12-30T01:00:00Z');
+
 /** The behaviour every `ReplyRepository` must have, whether a fake or a real database. */
 export function describeReplyRepositoryContract(
   implementation: string,
@@ -377,11 +380,11 @@ export function describeReplyRepositoryContract(
         const all = ['a', 'b'];
         const doubted = [ref('alpha')];
         await repository.add(ann, [later('r1', 2), later('r2', 2, 'bravo')], {
-          ...{ toFetch: ['a'], doubted: [] },
+          ...{ at: LOOKED, toFetch: ['a'], doubted: [] },
         });
         expect(await contentOf('r1')).toBe('not-yet');
         // The one that waited since an earlier look as well.
-        await repository.add(ann, [later('r3', 3)], { toFetch: ['b'], doubted });
+        await repository.add(ann, [later('r3', 3)], { at: LOOKED, toFetch: ['b'], doubted });
         expect([await contentOf('r1'), await contentOf('r3')]).toEqual([
           'not-fetched',
           'not-fetched',
@@ -389,7 +392,7 @@ export function describeReplyRepositoryContract(
         expect(await contentOf('r2')).toBe('not-yet');
         // And those that later looks bring, also when nobody doubted anything in them.
         await repository.addTexts(ann, fetched({ texts: [text('r3')], done: ['b'], all }));
-        await repository.add(ann, [later('r4', 4)], { toFetch: [], doubted: [] });
+        await repository.add(ann, [later('r4', 4)], { at: LOOKED, toFetch: [], doubted: [] });
         expect([await contentOf('r3'), await contentOf('r4')]).toEqual([
           'not-fetched',
           'not-fetched',
@@ -398,24 +401,41 @@ export function describeReplyRepositoryContract(
           { id: 'r2', ref: 'bravo', place: 2 },
         ]);
         // It is about this person only.
-        await repository.add(ben, [later('r5', 2)], { toFetch: ['a'], doubted: [] });
+        await repository.add(ben, [later('r5', 2)], { at: LOOKED, toFetch: ['a'], doubted: [] });
         expect((await repository.find(ben, id('r5')))?.content).toBe('not-yet');
 
         await repository.addTexts(ann, fetched({ done: ['a'], all }));
-        await repository.add(ann, [later('r6', 5)], { toFetch: ['c'], doubted: [] });
+        await repository.add(ann, [later('r6', 5)], { at: LOOKED, toFetch: ['c'], doubted: [] });
         expect(await contentOf('r6')).toBe('not-yet');
+      });
+
+      it('[schedule] leaves the doubt with the time of the first look, also once the texts are fetched', async () => {
+        const all = ['a'];
+        const doubted = [ref('alpha'), ref('alpha')];
+        await repository.add(ann, [], { at: LOOKED, toFetch: ['a'], doubted });
+        await repository.addTexts(ann, fetched({ done: all, all }));
+        const again = new Date('2026-12-31T01:00:00Z');
+        const second = [ref('alpha'), ref('bravo')];
+        await repository.add(ann, [], { at: again, toFetch: [], doubted: second });
+        expect(await repository.listDoubts(ann)).toEqual(
+          new Map([
+            [ref('alpha'), LOOKED],
+            [ref('bravo'), again],
+          ]),
+        );
+        expect(await repository.listDoubts(ben)).toEqual(new Map());
       });
 
       it('is asked for by the mails of its look, and never by one of which nobody knows more', async () => {
         const all = ['a', 'b', 'c'];
-        await repository.add(ann, [], { toFetch: ['a'], doubted: [] });
+        await repository.add(ann, [], { at: LOOKED, toFetch: ['a'], doubted: [] });
         // What is only remembered is done, unless somebody has said that it is to be fetched.
         await repository.add(ann, [
           ...['a', 'b'].map((mailId) => ({ mailId, reply: undefined })),
           later('r1', 2),
         ]);
         expect(await repository.notLookedAt(ann, all)).toEqual(['a', 'c']);
-        await repository.add(ann, [], { toFetch: ['b'], doubted: [] });
+        await repository.add(ann, [], { at: LOOKED, toFetch: ['b'], doubted: [] });
         expect(await repository.notLookedAt(ann, all)).toEqual(['a', 'c']);
       });
 

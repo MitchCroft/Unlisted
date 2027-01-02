@@ -575,7 +575,10 @@ describe('[mailbox] changing later how the letters go', () => {
     expect(pretend.world.of(ZOE).sendsByHand).toBe(true);
     expect(radio(HAND)).toBeChecked();
     expect(mailbox()).toHaveTextContent('Saved. Unlisted does not ask for a mailbox any more.');
-    expect(mailbox()).toHaveTextContent('reads no replies then, and writes no reminders by itself');
+    expect(mailbox()).toHaveTextContent(
+      'reads no replies then. When a company answers, add the answer to its request. Otherwise ' +
+        'Unlisted writes a reminder after some weeks.',
+    );
     expect(step('Your mailbox')).toHaveTextContent('Done');
   });
 
