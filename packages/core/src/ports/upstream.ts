@@ -354,6 +354,13 @@ export interface UpstreamRequest {
    * when the letter went and a reply came next, so only who knows what was done can tell the two apart.
    */
   readonly perhapsNotSent?: PerhapsNotSent;
+  /** The details that upstream has of the person, and the texts that it wrote with them or with earlier ones. */
+  readonly details?: { readonly now: DetailPrints; readonly texts: readonly TextDetails[] };
+  /** The newest line of `log` that says that a follow-up was set aside, by the person or by upstream itself. */
+  readonly setAside?: {
+    readonly line: number;
+    readonly what: Exclude<WentLine['what'], 'first-letter'>;
+  };
   /**
    * Somebody said before that the form of this request demands an identity document. To say it a second time
    * can make upstream write a final notice, as if the company had asked twice.
@@ -378,6 +385,42 @@ export interface PerhapsNotSent {
   readonly day?: string;
   /** The letter and the address of the company, as they are now. Left out when upstream has it no more. */
   readonly letter?: Pick<WaitingLetter, 'to' | 'subject' | 'text'>;
+}
+
+/** What upstream writes into a text about the person. */
+export type DetailPart =
+  | 'name'
+  | 'addresses'
+  /** City, region and country. */
+  | 'where'
+  /** What the law follows from. */
+  | 'place'
+  /** That of the request, which names the authority. It stays after most moves, but not between places in the EU. */
+  | 'law';
+/** For each of them something that is another one as soon as it changes. It is only compared. */
+export type DetailPrints = Readonly<Record<DetailPart, string>> & {
+  /**
+   * Which first letter upstream writes for `place`. It is the same one for two places whose letters are the same
+   * word for word, such as the EU and a country of it. Left out when nobody can tell.
+   */
+  readonly letter?: string;
+};
+
+export interface TextName {
+  /** `letter` is the first one, also when it went and waits to go again. */
+  readonly what: 'letter' | 'form' | 'follow-up';
+  /** `LetterId.followUp`. */
+  readonly followUp?: string;
+}
+
+/** One text that upstream has for a request. */
+export interface TextDetails extends TextName {
+  /** Is another one for another text. */
+  readonly text: string;
+  /** What a text of this kind says about the person. */
+  readonly has: readonly DetailPart[];
+  /** Nobody knows whether it says all of these. */
+  readonly isCertain?: false;
 }
 
 export interface ReplyLogLine {

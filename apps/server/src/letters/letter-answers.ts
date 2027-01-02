@@ -154,6 +154,8 @@ export class LetterAnswers {
     const unclear = await this.unclearAnswers(actor, personId, stored.waiting);
     const look = await this.parts.remindersWait.lookOf(personId);
     const isOn = look !== undefined && (await isLookOn(this.parts.jobs, personId, look));
+    const inFolder = await this.parts.folderDetails.versionIn(personId);
+    const isBehind = inFolder !== person.profileVersion;
     const answer: LettersToCheck = {
       listVersion: listVersionShown(stored.lettersVersion, undone, hash),
       detailsVersion: person.profileVersion,
@@ -168,11 +170,12 @@ export class LetterAnswers {
           stored.sent.filter(({ ref }) => ref === letter.ref),
           undone,
           unclear,
+          isBehind,
         ),
       ),
       hasLetters: places.of(person.profile)?.hasLetters ?? false,
       today: { limit, left, isOneMoreUsed },
-      whyNotSend: await this.whyNotSend({ decision, person, mailbox, stored }, holdOf),
+      whyNotSend: await this.whyNotSend({ decision, person, mailbox, stored, isBehind }, holdOf),
       remindersWait: look !== undefined,
       failedLook: isOn ? undefined : look,
       damaged: damaged.length,
@@ -242,11 +245,13 @@ export class LetterAnswers {
       mailbox,
       person,
       stored,
+      isBehind,
     }: {
       readonly decision: Extract<AccessDecision, { readonly allowed: true }>;
       readonly person: Person;
       readonly mailbox: MailConnection | undefined;
       readonly stored: StoredRequests;
+      readonly isBehind: boolean;
     },
     holdOf: HoldOf,
   ): Promise<WhyNotSend | undefined> {
@@ -264,8 +269,7 @@ export class LetterAnswers {
     if (mailbox === undefined) return 'no-mailbox';
     if (connectedSettings(mailbox) === undefined) return 'mailbox-not-ready';
     if (stored.damaged.waiting.length > 0) return 'unreadable';
-    const inFolder = await this.parts.folderDetails.versionIn(person.id);
-    if (stored.waiting.length > 0 && inFolder !== person.profileVersion) return 'folder-behind';
+    if (stored.waiting.length > 0 && isBehind) return 'folder-behind';
     // The newest first. One that failed or was cut off has taken nothing out, as far as anybody knows.
     const takingOut = jobs.find(
       (job) => job.kind === 'prepare' && (job.state === 'done' || onlyTakesOut(job)),

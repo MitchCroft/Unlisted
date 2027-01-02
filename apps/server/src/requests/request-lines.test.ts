@@ -188,6 +188,7 @@ describe('[dashboard] a reply that cannot be read', () => {
       {
         requests: [request(), request({ ref: asRequestRef('req-0000000b') })],
         putAway: nothingAway,
+        isBehind: false,
         waiting: [],
         replies: [],
         damagedReplies: [
@@ -305,7 +306,14 @@ describe('[dashboard] the list of requests', () => {
     named('6', 'Alpha 9', { sentAt: daysAgo(4), reminder: 'sent', remindedAt: daysAgo(3) }),
   ];
   const lines = linesOf(
-    { requests, waiting: [], replies: [], damagedReplies: [], putAway: nothingAway },
+    {
+      requests,
+      waiting: [],
+      replies: [],
+      damagedReplies: [],
+      putAway: nothingAway,
+      isBehind: false,
+    },
     context,
   );
   const names = (of: typeof lines): string[] => of.map(({ company }) => company);
@@ -345,6 +353,7 @@ describe('[dashboard] the list of requests', () => {
       {
         requests,
         putAway: nothingAway,
+        isBehind: false,
         waiting: [note({ ref: second, followUp: 'answer-wants_details' })],
         replies: [reply({ ref: first })],
         damagedReplies: [],

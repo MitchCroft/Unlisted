@@ -2,7 +2,12 @@ import { checkPlace, suggestPlace } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { SUPPORTED_UPSTREAM_VERSIONS } from '../supported-versions.js';
 import { parseJurisdictionExport } from './export-format.js';
-import { JURISDICTION_EXPORT, listJurisdictions, type Jurisdiction } from './jurisdictions.js';
+import {
+  JURISDICTION_EXPORT,
+  firstLetterOf,
+  listJurisdictions,
+  type Jurisdiction,
+} from './jurisdictions.js';
 
 function place(key: string): Jurisdiction {
   const found = listJurisdictions().find((row) => row.key === key);
@@ -69,6 +74,30 @@ describe('[jurisdictions] every row is complete', () => {
           row.letterChangesOn.some((date) => date <= asOf || date > datesCheckedUntil),
       ),
     ).toEqual([]);
+  });
+});
+
+describe('[jurisdictions] which places have the same first letter', () => {
+  it('is known for a country that had no choice of its own before', () => {
+    for (const key of ['sweden', 'france', 'germany', 'belgium', 'portugal', 'austria']) {
+      expect([key, firstLetterOf(key)]).toEqual([key, 'eu']);
+    }
+    expect(firstLetterOf('eu')).toBe('eu');
+    expect(firstLetterOf('nepal')).toBe(firstLetterOf('other'));
+  });
+
+  it('is another one for a place whose letter names another law, also in the same country', () => {
+    expect(firstLetterOf('spain')).toBe('spain');
+    expect(firstLetterOf('texas')).not.toBe(firstLetterOf('us_other'));
+    expect(firstLetterOf('vietnam')).not.toBe(firstLetterOf('other'));
+  });
+
+  it('is not known where the words follow from the day, where there is no letter, and of no place', () => {
+    const unknown = keysWhere((row) => firstLetterOf(row.key) === undefined);
+    expect(unknown).toEqual(keysWhere((row) => row.dateDependent || row.letter === 'none'));
+    expect(unknown).toEqual(expect.arrayContaining(['hong_kong', 'paraguay']));
+    expect(firstLetterOf('atlantis')).toBeUndefined();
+    expect(firstLetterOf(undefined)).toBeUndefined();
   });
 });
 

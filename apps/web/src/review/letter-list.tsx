@@ -7,6 +7,7 @@ import type {
   WhyNotSend,
 } from '@unlisted/core';
 import { KINDS, didNotWorkText, partOf } from '../letters/letters.js';
+import { oldDetailsTexts } from '../letters/old-details-texts.js';
 import { texts as letterTexts } from '../letters/texts.js';
 import { isOwner, pageOf } from '../navigation/people.js';
 import { LeadsTo } from '../navigation/leads-to.js';
@@ -35,8 +36,13 @@ export const LetterRows = memo(function LetterRows(props: {
     const undone = didNotWorkText(letter);
     if (undone !== undefined) return undone.end;
     if (seen !== undefined && !seen.has(identity)) return texts.isNew;
-    if (letter.goesAgain !== undefined) return texts.goesAgain;
+    const isOld = letter.oldDetails?.isCertain === true;
+    if (letter.goesAgain !== undefined) return isOld ? texts.goesAgainOld : texts.goesAgain;
+    if (isOld) return oldDetailsTexts.row;
     if (letter.wentAlready !== undefined) return texts.wentBefore;
+    // That the newest details are not in the letters yet is about all of them, and each says so itself.
+    const isUnsure = letter.oldDetails !== undefined && letter.oldDetails.isBehind !== true;
+    if (isUnsure) return oldDetailsTexts.rowUnsure;
     return notTaken.has(identity) ? texts.notTaken : undefined;
   };
   return (

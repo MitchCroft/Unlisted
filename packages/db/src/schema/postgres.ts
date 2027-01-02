@@ -42,7 +42,13 @@ import type {
   WaitingForm,
   WaitingLetter,
 } from '@unlisted/core';
-import type { AuditDetails, AuthProviderKind, Settings, StoredNotSent } from './types.js';
+import type {
+  AuditDetails,
+  AuthProviderKind,
+  Settings,
+  StoredDetails,
+  StoredNotSent,
+} from './types.js';
 
 /**
  * The Postgres schema. It mirrors `sqlite.ts`, which carries the comments on each column; a test
@@ -415,6 +421,8 @@ export const requestView = pgTable(
     lastLetterId: text('last_letter_id'),
     /** `LetterNotSent`: its letter was taken for one that went. Nothing else says so. */
     notSent: json('not_sent').$type<StoredNotSent>(),
+    /** `KnownDetails`: with which details of the person its texts were written. Nothing else says so. */
+    details: json('details').$type<StoredDetails>(),
     checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],

@@ -19,7 +19,9 @@ import { isAsLeft } from '../record-check/run-records.js';
 import { settledBy } from '../sending/changes.js';
 import { changesFrom, whyNotNewest } from './changes.js';
 import { fromRecord } from './from-record.js';
-import { isAnyTaken, readingSince, withNotSent } from './not-sent.js';
+import { jobsSince } from './jobs-since.js';
+import { isAnyTaken, readingAmong, withNotSent } from './not-sent.js';
+import { changeAmong, isAnySetAside, withDetails } from './old-details.js';
 
 export interface RequestReadModelParts {
   readonly gateway: Pick<UpstreamGateway, 'readRecord'>;
@@ -157,12 +159,18 @@ export class RequestReadModel {
       // First what the record tells about letters in doubt: only the app knows their address. What was
       // read before that is out of date then.
       if (await this.settle(personId, record)) continue;
-      const reading =
-        problem === undefined && isAnyTaken(stored, found)
-          ? await readingSince(this.parts.jobs, personId, stored, record)
+      const since =
+        problem === undefined && (isAnyTaken(stored, found) || isAnySetAside(stored, found))
+          ? await jobsSince(this.parts.jobs, personId, stored, record)
           : undefined;
+      const reading = readingAmong(since);
       const inDoubt = reading === undefined ? [] : await this.parts.sendings.listInDoubt(personId);
-      const read = withNotSent(stored, found, reading, inDoubt);
+      const read = withDetails(
+        stored,
+        withNotSent(stored, found, reading, inDoubt),
+        changeAmong(since),
+        problem === undefined,
+      );
       // When only the time was damaged, the rest says all the same what the app knew.
       const isFirst = stored.readAt === undefined && stored.damaged.record.length === 0;
       const before = isFirst ? undefined : stored;

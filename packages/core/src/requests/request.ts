@@ -1,4 +1,4 @@
-import type { UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
+import type { DetailPrints, TextName, UpstreamRequest, WaitingLetter } from '../ports/upstream.js';
 
 /**
  * What the app keeps of a request to show it in a list. These are facts and not a status, because a
@@ -24,8 +24,29 @@ export interface RequestSummary extends Pick<
 > {
   /** A letter of this request waits that approving does not send, so the person sends it. */
   readonly byHandOnly: boolean;
+  /** Left out while the app has not noted it. `oldDetailsOf` tells what it says of a text. */
+  readonly details?: KnownDetails;
   /** The newest line of `log`. */
   readonly lastEvent?: string;
+}
+
+/** With which details of the person the texts of a request were written. Upstream's record does not say so. */
+export interface KnownDetails {
+  /** Those that upstream had when the record was read. */
+  readonly now: DetailPrints;
+  readonly texts: readonly KnownText[];
+  /** A follow-up that upstream set aside by itself, because the person lives elsewhere now. */
+  readonly setAside?: NonNullable<UpstreamRequest['setAside']> & {
+    /** When the change of the details began. */
+    readonly at: Date;
+  };
+}
+export interface KnownText extends TextName {
+  /** `TextDetails.text` */
+  readonly text: string;
+  /** What it says about the person, as that was when it was written. Left out when nobody can tell. */
+  readonly with?: Partial<DetailPrints>;
+  readonly isCertain?: false;
 }
 
 /** All that the app keeps of a request, apart from its letters. */

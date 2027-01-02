@@ -65,6 +65,8 @@ import {
  * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
  * With `again`, the fourth letter goes once more, to a new address, and the one that waits for the first company
  * too. To `Quiet Example Lists` such a letter did not go.
+ * With `old`, she has another name and lives elsewhere, and some letters and a form have the old details. An answer
+ * was set aside by the removal tool because of that.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -248,6 +250,33 @@ if (asked.has('again') && zoe !== undefined) {
     return { ...request, notSent, timeline: [...request.timeline, lost] };
   });
 }
+if (asked.has('old') && zoe !== undefined) {
+  const old = { isCertain: true, changed: ['name', 'place'] } as const;
+  const unsure = { isCertain: false, changed: [] } as const;
+  const withOld = (letter: WaitingLetterAnswer): WaitingLetterAnswer => ({
+    ...letter,
+    subject: letter.subject.replaceAll('Zoe Example', 'Zoe Before'),
+    text: letter.text.replaceAll('Zoe Example', 'Zoe Before').replaceAll('York', 'Leeds'),
+    oldDetails: old,
+    // Of a first letter that went to nobody, the removal tool writes a new one.
+    ...(letter.kind === 'first-letter' ? { goesAgain: { at: day(4) } } : {}),
+  });
+  zoe.letters = zoe.letters.map((letter, at) =>
+    at === 0 || at === 3 ? withOld(letter) : at === 1 ? { ...letter, oldDetails: unsure } : letter,
+  );
+  zoe.requests = zoe.requests.map((request, at) => ({
+    ...request,
+    ...(at === 4 ? { waiting: request.waiting.map(withOld) } : {}),
+    ...(at === 6
+      ? { waiting: request.waiting.map((letter) => ({ ...letter, oldDetails: unsure })) }
+      : {}),
+    ...(request.form && {
+      sentAt: day(3),
+      form: { ...request.form, oldDetails: { ...old, changed: ['name'] as const } },
+    }),
+    ...(at === 5 ? { setAsideByMove: { kind: 'answer', at: day(28) } as const } : {}),
+  }));
+}
 if (asked.has('undone') && zoe !== undefined) {
   const [aside, sent] = zoe.letters.slice(3, 5);
   zoe.letters = zoe.letters.map((letter) =>
@@ -265,6 +294,14 @@ if (asked.has('acting') && zoe !== undefined) {
 const behind = asked.get('behind');
 if (behind !== null && zoe !== undefined) {
   zoe.folderBehind = true;
+  const oldDetails = { isCertain: false, changed: [], isBehind: true } as const;
+  const mayBeOld = (letter: WaitingLetterAnswer) => ({ ...letter, oldDetails });
+  zoe.letters = zoe.letters.map(mayBeOld);
+  zoe.requests = zoe.requests.map((request) => ({
+    ...request,
+    waiting: request.waiting.map(mayBeOld),
+    form: request.form && { ...request.form, oldDetails },
+  }));
   if (behind === 'now') zoe.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
 }
 const trail = asked.get('trail');

@@ -1,4 +1,4 @@
-import type { PersonProfile } from '@unlisted/core';
+import type { PersonProfile, RequestRef, UpstreamRecord } from '@unlisted/core';
 import { NEVER_STOPS } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { requestIn, twoLetters, type CreateGatewayHarness } from './gateway-contract.js';
@@ -14,6 +14,16 @@ const PROFILE: PersonProfile = {
   place: 'australia',
 };
 const NOT_IN_YOUR_RECORDS = 'an address I use only for privacy requests';
+
+/** What is known of the details in the texts of a request, and the rest of it. */
+function detailsIn({ requests }: UpstreamRecord, wanted: RequestRef) {
+  const found = requests.find(({ ref }) => ref === wanted);
+  if (found === undefined) throw new Error('No such request');
+  const { details, ...rest } = found;
+  return { rest, now: details?.now, texts: details?.texts };
+}
+const followUpOf = ({ waiting }: UpstreamRecord): string | undefined =>
+  waiting.find(({ followUp }) => followUp !== undefined)?.followUp;
 
 export function describeSetProfileContract(create: CreateGatewayHarness): void {
   describe('[upstream-contract] setProfile', () => {
@@ -68,9 +78,16 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
       await gateway.setProfile(person, PROFILE, NEVER_STOPS);
 
       const after = await gateway.readRecord(person);
-      expect(after.requests.find(({ ref }) => ref === went.ref)).toEqual(
-        before.requests.find(({ ref }) => ref === went.ref),
-      );
+      const old = detailsIn(before, went.ref);
+      const now = detailsIn(after, went.ref);
+      expect(now.rest).toEqual(old.rest);
+      expect(now.texts).toEqual(old.texts);
+      expect(now.texts?.map(({ what, followUp }) => followUp ?? what)).toEqual([
+        'letter',
+        followUpOf(before),
+      ]);
+      expect(now.now?.name).not.toBe(old.now?.name);
+      expect(detailsIn(after, waits.ref).texts).not.toEqual(detailsIn(before, waits.ref).texts);
       const [followUp, rewritten, ...more] = after.waiting;
       expect(more).toEqual([]);
       expect(followUp).toMatchObject({ ref: went.ref, kind: 'answer' });
@@ -94,7 +111,17 @@ export function describeSetProfileContract(create: CreateGatewayHarness): void {
       await gateway.setProfile(person, PROFILE, NEVER_STOPS);
 
       const after = await gateway.readRecord(person);
-      expect(after.requests).toEqual(before.requests);
+      for (const { ref } of [viaForm, again]) {
+        const old = detailsIn(before, ref);
+        const now = detailsIn(after, ref);
+        expect(now.rest).toEqual(old.rest);
+        expect(now.texts).toEqual(old.texts);
+        expect(now.now?.name).not.toBe(old.now?.name);
+      }
+      expect(detailsIn(after, viaForm.ref).texts?.map(({ what }) => what)).toEqual([
+        'letter',
+        'form',
+      ]);
       expect(after.waiting).toEqual(before.waiting);
       expect((await requestIn(harness, viaForm.ref)).formText).not.toContain('Newname');
     });

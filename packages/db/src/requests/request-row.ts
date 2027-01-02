@@ -4,8 +4,10 @@ import type {
   AnswerProgress,
   Damage,
   DamagedRequest,
+  DetailPart,
   KeptLetter,
   KnownRequest,
+  KnownDetails,
   LetterNotSent,
   PersonId,
   RecordMark,
@@ -20,7 +22,7 @@ import type {
   WaitingNote,
 } from '@unlisted/core';
 import type * as schema from '../schema/sqlite.js';
-import type { StoredNotSent } from '../schema/types.js';
+import type { StoredDetails, StoredNotSent } from '../schema/types.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
 type RequestRow = typeof schema.requestView.$inferSelect;
@@ -211,6 +213,7 @@ function toSummary(row: SummaryRow): RequestSummary {
       remindedAt: time(row.remindedAt, 'request_view.reminded_at'),
       noticeDueAt: time(row.noticeDueAt, 'request_view.notice_due_at'),
       lastEvent: row.lastEvent,
+      details: toDetails(row.details),
     }),
   };
 }
@@ -225,6 +228,47 @@ function toRequest(row: DetailRow): KnownRequest {
     ...present({ lastLetterId, theirRef, bouncedTo, formText, notSent: toNotSent(notSent) }),
   };
 }
+
+/** Damage says as much as nothing: of a text without them, the app says that it cannot tell. */
+function toDetails(stored: StoredDetails | null): KnownDetails | null {
+  if (!isStoredDetails(stored)) return null;
+  const { setAside, ...rest } = stored;
+  const at = new Date(setAside?.at ?? Number.NaN);
+  return {
+    ...rest,
+    ...(setAside === undefined || isNoTime(at) ? {} : { setAside: { ...setAside, at } }),
+  };
+}
+
+const isStoredDetails = (stored: unknown): stored is StoredDetails =>
+  isObject(stored) &&
+  isPrints(stored['now'], DETAIL_PARTS) &&
+  Array.isArray(stored['texts']) &&
+  stored['texts'].every(
+    (text) =>
+      isObject(text) &&
+      typeof text['what'] === 'string' &&
+      typeof text['text'] === 'string' &&
+      (text['with'] === undefined || isPrints(text['with'])),
+  ) &&
+  (stored['setAside'] === undefined ||
+    (isObject(stored['setAside']) &&
+      Number.isInteger(stored['setAside']['line']) &&
+      ['answer', 'reminder', 'final-notice'].includes(String(stored['setAside']['what']))));
+const DETAIL_PARTS: readonly DetailPart[] = ['name', 'addresses', 'where', 'place', 'law'];
+const isObject = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+/** With all of `parts`: compared with one that is missing, every text would seem old. */
+const isPrints = (value: unknown, parts: readonly DetailPart[] = []): boolean =>
+  isObject(value) &&
+  parts.every((part) => Object.hasOwn(value, part)) &&
+  Object.values(value).every((print) => typeof print === 'string');
+
+const toStoredDetails = (details: KnownDetails | undefined): StoredDetails | null => {
+  if (details === undefined) return null;
+  const { setAside, ...rest } = details;
+  return { ...rest, ...(setAside && { setAside: { ...setAside, at: setAside.at.toISOString() } }) };
+};
 
 function toNotSent(stored: StoredNotSent | null): LetterNotSent | null {
   if (stored === null) return null;
@@ -402,6 +446,7 @@ export const requestRow = (
   sendRefused: request.sendRefused,
   byHandOnly: request.byHandOnly,
   lastEvent: request.lastEvent ?? null,
+  details: toStoredDetails(request.details),
   theirRef: request.theirRef ?? null,
   bouncedTo: request.bouncedTo ?? null,
   formText: request.formText ?? null,

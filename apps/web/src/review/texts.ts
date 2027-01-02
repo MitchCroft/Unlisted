@@ -58,6 +58,7 @@ export const texts = {
   isReworded: 'Set aside, new text',
   isNew: 'New since you looked',
   goesAgain: 'Goes again',
+  goesAgainOld: 'Goes again, old details',
   wentBefore: 'Went before',
   notTaken: 'Not taken last time',
   byHand: 'You send these yourself',

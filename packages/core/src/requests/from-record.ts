@@ -20,6 +20,9 @@ export interface ReadRequests {
   readonly replied: ReadonlyMap<RequestRef, readonly ReplyLogLine[]>;
   /** The letters that may only have been taken for sent. `withNotSent` finds out. */
   readonly perhapsNotSent: ReadonlyMap<RequestRef, PerhapsNotSent>;
+  /** What tells with which details the texts were written. `withDetails` finds out. */
+  readonly details: ReadonlyMap<RequestRef, NonNullable<UpstreamRequest['details']>>;
+  readonly setAside: ReadonlyMap<RequestRef, NonNullable<UpstreamRequest['setAside']>>;
 }
 
 export type WhatWent = Required<Pick<UpstreamRequest, 'letterIds' | 'wentLines'>>;
@@ -55,6 +58,16 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
       ]),
     ),
     replied: new Map(requests.map(({ ref, replyLines = [] }) => [ref, replyLines])),
+    details: new Map(
+      requests.flatMap(({ details, ref }) =>
+        details === undefined ? [] : [[ref, storableDetails(details)] as const],
+      ),
+    ),
+    setAside: new Map(
+      requests.flatMap(({ ref, setAside }) =>
+        setAside === undefined ? [] : [[ref, setAside] as const],
+      ),
+    ),
     perhapsNotSent: new Map(
       requests.flatMap(({ ref, perhapsNotSent }) =>
         perhapsNotSent === undefined ? [] : [[ref, storableOf(perhapsNotSent)] as const],
@@ -62,6 +75,17 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
     ),
   };
 }
+
+const storableDetails = ({
+  now,
+  texts,
+}: NonNullable<UpstreamRequest['details']>): NonNullable<UpstreamRequest['details']> => ({
+  now,
+  texts: texts.map((text) => ({
+    ...text,
+    ...(text.followUp === undefined ? {} : { followUp: storable(text.followUp) }),
+  })),
+});
 
 const storableOf = ({ letter, ...rest }: PerhapsNotSent): PerhapsNotSent => ({
   ...rest,

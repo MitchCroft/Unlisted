@@ -423,6 +423,9 @@ export const lineOf = ({
   answeredAt,
   remindedAt,
   next,
+  waiting,
+  form,
+  setAsideByMove,
 }: RequestAnswer): RequestLine => ({
   ref,
   company: name,
@@ -433,7 +436,24 @@ export const lineOf = ({
   answeredAt,
   remindedAt,
   next,
+  ...oldDetailsIn([...waiting, ...(form === undefined ? [] : [form])]),
+  ...(setAsideByMove && { setAsideByMove }),
 });
+
+/** As the real server, for which one text is enough. */
+function oldDetailsIn(
+  texts: readonly Pick<WaitingLetterAnswer, 'oldDetails'>[],
+): Pick<RequestLine, 'oldDetails'> {
+  const old = texts.flatMap(({ oldDetails }) => oldDetails ?? []);
+  return old.length === 0
+    ? {}
+    : {
+        oldDetails: {
+          isCertain: old.some(({ isCertain }) => isCertain),
+          ...(old.some(({ isBehind }) => isBehind === true) ? { isBehind: true as const } : {}),
+        },
+      };
+}
 
 export const sameLetter = (some: LetterName, other: LetterName): boolean =>
   some.ref === other.ref && some.followUp === other.followUp;

@@ -84,9 +84,11 @@ interface Stored {
   readonly sent?: Parameters<World['requests']['addSent']>[1];
 }
 async function store(
-  { requests }: World,
+  { folderDetails, requests }: World,
   { changed, waiting = [], sent = [] }: Stored,
 ): Promise<void> {
+  // The removal tool wrote it all with the details of now.
+  await folderDetails.noteVersion(ZOE, 1);
   const version = (await requests.load(ZOE))?.version ?? '';
   const changes = { readAt: at(28), readFrom: undefined, removed: [], changed, waiting, sent };
   expect(await requests.save(ZOE, version, changes)).toBe(true);
@@ -681,6 +683,144 @@ describe('[dashboard] the list of requests', () => {
   );
 });
 
+const PRINTS = {
+  letter: 'same',
+  name: 'new',
+  addresses: 'same',
+  where: 'same',
+  place: 'same',
+  law: 'same',
+};
+
+describe('[review-approve] letters with the old details of the person', () => {
+  const answer = waits('a', { followUp: 'answer-wants_id', kind: 'answer', text: 'An answer.' });
+  const reminder = waits('a', { followUp: 'reminder', kind: 'reminder', text: 'Again.' });
+  const again = waits('b', { to: 'new@company-b.example.org' });
+  const first = waits('c');
+
+  it('are marked where the letters are checked, in the lists and beside the request', async () => {
+    const it = await ready();
+    const unsent = request('c', { state: 'draft' });
+    const { sentAt: _, ...neverSent } = unsent;
+    await store(it, {
+      changed: [
+        request('a', {
+          state: 'answered',
+          answer: 'queued',
+          details: {
+            now: PRINTS,
+            texts: [
+              ...['answer-wants_id', 'reminder'].map((followUp, at) => ({
+                ...{ what: 'follow-up' as const, followUp, text: followUp },
+                with: { name: at === 0 ? 'old' : 'new' },
+              })),
+            ],
+          },
+        }),
+        request('b', {
+          state: 'draft',
+          details: { now: PRINTS, texts: [{ what: 'letter', text: 'print' }] },
+        }),
+        neverSent,
+      ],
+      waiting: [answer, reminder, again, first],
+    });
+    const marks = [{ isCertain: true, changed: ['name'] }, undefined];
+    const nobodyKnows = { isCertain: false, changed: [] };
+    const letters = await get<AnswerOf<typeof ROUTES.letters>>(it, 'letters');
+    expect(letters.letters.map(({ oldDetails }) => oldDetails)).toEqual([
+      ...marks,
+      nobodyKnows,
+      undefined,
+    ]);
+    expect((await one(it, 'a')).waiting.map(({ oldDetails }) => oldDetails)).toEqual(marks);
+    const lines = new Map(
+      (await list(it)).requests.map(({ ref: its, oldDetails }) => [its, oldDetails]),
+    );
+    expect(lines.get(ref('a'))).toEqual({ isCertain: true });
+    expect(lines.get(ref('b'))).toEqual({ isCertain: false });
+    expect(lines.get(ref('c'))).toBeUndefined();
+  });
+
+  it('are old for sure on the list as soon as one of two is', async () => {
+    const it = await ready();
+    const texts = [
+      { what: 'follow-up' as const, followUp: 'answer-wants_id', text: 'print 1' },
+      ...[{ what: 'follow-up' as const, followUp: 'reminder', text: 'print 2' }].map((text) => ({
+        ...text,
+        with: { name: 'old' },
+      })),
+    ];
+    await store(it, {
+      changed: [request('a', { state: 'answered', details: { now: PRINTS, texts } })],
+      waiting: [answer, reminder],
+    });
+    const [line] = (await list(it)).requests;
+    expect(line?.oldDetails).toEqual({ isCertain: true });
+  });
+
+  it('may have them as long as the newest details are not with the removal tool', async () => {
+    const it = await ready();
+    const { sentAt: _, ...neverSent } = request('c', { state: 'draft' });
+    const details = { now: PRINTS, texts: [{ what: 'letter' as const, text: 'p', with: PRINTS }] };
+    const form = request('d', { state: 'form', via: 'form', formText: 'Delete.', details });
+    await store(it, {
+      changed: [request('b', { state: 'draft', details }), neverSent, form, request('e')],
+      waiting: [again, { ...first, byHandOnly: true }],
+    });
+    const behind = { isCertain: false, changed: [], isBehind: true };
+    const shown = async () => {
+      const { letters } = await get<AnswerOf<typeof ROUTES.letters>>(it, 'letters');
+      const beside = await Promise.all(['b', 'c'].map((digit) => one(it, digit)));
+      return [
+        letters.map(({ oldDetails }) => oldDetails),
+        beside.flatMap(({ waiting }) => waiting.map(({ oldDetails }) => oldDetails)),
+      ];
+    };
+    const lines = async () =>
+      new Map((await list(it)).requests.map(({ ref: its, oldDetails }) => [its, oldDetails]));
+    expect(await shown()).toEqual([
+      [undefined, undefined],
+      [undefined, undefined],
+    ]);
+    // Somebody saved others since, or a job was cut off while it handed them over.
+    for (const version of [7, undefined]) {
+      await it.folderDetails.noteVersion(ZOE, version);
+      expect(await shown()).toEqual([
+        [behind, behind],
+        [behind, behind],
+      ]);
+      const now = await lines();
+      for (const digit of ['b', 'c', 'd']) {
+        expect(now.get(ref(digit))).toEqual({ isCertain: false, isBehind: true });
+      }
+      // Nothing waits for it.
+      expect(now.get(ref('e'))).toBeUndefined();
+    }
+    await it.folderDetails.noteVersion(ZOE, 1);
+    expect((await lines()).get(ref('b'))).toBeUndefined();
+  });
+
+  it('are named when the tool set them aside after a move, until the company says that it is settled', async () => {
+    const it = await ready();
+    const details = {
+      ...{ now: PRINTS, texts: [] },
+      setAside: { line: 0, what: 'answer' as const, at: at(20) },
+    };
+    await store(it, {
+      changed: [
+        request('a', { state: 'answered', answer: 'set_aside', details }),
+        request('b', { state: 'done', details }),
+      ],
+    });
+    const lines = (await list(it)).requests.map(({ setAsideByMove }) => setAsideByMove);
+    const aside = { kind: 'answer', at: at(20).toISOString() };
+    expect(lines).toHaveLength(2);
+    expect(lines).toEqual(expect.arrayContaining([aside, undefined]));
+    expect(await one(it, 'a')).toMatchObject({ setAsideByMove: aside });
+  });
+});
+
 describe('[timeline] one request', () => {
   it('has its line, what waits, and what experts want to see', async () => {
     const it = await ready();
@@ -695,6 +835,13 @@ describe('[timeline] one request', () => {
           reminder: 'queued',
           theirRef: 'TICKET-7',
           bouncedTo: 'old@company-a.example.org',
+          details: {
+            now: PRINTS,
+            texts: [
+              { what: 'letter', text: 'print 1', with: PRINTS },
+              { what: 'follow-up', followUp: 'reminder', text: 'print 2', with: { name: 'new' } },
+            ],
+          },
         }),
       ],
       waiting: [first, second],

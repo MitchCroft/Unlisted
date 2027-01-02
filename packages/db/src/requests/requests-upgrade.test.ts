@@ -1,6 +1,7 @@
 import { cp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sql, type SQL } from 'drizzle-orm';
+import type { KnownRequest } from '@unlisted/core';
 import { describe, expect, it } from 'vitest';
 import { migrationsFolderFor, type Dialect } from '../migrations.js';
 import type { SqliteAppDatabase } from '../open-database.js';
@@ -38,22 +39,52 @@ async function run(database: SqliteAppDatabase, dialect: Dialect, statement: SQL
 }
 
 const { entries } = await readJournal(migrationsFolderFor('sqlite'));
-const ADDED = entries.findIndex(({ tag }) => tag.endsWith('_letters_not_sent'));
+/** What a later version of the app keeps of a request, each from its own migration on. */
+const ADDED: readonly (readonly [string, string, Partial<KnownRequest>])[] = [
+  [
+    'a letter could be known as not sent',
+    '_letters_not_sent',
+    {
+      notSent: {
+        ...{ line: 1, at: new Date('2026-12-20T09:00:00.000Z') },
+        letter: { to: 'new@alpha.example.org', subject: 'Größe 😀', text: 'Dear\nalpha' },
+      },
+    },
+  ],
+  [
+    'it was noted with which details their texts were written',
+    '_text_details',
+    {
+      details: {
+        now: { name: 'a', addresses: 'b', where: 'c', place: 'd', law: 'g' },
+        texts: [{ what: 'letter', text: 'e', with: { name: 'f' } }],
+      },
+    },
+  ],
+];
+const BOTH = [
+  ['sqlite', sqliteIn],
+  ['postgres', postgresIn],
+] as const;
 /** Of this reference, time and history, as `stored-requests.test.ts` has it. */
 const CHECKSUM = '4x6opBidQ_70U8hNa_oCelOQ1CdInMaiiBQNEmvKEXg';
 const LOG = JSON.stringify(['Letter written.', 'Please delete my data.']);
 
-describe.each([
-  ['sqlite', sqliteIn],
-  ['postgres', postgresIn],
-] as const)(
-  '[migrations] [sent-log] requests from before a letter could be known as not sent, on %s',
-  (dialect, databaseIn) => {
+describe.each(
+  ADDED.flatMap(([what, tag, more]) =>
+    BOTH.map((each) => [what, each[0], each[1], tag, more] as const),
+  ),
+)(
+  '[migrations] [sent-log] [review-approve] requests from before %s, on %s',
+  (_what, dialect, databaseIn, tag, more) => {
     it('are all there after an upgrade, say nothing of it, and keep it from then on', async () => {
       await withTempFolder(async (folder) => {
         const older = join(folder, 'older-migrations');
         await cp(migrationsFolderFor(dialect), older, { recursive: true });
-        await keepFirstMigrations(older, ADDED);
+        await keepFirstMigrations(
+          older,
+          entries.findIndex((entry) => entry.tag.endsWith(tag)),
+        );
         const openIt = await databaseIn(folder);
         const first = await openIt(older);
         await seedPeople(first, CONTRACT_PEOPLE);
@@ -70,14 +101,10 @@ describe.each([
         expect(before).toMatchObject({ requests: [{ ref: 'alpha' }], damaged: { requests: [] } });
         const [request] = before.requests;
         if (request === undefined) throw new Error('No request');
-        expect(request).not.toHaveProperty('notSent');
-        const notSent = {
-          ...{ line: 1, at: new Date('2026-12-20T09:00:00.000Z') },
-          letter: { to: 'new@alpha.example.org', subject: 'Größe 😀', text: 'Dear\nalpha' },
-        };
+        for (const name of Object.keys(more)) expect(request).not.toHaveProperty(name);
         const changes = {
           ...{ readAt: new Date(1_000), readFrom: undefined, removed: [], waiting: [], sent: [] },
-          changed: [{ ...request, notSent }],
+          changed: [{ ...request, ...more }],
         };
         const repository = createRequestRepository(second);
         expect(await repository.save(ann, before.version, changes)).toBe(true);
@@ -86,7 +113,7 @@ describe.each([
         const third = await openIt();
         try {
           const found = await createRequestRepository(third).find(ann, request.ref);
-          expect(found?.request).toStrictEqual({ ...request, notSent });
+          expect(found?.request).toStrictEqual({ ...request, ...more });
         } finally {
           await third.close();
         }

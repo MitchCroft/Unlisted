@@ -1,9 +1,10 @@
 import type { ReactElement } from 'react';
 import type { LettersToCheck, PersonAnswer } from '@unlisted/core';
 import { placeOf } from '../letters/letters.js';
+import { oldDetailsTexts } from '../letters/old-details-texts.js';
 import { longDay } from '../time/dates.js';
 import { Before, Question } from '../ui/index.js';
-import { canBeLeftOut, kindsInWords, type Plan } from './plan.js';
+import { canBeLeftOut, kindsInWords, within, type Plan } from './plan.js';
 import { texts } from './texts.js';
 
 /** So many are named one by one. */
@@ -34,6 +35,8 @@ export function SendQuestion(props: {
   );
   const byHand = stay.filter(({ didNotWork }) => didNotWork === 'mark-sent');
   const notAside = stay.filter(({ didNotWork }) => didNotWork === 'set-aside');
+  const old = stay.filter(({ oldDetails }) => oldDetails?.isCertain === true);
+  const unsure = stay.filter(({ oldDetails }) => oldDetails?.isCertain === false).length;
   const followUps = stay.filter(({ followUp }) => followUp !== undefined).length;
   const held = plan.today.heldBack + plan.today.followUpsHeldBack;
   return (
@@ -135,6 +138,29 @@ export function SendQuestion(props: {
                           : null}
                       </b>{' '}
                       {texts.stillFits(answered.length)}
+                    </>
+                  ),
+                },
+              ]),
+          ...(old.length + unsure === 0
+            ? []
+            : [
+                {
+                  name: oldDetailsTexts.asked,
+                  value: (
+                    <>
+                      {old.length === 0 ? null : (
+                        <b>
+                          {old
+                            .slice(0, NAMED)
+                            .map((letter) => oldDetailsTexts.has(within(letter)))
+                            .join(' ')}
+                          {old.length > NAMED
+                            ? ` ${oldDetailsTexts.moreHave(old.length - NAMED)}`
+                            : null}
+                        </b>
+                      )}{' '}
+                      {unsure === 0 ? null : oldDetailsTexts.cannotTell(unsure, old.length === 0)}
                     </>
                   ),
                 },

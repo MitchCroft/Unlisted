@@ -1,5 +1,5 @@
 import { networkInterfaces } from 'node:os';
-import { mapStatus, type StatusView, type UpstreamRequest } from '@unlisted/core';
+import { mapStatus, oldDetailsOf, type StatusView, type UpstreamRequest } from '@unlisted/core';
 import { afterAll, beforeAll, describe, expect, it, type TestContext } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import {
@@ -9,6 +9,7 @@ import {
   type Installation,
   type Letter,
 } from '../person.test-helper.js';
+import { JURISDICTION_EXPORT } from '../jurisdictions/jurisdictions.js';
 import { readUpstreamRecord } from './index.js';
 
 // What the reader says of an answer and a reminder, beside what the pinned release did with them
@@ -28,6 +29,18 @@ const DAY = 86_400;
 const ID_DEMAND = 'Please send a copy of your government-issued photo ID.';
 const DETAILS_DEMAND = 'Please provide your date of birth so that we can process your request.';
 const OPTED_OUT = 'You have been successfully opted out of the sale of your personal information.';
+
+const { countries, places } = JURISDICTION_EXPORT;
+const inEu = places.find(({ key }) => key === 'eu')?.countries ?? [];
+/** Each country that the EU choice covers too, and some that had only the choice "anywhere else" before. */
+const choices = places.flatMap(({ key, countries: [code, ...others] }) => {
+  const place = others.length > 0 ? undefined : inEu.includes(code ?? '') ? 'eu' : 'other';
+  const country = countries.find((each) => each.code === code)?.name;
+  const isOne = place === 'eu' || ['vietnam', 'nepal', 'paraguay'].includes(key);
+  return place === undefined || country === undefined || !isOne
+    ? []
+    : [[place, country, key] as const];
+});
 
 describe
   .skipIf(upstreamDirectory === undefined)
@@ -227,16 +240,9 @@ describe
         },
       );
 
-      it.for([
-        ['eu', 'Sweden', 'sweden', 'se_gdpr'],
-        ['eu', 'France', 'france', 'fr_gdpr'],
-        ['eu', 'Germany', 'germany', 'de_gdpr'],
-        ['eu', 'Belgium', 'belgium', 'be_gdpr'],
-        ['eu', 'Portugal', 'portugal', 'pt_gdpr'],
-        ['other', 'Vietnam', 'vietnam', 'policy'],
-      ] as const)(
+      it.for(choices)(
         'keeps what went under "%s" for somebody in %s who takes the own choice of that country, and writes what waits again',
-        async ([place, country, own, law], test) => {
+        async ([place, country, own], test) => {
           const person = await Person.create(upstream, test.onTestFinished, {
             brokers: [ALPHA],
             profile: { place, country },
@@ -254,15 +260,48 @@ describe
           const [then, now] = [before, after].map((record) =>
             record?.requests.find(({ ref }) => ref === went.ref),
           );
-          if (then === undefined) throw new Error('Expected the request');
-          // Within the EU only the authority for a complaint changes, and the history says so.
-          const { log } = then;
-          const route = `Follow-ups now use the complaint route for ${country}.`;
-          const lines = place === 'eu' ? [expect.stringContaining(route) as string] : [];
-          expect(now).toEqual({ ...then, law, log: [...log, ...lines] });
+          const anew = after?.requests.find(({ ref }) => ref !== went.ref);
+          const [{ details: had } = {}, { details: has } = {}] = [then, anew];
+          if (then === undefined || had === undefined || has === undefined) {
+            throw new Error('Expected the requests and the details');
+          }
+          const isSame = after?.waiting[0]?.text === letter?.text;
           expect(after?.waiting).toHaveLength(1);
           expect(after?.waiting[0]?.to).toBe(letter?.to);
-          expect(after?.waiting[0]?.text === letter?.text).toBe(place === 'eu');
+
+          // Within the EU only the authority for a complaint changes, and the history says so.
+          const isRoute = place === 'eu' && isSame;
+          const route = `Follow-ups now use the complaint route for ${country}.`;
+          const lines = isRoute ? [expect.stringContaining(route) as string] : [];
+          const law = isRoute ? anew?.law : then.law;
+          expect(law === then.law).toBe(!isRoute);
+          // The text is the same one. The details are those that upstream has now, with the law of the request.
+          const details = {
+            texts: had.texts,
+            now: { ...has.now, law: isRoute ? has.now.law : had.now.law },
+          };
+          expect(now).toEqual({ ...then, law, log: [...then.log, ...lines], details });
+          const { place: placeNow, letter: letterNow, law: lawNow, ...others } = details.now;
+          expect(had.now).toMatchObject(others);
+          expect(placeNow).not.toBe(had.now.place);
+          expect(lawNow === had.now.law).toBe(!isRoute);
+
+          // If it goes again, it goes as it is. It is old only if upstream would write another one now.
+          // Only a final notice names the authority, which follows from the law of the request.
+          const { law: _, ...inLetter } = had.now;
+          const written = { what: 'letter', text: '', with: inLetter } as const;
+          const old = oldDetailsOf(
+            { sentAt: new Date(), details: { now: details.now, texts: [written] } },
+            { what: 'letter' },
+            false,
+          );
+          expect(old).toEqual(
+            letterNow === undefined
+              ? { isCertain: false, changed: [] }
+              : isSame
+                ? undefined
+                : { isCertain: true, changed: ['law'] },
+          );
 
           person.editState(({ requests }) => {
             Object.assign(requests[went.ref] ?? {}, { due_at: secondsAgo(1) });

@@ -21,6 +21,7 @@ import { AppLink, Columns, PageTitle, StepsFrame, type Step } from '../ui/index.
 import { AboutYou } from './about/about-you.js';
 import { Agreement } from './about/agreement.js';
 import { LetterSoFar } from './about/letter.js';
+import { OldTexts } from './about/old-texts.js';
 import { Saving } from './about/saving.js';
 import { aboutTexts } from './about/texts.js';
 import { useAbout } from './about/use-about.js';
@@ -273,6 +274,9 @@ function SetUp(props: {
             <Agreement id={AGREEMENT} number={2} about={about} />
             <Saving about={about} top={ABOUT} />
           </form>
+          {person?.details === undefined ? null : (
+            <OldTexts key={person.id} person={person} forOther={forOther} />
+          )}
           <YourMailbox
             id={MAILBOX}
             number={3}

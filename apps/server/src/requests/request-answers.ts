@@ -14,6 +14,7 @@ import {
   type Clock,
   type CredentialStore,
   type EventRepository,
+  type FolderDetails,
   type Hold,
   type IdGenerator,
   type Job,
@@ -69,6 +70,7 @@ export interface RequestAnswersParts {
     'list' | 'find' | 'listPutAway' | 'putAway' | 'bringBack' | 'letReminderGo'
   >;
   readonly keptBackReminders: Pick<KeptBackReminders, 'of'>;
+  readonly folderDetails: Pick<FolderDetails, 'versionIn'>;
   readonly replies: Pick<Replies, 'list'>;
   readonly jobs: Pick<JobRepository, 'listNewest'>;
   readonly sendings: Pick<
@@ -193,12 +195,13 @@ export class RequestAnswers {
     const unclear = unclearAnswers(replies);
     const putAway = await this.parts.requests.listPutAway(personId);
     const { notSent } = request;
+    const isBehind = await this.isBehind(actor, personId);
     const history = request.log
       // The line that says that it went is not true.
       .filter((_line, index) => index !== notSent?.line)
       .map(this.parts.readHistoryLine)
       .filter(({ hasTheirNumber }) => showsNumber || !hasTheirNumber);
-    const line = lineOf(request, waiting, replies, context, received.damaged, putAway);
+    const line = lineOf(request, waiting, replies, context, received.damaged, putAway, isBehind);
     // Some settle a request with an opt-out, and nobody is reminded of that.
     const isSettled = line.status.kind === 'mapped' && line.status.bucket === 'they_say_resolved';
     const keptBack = isSettled ? undefined : keptBackFor(request, context);
@@ -212,7 +215,7 @@ export class RequestAnswers {
         }),
         ...(keptBack === undefined ? {} : { reminderKeptBack: keptBack.reason }),
         waiting: waiting.map((letter) =>
-          waitingLetterAnswer(this.parts, letter, request, sent, undone, unclear),
+          waitingLetterAnswer(this.parts, letter, request, sent, undone, unclear, isBehind),
         ),
         ...(notSent === undefined
           ? {}
@@ -227,7 +230,12 @@ export class RequestAnswers {
         damagedToRead: received.damaged.flatMap(({ id, isRead }) =>
           id === undefined || isRead === true ? [] : [id],
         ),
-        form: formAnswer(this.parts, request, await this.parts.forms.find(personId, request.ref)),
+        form: formAnswer(
+          this.parts,
+          request,
+          await this.parts.forms.find(personId, request.ref),
+          isBehind,
+        ),
         formOnHold: isFormOnHold(request)
           ? formFingerprint({ ref: request.ref, formText: request.formText ?? '' }, this.parts.hash)
           : undefined,
@@ -321,7 +329,9 @@ export class RequestAnswers {
     const putAway = await this.parts.requests.listPutAway(personId);
     const context = await this.context(personId, received);
     const waiting = withoutKeptBack(list.waiting, context.keptBack);
-    const lines = linesOf({ ...list, waiting, replies, damagedReplies, putAway }, context);
+    const isBehind = await this.isBehind(actor, personId);
+    const facts = { ...list, waiting, replies, damagedReplies, putAway, isBehind };
+    const lines = linesOf(facts, context);
     const answer = {
       lines,
       readAt: readAt?.toISOString(),
@@ -329,6 +339,13 @@ export class RequestAnswers {
       damagedReplies: damagedReplies.length,
     };
     return { ok: true, answer } as const;
+  }
+
+  /** Whether the letters can still have details from before, because the removal tool does not have those of now. */
+  private async isBehind(actor: Actor, personId: PersonId): Promise<boolean> {
+    const found = await this.parts.people.find(actor, personId);
+    if (!found.ok) return false;
+    return (await this.parts.folderDetails.versionIn(personId)) !== found.person.profileVersion;
   }
 
   /** Nothing sends by itself yet, so what waits always waits for somebody. */

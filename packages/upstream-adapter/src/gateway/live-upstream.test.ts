@@ -380,7 +380,13 @@ os.replace = move
         expect(waiting).toMatchObject([{ ref: bravo.ref, kind: 'answer' }]);
 
         await gateway.setProfile(person, { ...PROFILE, place: 'hong_kong' }, NEVER_STOPS);
-        expect((await gateway.readRecord(person)).waiting).toEqual([]);
+        const moved = await gateway.readRecord(person);
+        expect(moved.waiting).toEqual([]);
+        const [, asked] = moved.requests;
+        expect(asked).toMatchObject({ ref: bravo.ref, setAside: { what: 'answer' } });
+        // It is the last line, so the app knows that it is new since the read before the move.
+        expect(asked?.setAside?.line).toBe(requests[1]?.log.length);
+        expect(asked?.details?.now.place).not.toBe(requests[1]?.details?.now.place);
       });
 
       it('[state-contract] upstream has no way to set aside a letter that waits to go again', async (test) => {
