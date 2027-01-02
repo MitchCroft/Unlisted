@@ -27,12 +27,14 @@ export function WholeLetter(props: {
   /** Only for one that waits. Of one that went, nobody knows from which address: today's can be another. */
   readonly from?: PersonAnswer;
   readonly sentAt?: string | undefined;
+  /** It only counts as sent, since then. */
+  readonly isCounted?: boolean;
   /** From `useIsOwn`. */
   readonly isOwn: boolean;
   readonly marks: boolean;
   readonly told: PersonAnswer['details'];
 }): ReactElement {
-  const { letter, from, sentAt, isOwn, marks, told } = props;
+  const { letter, from, sentAt, isCounted = false, isOwn, marks, told } = props;
   const { company, to, subject, law, text } = letter;
   return (
     <LetterSheetOf
@@ -57,7 +59,9 @@ export function WholeLetter(props: {
                 ),
               },
             ]),
-        ...(sentAt === undefined ? [] : [{ name: texts.sentAt, value: sentAt }]),
+        ...(sentAt === undefined
+          ? []
+          : [{ name: isCounted ? texts.countedAt : texts.sentAt, value: sentAt }]),
         ...(subject === undefined ? [] : [{ name: texts.subject, value: subject }]),
         ...(law === undefined
           ? []

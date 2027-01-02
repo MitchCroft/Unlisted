@@ -671,6 +671,17 @@ export function describeRequestRepositoryContract(
       });
     });
 
+    describe('[review-approve] a letter of which nobody knew whether it went', () => {
+      it('is there when one has an address and no time, for its person alone', async () => {
+        const letter = went('alpha', { to: 'privacy@alpha.example.org' });
+        const any = () => Promise.all([ann, ben].map((each) => repository.isAnyWithoutTime(each)));
+        await repository.addSent(ann, [{ ...letter, sentAt: at(3) }, went('alpha')]);
+        expect(await any()).toEqual([false, false]);
+        await repository.addSent(ann, [letter]);
+        expect(await any()).toEqual([true, false]);
+      });
+    });
+
     describe('[dashboard] complaints that somebody put away', () => {
       it('are kept with what each was about, until they are brought back', async () => {
         expect(await repository.listPutAway(ann)).toEqual(new Map());

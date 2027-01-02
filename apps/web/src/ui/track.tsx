@@ -1,12 +1,16 @@
 import type { ReactElement, ReactNode } from 'react';
 import { Icon } from './icon.js';
 
-/** What can stand on a line of time. `went`, `wrote` and `reminded` have happened, the other two are due. */
-export type TrackSign = 'went' | 'wrote' | 'reminded' | 'reminder' | 'complain';
+/**
+ * What can stand on a line of time. `went`, `wrote` and `reminded` have happened, `counted` is a letter of which
+ * nobody knows whether it went, and the other two are due.
+ */
+export type TrackSign = 'went' | 'counted' | 'wrote' | 'reminded' | 'reminder' | 'complain';
 
 /** The size of each sign: its width, its height, and how round its corners are. */
 const SIGNS: Readonly<Record<TrackSign, readonly [number, number, number]>> = {
   went: [9, 9, 4.5],
+  counted: [9, 9, 4.5],
   wrote: [11, 9, 2],
   reminded: [9.5, 9.5, 0],
   reminder: [9, 9, 0],

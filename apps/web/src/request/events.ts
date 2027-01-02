@@ -60,12 +60,22 @@ function happened(entry: TimelineEntry, isOwner: boolean): Omit<Happened, 'key'>
     case 'note':
       return undefined;
     case 'letter': {
-      const { kind, to, text } = entry.letter;
+      const { countedAsSent, kind, to, text } = entry.letter;
+      const address = to === undefined ? undefined : texts.to(to);
+      const isReminder = kind === 'reminder' || kind === 'final-notice';
       return {
         at: entry.at,
-        title: texts.letterWent[kind],
-        small: to === undefined ? undefined : texts.to(to),
-        sign: kind === 'reminder' || kind === 'final-notice' ? 'reminded' : 'went',
+        ...(countedAsSent === true
+          ? {
+              title: texts.letterCounted[kind],
+              small: address === undefined ? texts.counted : `${texts.counted} ${address}`,
+              sign: 'counted',
+            }
+          : {
+              title: texts.letterWent[kind],
+              small: address,
+              sign: isReminder ? 'reminded' : 'went',
+            }),
         text,
         reply: undefined,
       };

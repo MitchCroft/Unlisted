@@ -21,12 +21,26 @@ import type {
   WaitingLetter,
   WaitingNote,
 } from '@unlisted/core';
+import { and, eq, isNotNull, isNull } from 'drizzle-orm';
+import type { Column, SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 import type { StoredDetails, StoredNotSent } from '../schema/types.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
 type RequestRow = typeof schema.requestView.$inferSelect;
 type LetterRow = typeof schema.letter.$inferSelect;
+
+/** Letters that were kept without anybody knowing when they went (`RequestRepository.isAnyWithoutTime`). */
+export const withoutTime = (
+  letter: Readonly<Record<'personId' | 'status' | 'recipient' | 'sentAt', Column>>,
+  personId: PersonId,
+): SQL | undefined =>
+  and(
+    eq(letter.personId, personId),
+    eq(letter.status, 'sent'),
+    isNotNull(letter.recipient),
+    isNull(letter.sentAt),
+  );
 
 /** What a list does not read. */
 type Details =

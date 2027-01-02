@@ -25,13 +25,20 @@ export interface WaitingLetterAnswer
    * The same text went to this company before, maybe to another address. Say so: whoever approves it sends it
    * twice.
    */
-  readonly wentAlready: { readonly at: IsoTime | undefined } | undefined;
+  readonly wentAlready:
+    | {
+        readonly at: IsoTime | undefined;
+        /** That one only counts as sent, as in `SentLetterAnswer`. */
+        readonly countedAsSent?: true;
+      }
+    | undefined;
   /**
    * Something went for this request before, and the company has another address since: that is `to`. So this
    * letter goes once more, to there, and "Send" takes it along. The removal tool cannot leave it out, and the
-   * server refuses to set it aside: offer no button for that, and say so. `at` is when that first one went.
+   * server refuses to set it aside: offer no button for that, and say so. `at` is when that first one went, or
+   * since when it only counts as sent.
    */
-  readonly goesAgain?: { readonly at: IsoTime };
+  readonly goesAgain?: { readonly at: IsoTime; readonly countedAsSent?: true };
   /**
    * The person's details changed after it was written, and it still has the old ones. Say so, with what changed.
    * It goes as it is. When `isCertain` is false, say only that nobody can tell. With `isBehind`, the newest details
@@ -263,15 +270,21 @@ export interface SentLetterAnswer extends LetterName, Pick<WaitingLetter, 'kind'
   /** Undefined where the app was not there when it went. */
   readonly to: string | undefined;
   readonly subject: string | undefined;
+  /**
+   * After a crash nobody could tell whether it went, and it counts as sent. Say "Counted as sent. Nobody knows
+   * whether it went.", and nowhere that it went or was sent.
+   */
+  readonly countedAsSent?: true;
 }
 
-export interface SentLine extends LetterName, Pick<SentLetterAnswer, 'to' | 'subject'> {
+export interface SentLine
+  extends LetterName, Pick<SentLetterAnswer, 'to' | 'subject' | 'countedAsSent'> {
   readonly company: string;
   readonly at: IsoTime | undefined;
   /** Undefined for a form. */
   readonly kind: WaitingLetter['kind'] | undefined;
   /**
-   * - `mail`: the app sent it.
+   * - `mail`: the app sent it, or tried to (`countedAsSent`).
    * - `not-by-the-app`: the person sent it, or it went before the app was there. Nobody knows which.
    * - `form`: the person submitted it. Never say that it was sent by email.
    */

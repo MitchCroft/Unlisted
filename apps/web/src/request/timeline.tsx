@@ -246,6 +246,7 @@ function lineOf(
 function Life(props: { readonly request: RequestAnswer; readonly now: Date }): ReactElement | null {
   const { request, now } = props;
   const { sentAt, answeredAt, remindedAt, next, status } = request;
+  const isCounted = request.countedAsSent === true;
   if (sentAt === undefined) return null;
   const bucket = status.kind === 'mapped' ? status.bucket : undefined;
   if (bucket === 'closed') return null;
@@ -262,11 +263,11 @@ function Life(props: { readonly request: RequestAnswer; readonly now: Date }): R
       ? texts.nextOn(capital(until(next.at, now)), longDay(next.at), texts.next[next.what])
       : isSettled
         ? texts.answeredAfter(howLong(daysBetween(sentAt, answeredAt)))
-        : texts.sinceFirst(howLong(daysBetween(sentAt, now)));
+        : (isCounted ? texts.sinceCounted : texts.sinceFirst)(howLong(daysBetween(sentAt, now)));
   return (
     <LifeLine
       says={says}
-      from={texts.wentOn(shortDay(sentAt))}
+      from={(isCounted ? texts.countedOn : texts.wentOn)(shortDay(sentAt))}
       to={next !== undefined ? shortDay(next.at) : isSettled ? shortDay(answeredAt) : texts.today}
       track={{
         big: true,
@@ -275,13 +276,18 @@ function Life(props: { readonly request: RequestAnswer; readonly now: Date }): R
         ahead: next === undefined ? undefined : 100,
         now: next === undefined ? undefined : today,
         signs: [
-          { sign: 'went', at: 0 },
+          { sign: isCounted ? 'counted' : 'went', at: 0 },
           ...(answeredAt === undefined
             ? []
             : [{ sign: 'wrote', at: place(Date.parse(answeredAt)) } as const]),
           ...(remindedAt === undefined
             ? []
-            : [{ sign: 'reminded', at: place(Date.parse(remindedAt)) } as const]),
+            : [
+                {
+                  sign: request.reminderCountedAsSent === true ? 'counted' : 'reminded',
+                  at: place(Date.parse(remindedAt)),
+                } as const,
+              ]),
           ...(next === undefined
             ? []
             : [{ sign: next.what === 'complain' ? 'complain' : 'reminder', at: 100 } as const]),

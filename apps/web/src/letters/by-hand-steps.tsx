@@ -1,13 +1,13 @@
 import type { ReactElement } from 'react';
 import type { WaitingLetterAnswer } from '@unlisted/core';
 import { useIsOwn } from '../navigation/account.js';
-import { longDay } from '../time/dates.js';
 import { Button, MailLink, Note, Steps, ToCopy } from '../ui/index.js';
 import { DidAnswer } from './did-answer.js';
 import { GoesAgain } from './goes-again.js';
 import { OldDetailsNote } from './old-details.js';
 import { didNotWorkText } from './letters.js';
 import { texts } from './texts.js';
+import { wentBeforeText } from './went-before.js';
 import { useSentByHand } from './use-sent-by-hand.js';
 
 /**
@@ -54,11 +54,7 @@ export function ByHandSteps(props: {
               <>
                 {wentAlready === undefined || goesAgain !== undefined ? null : (
                   <p>
-                    <b>
-                      {wentAlready.at === undefined
-                        ? texts.wentBeforeNoDay
-                        : texts.wentBefore(longDay(wentAlready.at))}
-                    </b>
+                    <b>{wentBeforeText(wentAlready)}</b>
                   </p>
                 )}
                 <MailLink to={to} subject={subject} text={text}>

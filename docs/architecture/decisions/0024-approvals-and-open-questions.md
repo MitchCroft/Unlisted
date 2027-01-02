@@ -43,7 +43,9 @@ It does not look at the companies that are chosen. The adapter does that before 
 
 - **Before anything is noted, one question says what follows from it,** with both numbers, also when none or all are ticked. It is about the letters that were there when it was asked, and exactly those are sent. If one of them has an answer by then, nothing is noted.
 - **The same rules as for the first list:** all of it counts or nothing, and only for letters of which somebody has said that they cannot tell. The page says how many of these can have gone at most, and says nothing of it when that cannot be known.
-- **"Counted as sent" and "went" stay apart** in what is stored, in the audit trail and in the result of the send. "Sent letters" and the page of the company do not tell them apart yet: both show such a letter like one that went, with a time limit and a reminder (point 69 of #378, #589).
+- **"Counted as sent" and "went" stay apart** in what is stored, in the audit trail and in the result of the send. "Sent letters" and the page of the company say of such a letter: "Counted as sent. Nobody knows whether it went." (#589). The time limit and the reminder stay as for one that went.
+- **A complaint because nobody answered is not offered** while every letter to that company only counts as sent. It is offered again once a reminder went for certain, or when the company has answered. Upstream reminds once: if the reminder only counts as sent too, no other goes. Then the app offers a complaint only after an answer of the company. What somebody does by themselves stays possible.
+- **Which letter it is comes from what is stored,** from the answer and the kept letter, never from a guess. Where that does not settle it, the letter is shown as counted: after "Close the question", which does not keep what was said before, and where two letters are the same word for word and have different answers.
 - With one letter it stays a question with two buttons.
 - Whoever gives no answer can leave. Nothing goes for this person until there is one.
 

@@ -982,7 +982,7 @@ describe('[timeline] one request', () => {
     const it = await ready();
     const { to: _, byHandOnly: __, ...went } = waits('a');
     await store(it, {
-      changed: [request('a')],
+      changed: [request('a', { lastLetterId: '<1@example.org>' })],
       waiting: [waits('a')],
       sent: [{ ...went, to: 'other@company-a.example.org' }],
     });

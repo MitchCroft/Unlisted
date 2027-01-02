@@ -46,12 +46,20 @@ export function TheRest(props: {
       />
     );
   if (total === 0) return null;
+  const { waitingForCounted: counted } = overview;
   return (
     <ListPart title={hasThings ? texts.nothingFor(total) : texts.whereAllStand}>
       <Rows>
         {row('needs_you', texts.waitForSomebody, BUCKET_ICONS.needs_you)}
         {row('needs_escalation', texts.canComplain, BUCKET_ICONS.needs_escalation)}
-        {row('waiting_on_broker', texts.haveTime, BUCKET_ICONS.waiting_on_broker)}
+        {counted === undefined
+          ? row('waiting_on_broker', texts.haveTime, BUCKET_ICONS.waiting_on_broker)
+          : row(
+              'waiting_on_broker',
+              texts.waitWithCounted,
+              BUCKET_ICONS.waiting_on_broker,
+              texts.countedOf(counted, left('waiting_on_broker')),
+            )}
         <NextDates personId={person.id} next={overview.next} now={now} />
         {row('they_say_resolved', texts.settled, BUCKET_ICONS.they_say_resolved, texts.cannotCheck)}
         {row('closed', texts.closed, BUCKET_ICONS.closed)}

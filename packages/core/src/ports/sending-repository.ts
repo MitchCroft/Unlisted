@@ -1,6 +1,7 @@
 import type { AccountId, JobId, PersonId, SendId } from '../ids.js';
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
+import type { AnsweredLetter } from '../requests/counted-as-sent.js';
 import type {
   ApprovalDecision,
   SaidOfEach,
@@ -176,6 +177,11 @@ export interface SendingRepository {
    * sent. A damaged one is among them, so nothing is sent before somebody has looked.
    */
   listInDoubt(personId: PersonId): Promise<readonly LetterInDoubt[]>;
+  /**
+   * Every letter of which somebody said something, oldest first, with the last thing that they said. For
+   * `countedAsSent`, which decides what a damaged one counts for.
+   */
+  listAnswered(personId: PersonId): Promise<readonly AnsweredLetter[]>;
   /**
    * Saves what the person says about letters in doubt. When they went or count as sent, they are kept as
    * letters that went, and an `act` job with `mark-sent` and no letters is queued: it has to tell upstream

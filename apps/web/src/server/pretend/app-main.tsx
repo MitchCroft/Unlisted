@@ -14,6 +14,7 @@ import '../../ui/ui.css';
 import { App } from '../../App.js';
 import { NO_OTHER_TABS } from '../../auth/tabs.js';
 import { LinkInAddress } from '../../links/link-in-address.js';
+import { countSomeAsSent } from './counted.js';
 import { SIGN_OUT_THERE } from './account-answers.js';
 import { giveLetters, giveRequests } from './many-requests.js';
 import { giveTrails } from './made-up-trails.js';
@@ -242,6 +243,7 @@ if (going !== null && zoe !== undefined) {
   const held = later === 0 ? {} : { forAnotherDay: later };
   zoe.sending = { state: 'running', id: 'send-1', went, of, ...held };
 }
+if (asked.has('counted') && zoe !== undefined) countSomeAsSent(zoe);
 if (asked.has('answered') && zoe !== undefined) {
   zoe.letters = zoe.letters.map((letter) =>
     letter.kind === 'reminder'

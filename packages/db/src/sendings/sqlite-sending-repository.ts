@@ -18,6 +18,7 @@ import {
 } from '@unlisted/core';
 import type {
   Answer,
+  AnsweredLetter,
   AnswerChanges,
   AnswerResult,
   AnswerToList,
@@ -78,11 +79,13 @@ import { damagedPlace } from '../sqlite-errors.js';
 import {
   NO_TEXT,
   anyState,
+  anyWord,
   approvedRows,
   endedColumns,
   isInDoubt,
   nextNumber,
   sendingRow,
+  toAnswered,
   toDoubts,
   toKeptRow,
   toLetterOfRow,
@@ -95,6 +98,13 @@ const { auditEvent, job, letter, person, sending, sendingLetter } = schema;
 
 const APPROVAL = { id: sending.id, fingerprint: sending.fingerprint };
 const LETTER = { ...getTableColumns(sendingLetter), state: anyState(sendingLetter.state) };
+const ANSWERED = {
+  requestRef: sendingLetter.requestRef,
+  followUp: sendingLetter.followUp,
+  brokerName: sendingLetter.brokerName,
+  fingerprint: sendingLetter.fingerprint,
+  said: anyWord(sendingLetter.said),
+};
 
 export class SqliteSendingRepository implements SendingRepository {
   constructor(
@@ -345,6 +355,19 @@ export class SqliteSendingRepository implements SendingRepository {
       }
       return isChanged;
     });
+  }
+
+  listAnswered(personId: PersonId): Promise<readonly AnsweredLetter[]> {
+    return this.reading(personId, (tx) =>
+      tx
+        .select(ANSWERED)
+        .from(sendingLetter)
+        .innerJoin(sending, eq(sending.id, sendingLetter.sendId))
+        .where(and(eq(sending.personId, personId), isNotNull(sendingLetter.said)))
+        .orderBy(sending.number, sendingLetter.number)
+        .all()
+        .map(toAnswered),
+    );
   }
 
   listTries(personId: PersonId, since: Date): Promise<readonly Tries[]> {
