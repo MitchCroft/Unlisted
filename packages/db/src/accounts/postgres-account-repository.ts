@@ -10,6 +10,7 @@ import type {
   AdminsBefore,
   Clock,
   LocalLogin,
+  Logger,
   NewAuditEntry,
   NewLocalAccount,
   PasswordChange,
@@ -25,6 +26,7 @@ import {
   isActiveWithoutWay,
   isOnlyOfOtherServices,
   isTaken,
+  sayNotStarted,
   toAccount,
   toLogin,
   withLogins,
@@ -32,6 +34,7 @@ import {
 import {
   adminsWhoCanSignIn,
   endSessions,
+  endWaitingJobs,
   findProven,
   hold,
   inTurn,
@@ -47,6 +50,7 @@ export class PostgresAccountRepository implements AccountRepository {
   constructor(
     private readonly db: PostgresDatabase,
     private readonly clock: Clock,
+    private readonly logger?: Logger,
   ) {}
 
   async find(accountId: AccountId): Promise<Account | undefined> {
@@ -145,8 +149,13 @@ export class PostgresAccountRepository implements AccountRepository {
     });
   }
 
-  disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged> {
-    return inTurn(this.db, async (tx) => {
+  async disable(
+    accountId: AccountId,
+    ways: WaysToSignIn,
+    entry: NewAuditEntry,
+  ): Promise<AccountChanged> {
+    let jobs = 0;
+    const result = await inTurn(this.db, async (tx): Promise<AccountChanged> => {
       if (!(await mayChange(tx, entry))) return 'not-allowed';
       const before = await stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
@@ -154,19 +163,27 @@ export class PostgresAccountRepository implements AccountRepository {
       if (await isLastAdmin(tx, accountId, ways)) return 'last-admin';
       await this.change(tx, accountId, { status: 'disabled' }, entry);
       await endSessions(tx, accountId);
+      jobs = await endWaitingJobs(tx, accountId, this.clock.now());
       return 'changed';
     });
+    sayNotStarted(this.logger, jobs);
+    return result;
   }
 
-  enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
-    return inTurn(this.db, async (tx) => {
+  async enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
+    let jobs = 0;
+    const result = await inTurn(this.db, async (tx): Promise<AccountChanged> => {
       if (!(await mayChange(tx, entry))) return 'not-allowed';
       const before = await stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
       if (before.status === 'active') return 'unchanged';
       await this.change(tx, accountId, { status: 'active' }, entry);
+      // A request that was let in right before the account was switched off can have added one after that.
+      jobs = await endWaitingJobs(tx, accountId, this.clock.now());
       return 'changed';
     });
+    sayNotStarted(this.logger, jobs);
+    return result;
   }
 
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean> {

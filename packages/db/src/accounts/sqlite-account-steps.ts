@@ -9,12 +9,13 @@ import type {
 import { and, eq } from 'drizzle-orm';
 import type { BetterSQLite3Database } from 'drizzle-orm/better-sqlite3';
 import { toRow } from '../audit/audit-row.js';
+import { notAllowed, waitingFor } from '../jobs/job-row.js';
 import * as schema from '../schema/sqlite.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
 
-const { account, auditEvent, identity, localLogin, session } = schema;
+const { account, auditEvent, identity, job, localLogin, session } = schema;
 
 export type Database = BetterSQLite3Database<typeof schema>;
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -82,6 +83,10 @@ export function findProven(
 export function endSessions(tx: Transaction, accountId: AccountId): void {
   tx.delete(session).where(eq(session.accountId, accountId)).run();
 }
+
+/** Ends what this account asked for and what still waits. Gives how many jobs that were. */
+export const endWaitingJobs = (tx: Transaction, accountId: AccountId, now: Date): number =>
+  tx.update(job).set(notAllowed(now)).where(waitingFor(accountId, job)).run().changes;
 
 export function record(tx: Transaction, entry: NewAuditEntry, now: Date): void {
   tx.insert(auditEvent).values(toRow(entry, now)).run();

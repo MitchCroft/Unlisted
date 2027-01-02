@@ -8,8 +8,9 @@ import type {
 } from '@unlisted/core';
 import { and, eq, sql } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
+import { notAllowed, waitingFor } from '../jobs/job-row.js';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, auditEvent, identity, localLogin, session } from '../schema/postgres.js';
+import { account, auditEvent, identity, job, localLogin, session } from '../schema/postgres.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
@@ -99,6 +100,19 @@ export async function hold(tx: Transaction, accountId: AccountId): Promise<void>
 export async function endSessions(tx: Transaction, accountId: AccountId): Promise<void> {
   await hold(tx, accountId);
   await tx.delete(session).where(eq(session.accountId, accountId));
+}
+
+/**
+ * Ends what this account asked for and what still waits. Gives how many jobs that were. One that another
+ * process is taking up is waited for. It runs then, so it stays as it is.
+ */
+export async function endWaitingJobs(
+  tx: Transaction,
+  accountId: AccountId,
+  now: Date,
+): Promise<number> {
+  const its = waitingFor(accountId, job);
+  return (await tx.update(job).set(notAllowed(now)).where(its).returning({ id: job.id })).length;
 }
 
 export async function record(tx: Transaction, entry: NewAuditEntry, now: Date): Promise<void> {

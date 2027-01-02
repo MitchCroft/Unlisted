@@ -201,6 +201,7 @@ function Account(props: {
   };
 
   const service = texts.theService(all.service?.name);
+  const byGroup = groupOf(all);
   const { displayName: name, signsInWith } = its;
   return (
     <>
@@ -231,10 +232,10 @@ function Account(props: {
         ]}
       />
       <AdminRight
-        {...{ its, isYou, service, saving, onAsk: ask }}
+        {...{ its, isYou, service, saving, byGroup, onAsk: ask }}
         group={all.service?.adminGroup ?? ''}
       />
-      <OnOrOff {...{ its, isYou, saving, onAsk: ask }} />
+      <OnOrOff {...{ its, isYou, saving, byGroup, onAsk: ask }} />
       {asking === undefined ? null : (
         <AskFirst
           {...{ its, all, isYou }}
@@ -259,9 +260,16 @@ const DONE: Readonly<Record<Change, (name: string) => string>> = {
   take: texts.isNoAdmin,
 };
 
+/** The group that says who is an admin, in words. Undefined when none does. */
+const groupOf = ({ service }: AccountsAnswer): string | undefined =>
+  service?.adminGroup === undefined
+    ? undefined
+    : texts.group(service.adminGroup, texts.theService(service.name));
+
 interface PartProps {
   readonly its: AccountAnswer;
   readonly isYou: boolean;
+  readonly byGroup: string | undefined;
   readonly saving: boolean;
   readonly onAsk: (change: Change) => void;
 }
@@ -269,7 +277,7 @@ interface PartProps {
 function AdminRight(
   props: PartProps & { readonly group: string; readonly service: string },
 ): ReactElement {
-  const { its, isYou, saving, onAsk, group, service } = props;
+  const { its, isYou, saving, byGroup, onAsk, group, service } = props;
   const why = useId();
   const isAdmin = its.role === 'admin';
   const button = (words: string, change: Change) => (
@@ -299,14 +307,14 @@ function AdminRight(
       )}
       {its.isLastAdmin && !its.serviceDecides ? (
         <p id={why} tabIndex={-1} className="ui-below">
-          {texts.last(isYou)}
+          {texts.last(isYou, byGroup)}
         </p>
       ) : null}
     </Section>
   );
 }
 
-function OnOrOff({ its, isYou, saving, onAsk }: PartProps): ReactElement {
+function OnOrOff({ its, isYou, saving, byGroup, onAsk }: PartProps): ReactElement {
   const why = useId();
   const isOff = its.status === 'disabled';
   const { displayName: name } = its;
@@ -326,7 +334,7 @@ function OnOrOff({ its, isYou, saving, onAsk }: PartProps): ReactElement {
       </Buttons>
       {its.isLastAdmin ? (
         <p id={why} tabIndex={-1} className="ui-below">
-          {texts.lastStaysOn(isYou)}
+          {texts.lastStaysOn(isYou, byGroup)}
         </p>
       ) : null}
     </Section>
@@ -360,7 +368,7 @@ function AskFirst(props: {
 function questionOf(
   change: Change,
   its: AccountAnswer,
-  { takesPasswords, service }: AccountsAnswer,
+  all: AccountsAnswer,
   isYou: boolean,
 ): {
   readonly title: string;
@@ -369,6 +377,7 @@ function questionOf(
   /** What somebody who does it to themselves cannot undo alone. */
   readonly alone?: readonly [string, string];
 } {
+  const { takesPasswords, service } = all;
   const { displayName: name, role, serviceDecides, signsInWith: ways } = its;
   const isAdmin = role === 'admin';
   switch (change) {
@@ -404,7 +413,7 @@ function questionOf(
       return {
         title: texts.makeQuestion(name),
         yes: texts.yesMake,
-        points: texts.makePoints(name),
+        points: texts.makePoints(name, groupOf(all)),
       };
     case 'take':
       return isYou

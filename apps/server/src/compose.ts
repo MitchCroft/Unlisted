@@ -642,7 +642,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
   const { clock } = options;
   return {
     accessRepository: database.accessRepository,
-    accountRepository: createAccountRepository(database, clock),
+    accountRepository: createAccountRepository(database, clock, options.logger),
     serviceAccountRepository: createServiceAccountRepository(database, clock),
     sessionRepository: createSessionRepository(database, clock),
     auditRepository: createAuditRepository(database, clock),

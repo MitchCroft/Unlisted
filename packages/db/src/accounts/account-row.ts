@@ -5,6 +5,7 @@ import type {
   AccountWithLogins,
   FirstPasswordAdded,
   LocalLogin,
+  Logger,
   NewLocalAccount,
   NewServiceAccount,
   ServiceAddress,
@@ -130,6 +131,12 @@ export const whyNoFirstPassword = (
   logins.some((login) => login.accountId === accountId) ? 'has-password' : 'login-name-taken';
 
 export const isActiveAdmin = sql`account.role = 'admin' and account.status = 'active'`;
+
+/** Call it once the step is saved. People are told by the runner, as of every job that failed. */
+export function sayNotStarted(logger: Logger | undefined, jobs: number): void {
+  if (jobs === 0) return;
+  logger?.warn('Jobs did not start: the account that asked for them was switched off', { jobs });
+}
 
 /** Which accounts are admins who can sign in, in one of these ways. */
 export const isAdminWhoCanSignIn = (ways: WaysToSignIn): SQL =>

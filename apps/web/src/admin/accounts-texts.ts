@@ -1,6 +1,8 @@
 import type { AccountAnswer } from '@unlisted/core';
 
 type Ways = AccountAnswer['signsInWith'];
+/** The group that says who is an admin, as people read it. Undefined when none does. */
+type ByGroup = string | undefined;
 
 /** What an admin reads about the accounts, in one place so that it can be translated. */
 export const texts = {
@@ -47,10 +49,11 @@ export const texts = {
   take: 'Take the admin right back',
   giveUp: 'Give up your admin right',
   onFirst: 'Switch the account on first.',
-  last: (isYou: boolean) =>
-    `${isYou ? 'You are' : 'This is'} the last admin who can sign in. Make somebody else an admin first, or nobody could look after Unlisted.`,
+  group: (group: string, service: string) => `the group ${group} at ${service}`,
+  last: (isYou: boolean, byGroup: ByGroup) =>
+    `${isYou ? 'You are' : 'This is'} the last admin who can sign in. ${anotherFirst(byGroup)}, or nobody could look after Unlisted.`,
   serviceDecides: (group: string, service: string) =>
-    `This is decided at ${service}, and not here: whoever is in its group ${group} is an admin. Unlisted looks at it each time somebody signs in there.`,
+    `This is decided at ${service}, and not here: whoever is in its group ${group} is an admin. Unlisted looks at it each time somebody signs in there, and also while they use Unlisted, usually every 15 minutes.`,
 
   // Switching off and on
   off: 'Switch off',
@@ -59,8 +62,8 @@ export const texts = {
       ? 'You would be signed out at once, and only another admin could let you in again. Nothing in your account is deleted.'
       : `${name} is then signed out at once and cannot sign in. Nothing in the account is deleted.`,
   offButton: 'Switch this account off',
-  lastStaysOn: (isYou: boolean) =>
-    `${isYou ? 'You are' : 'This is'} the last admin who can sign in, so this account stays on. Make somebody else an admin first.`,
+  lastStaysOn: (isYou: boolean, byGroup: ByGroup) =>
+    `${isYou ? 'You are' : 'This is'} the last admin who can sign in, so this account stays on. ${anotherFirst(byGroup)}.`,
   on: 'Switch on',
   onText: (name: string) =>
     `Until then, ${name} cannot sign in, and Unlisted starts nothing in the name of this account.`,
@@ -75,7 +78,7 @@ export const texts = {
       ? 'You are signed out at once, in every browser, and cannot sign in any more.'
       : `${name} is signed out at once, in every browser, and cannot sign in any more.`,
     'Nothing is deleted. The people in this account stay, with their requests and consents.',
-    'Unlisted starts nothing in the name of this account any more: it sends no letters, looks for no replies and sends no messages. Only work that has begun can still go on for a moment, also letters that are being sent right now.',
+    'Unlisted starts nothing in the name of this account any more: it sends no letters, looks for no replies and sends no messages. Work that has begun goes on to its end, but of the letters, only those still go that are being sent right now.',
     'It can be switched on again. What was stopped until then does not begin again by itself.',
     ...(isAdmin ? [`${isYou ? 'You are' : `${name} is`} an admin again then.`] : []),
   ],
@@ -101,8 +104,10 @@ export const texts = {
     `${name} is an admin again. At the next sign-in with ${service}, its group ${group} decides.`,
   yesOn: 'Switch on',
   makeQuestion: (name: string) => `Make ${name} an admin?`,
-  makePoints: (name: string) => [
-    `It counts at once. ${name} then sees all accounts, and can switch them off or take the admin right from them, also from you.`,
+  makePoints: (name: string, byGroup: ByGroup) => [
+    byGroup === undefined
+      ? `It counts at once. ${name} then sees all accounts, and can switch them off or take the admin right from them, also from you.`
+      : `It counts at once. ${name} then sees all accounts, and can switch them off, also yours. ${name} can also take the admin right from others, unless ${byGroup} decides about it.`,
     `${name} can change what counts for everybody, such as the allowed mail servers.`,
     `${name} still sees no letters and no replies of others. Like every admin, ${name} sees the name of somebody whose work is on hold.`,
   ],
@@ -139,6 +144,12 @@ export const texts = {
 } as const;
 
 const upper = (words: string): string => words.replace(/^./, (first) => first.toUpperCase());
+
+/** Somebody who signs in with the service cannot be made an admin here while the group decides. */
+const anotherFirst = (byGroup: ByGroup): string =>
+  byGroup === undefined
+    ? 'Make somebody else an admin first'
+    : `Somebody else has to become an admin first, here or in ${byGroup}`;
 
 /** For an active account that has no way in, as the app is set up now. */
 function whyNot(ways: Ways): string {

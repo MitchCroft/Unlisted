@@ -10,6 +10,7 @@ import type {
   AdminsBefore,
   Clock,
   LocalLogin,
+  Logger,
   NewAuditEntry,
   NewLocalAccount,
   PasswordChange,
@@ -24,6 +25,7 @@ import {
   isActiveWithoutWay,
   isOnlyOfOtherServices,
   isTaken,
+  sayNotStarted,
   toAccount,
   toLogin,
   withLogins,
@@ -33,6 +35,7 @@ import {
   alone,
   answered,
   endSessions,
+  endWaitingJobs,
   findProven,
   hasAdmin,
   isActiveAdminNow,
@@ -47,6 +50,7 @@ export class SqliteAccountRepository implements AccountRepository {
   constructor(
     private readonly db: Database,
     private readonly clock: Clock,
+    private readonly logger?: Logger,
   ) {}
 
   async find(accountId: AccountId): Promise<Account | undefined> {
@@ -145,8 +149,13 @@ export class SqliteAccountRepository implements AccountRepository {
     });
   }
 
-  disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged> {
-    return alone(this.db, (tx) => {
+  async disable(
+    accountId: AccountId,
+    ways: WaysToSignIn,
+    entry: NewAuditEntry,
+  ): Promise<AccountChanged> {
+    let jobs = 0;
+    const result = await alone(this.db, (tx): AccountChanged => {
       if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
@@ -154,19 +163,27 @@ export class SqliteAccountRepository implements AccountRepository {
       if (isLastAdmin(tx, accountId, ways)) return 'last-admin';
       this.change(tx, accountId, { status: 'disabled' }, entry);
       endSessions(tx, accountId);
+      jobs = endWaitingJobs(tx, accountId, this.clock.now());
       return 'changed';
     });
+    sayNotStarted(this.logger, jobs);
+    return result;
   }
 
-  enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
-    return alone(this.db, (tx) => {
+  async enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
+    let jobs = 0;
+    const result = await alone(this.db, (tx): AccountChanged => {
       if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
       if (before.status === 'active') return 'unchanged';
       this.change(tx, accountId, { status: 'active' }, entry);
+      // A request that was let in right before the account was switched off can have added one after that.
+      jobs = endWaitingJobs(tx, accountId, this.clock.now());
       return 'changed';
     });
+    sayNotStarted(this.logger, jobs);
+    return result;
   }
 
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean> {

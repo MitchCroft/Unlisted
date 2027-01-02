@@ -153,9 +153,16 @@ export interface AccountRepository {
     entry: NewAuditEntry,
     deciding?: string,
   ): Promise<AccountChanged>;
-  /** Refuses the last admin like `setRole`, and ends all sessions of the account. */
+  /**
+   * Refuses the last admin like `setRole`, and ends all sessions of the account. The jobs that it asked for and
+   * that wait end as `not-allowed`, as they do when their turn comes for somebody who may not manage the person.
+   * One that was taken up before goes on, and what others asked for about the same people stays.
+   */
   disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged>;
-  /** Also when the status is damaged, which keeps people out like a disabled one. */
+  /**
+   * Also when the status is damaged, which keeps people out like a disabled one. Nothing that the account asked
+   * for before starts now: what still waits ends like in `disable`.
+   */
   enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged>;
   /**
    * Replaces the password of an account that has one, and ends all its sessions. A sign-in with the old
