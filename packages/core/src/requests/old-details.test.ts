@@ -59,7 +59,7 @@ const headed = (
   subject: NonNullable<UpstreamRequest['details']>['subject'] = SUBJECT,
 ): UpstreamRequest => ({
   ...request,
-  ...(request.details && subject && { details: { ...request.details, subject } }),
+  ...(request.details && { details: { ...request.details, subject } }),
 });
 
 const withTexts = (

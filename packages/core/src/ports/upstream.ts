@@ -355,7 +355,12 @@ export interface UpstreamRequest {
    */
   readonly perhapsNotSent?: PerhapsNotSent;
   /** The details that upstream has of the person, and the texts that it wrote with them or with earlier ones. */
-  readonly details?: { readonly now: DetailPrints; readonly texts: readonly TextDetails[] };
+  readonly details?: {
+    readonly now: DetailPrints;
+    readonly texts: readonly TextDetails[];
+    /** The one of the first letter. Each follow-up has it again. Left out when there is none. */
+    readonly subject?: SubjectDetails;
+  };
   /** The newest line of `log` that says that a follow-up was set aside, by the person or by upstream itself. */
   readonly setAside?: {
     readonly line: number;
@@ -421,6 +426,16 @@ export interface TextDetails extends TextName {
   readonly has: readonly DetailPart[];
   /** Nobody knows whether it says all of these. */
   readonly isCertain?: false;
+  /** `SubjectDetails.text` of the subject that it has behind "Re: ". Only of a follow-up that has exactly that. */
+  readonly continues?: string;
+}
+
+/** The subject of a first letter. */
+export interface SubjectDetails {
+  /** Is another one for another subject. */
+  readonly text: string;
+  /** What a subject of this kind says about the person. Empty also when nobody knows the kind. */
+  readonly has: readonly 'name'[];
 }
 
 export interface ReplyLogLine {

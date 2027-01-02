@@ -15,6 +15,7 @@ import {
   type PersonWorld,
 } from '../server/pretend/world.js';
 import { setNarrow } from '../ui/narrow.test-helper.js';
+import { partOf } from './letters.js';
 
 beforeEach(() => {
   setNarrow(false);
@@ -297,7 +298,7 @@ describe('[review-approve] a follow-up whose subject has the old name', () => {
     const { pretend } = zoeWith((of) => {
       of.letters = [reminder(1, { byHandOnly: true })];
     });
-    await openApp(`${toCheck}/by-hand/${refOf(1)}`, pretend);
+    await openApp(`${toCheck}/by-hand/${partOf(reminder(1))}`, pretend);
     expect(screen.getAllByText(YOURS)).toHaveLength(1);
     expect(main()).not.toHaveTextContent('You can correct it');
   });
