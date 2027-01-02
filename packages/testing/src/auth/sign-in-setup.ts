@@ -13,6 +13,8 @@ import {
   ServiceConnections,
   ServiceSessions,
   ServiceSignIn,
+  ServiceSignOut,
+  SignOutProofs,
   Sessions,
   SignInLimits,
   asAccountId,
@@ -134,21 +136,25 @@ export class SignInSetup {
     readonly signIn: ServiceSignIn;
     readonly connections: ServiceConnections;
     readonly firstPassword: FirstPassword;
+    readonly signOut: ServiceSignOut;
+    readonly proofs: SignOutProofs;
   } {
     const { sessions, tokens, hasher, browsers, limits, failed, logger, timers } = this;
     const { accountRepository, refreshTokens } = this;
     const service = this.serviceAccountsWith(rules, ways);
     const waiting = new ForAWhile<WaitingPerson>(timers);
     const signedInAnew = new ForAWhile<SignedInAnew>(timers);
+    const proofs = new SignOutProofs({ sessions, tokens, timers, logger });
+    const signOut = new ServiceSignOut({ provider, proofs, timers, logger });
     const signIn = new ServiceSignIn({
       ...{ provider, accounts: service, sessions, refreshTokens, tokens, logger, timers },
-      ...{ waiting, signedInAnew },
+      ...{ waiting, signedInAnew, proofs },
     });
     return {
-      signIn,
+      ...{ signIn, signOut, proofs },
       connections: new ServiceConnections({
         ...{ accounts: accountRepository, service, sessions, refreshTokens, waiting, ways },
-        tokens,
+        ...{ tokens, proofs },
         ...{ signIn, hasher, browsers, limits, failed, logger, timers },
       }),
       firstPassword: new FirstPassword({

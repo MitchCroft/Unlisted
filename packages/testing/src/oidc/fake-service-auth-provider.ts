@@ -8,6 +8,7 @@ import {
   type ServiceAuthProvider,
   type ServiceSaysOfItself,
   type ServiceSignInProblem,
+  type ServiceSignOutAddress,
   type StartedLogin,
 } from '@unlisted/core';
 
@@ -33,6 +34,8 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   failsWith: ServiceSignInProblem | undefined;
   /** Whether those who sign in next get one. Each works once, and then the next one takes its place. */
   givesRefreshTokens = true;
+  /** Whether its proof has nothing in it about a person. Only then does a login give it. */
+  givesProof = true;
   /** How long before its answer those who sign in next have done so. Undefined when it does not say. */
   signedInAgoMs: number | undefined = 0;
   /** It refuses every login that asks for a refresh token. */
@@ -51,6 +54,7 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
   /** With who it is, by what it has given out and not taken back. */
   private readonly refreshTokens = new Map<string, string>();
   private readonly withoutRefresh = new Set<number>();
+  private signOuts = 0;
   private readonly open = new Map<string, number>();
   private readonly signedIn = new Map<
     string,
@@ -127,6 +131,15 @@ export class FakeServiceAuthProvider implements ServiceAuthProvider {
     const { who, login: number } = ended;
     const isGiven = this.givesRefreshTokens && !this.withoutRefresh.has(number);
     const refreshToken = isGiven ? this.newRefreshToken(who.subject) : undefined;
-    return Promise.resolve({ who, refreshToken, signedInAgoMs: this.signedInAgoMs });
+    const proof = this.givesProof ? new Secret(`proof-${String(number)}`) : undefined;
+    return Promise.resolve({ who, proof, refreshToken, signedInAgoMs: this.signedInAgoMs });
+  }
+
+  /** With the proof in it, so that a test can see which one came. */
+  signOutAddress(proof: Secret | undefined): Promise<ServiceSignOutAddress | undefined> {
+    this.signOuts += 1;
+    const sentBackWith = proof && `sign-out-${String(this.signOuts)}`;
+    const query = proof ? `?proof=${proof.reveal()}&state=${String(sentBackWith)}` : '';
+    return Promise.resolve({ redirectUrl: `${SERVICE}sign-out${query}`, sentBackWith });
   }
 }

@@ -220,9 +220,11 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
     if (saysFirst) alwaysLogger.info(FIRST_FROM_SERVICE);
     const dailyLook = composeDailyLook(container, database.auditRepository, keeper);
     dailyLook.start();
-    const { failedSignIns, serviceSessions } = container;
+    const { failedSignIns, serviceSessions, signOutProofs } = container;
     // `outside` notes on a channel how its last message went.
-    const writers = [failedSignIns, outside, ...(serviceSessions ? [serviceSessions] : [])];
+    const writers = [failedSignIns, outside, serviceSessions, signOutProofs].filter(
+      (one) => one !== undefined,
+    );
     const closeRest = (): Promise<void> => closeDatabase(database, stopLimits, writers);
     // Last, so that no job runs when the start fails.
     worker.start();
@@ -348,7 +350,7 @@ async function closeApp(
   });
 }
 
-/** What still writes to the database when no request does any more. */
+/** What still uses the database when no request does any more. */
 interface LastWriter {
   readonly stop: () => Promise<void>;
 }

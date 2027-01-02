@@ -21,6 +21,11 @@ export const SERVICE_LOGIN_ADDRESS = '/api/oidc/login';
  * It is no address for the screens: it sends the browser on to a page.
  */
 export const SERVICE_RETURN_ADDRESS = '/api/oidc/callback';
+/**
+ * The service sends the browser here after signing out there. This address is registered there too, so it must
+ * never change. It is a page of the app, and opening it does nothing: the page to sign in is there.
+ */
+export const SIGNED_OUT_ADDRESS = '/signed-out';
 
 /**
  * Both answers that say who is signed in have a token in this header. Each request that changes something
@@ -66,6 +71,18 @@ export interface WhoIsSignedIn {
 /** Where the page has to send the browser. It is at the sign-in service, and for this browser only. */
 export interface GoToService {
   readonly goTo: string;
+}
+
+/**
+ * After signing out of a session that began at the service. The session here is over already. This is how the
+ * browser signs out there too.
+ */
+export interface SignOutAtService extends GoToService {
+  /**
+   * The browser comes back to `SIGNED_OUT_ADDRESS` with this text as `state`. Without it there, nobody knows
+   * whether the service has done anything. Undefined when the browser stays at the service.
+   */
+  readonly sentBackWith?: string | undefined;
 }
 
 /**
@@ -130,6 +147,8 @@ export interface SignInSettingsAnswer {
         readonly clientId: string;
         /** To be registered at the service. */
         readonly returnAddress: string;
+        /** To be registered there too, as the way back after signing out. */
+        readonly signedOutAddress: string;
         readonly scopes: readonly string[];
         /** In which field of the service each thing is. One that is left out is not asked for. */
         readonly fields: {

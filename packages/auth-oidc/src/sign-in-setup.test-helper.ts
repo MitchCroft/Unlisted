@@ -37,6 +37,7 @@ export const settingsFor = (service: FakeOidcService): OidcSettings => ({
   clientId: service.clientId,
   clientSecret: new Secret(service.clientSecret),
   redirectUri: service.redirectUri,
+  signedOutUri: service.signedOutUri,
   allowHttp: true,
 });
 

@@ -134,6 +134,50 @@ describe.each(accountHarnesses())('[contract-tests] SessionRepository: %s', (_na
     });
   });
 
+  describe('[oidc-sign-out] which of some sessions go on', () => {
+    const never = later(-1);
+    const over = { startedBefore: never, seenBefore: never };
+
+    it('are those that are there, among those that it was asked about', async () => {
+      const { sessions } = harness;
+      await addAll();
+      const goOn = (...hashes: string[]) => sessions.whichGoOn(hashes, over);
+      expect(await goOn()).toEqual(new Set());
+      expect(await goOn('a2', 'b', 'gone')).toEqual(new Set(['a2', 'b']));
+      await sessions.remove('b');
+      expect(await goOn('a2', 'b')).toEqual(new Set(['a2']));
+      await sessions.removeAll(ann);
+      expect(await goOn('a1', 'a2', 'b')).toEqual(new Set());
+    });
+
+    it('are not those that are over and that nobody has removed yet', async () => {
+      const { clock, sessions } = harness;
+      await addAll();
+      clock.advanceMs(7_000);
+      await sessions.touch('a1');
+      const all = ['a1', 'a2', 'b'];
+      const goOn = (changes: object) => sessions.whichGoOn(all, { ...over, ...changes });
+      expect(await goOn({ startedBefore: START })).toEqual(new Set(['a2', 'b']));
+      expect(await goOn({ seenBefore: later(1000) })).toEqual(new Set(['a1', 'b']));
+      const ways = { password: false, service: undefined };
+      expect(await goOn({ ways })).toEqual(new Set());
+      expect(await open()).toEqual(all);
+    });
+
+    it('are none of an account that is disabled', async () => {
+      const { accounts, sessions } = harness;
+      await addAll();
+      await accounts.disable(ben, { password: true, service: undefined }, entry());
+      expect(await sessions.whichGoOn(['a1', 'b'], over)).toEqual(new Set(['a1']));
+    });
+
+    it('can be many', async () => {
+      await addAll();
+      const many = Array.from({ length: 2_000 }, (_, number) => `made-up-${String(number)}`);
+      expect(await harness.sessions.whichGoOn([...many, 'b'], over)).toEqual(new Set(['b']));
+    });
+  });
+
   describe('[service-sessions] a session that the service is asked about', () => {
     const fromService = (tokenHash: string, refreshToken?: string): NewSession => ({
       ...session(tokenHash, ann),

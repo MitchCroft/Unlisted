@@ -1659,7 +1659,11 @@ While `PASSWORD_SIGN_IN` is `false`, no password works, also not that of an admi
 
 ### SIGNIN-07: The sign-in service cannot be reached, or does not answer
 
-**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so for an hour at most after the last answer, and can go on as soon as the service answers again. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise. `code` says more:
+**What it means.** Unlisted could not ask the service at the address in `OIDC_ISSUER`, so nobody can sign in through it at the moment. Whoever is signed in already stays so for an hour at most after the last answer, and can go on as soon as the service answers again. `problem` is `no-answer` when the service took longer than 10 seconds, and `not-reached` otherwise.
+
+If the message begins with "Somebody could not be sent to the sign-in service to sign out", it is about signing out. Unlisted waits only 3 seconds for the service then. The person is signed out of Unlisted, and may still be signed in at the service. That can happen once when the service is slow, while signing in works.
+
+`code` says more:
 
 - `ENOTFOUND`: nothing is known by that name.
 - `ECONNREFUSED` or `EHOSTUNREACH`: nothing answers there.
@@ -1679,7 +1683,7 @@ If the service stays away for longer and `PASSWORD_SIGN_IN` is `false`, take tha
 
 ### SIGNIN-08: Unlisted may not connect to an address of the sign-in service
 
-**What it means.** Unlisted connects to addresses on the internet only, unless you allow more. Nobody can sign in through the service until that is solved. `problem` says which of two cases it is:
+**What it means.** Unlisted connects to addresses on the internet only, unless you allow more. Nobody can sign in through the service until that is solved. Only if the message is about signing out, it can also be just the address for that (`end_session_endpoint`): then signing in works, and people stay signed in at the service. `problem` says which of two cases it is:
 
 - `address-not-allowed`: the service, or a part of it such as the one with its keys, is at an address in a private network, or on the same computer.
 - `not-encrypted`: `OIDC_ISSUER` begins with `https://`, and the service names a part of itself with `http://`.
@@ -1711,7 +1715,7 @@ If people have signed in through the service before, look what has changed in th
 
 ### SIGNIN-11: An answer of the sign-in service cannot be used
 
-**What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. `problem` says what it was:
+**What it means.** The service answered, but Unlisted could not be sure who it is, or something is missing that it needs. So it let nobody in. If the message is about signing out, the address for that (`end_session_endpoint`) cannot be used: the person is signed out of Unlisted, and may still be signed in at the service. `problem` says what it was:
 
 - `no-email`: there is no email address in the answer.
 - `claim-unusable`: a part of the answer is not of the right kind, such as a name that is a number, or a list of groups with something else in it.

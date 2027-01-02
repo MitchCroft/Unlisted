@@ -1,4 +1,9 @@
-import { ROUTES, SERVICE_LOGIN_ADDRESS, SERVICE_RETURN_ADDRESS } from '@unlisted/core';
+import {
+  ROUTES,
+  SERVICE_LOGIN_ADDRESS,
+  SERVICE_RETURN_ADDRESS,
+  SIGNED_OUT_ADDRESS,
+} from '@unlisted/core';
 import type { SignInSetup } from '@unlisted/testing';
 import { FakeNameLookup, FakeOidcService } from '@unlisted/testing';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
@@ -27,7 +32,10 @@ export const settingsFor = (service: FakeOidcService): Record<string, string> =>
 });
 
 export const startService = (address = origin): Promise<FakeOidcService> =>
-  FakeOidcService.start({ redirectUri: `${address}${SERVICE_RETURN_ADDRESS}` });
+  FakeOidcService.start({
+    redirectUri: `${address}${SERVICE_RETURN_ADDRESS}`,
+    signedOutUri: `${address}${SIGNED_OUT_ADDRESS}`,
+  });
 
 export interface ServiceWorld {
   readonly service: FakeOidcService;

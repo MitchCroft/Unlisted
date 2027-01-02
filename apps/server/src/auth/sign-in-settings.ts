@@ -10,7 +10,7 @@ export function describeSignIn(
   const takesPasswords = waysToSignIn.password;
   if (service === undefined) return { takesPasswords };
   const { name, connection, rules, allowsPrivateAddress, askAgainAfterMs } = service;
-  const { issuer, clientId, claims, redirectUri, scope } = checkSettings(connection);
+  const { issuer, clientId, claims, redirectUri, signedOutUri, scope } = checkSettings(connection);
   return {
     takesPasswords,
     service: {
@@ -19,6 +19,7 @@ export function describeSignIn(
       address: issuer,
       clientId,
       returnAddress: redirectUri.href,
+      signedOutAddress: signedOutUri.href,
       // That one is asked for by itself, unless the service says that it does not know it.
       scopes: [...new Set([...scope.split(' '), REFRESH_SCOPE])],
       fields: fieldsFor(claims),

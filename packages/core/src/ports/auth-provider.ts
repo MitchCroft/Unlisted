@@ -24,6 +24,12 @@ export interface ExternalIdentity {
 export interface FinishedLogin {
   readonly who: ExternalIdentity;
   /**
+   * What the service has signed about them, as it came. Some services want to see it again before they send a
+   * browser back that signs out, and take it only in an address. So it is undefined as soon as anything in it says
+   * who somebody is. It is never stored or logged all the same.
+   */
+  readonly proof: Secret | undefined;
+  /**
    * To ask the service about them again while they are signed in, see `askAgain`. Whoever has it and the
    * client secret can do the same, so it is stored sealed. Undefined when the service gives none.
    */
@@ -92,6 +98,17 @@ export interface StartedLogin {
    * another person finish it and work in the wrong account without noticing.
    */
   readonly login: Secret;
+}
+
+/** Where a browser signs out at the service. */
+export interface ServiceSignOutAddress {
+  /** Send the browser there. */
+  readonly redirectUrl: string;
+  /**
+   * The browser comes back with this text as `state`. That shows that the service has sent it, and not a link
+   * that anybody can write. It is no secret. Undefined when the browser does not come back.
+   */
+  readonly sentBackWith: string | undefined;
 }
 
 /** What the browser brings back from the service. */
@@ -248,6 +265,13 @@ export interface ServiceAuthProvider {
    * not whether `refreshToken` still works.
    */
   askAgain(refreshToken: Secret, subject: string): Promise<AskedAgain>;
+  /**
+   * Where a browser signs out at the service. Undefined when the service names no address for it. The browser
+   * comes back only with the `proof` of its login: without it, the app does not ask for that, because a service
+   * can refuse the whole question then. It asks the service anew each time, so that nobody is sent to one that is
+   * not there any more. Throws a `ServiceSignInError` when the service is at fault.
+   */
+  signOutAddress(proof: Secret | undefined): Promise<ServiceSignOutAddress | undefined>;
   /**
    * Asks the service what it says about itself, and not only what the app remembers. Throws what
    * `startLogin` would throw. Nobody signs in for it, so it cannot tell whether the client id and the secret

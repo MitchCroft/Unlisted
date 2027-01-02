@@ -78,6 +78,21 @@ describe('[oidc-login] FakeOidcService', () => {
     expect(signature).not.toBe('');
   });
 
+  // As Authentik without "Include claims in id_token": see docs/research/sign-in-services.md.
+  it('can keep the person out of the proof, and say it only to whoever asks', async () => {
+    await start();
+    service.hasDetailsInProof = false;
+    const tokens = (await (await exchange()).json()) as Record<'id_token' | 'access_token', string>;
+    const claims = Buffer.from(tokens.id_token.split('.')[1] ?? '', 'base64url').toString();
+    const sub = createHash('sha256').update('person-7').digest('hex');
+    const names = ['iss', 'sub', 'aud', 'iat', 'exp', 'auth_time', 'nonce'];
+    expect(Object.keys(JSON.parse(claims) as object).sort()).toEqual(names.sort());
+    expect(claims).toContain(sub);
+    const headers = { authorization: `Bearer ${tokens.access_token}` };
+    const more = await fetch(service.addressOf('/userinfo'), { headers });
+    expect(await more.json()).toMatchObject({ sub, email: 'ada@example.org', name: 'Ada Example' });
+  });
+
   it.each([
     [{ code: 'made-up' }, 400, 'invalid_grant'],
     [{ code_verifier: 'another' }, 400, 'invalid_grant'],
@@ -106,5 +121,51 @@ describe('[oidc-login] FakeOidcService', () => {
       fetch(service.addressOf('/userinfo'), { headers: { authorization: `Bearer ${shown}` } });
     expect(await (await ask(token)).json()).toEqual({ sub: 'person-7', groups: ['staff'] });
     expect((await ask('made-up')).status).toBe(401);
+  });
+
+  const signOutWith = (query: Readonly<Record<string, string>>): string => {
+    const address = new URL(service.addressOf('/end-session'));
+    address.search = new URLSearchParams(query).toString();
+    return address.href;
+  };
+  const proof = async (): Promise<string> =>
+    ((await (await exchange()).json()) as { id_token: string }).id_token;
+
+  it('signs a browser out, and sends it back with the state', async () => {
+    await start();
+    const query = {
+      id_token_hint: await proof(),
+      post_logout_redirect_uri: service.signedOutUri,
+      state: 'state-2',
+    };
+    expect(service.signOut(signOutWith(query))).toBe(`${service.signedOutUri}?state=state-2`);
+    // A real browser goes through a page of the service, as at Authentik. Its address has everything in it.
+    const answer = await fetch(signOutWith(query));
+    expect(answer.url).toBe(signOutWith(query).replace('/end-session?', '/goodbye?'));
+    expect(await answer.text()).toContain('location.assign(back)');
+    expect(service.signedOut).toEqual([query, query]);
+  });
+
+  it('keeps a browser that asks for no way back', async () => {
+    await start();
+    const answer = await fetch(signOutWith({ client_id: service.clientId }));
+    expect(answer.status).toBe(200);
+    expect(await answer.text()).toContain('Signed out here');
+    expect(service.signedOut).toHaveLength(1);
+  });
+
+  // As Authentik: see docs/research/sign-in-services.md.
+  it('refuses a way back without the proof, or to anywhere else, and then signs nobody out', async () => {
+    await start();
+    const id_token_hint = await proof();
+    for (const query of [
+      { client_id: service.clientId, post_logout_redirect_uri: service.signedOutUri },
+      { id_token_hint, post_logout_redirect_uri: 'https://other.example.org/' },
+      { id_token_hint: 'made.up.proof', post_logout_redirect_uri: service.signedOutUri },
+      { client_id: 'other' },
+    ]) {
+      expect((await fetch(signOutWith(query), { redirect: 'manual' })).status).toBe(400);
+    }
+    expect(service.signedOut).toEqual([]);
   });
 });

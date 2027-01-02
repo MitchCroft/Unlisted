@@ -10,6 +10,7 @@ import {
   type Door,
   type GoToService,
   type SignInSettingsAnswer,
+  type SignOutAtService,
   type WhoIsSignedIn,
 } from './signing-in.js';
 
@@ -31,8 +32,16 @@ export const sessionRoutes = {
     access: 'public',
     body: object({ email, password }),
   }),
-  /** Works also while nobody gets in with the session, because the sign-in service does not answer. */
-  signOut: route<undefined>()({ method: 'DELETE', url: SESSION_ADDRESS, access: 'own-session' }),
+  /**
+   * Works also while nobody gets in with the session, because the sign-in service does not answer. The session
+   * is over with any answer that is not an error. One with a body says where the browser can sign out at the
+   * service too.
+   */
+  signOut: route<SignOutAtService | undefined>()({
+    method: 'DELETE',
+    url: SESSION_ADDRESS,
+    access: 'own-session',
+  }),
   /**
    * Ends all sessions of the account, and the browser that asks gets a new one. 400 with a problem of
    * `newPassword` when that one does not fit the rules.

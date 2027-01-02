@@ -6,6 +6,7 @@ import { networkInterfaces, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   ProblemError,
+  Secret,
   asAccountId,
   asPersonId,
   problemCodeOf,
@@ -44,13 +45,19 @@ afterEach(async () => {
 });
 
 /** Port 0 is any free port. Only tests can ask for that: the setting does not take it. */
-function configFor(databaseUrl: string, port = 0, listenAddress?: string): AppConfig {
+function configFor(
+  databaseUrl: string,
+  port = 0,
+  listenAddress?: string,
+  more: Readonly<Record<string, string>> = {},
+): AppConfig {
   const config = loadConfig({
     BASE_URL: 'http://localhost:3000',
     DATA_ROOT: folder,
     SECRET_KEY: Buffer.alloc(32, 1).toString('base64'),
     DATABASE_URL: databaseUrl,
     LISTEN_ADDRESS: listenAddress,
+    ...more,
   });
   return { ...config, port };
 }
@@ -184,6 +191,34 @@ describe('[deployment] the server and its database', () => {
     answers.push(await ask());
     await server.stop();
     expect(answers).toEqual(['200', 'no answer']);
+  });
+
+  it('[oidc-sign-out] forgets what it has for signing out at the service before it closes the database', async () => {
+    const steps: string[] = [];
+    const service = {
+      OIDC_ISSUER: 'https://id.example.org/',
+      OIDC_CLIENT_ID: 'unlisted',
+      OIDC_CLIENT_SECRET: 'made-up',
+    };
+    const close = (): Promise<void> => {
+      steps.push('closed');
+      return Promise.resolve();
+    };
+    const server = await startServer(
+      configFor('sqlite::memory:', 0, undefined, service),
+      parts(() => Promise.resolve(fakeRepositories(close))),
+    );
+    const { signOutProofs } = server.container;
+    if (signOutProofs === undefined) throw new Error('There is no service');
+    const stop = signOutProofs.stop.bind(signOutProofs);
+    vi.spyOn(signOutProofs, 'stop').mockImplementation(async () => {
+      await stop();
+      steps.push('forgotten');
+    });
+    await signOutProofs.keep(new Secret('made-up'), OWNER, new Secret('proof'));
+    await server.stop();
+    expect(steps).toEqual(['forgotten', 'closed']);
+    expect(signOutProofs.size).toBe(0);
   });
 
   it('leaves the database complete in one file when it stops', async () => {

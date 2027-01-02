@@ -51,6 +51,8 @@ import {
   ServiceConnections,
   ServiceSessions,
   ServiceSignIn,
+  ServiceSignOut,
+  SignOutProofs,
   Sessions,
   SignInLimits,
   StoredMailboxes,
@@ -198,9 +200,12 @@ export interface Container {
   /** Undefined when nobody signs in with a password. */
   readonly passwordSignIn: PasswordAuthProvider | undefined;
   readonly ownPassword: OwnPassword;
-  /** The next five are undefined when nobody signs in through a service. This one only asks it. */
+  /** The next six are undefined when nobody signs in through a service. This one only asks it. */
   readonly signInService: ServiceAuthProvider | undefined;
   readonly serviceSignIn: ServiceSignIn | undefined;
+  /** Where somebody signs out at the service, whose session began there. */
+  readonly serviceSignOut: ServiceSignOut | undefined;
+  readonly signOutProofs: SignOutProofs | undefined;
   /** Connects an account that has a password with somebody from the service. */
   readonly serviceConnections: ServiceConnections | undefined;
   /** Lets somebody choose one whose account came from the service. */
@@ -366,19 +371,29 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const ownPassword = new OwnPassword({ ...forPasswords, ids, ways });
   const waiting = new ForAWhile<WaitingPerson>(timers);
   const signedInAnew = new ForAWhile<SignedInAnew>(timers);
+  const signOutProofs = fromService && new SignOutProofs({ sessions, tokens, timers, logger });
+  const serviceSignOut =
+    fromService &&
+    signOutProofs &&
+    new ServiceSignOut({
+      ...{ provider: fromService.signInService, proofs: signOutProofs, timers, logger },
+    });
   const serviceSignIn =
     fromService &&
+    signOutProofs &&
     new ServiceSignIn({
       ...{ provider: fromService.signInService, sessions, tokens, waiting, logger, timers },
       ...{ accounts: fromService.accounts, refreshTokens: fromService.refreshTokens },
-      signedInAnew,
+      ...{ signedInAnew, proofs: signOutProofs },
     });
   const serviceConnections =
     fromService &&
+    signOutProofs &&
     serviceSignIn &&
     new ServiceConnections({
       ...{ ...forPasswords, waiting, tokens, ways, signIn: serviceSignIn },
       ...{ service: fromService.accounts, refreshTokens: fromService.refreshTokens },
+      proofs: signOutProofs,
     });
   const firstPassword =
     fromService &&
@@ -477,6 +492,8 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     ownPassword,
     signInService: fromService?.signInService,
     serviceSignIn,
+    serviceSignOut,
+    signOutProofs,
     serviceConnections,
     firstPassword,
     serviceSessions: fromService?.serviceSessions,
