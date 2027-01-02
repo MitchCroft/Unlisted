@@ -55,7 +55,7 @@ type Outcome = 'sent' | 'not-wanted' | ChannelError;
  * an admin for what only admins are told, and whether it still wants the message there. What a channel gets is only `NotifyMessage`.
  */
 export class OutsideMessages {
-  private readonly running = new Set<Promise<void>>();
+  private readonly running = new Set<Promise<unknown>>();
   private readonly stopping = new StopSwitch();
   private unsent = 0;
   /** Which failure of which channel is in the log. What works again is taken out. */
@@ -66,23 +66,30 @@ export class OutsideMessages {
   /** Never throws, and comes back at once. */
   send(event: AppEvent & { readonly id: EventId }, to: readonly Actor[]): void {
     if (this.stopping.aborted) return;
-    for (const actor of to) {
-      const work = this.sendToAccount(event, actor).finally(() => this.running.delete(work));
-      this.running.add(work);
-    }
+    for (const actor of to) void this.track(this.sendToAccount(event, actor));
   }
 
   /**
    * One message to try a channel out, also one that is off. Limit how often a person can do this. Throws
    * only the errors of the database.
+   *
+   * A test that fails always takes `LONGEST_TRY_MS`, and nothing shows it before. Otherwise the time would tell
+   * which names and machines there are in the network of whoever runs the app.
    */
-  async sendTest(accountId: AccountId, channelId: string): Promise<TestResult> {
+  sendTest(accountId: AccountId, channelId: string): Promise<TestResult> {
+    return this.track(this.test(accountId, channelId));
+  }
+
+  private async test(accountId: AccountId, channelId: string): Promise<TestResult> {
+    const { timers } = this.parts;
+    const begun = timers.now();
     const channel = await this.find(accountId, channelId);
     if (channel === undefined) return { ok: false, reason: 'no-such-channel' };
     const link = `${this.parts.baseUrl}/`;
     const failure = await failureOf(
       this.pass(channel, { text: TEST_TEXT, severity: 'info', link }),
     );
+    if (failure !== undefined) await this.wait(begun + LONGEST_TRY_MS - timers.now());
     if (failure !== undefined && this.stopping.aborted) return { ok: false, reason: 'stopped' };
     await this.note(channel, failure);
     return failure === undefined
@@ -90,9 +97,16 @@ export class OutsideMessages {
       : { ok: false, reason: 'failed', problem: failure.problem };
   }
 
+  /** So that the app waits for this before it closes the database. */
+  private track<T>(work: Promise<T>): Promise<T> {
+    const tracked = work.finally(() => this.running.delete(tracked));
+    this.running.add(tracked);
+    return tracked;
+  }
+
   /** When nothing is on its way. */
   async settled(): Promise<void> {
-    while (this.running.size > 0) await Promise.all(this.running);
+    while (this.running.size > 0) await Promise.allSettled(this.running);
   }
 
   /** Gives up what is on its way, and sends nothing more. */
@@ -227,7 +241,7 @@ export class OutsideMessages {
 
   /** Ends early when the app stops. */
   private wait(milliseconds: number): Promise<void> {
-    if (milliseconds === 0 || this.stopping.aborted) return Promise.resolve();
+    if (milliseconds <= 0 || this.stopping.aborted) return Promise.resolve();
     return new Promise((resolve) => {
       const goOn = (): void => {
         cancel();

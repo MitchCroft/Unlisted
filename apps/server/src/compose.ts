@@ -24,6 +24,7 @@ import {
   ListWaitingForms,
   MailServerCheck,
   MailServersForAdmins,
+  Messages,
   MailboxLooks,
   MailboxTests,
   Mailboxes,
@@ -170,6 +171,8 @@ import { isKeyOpen } from './job-isolation/is-key-open.js';
 import { GoneByFolder, type WentSoFar } from './letters/gone-by-folder.js';
 import { LetterAnswers } from './letters/letter-answers.js';
 import { LetterDecisions } from './letters/letter-decisions.js';
+import { ChannelAnswers } from './notifications/channel-answers.js';
+import { MessageAnswers } from './notifications/message-answers.js';
 import { DetailsHandOver } from './people/details-hand-over.js';
 import { FewerCompanies } from './people/fewer-companies.js';
 import { KnownPlaces } from './people/known-places.js';
@@ -249,8 +252,10 @@ export interface Container {
   readonly replyAnswers: ReplyAnswers;
   /** "Add an answer": one that came by post, by phone or in the spam. */
   readonly answersByHand: AnswersByHand;
-  /** What an account enters for its channels outside the app. It never gives a secret back. */
-  readonly channels: Channels;
+  /** The only way for a request to see or mark the messages of an account. */
+  readonly messageAnswers: MessageAnswers;
+  /** The same for its channels outside the app. It never gives a topic or another secret back. */
+  readonly channelAnswers: ChannelAnswers;
   /** For `composeWorker`: every channel that there is. */
   readonly notifyChannels: readonly NotifyChannel[];
   readonly looks: MailboxLooks;
@@ -502,6 +507,29 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ people: adapters.people, mailboxes: credentials, keptBackReminders },
     }),
   });
+  const requestAnswers = new RequestAnswers({
+    countedLetters,
+    lettersSoFar,
+    largeRecords,
+    access,
+    people,
+    requests,
+    keptBackReminders,
+    folderDetails,
+    replies,
+    jobs: jobRepository,
+    sendings,
+    events: adapters.events,
+    mailboxes: credentials,
+    looks: adapters.looks,
+    forms: adapters.waitingForms,
+    places,
+    readHistoryLine,
+    hash,
+    clock,
+    ids,
+    logger,
+  });
   return {
     config,
     clock,
@@ -545,8 +573,16 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       ...{ access, requests, letterDecisions, hash },
       ...{ answers: adapters.pastedAnswers, replies: adapters.replies },
     }),
-    channels: new Channels({
-      ...{ repository: adapters.channels, plugins: notifyChannels, store: credentials, ids },
+    messageAnswers: new MessageAnswers({
+      messages: new Messages({ repository: adapters.events, access, clock, logger }),
+      ...{ people, requestAnswers, personRepository: adapters.people },
+    }),
+    channelAnswers: new ChannelAnswers({
+      repository: adapters.channels,
+      channels: new Channels({
+        ...{ repository: adapters.channels, plugins: notifyChannels, store: credentials, ids },
+      }),
+      appServer: config.messages.ntfyServer,
     }),
     notifyChannels,
     looks: new MailboxLooks({
@@ -578,29 +614,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
     }),
     lettersSoFar,
     largeRecords,
-    requestAnswers: new RequestAnswers({
-      countedLetters,
-      lettersSoFar,
-      largeRecords,
-      access,
-      people,
-      requests,
-      keptBackReminders,
-      folderDetails,
-      replies,
-      jobs: jobRepository,
-      sendings,
-      events: adapters.events,
-      mailboxes: credentials,
-      looks: adapters.looks,
-      forms: adapters.waitingForms,
-      places,
-      readHistoryLine,
-      hash,
-      clock,
-      ids,
-      logger,
-    }),
+    requestAnswers,
     letterAnswers: new LetterAnswers({
       ...{ access, people, requests, sendings, openJobs, places, readHistoryLine, folderDetails },
       ...{ goneByFolder, remindersWait, keptBackReminders, replies, countedLetters },

@@ -447,6 +447,9 @@ The app turns state changes into typed **events**. Events become entries in the 
 ### Behaviour
 
 - Users choose channels and which events go to each. Defaults: critical and warning events go to every enabled channel, the rest go only to the inbox.
+- The page "Messages" is in the menu with the number of unread ones, and the link in a message outside the app opens that message there. The page "Messages outside Unlisted", reached from "Your account", has the channels: on or off, what goes there, a test message, a change, and removing one, which asks first. It says what leaves the app, and who can read it.
+- Everything about a stored channel but its topic, its token and its password is on that page, and neither the page nor an answer of the server has those. A topic that the app made up is shown once, when it is made.
+- An account has at most five channels, and five test messages an hour.
 - Messages never contain letter text, broker reply text, email addresses or credentials. They carry one of a few fixed sentences, with a number at most, and a link into the app, since ntfy and webhook messages leave the system. An event itself holds only references of requests, and for a failed job a word from a fixed list, so nothing else can get out. Names go into a message only if the person switches that on ([#428](https://github.com/MitchCroft/Unlisted/issues/428)).
 - A person gets one message for each kind of event and job, so a burst of replies becomes one. What the same job adds later goes into the same message, which becomes unread again, and gives no second message outside.
 - Opening a message in the inbox marks it as read. One message, or all, can be marked as read or as unread. Reading a message finishes nothing: what has to be done stays on the overview until it is done.

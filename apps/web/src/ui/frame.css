@@ -693,7 +693,7 @@
 }
 
 /* The narrowest phones have no space to spare between the icons, so that the last one stays in sight. */
-@media (max-width: 400px) {
+@media (max-width: 430px) {
   .ui-frame > .ui-top {
     gap: 0;
   }
@@ -701,10 +701,10 @@
     max-width: calc(100vw - 248px);
   }
 }
-/* There, a name of one usual word needs a little of what each icon has around it. */
-@media (max-width: 350px) {
+/* There, a name of one usual word needs a little of what each icon has around it, also for an admin with six icons. */
+@media (max-width: 375px) {
   .ui-top-place {
-    width: 35px;
+    width: 31px;
   }
   .ui-top-person {
     max-width: calc(100vw - 223px);
