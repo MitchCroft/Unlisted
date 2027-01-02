@@ -20,6 +20,7 @@ import type {
   FoundForService,
   LocalLogin,
   NewAuditEntry,
+  NewLink,
   NewLocalAccount,
   NewSession,
   PasswordChange,
@@ -46,6 +47,15 @@ export interface FakeIdentity extends ServiceAddress {
   readonly subject: string;
 }
 
+/** What a change of an account does to the links, as `ChangeOfAccount` in `packages/db` says. */
+interface FakeChange {
+  readonly role?: AccountRole | undefined;
+  readonly email?: string | undefined;
+  readonly isDisabled?: boolean;
+  readonly hasNewPassword?: boolean;
+  readonly isConnected?: boolean;
+}
+
 type NewFakeIdentity = Pick<FakeIdentity, 'issuer'> & Partial<Omit<FakeIdentity, 'accountId'>>;
 
 /**
@@ -59,6 +69,8 @@ export class FakeAccountData {
   readonly identities: FakeIdentity[] = [];
   /** Whom somebody has disconnected, and from which account. */
   readonly disconnected: Pick<FakeIdentity, 'accountId' | 'issuer' | 'subject'>[] = [];
+  /** By the hash of their token. */
+  readonly links = new Map<string, NewLink>();
   /** What was written into the audit trail. */
   readonly entries: NewAuditEntry[] = [];
 
@@ -168,6 +180,23 @@ export class FakeAccountData {
     return session?.askedAt?.getTime() === askedAt.getTime() ? session : undefined;
   }
 
+  /** Ends the links that do not count after this change. */
+  endLinks(id: AccountId, { role, email, ...is }: FakeChange): void {
+    const endsOwn =
+      is.isDisabled === true ||
+      is.hasNewPassword === true ||
+      role === 'admin' ||
+      email !== undefined;
+    const endsMade = is.isDisabled === true || role === 'user';
+    for (const [tokenHash, { accountId, madeBy, purpose }] of this.links) {
+      const isOver =
+        (accountId === id &&
+          (endsOwn || (is.isConnected === true && purpose === 'other-service'))) ||
+        (madeBy === id && endsMade);
+      if (isOver) this.links.delete(tokenHash);
+    }
+  }
+
   endSessions(accountId: AccountId): void {
     for (const [tokenHash, session] of this.sessions) {
       if (session.accountId === accountId) this.sessions.delete(tokenHash);
@@ -257,6 +286,7 @@ export class FakeAccountRepository implements AccountRepository {
       if (role !== 'admin' && this.data.isLastAdmin(accountId, ways)) return 'last-admin';
       this.data.record(entry);
       this.data.accounts.set(accountId, { ...account, role });
+      this.data.endLinks(accountId, { role });
       return 'changed';
     });
   }
@@ -269,6 +299,7 @@ export class FakeAccountRepository implements AccountRepository {
       if (this.data.isLastAdmin(accountId, ways)) return 'last-admin';
       this.data.record(entry);
       this.data.accounts.set(accountId, { ...account, status: 'disabled' });
+      this.data.endLinks(accountId, { isDisabled: true });
       this.data.endSessions(accountId);
       return 'changed';
     });
@@ -292,6 +323,7 @@ export class FakeAccountRepository implements AccountRepository {
       if (loginName === undefined) return false;
       this.data.record(entry);
       logins.set(loginName, { accountId, passwordHash });
+      this.data.endLinks(accountId, { hasNewPassword: true });
       this.data.endSessions(accountId);
       return true;
     });
@@ -312,6 +344,7 @@ export class FakeAccountRepository implements AccountRepository {
       checkAuditEntry(session.entry);
       this.data.record(entry);
       logins.set(loginName, { accountId, passwordHash });
+      this.data.endLinks(accountId, { hasNewPassword: true });
       this.data.endSessions(accountId);
       this.data.addSession(session);
       return true;
@@ -347,7 +380,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       );
       const identity = identities[index];
       const account = identity && accounts.get(identity.accountId);
-      const { answer, add, role, email, address, endsSessions, entries, session } = decide({
+      const step = decide({
         known: account && {
           account,
           address: { email: identity.email, isVerified: identity.isVerified },
@@ -362,6 +395,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
           (each) => each.issuer === issuer && each.subject === subject,
         )?.accountId,
       });
+      const { answer, add, role, email, address, endsSessions, entries, session } = step;
       // All of them are looked at before the first one is kept.
       for (const entry of entries ?? []) checkAuditEntry(entry);
       if (session !== undefined) checkAuditEntry(session.entry);
@@ -372,6 +406,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
         accounts.set(id, {
           ...{ id, displayName, role: add.role },
           ...{ email: add.address.email, status: 'active' },
+          addressKnownBy: add.address.isVerified ? 'service' : 'nobody',
         });
         this.data.connect(id, { issuer, subject, ...add.address });
       }
@@ -380,7 +415,9 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
         ...account,
         role: role ?? account.role,
         email: email ?? account.email,
+        addressKnownBy: step.addressKnownBy ?? account.addressKnownBy,
       });
+      this.data.endLinks(account.id, { role, email });
       if (address !== undefined) {
         const { email: given, isVerified } = address;
         identities[index] = { accountId: account.id, issuer, subject, email: given, isVerified };
@@ -425,6 +462,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       for (const entry of step.entries ?? []) this.data.record(entry);
       if (account !== undefined && step.role !== undefined) {
         accounts.set(accountId, { ...account, role: step.role });
+        this.data.endLinks(accountId, { role: step.role });
       }
       sessions.set(tokenHash, {
         ...session,
@@ -480,6 +518,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
         this.data.forget(issuer, subject);
       }
       if (role !== undefined) accounts.set(id, { ...account, role });
+      this.data.endLinks(id, { role, isConnected: connect !== undefined });
       return answer;
     });
   }
@@ -535,6 +574,7 @@ export class FakeServiceAccountRepository implements ServiceAccountRepository {
       checkAuditEntry(session.entry);
       this.data.record(entry);
       logins.set(loginName, { accountId, passwordHash });
+      this.data.endLinks(accountId, { hasNewPassword: true });
       this.data.endSessions(accountId);
       this.data.addSession(session);
       return 'added';

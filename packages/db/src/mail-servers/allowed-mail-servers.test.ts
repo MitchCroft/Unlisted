@@ -15,7 +15,7 @@ import {
   connectPglite,
   keepFirstMigrations,
   readJournal,
-  seedAccounts,
+  seedOldAccounts,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
@@ -275,8 +275,8 @@ describe.each([
           await keepFirstMigrations(older, version);
           const openIt = await databaseIn(folder);
           const first = await openIt(older);
-          await first.db.insert(first.schema.account).values(seedAccounts([owner]));
           for (const statement of [
+            seedOldAccounts([owner], dialect),
             sql`insert into person (id, owner_account_id, display_name, review_mode, status)
               values (${ann}, ${owner}, 'Synthetic', 'every_batch', 'active')`,
             sql`insert into mail_connection (id, person_id, kind, settings)

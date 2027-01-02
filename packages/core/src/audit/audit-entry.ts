@@ -6,11 +6,11 @@ export type AuditEntryId = string & { readonly [brand]: 'AuditEntryId' };
 export const asAuditEntryId = (value: string): AuditEntryId => value as AuditEntryId;
 
 /**
- * What a detail can be: a whole number from 0 to 100,000, yes or no, a random id of the app, upstream's
- * reference of a request, or one of the words that stand here.
+ * What a detail can be: a whole number from 0 to 100,000, yes or no, the random id of an account (`app-id`)
+ * or of a link (`link-id`), upstream's reference of a request, or one of the words that stand here.
  */
 export type DetailForm =
-  'count' | 'yes-or-no' | 'app-id' | 'request-ref' | readonly [string, ...string[]];
+  'count' | 'yes-or-no' | 'app-id' | 'link-id' | 'request-ref' | readonly [string, ...string[]];
 
 /**
  * Everything that the audit trail can say: each action, with exactly the details that it has. An entry
@@ -89,6 +89,42 @@ export const AUDIT_ACTIONS = {
   /** An account with a password can be signed in to through the service as well from now on, or not any more. */
   'service-connected': { account: 'app-id' },
   'service-disconnected': { account: 'app-id' },
+  /**
+   * A link that works once (#78). `link` is its random id, with which nobody gets in. The address that it is
+   * for is never here. Who made it is the account of the entry, which has none when that is not known, or when
+   * it was the command on the computer that runs the app.
+   */
+  'link-made': {
+    link: 'link-id',
+    purpose: ['invitation', 'sign-up'],
+    how: ['by-hand', 'by-mail'],
+  },
+  'link-made-for-account': {
+    link: 'link-id',
+    account: 'app-id',
+    purpose: ['new-password', 'first-password', 'other-service', 'changed-address'],
+    how: ['by-hand', 'by-mail', 'by-command'],
+  },
+  /** `unknown` when it was damaged, or from another version of the app. */
+  'link-withdrawn': { link: 'link-id', purpose: ['invitation', 'sign-up', 'unknown'] },
+  'link-withdrawn-from-account': {
+    link: 'link-id',
+    account: 'app-id',
+    purpose: ['new-password', 'first-password', 'other-service', 'changed-address', 'unknown'],
+  },
+  /** Nobody knows who used it. `account` is the one that it was for, or that came of it. */
+  'link-used': {
+    link: 'link-id',
+    account: 'app-id',
+    purpose: [
+      'invitation',
+      'new-password',
+      'first-password',
+      'other-service',
+      'sign-up',
+      'changed-address',
+    ],
+  },
   'mailbox-connected': {},
   'mailbox-changed': {},
   'mailbox-removed': {},
@@ -225,6 +261,7 @@ function hasForm(value: unknown, form: DetailForm): boolean {
     case 'yes-or-no':
       return typeof value === 'boolean';
     case 'app-id':
+    case 'link-id':
       return isAppId(value);
     case 'request-ref':
       return matches(value, REQUEST_REF);

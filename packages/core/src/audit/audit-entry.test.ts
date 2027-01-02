@@ -35,6 +35,12 @@ const FORMS = [
   ['a count', { action: 'batch-approved' }, 'letters', 3],
   ['yes or no', { action: 'autopilot-switched' }, 'on', true],
   ['an id of the app', { action: 'sharing-granted' }, 'account', OTHER_ID],
+  [
+    'the id of a link',
+    { action: 'link-withdrawn', details: { purpose: 'invitation' } },
+    'link',
+    OTHER_ID,
+  ],
   ['a reference of upstream', { action: 'letter-skipped' }, 'request', 'req-549c0580'],
   [
     'one of a few fixed words',
@@ -116,6 +122,7 @@ describe('[audit-trail] what an entry may hold', () => {
       count: 3,
       'yes-or-no': true,
       'app-id': OTHER_ID,
+      'link-id': OTHER_ID,
       'request-ref': 'req-549c0580',
     };
     const details = Object.fromEntries(

@@ -199,7 +199,7 @@ describe('[logging] stored values stay out of Postgres errors', () => {
     await db.transaction((transaction) => transaction.insert(schema.account).values(markedAccount));
     expect(
       await db.select().from(schema.account).where(eq(schema.account.displayName, MARKER)),
-    ).toEqual([markedAccount]);
+    ).toEqual([{ ...markedAccount, addressKnownBy: 'nobody' }]);
   });
 });
 

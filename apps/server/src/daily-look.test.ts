@@ -145,6 +145,7 @@ describe('[audit-trail] [retention] old audit entries', () => {
     const look = new DailyLook({
       cleanUps: cleanUpsFor({
         sessions: { removeEnded: () => Promise.resolve(0) },
+        links: { removeOver: () => Promise.resolve(0) },
         replies: { removeOld: () => Promise.resolve() },
         audit: database.auditRepository,
         auditKeptForDays,

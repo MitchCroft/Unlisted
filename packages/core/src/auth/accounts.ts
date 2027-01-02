@@ -199,8 +199,10 @@ export class Accounts {
     const { displayName, email, loginName } = checked;
     const id = asAccountId(this.parts.ids.newId());
     const passwordHash = await this.parts.hasher.hash(typed.password);
+    // Whoever has shown that the app is theirs, or an admin, who passes the password on.
+    const addressKnownBy = by === undefined ? 'operator' : 'admin';
     const added = await add(
-      { id, displayName, email, role, loginName, passwordHash },
+      { id, displayName, email, addressKnownBy, role, loginName, passwordHash },
       { ...this.entryOf(by), action: 'account-added', details: { account: id, role } },
     );
     if (added === 'login-name-taken') return invalid([accountProblem('email', 'addressTaken')]);

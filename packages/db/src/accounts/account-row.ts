@@ -2,6 +2,7 @@ import { asAccountId, loginNameOf } from '@unlisted/core';
 import type {
   Account,
   AccountId,
+  AddressKnownBy,
   FirstPasswordAdded,
   LocalLogin,
   NewLocalAccount,
@@ -19,11 +20,28 @@ type AccountRow = typeof schema.account.$inferSelect;
 type LoginRow = typeof schema.localLogin.$inferSelect;
 type IdentityRow = typeof schema.identity.$inferSelect;
 
-/** Whatever else is stored as a role or a status, it gives nobody a right. */
-export const toAccount = ({ id, displayName, email, role, status }: AccountRow): Account => ({
+const KNOWN_BY: readonly string[] = [
+  'link',
+  'admin',
+  'service',
+  'operator',
+] satisfies readonly AddressKnownBy[];
+
+/** Whatever else is stored as a role, a status or who vouches for the address, it gives nobody a right. */
+export const toAccount = ({
+  id,
+  displayName,
+  email,
+  role,
+  status,
+  ...more
+}: AccountRow): Account => ({
   id: asAccountId(id),
   displayName,
   email,
+  addressKnownBy: KNOWN_BY.includes(more.addressKnownBy)
+    ? (more.addressKnownBy as AddressKnownBy)
+    : 'nobody',
   role: role === 'admin' ? 'admin' : 'user',
   status: status === 'active' ? 'active' : 'disabled',
 });
@@ -34,8 +52,11 @@ export const toLogin = ({ accountId, passwordHash }: LoginRow): LocalLogin => ({
 });
 
 export function addedAccount(account: Omit<Account, 'status'>, now: Date): AccountRow {
-  const { id, displayName, email, role } = account;
-  return { id, displayName, email, role, status: 'active', createdAt: now, updatedAt: now };
+  const { id, displayName, email, addressKnownBy, role } = account;
+  return {
+    ...{ id, displayName, email, addressKnownBy, role, status: 'active' },
+    ...{ createdAt: now, updatedAt: now },
+  };
 }
 
 export const addedLogin = ({ id, loginName, passwordHash }: NewLocalAccount): LoginRow => ({
@@ -43,6 +64,19 @@ export const addedLogin = ({ id, loginName, passwordHash }: NewLocalAccount): Lo
   loginName,
   passwordHash,
 });
+
+/** One of somebody from the service, who has no password. */
+export const addedServiceAccount = (
+  { id, displayName, role, address }: NewServiceAccount,
+  now: Date,
+): AccountRow =>
+  addedAccount(
+    {
+      ...{ id, displayName, role, email: address.email },
+      addressKnownBy: address.isVerified ? 'service' : 'nobody',
+    },
+    now,
+  );
 
 export const toAddress = ({ emailAtLogin, emailVerified }: IdentityRow): ServiceAddress => ({
   email: emailAtLogin,
@@ -72,16 +106,21 @@ export const addedIdentity = (
 export function changedValues({
   role,
   email,
+  addressKnownBy,
   address,
-}: Pick<ServiceSignInStep<unknown>, 'role' | 'email' | 'address'>): {
-  readonly account: Partial<Pick<AccountRow, 'role' | 'email'>> | undefined;
+}: Pick<ServiceSignInStep<unknown>, 'role' | 'email' | 'addressKnownBy' | 'address'>): {
+  readonly account: Partial<Pick<AccountRow, 'role' | 'email' | 'addressKnownBy'>> | undefined;
   readonly identity: Partial<IdentityRow> | undefined;
 } {
   return {
     account:
-      role === undefined && email === undefined
+      role === undefined && email === undefined && addressKnownBy === undefined
         ? undefined
-        : { ...(role === undefined ? {} : { role }), ...(email === undefined ? {} : { email }) },
+        : {
+            ...(role === undefined ? {} : { role }),
+            ...(email === undefined ? {} : { email }),
+            ...(addressKnownBy === undefined ? {} : { addressKnownBy }),
+          },
     identity: address && addressValues(address),
   };
 }

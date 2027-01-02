@@ -49,6 +49,7 @@ describe.each(accountHarnesses())('[contract-tests] AccountRepository: %s', (_na
         id: ann,
         displayName: 'ann Example',
         email: 'Ann@Example.org',
+        addressKnownBy: 'admin',
         role: 'admin',
         status: 'active',
       });

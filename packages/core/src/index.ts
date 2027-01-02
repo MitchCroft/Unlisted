@@ -44,6 +44,7 @@ export * from './problems/mail-problems.js';
 export * from './problems/problems.js';
 export type * from './ports/clock.js';
 export type * from './ports/logger.js';
+export * from './ports/link-repository.js';
 export type * from './ports/id-generator.js';
 export type * from './ports/allowed-mail-servers.js';
 export type * from './ports/mail-check.js';

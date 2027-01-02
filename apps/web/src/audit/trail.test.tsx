@@ -152,9 +152,12 @@ describe('[audit-trail] who did what for a person', () => {
 });
 
 describe('[audit-trail] the sentence for each action', () => {
-  const SAMPLES = { count: 3, 'yes-or-no': true, 'app-id': YOU, 'request-ref': {} };
+  const SAMPLES = {
+    ...{ count: 3, 'yes-or-no': true, 'app-id': YOU, 'request-ref': {} },
+    'link-id': {},
+  };
   /** Every action, with each of the words that its details can be. */
-  const all = (Object.keys(AUDIT_ACTIONS) as AuditAction[]).flatMap((action) => {
+  const everyWord = (Object.keys(AUDIT_ACTIONS) as AuditAction[]).flatMap((action) => {
     const forms = Object.entries<keyof typeof SAMPLES | readonly string[]>(AUDIT_ACTIONS[action]);
     const words = forms.flatMap(([name, form]) =>
       typeof form === 'string' ? [] : form.map((word) => [name, word] as const),
@@ -169,6 +172,12 @@ describe('[audit-trail] the sentence for each action', () => {
       return { name: [action, ...(said ?? [])].join(' '), what: { action, details } as ShownEntry };
     });
   });
+  /** With two details that are words, the first words of both are one and the same entry. */
+  const all = [...new Map(everyWord.map((each) => [JSON.stringify(each.what), each])).values()];
+  /** One page has 50. */
+  const pages = Array.from({ length: Math.ceil(all.length / 50) }, (_, page) =>
+    all.slice(page * 50, (page + 1) * 50),
+  );
 
   it('is there for all, in plain words, whoever did it', async () => {
     for (const by of [
@@ -179,8 +188,6 @@ describe('[audit-trail] the sentence for each action', () => {
       { is: 'deleted' },
     ] as const) {
       const pretend = withTrail();
-      // One page has 50.
-      const pages = [all.slice(0, 50), all.slice(50)].filter((some) => some.length > 0);
       for (const some of pages) {
         pretend.world.of(ZOE).trail = some.map(({ what }) => ({ at: NOW, by, what }));
         const { unmount } = await openApp(AT, pretend);
@@ -199,13 +206,15 @@ describe('[audit-trail] the sentence for each action', () => {
   });
 
   it('is another one for each word of its details', async () => {
-    const pretend = withTrail(...all.slice(0, 50).map(({ what }) => ({ at: NOW, by: YOU, what })));
-    const { unmount } = await openApp(AT, pretend);
-    const first = items();
-    unmount();
-    pretend.world.of(ZOE).trail = all.slice(50).map(({ what }) => ({ at: NOW, by: YOU, what }));
-    if (all.length > 50) await openApp(AT, pretend);
-    const texts = all.length > 50 ? [...first, ...items()] : first;
+    const pretend = withTrail();
+    const texts: (string | null)[] = [];
+    for (const some of pages) {
+      pretend.world.of(ZOE).trail = some.map(({ what }) => ({ at: NOW, by: YOU, what }));
+      const { unmount } = await openApp(AT, pretend);
+      texts.push(...items());
+      unmount();
+    }
+    expect(texts).toHaveLength(all.length);
     expect(new Set(texts).size).toBe(all.length);
   });
 

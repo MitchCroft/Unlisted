@@ -56,6 +56,8 @@ export interface ServiceSignInStep<Answer> {
   readonly role?: AccountRole | undefined;
   /** The address of the account itself. */
   readonly email?: string | undefined;
+  /** When the service vouches for the address that the account has after this. */
+  readonly addressKnownBy?: 'service' | undefined;
   /** What the service says about the address. */
   readonly address?: ServiceAddress | undefined;
   readonly endsSessions?: boolean | undefined;

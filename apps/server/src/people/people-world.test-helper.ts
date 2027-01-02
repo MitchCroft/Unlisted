@@ -154,7 +154,10 @@ export async function world(jobParts: Parameters<typeof buildApp>[1] = {}): Prom
     const { accountId: id, role } = who;
     const login = `${displayName.slice(0, 3).toLowerCase()}@example.org`;
     await setup.accountRepository.addLocal(
-      { id, role, displayName, email: login, loginName: login, passwordHash: 'made-up' },
+      {
+        ...{ id, role, displayName, email: login, loginName: login, passwordHash: 'made-up' },
+        addressKnownBy: 'admin',
+      },
       {
         id: asAuditEntryId(setup.ids.newId()),
         personId: undefined,

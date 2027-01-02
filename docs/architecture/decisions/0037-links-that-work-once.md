@@ -1,0 +1,68 @@
+# 0037. Links that work once
+
+**Status:** accepted, 2 Jan 2027 (#78). The owner said yes to the [plan for accounts](https://github.com/MitchCroft/Unlisted/issues/78#issuecomment-8281769859), and its second section is what this page keeps. What goes further than the plan is marked with "Further than the plan". Nothing uses a link yet: the pages come one after the other.
+
+**The problem.** Accounts need links: an invitation, a new password, a first password, a move to another sign-in service, and the confirmation of an address. Whoever has such a link gets into an account with everything in it, or makes one. If each part of the app stored and ended its links itself, one of them would forget a case.
+
+**Decision.** One service, `Links` in `packages/core/src/auth/links`, and one table, `account_link`, for all of them. What a link can be for stands in one list, `LINK_RULES`, with how long it lasts, whom it is for and who can make it. The tests run over that list, so a new purpose has them at once.
+
+## What is stored
+
+- **The token is 32 random bytes, and the database has only its SHA-256.** Nobody gets in with a copy of the database. `make` gives the link out once, inside a `Secret`, which prints as `[secret]`. It is in no table, log, audit entry or error, and a test looks for it in the bytes of the files.
+- **The link is `BASE_URL/link#<token>`,** built only from `BASE_URL`. What stands after `#` is not sent to a server.
+- **A word for the purpose that the app does not know is refused,** and so is a link with something missing, such as an account where there has to be one. That happens with a damaged database, or with one that a newer version has used. Such a link does not work, the log says it once an hour with the place, and the list for admins shows it as damaged, so that they can withdraw it. It hides no other link and keeps none from being made. The database has no list of the words, as for actions in the audit trail.
+
+## Using one
+
+- **Opening changes nothing** (`look`), because mail programs and virus checks open links by themselves. Only `use` uses it up.
+- **Using it and what it does are one step.** `use` gets what has to change, and the database makes that change in the transaction that deletes the link. Of two at the same moment, also in two processes, one gets through. When the change cannot be made, everything is undone and the link still works, and `use` says why.
+- **How a part of the app adds its change:** a member in `LinkChange`, its reasons in `LinkRefusal`, and how each database makes it in `LINK_CHANGES` (`packages/db/src/links/link-changes.ts`). Without the last one it does not compile. Until there is one, the tests have a change of their own, which is written like that.
+- **A link is used only for its purpose, and only for its account.** With another purpose it gives the same answer as one that is over, and stays.
+- **Used, over, withdrawn and never there give one answer,** `link-over`.
+- **It signs nobody in.** Only `Sessions` gives out sessions.
+
+## When it ends
+
+| How it ends                                                                  | Which links                                                                                                                        |
+| ---------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| Its time is over                                                             | All. 7 days for an invitation, 1 hour for a new password that was asked for by email or made by the command, 24 hours for the rest |
+| It was used, or an admin withdrew it                                         | That one                                                                                                                           |
+| A newer one is made                                                          | Those with the same purpose for the same account, or for the same address if they are for none                                     |
+| The account is disabled, becomes an admin, or gets a new password in any way | All for that account                                                                                                               |
+| The address of the account changes                                           | All for that account. Further than the plan: it may have gone to the old mailbox                                                   |
+| The account is connected with a sign-in service                              | The one for the move to another service. Further than the plan: its owner has done that already                                    |
+| Whoever made it is disabled, or no admin any more                            | All that they made                                                                                                                 |
+| Nobody signs in with a password                                              | All but the one for the move to another service                                                                                    |
+| It began more than 5 minutes after now                                       | All. The clock was wrong then, or is now                                                                                           |
+
+- **Two locks on the same door.** Each change of an account ends the links in its own step (`endLinks`), and `use` looks at all of it again. The first one is there so that a link does not come back: when an admin is enabled again, or gets the right back, the old links stay gone. Further than the plan, which only asks for the second.
+- **No link lasts longer than its purpose says,** whatever is stored as its end.
+- **Used ones are deleted at once.** Those that are over go 7 days later, at the start of the app or once a day, so that an admin sees that an invitation ran out. Those that need a password go with the same look while nobody signs in with one.
+- **After an older copy of the database is brought back,** a used link could work again. So the steps for that have to delete all links (#26).
+
+## Who can bring one about
+
+- **Admins** make all but two kinds. That they still are one is looked at in the step that stores the link.
+- **Somebody who only types an address** asks with `mayAsk` first, which looks nothing up: 3 links an hour for one address, 5 and then one every 3 minutes for one visitor, and 60 an hour together. Over the limit for an address, the answer is the same, and nothing goes out.
+- **Wrong tokens** are taken 10 times from one visitor, and then once a minute. They give one line in the log an hour, without the token and without who it was.
+- **The limits are in memory,** like those for signing in. What an admin makes counts nowhere, so strangers cannot keep an admin from helping.
+
+## Who vouches for an address
+
+A password link by email lets in whoever reads that mailbox. So it goes only to an address that somebody vouches for. `account.address_known_by` says who that is: `link`, `admin`, `service`, `operator`, or `nobody`. A word that the app does not know counts as `nobody`.
+
+- **New accounts:** `operator` for the first admin, `admin` for one that an admin adds, and for one from the sign-in service `service` if it vouches for the address, and otherwise `nobody`.
+- **It never goes back to `nobody`.** The service can make it `service` later, when it vouches for the address that the account has.
+- **Accounts from before this version:** `operator` with a password, `service` if the service vouched for exactly the address that the account has, and otherwise `nobody`. An account from the service whose owner chose a password later has a password too, and nobody has looked at its address. So it does not count as `operator`. The audit trail says which ones those are. If its entries are gone, nobody can tell any more, and only the service can vouch.
+- **Without it,** an admin can still pass a link on by hand.
+
+## In the audit trail
+
+`link-made`, `link-withdrawn` and `link-used` have the random id of the link and its purpose. Whoever made or withdrew it is the account of the entry. For a link that is for an account, the first two are called `link-made-for-account` and `link-withdrawn-from-account`, and name it, because every action has a fixed list of details and an invitation has no account. So whoever has the account sees on "Your sign-ins" that an admin made a link for it. An entry never has the token, its hash or an address.
+
+## What it does not do
+
+- **Whoever gets hold of a link for a password gets into the account.** They cannot do it unnoticed: the password of the owner stops working, and all sessions end.
+- **An invitation that was made twice for two spellings of an address is one,** but an address that the mail server treats as the same, such as with a dot more, is another one.
+- **Somebody who knows an address can end the link that an admin has just passed on,** by asking for one by email, because the newer one counts. That can happen only once asking by email exists, and 3 times an hour at most. What should happen then is open ([#379](https://github.com/MitchCroft/Unlisted/issues/379)).
+- **Two processes count the limits by themselves,** and a restart clears them.

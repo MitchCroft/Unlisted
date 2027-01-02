@@ -30,6 +30,7 @@ import {
   adminsWhoCanSignIn,
   alone,
   answered,
+  endLinks,
   endSessions,
   findProven,
   hasAdmin,
@@ -118,6 +119,7 @@ export class SqliteAccountRepository implements AccountRepository {
       if (before.role === role) return 'unchanged';
       if (role !== 'admin' && isLastAdmin(tx, accountId, ways)) return 'last-admin';
       this.change(tx, accountId, { role }, entry);
+      endLinks(tx, accountId, { role });
       return 'changed';
     });
   }
@@ -130,6 +132,7 @@ export class SqliteAccountRepository implements AccountRepository {
       if (isLastAdmin(tx, accountId, ways)) return 'last-admin';
       this.change(tx, accountId, { status: 'disabled' }, entry);
       endSessions(tx, accountId);
+      endLinks(tx, accountId, { isDisabled: true });
       return 'changed';
     });
   }
@@ -153,6 +156,7 @@ export class SqliteAccountRepository implements AccountRepository {
         .run();
       if (changes === 0) return false;
       endSessions(tx, accountId);
+      endLinks(tx, accountId, { hasNewPassword: true });
       record(tx, entry, this.clock.now());
       return true;
     });
@@ -165,6 +169,7 @@ export class SqliteAccountRepository implements AccountRepository {
       const now = this.clock.now();
       tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId)).run();
       endSessions(tx, accountId);
+      endLinks(tx, accountId, { hasNewPassword: true });
       record(tx, entry, now);
       addSession(tx, session, now);
       return true;

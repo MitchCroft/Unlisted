@@ -5,6 +5,7 @@ import type {
   AccountRepository,
   AuditEntry,
   FirstPasswordToAdd,
+  LinkRepository,
   NewAuditEntry,
   NewLocalAccount,
   NewSession,
@@ -18,6 +19,7 @@ import {
   FakeAccountData,
   FakeAccountRepository,
   FakeClock,
+  FakeLinkRepository,
   FakeServiceAccountRepository,
   FakeSessionRepository,
   FakeTimers,
@@ -25,6 +27,13 @@ import {
   SERVICE,
 } from '@unlisted/testing';
 import { entry as auditEntry, idOf } from '../audit/audit-repository-contract.js';
+import { linkRepositoryWith } from '../links/index.js';
+import {
+  TEST_CHANGES,
+  outcomeOf,
+  type TestChange,
+  type TestRefusal,
+} from '../links/test-change.js';
 import { testDatabases } from '../requests/test-support.js';
 import { createSessionRepository } from '../sessions/index.js';
 import { START, seedAccounts, type openTestSqlite } from '../test-support.js';
@@ -37,6 +46,8 @@ export interface AccountHarness {
   readonly accounts: AccountRepository;
   readonly sessions: SessionRepository;
   readonly serviceAccounts: ServiceAccountRepository;
+  /** With a change that only tests have. */
+  readonly links: LinkRepository<TestChange, TestRefusal>;
   /** The one that all use. It begins at `START`. */
   readonly clock: FakeClock;
   /** What stands in the audit trail, the oldest first. */
@@ -73,6 +84,7 @@ export function local(id: AccountId, more: Partial<NewLocalAccount> = {}): NewLo
     displayName: `${name} Example`,
     // As the app stores it: whoever has a password signs in with the address of the account.
     email: loginName,
+    addressKnownBy: 'admin',
     role: 'user',
     loginName,
     passwordHash: `hash-of-${name}`,
@@ -158,6 +170,7 @@ async function databaseHarness(open: typeof openTestSqlite): Promise<AccountHarn
     accounts: createAccountRepository(database, clock),
     sessions: createSessionRepository(database, clock),
     serviceAccounts,
+    links: linkRepositoryWith(database, clock, TEST_CHANGES),
     clock,
     withRules: (rules, ways) => serviceAccountsOn(serviceAccounts, rules, ways),
     connect: (accountId, subject) => connect(accountId, subject, SERVICE),
@@ -198,6 +211,14 @@ function fakeHarness(): AccountHarness {
     accounts: new FakeAccountRepository(data),
     sessions: new FakeSessionRepository(data),
     serviceAccounts,
+    links: new FakeLinkRepository<TestChange, TestRefusal>(data, (_, change) => {
+      const refused = outcomeOf(change);
+      const account = data.accounts.get(change.accountId);
+      if (refused === undefined && account !== undefined) {
+        data.accounts.set(account.id, { ...account, displayName: change.displayName });
+      }
+      return refused;
+    }),
     clock,
     withRules: (rules, ways) => serviceAccountsOn(serviceAccounts, rules, ways),
     connect: (accountId, subject) => {
@@ -216,14 +237,20 @@ function fakeHarness(): AccountHarness {
     addServiceAdmin: (accountId, issuer) => {
       const [account] = seedAccounts([accountId]);
       if (account === undefined) throw new Error('No account was made');
-      data.accounts.set(accountId, { ...account, role: 'admin', status: 'active' });
+      data.accounts.set(accountId, {
+        ...{ ...account, role: 'admin', status: 'active' },
+        addressKnownBy: 'nobody',
+      });
       data.connect(accountId, { issuer });
       return Promise.resolve();
     },
     addServiceAccount: (accountId, subject, email) => {
       const [account] = seedAccounts([accountId]);
       if (account === undefined) throw new Error('No account was made');
-      data.accounts.set(accountId, { ...account, email, role: 'user', status: 'active' });
+      data.accounts.set(accountId, {
+        ...{ ...account, email, role: 'user', status: 'active' },
+        addressKnownBy: 'nobody',
+      });
       data.connect(accountId, { issuer: SERVICE, subject });
       return Promise.resolve();
     },

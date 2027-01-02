@@ -18,7 +18,7 @@ import { expect } from 'vitest';
 import { DiskPersonFolders } from '../../../jobs/src/index.js';
 import { migrationsFolderFor } from '../migrations.js';
 import type { AppDatabase, SqliteAppDatabase } from '../open-database.js';
-import { APP, START, readJournal, seedAccounts } from '../test-support.js';
+import { APP, START, readJournal, seedAccounts, seedOldAccounts } from '../test-support.js';
 import { createKnownPeople, createPersonRepository } from './index.js';
 import { ann } from './person-repository-contract.js';
 
@@ -131,9 +131,8 @@ export async function addToOlder(
   version: number,
   run: (statement: SQL) => Promise<unknown>,
 ): Promise<void> {
-  const { db, schema } = database as SqliteAppDatabase;
-  await db.insert(schema.account).values(seedAccounts([owner.accountId, helper]));
   // By hand, because the tables that the app knows have columns that this version had not.
+  await run(seedOldAccounts([owner.accountId, helper], database.dialect));
   await run(sql`insert into person (id, owner_account_id, display_name, jurisdiction, review_mode, autopilot, status)
     values (${ann}, ${owner.accountId}, 'Old Example', 'australia', 'every_batch', false, 'active')`);
   await run(
