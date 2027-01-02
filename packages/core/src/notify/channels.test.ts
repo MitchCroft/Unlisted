@@ -7,6 +7,7 @@ import {
   messagesCast,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
+import type { NewAuditEntry } from '../audit/audit-entry.js';
 import { CredentialReader } from '../credentials/credential-reader.js';
 import { CredentialStore } from '../credentials/credential-store.js';
 import { KINDS_SENT_OUTSIDE } from '../events/events.js';
@@ -23,14 +24,27 @@ function world() {
   const credentials = new FakeCredentialRepository(repository);
   const ids = new SequentialIdGenerator();
   const store = new CredentialStore(credentials, box, ids);
-  const channels = new Channels({ repository, plugins: [new FakeNotifyChannel()], store, ids });
+  const logger = new RecordingLogger();
+  const entries: NewAuditEntry[] = [];
+  const trail = { works: true };
+  const audit = {
+    add: (entry: NewAuditEntry) => {
+      if (!trail.works) return Promise.reject(new Error('made-up'));
+      entries.push(entry);
+      return Promise.resolve();
+    },
+  };
+  const channels = new Channels({
+    ...{ repository, plugins: [new FakeNotifyChannel()], store, ids, audit, logger },
+  });
+  const noted = () => entries.splice(0).map(({ action, details }) => [action, details]);
   const reader = new CredentialReader(credentials, box, new RecordingLogger());
   const secretOf = async (id: string) => {
     const opened = await reader.openChannelSecret(olive.accountId, id);
     return opened?.state === 'stored' ? opened.secret.reveal() : undefined;
   };
   const its = async () => (await repository.list(olive.accountId)).channels;
-  return { channels, credentials, its, repository, secretOf };
+  return { channels, credentials, entries, its, logger, noted, repository, secretOf, trail };
 }
 const address = 'https://one.example.org';
 
@@ -147,5 +161,84 @@ describe('[isolation-rule-6] a channel with another address', () => {
     expect(await channels.change(olive.accountId, 'never-was', typed)).toEqual(none);
     expect(await its()).toMatchObject([{ settings: { address } }]);
     expect(await secretOf('id-1')).toBe(MARKER);
+  });
+});
+
+describe('[audit-channels] what the audit trail says about channels', () => {
+  const typed = { address, token: MARKER };
+  const ann = olive.accountId;
+
+  it('is one entry for each change, for the account that made it and for nobody else', async () => {
+    const { channels, entries, noted } = world();
+    await channels.add(ann, 'fake', typed);
+    await channels.change(ann, 'id-1', typed);
+    await channels.choose(ann, 'id-1', { isEnabled: false });
+    await channels.choose(ann, 'id-1', { isEnabled: true, kinds: ['reply_received'] });
+    expect(await channels.remove(ann, 'id-1')).toBe(true);
+    for (const entry of entries) {
+      expect(entry).toMatchObject({ accountId: ann, personId: undefined });
+    }
+    expect(JSON.stringify(entries)).not.toMatch(/marker|example\.org|ntfy|fake/i);
+    expect(noted()).toEqual([
+      ['channel-added', {}],
+      ['channel-changed', {}],
+      ['channel-switched', { on: false }],
+      ['channel-switched', { on: true }],
+      ['channel-removed', {}],
+    ]);
+  });
+
+  it('is nothing where nothing changed: a refusal, somebody else’s, one that is as it was', async () => {
+    const { channels, credentials, noted } = world();
+    await channels.add(ann, 'fake', typed);
+    noted();
+    const other = manager.accountId;
+    await channels.add(ann, 'fake', {});
+    await channels.add(ann, 'other', typed);
+    await channels.change(ann, 'id-1', {});
+    await channels.change(other, 'id-1', typed);
+    expect(await channels.choose(other, 'id-1', { isEnabled: false })).toBe(false);
+    expect(await channels.remove(other, 'id-1')).toBe(false);
+    expect(await channels.remove(ann, 'never-was')).toBe(false);
+    expect(await channels.choose(ann, 'id-1', { isEnabled: true })).toBe(true);
+    expect(await channels.choose(ann, 'id-1', { kinds: ['reply_received'] })).toBe(true);
+    credentials.saveChannelSecret = () => Promise.reject(new Error('made-up'));
+    await expect(channels.add(ann, 'fake', typed)).rejects.toThrow('made-up');
+    expect(noted()).toEqual([]);
+  });
+
+  it('is one entry when the same is pressed in two tabs at the same moment', async () => {
+    const { channels, noted } = world();
+    await channels.add(ann, 'fake', typed);
+    noted();
+    const twice = (work: () => Promise<unknown>) => Promise.all([work(), work()]);
+    await twice(() => channels.choose(ann, 'id-1', { isEnabled: false }));
+    expect(await twice(() => channels.remove(ann, 'id-1'))).toEqual([true, false]);
+    expect(noted()).toEqual([
+      ['channel-switched', { on: false }],
+      ['channel-removed', {}],
+    ]);
+  });
+
+  it('[failure-contract] is missed in the log when it cannot be written, and the change stays', async () => {
+    const { channels, its, logger, trail } = world();
+    trail.works = false;
+    expect(await channels.add(ann, 'fake', typed)).toMatchObject({ ok: true });
+    const [added] = await its();
+    const id = added?.id ?? '';
+    expect(await channels.change(ann, id, typed)).toMatchObject({ ok: true });
+    expect(await channels.choose(ann, id, { isEnabled: false })).toBe(true);
+    expect(await its()).toMatchObject([{ isEnabled: false }]);
+    expect(await channels.remove(ann, id)).toBe(true);
+    expect(await its()).toEqual([]);
+    expect(logger.entries.map(({ level, fields }) => [level, fields['action']])).toEqual([
+      ['error', 'channel-added'],
+      ['error', 'channel-changed'],
+      ['error', 'channel-switched'],
+      ['error', 'channel-removed'],
+    ]);
+    for (const { fields } of logger.entries) expect(fields).toMatchObject({ accountId: ann });
+    expect(logger.contains(MARKER)).toBe(false);
+    expect(logger.contains('one.example.org')).toBe(false);
   });
 });
