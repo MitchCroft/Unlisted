@@ -1591,7 +1591,7 @@ describe('[send-result] what came of them', () => {
     expect(app.changes().at(-1)?.body).toMatchObject({ said });
   });
 
-  it('gives each letter a question of its own, and no answer for all', async () => {
+  it('asks about several in one list, and has no answer that is given before', async () => {
     await ended((letters) => ({
       open: letters.slice(0, 2).map((letter) => ({ ...nameOf(letter), said: 'nothing' })),
       stillWait: letters.slice(2).map(nameOf),
@@ -1600,8 +1600,10 @@ describe('[send-result] what came of them', () => {
     expect(heading('Nobody knows whether they went')).toBeInTheDocument();
     expect(main()).toHaveTextContent('Nobody knows whether 2 letters went. 10 still wait.');
     expect(main()).not.toHaveTextContent('No letter went');
-    expect(screen.getAllByRole('button', { name: 'It went' })).toHaveLength(2);
-    expect(screen.queryByRole('button', { name: /all/i })).toBeNull();
+    expect(heading(/^Which of these are in the folder “Sent”/, 3)).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox', { checked: false })).toHaveLength(2);
+    expect(screen.queryByRole('checkbox', { checked: true })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'It went' })).toBeNull();
   });
 
   /** Unlisted was stopped while it sent: so many are known to have gone, and nobody knows of the others. */
@@ -1828,21 +1830,17 @@ describe('[send-result] what came of them', () => {
         of.letters = of.letters.slice(0, 2);
       },
     );
-  const about = (company: string) =>
-    within(
-      screen.getByRole('heading', { name: new RegExp(`^Did the .* ${company} go`) })
-        .parentElement ?? main(),
-    );
-  const say = async (company: string, name: string) => {
-    fireEvent.click(about(company).getByRole('button', { name }));
-    await settled();
+  const tick = (name: string) => {
+    fireEvent.click(screen.getByRole('checkbox', { name }));
   };
 
   it('says of one that only counts as sent that the company may never have got it', async () => {
     const { app } = await twoOpen();
-    await say(COMPANY.answer, 'It went');
-    await say(COMPANY.reminder, 'I cannot tell');
-    await say(COMPANY.reminder, 'Count it as sent');
+    tick(COMPANY.answer);
+    await press('I am not sure about some of them');
+    tick(`Not sure about ${COMPANY.reminder}`);
+    await press('Note: 1 went, 1 not sure');
+    await press('Count it as sent');
     await later(3);
     expect(heading('1 letter went')).toBeInTheDocument();
     expect(rows(/^Went/)).toEqual([`${COMPANY.answer} Answer`]);
@@ -1857,8 +1855,9 @@ describe('[send-result] what came of them', () => {
 
   it('keeps apart what somebody said went and what the mail server took', async () => {
     await twoOpen();
-    await say(COMPANY.answer, 'It went');
-    await say(COMPANY.reminder, 'It went');
+    tick(COMPANY.answer);
+    tick(COMPANY.reminder);
+    await press('Note: 2 went');
     await later(3);
     expect(heading('2 letters went')).toBeInTheDocument();
     expect(main()).toHaveTextContent('Of 2 letters, somebody said that they went.');

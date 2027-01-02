@@ -2,6 +2,7 @@ import {
   UnreadableSendingError,
   changesAtEnd,
   changesByAnswer,
+  changesByList,
   changesBySettling,
   cutOff,
   decideAct,
@@ -17,7 +18,9 @@ import {
 } from '@unlisted/core';
 import type {
   Answer,
+  AnswerChanges,
   AnswerResult,
+  AnswerToList,
   Approval,
   ApproveResult,
   ClosedLetter,
@@ -277,26 +280,53 @@ export class SqliteSendingRepository implements SendingRepository {
 
   answer(
     personId: PersonId,
-    { at, letters, said, sendId }: Answer,
+    { letters, said, ...about }: Answer,
     added: JobToQueue,
     entry: NewAuditEntry,
+  ): Promise<AnswerResult> {
+    return this.saveAnswers(personId, about, added, [entry], (stored) => {
+      const changes = changesByAnswer(stored, letters, said);
+      return changes && [{ said, changes }];
+    });
+  }
+
+  answerList(
+    personId: PersonId,
+    { about, ...send }: AnswerToList,
+    added: JobToQueue,
+    entries: readonly NewAuditEntry[],
+  ): Promise<AnswerResult> {
+    return this.saveAnswers(personId, send, added, entries, (stored) =>
+      changesByList(stored, about),
+    );
+  }
+
+  private saveAnswers(
+    personId: PersonId,
+    { at, sendId }: Pick<Answer, 'at' | 'sendId'>,
+    added: JobToQueue,
+    entries: readonly NewAuditEntry[],
+    decide: (letters: readonly LetterOfRow[]) => readonly AnswerChanges<LetterOfRow>[] | undefined,
   ): Promise<AnswerResult> {
     return this.alone(personId, (tx): AnswerResult => {
       const found = one(tx, personId, sendId);
       if (found === undefined) return 'look-again';
       if (isJobOpen(tx, found.jobId)) return 'on-their-way';
-      const changes = changesByAnswer(lettersOf(tx, sendId), letters, said);
-      if (changes === undefined) return 'look-again';
-      if (said === 'close-anyway' && actsOf(tx, personId).isActing) return 'still-telling';
+      const answers = decide(lettersOf(tx, sendId));
+      if (answers === undefined) return 'look-again';
+      const isClosing = answers.some(({ said }) => said === 'close-anyway');
+      if (isClosing && actsOf(tx, personId).isActing) return 'still-telling';
       if (found.endedAt === null) giveUp(tx, sendId, at, found.beganAt !== null);
-      save(tx, personId, found, changes, { said });
-      if (changes.some(({ state }) => state === 'to-mark')) {
+      for (const { said, changes } of answers) save(tx, personId, found, changes, { said });
+      if (answers.some(({ changes }) => changes.some(({ state }) => state === 'to-mark'))) {
         const about = { action: 'mark-sent' } as const;
         tx.insert(job)
           .values(queued({ ...added, personId, kind: 'act', arguments: about }))
           .run();
       }
-      tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
+      for (const entry of entries) {
+        tx.insert(auditEvent).values(toRow(entry, this.clock.now())).run();
+      }
       return 'answered';
     });
   }

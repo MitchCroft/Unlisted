@@ -17,6 +17,8 @@ export interface Place {
   readonly start: Needs['start'];
   /** Leaves out steps in between. */
   readonly every: number;
+  /** Such as `LETTERS_A_DAY`, until the process ends. */
+  readonly settings?: Needs['settings'];
 }
 
 /** So many at the same time. */
@@ -29,8 +31,13 @@ const AT_ONCE = 4;
 export async function sendingAtEachStep(
   how: NonNullable<SendingProcess['end']>['how'],
   place: Place,
-): Promise<{ readonly steps: number; readonly results: ReadonlySet<string> }> {
-  const results = new Set<string>();
+): Promise<{
+  readonly steps: number;
+  readonly results: ReadonlySet<string>;
+  /** How many of those in doubt can have gone at most, where any is. */
+  readonly atMost: ReadonlySet<number | undefined>;
+}> {
+  const [results, atMost] = [new Set<string>(), new Set<number | undefined>()];
   let next = 0;
   let last = Infinity;
   const one = async (at: number): Promise<void> => {
@@ -39,6 +46,7 @@ export async function sendingAtEachStep(
     const it = await across({
       ...{ folder, deliverTo, mail: MAIL, start: place.start },
       databaseUrl: await place.databaseFor(folder),
+      settings: place.settings ?? {},
       write: (home) => {
         writeCompanies(home, companies(3, 1));
       },
@@ -59,6 +67,7 @@ export async function sendingAtEachStep(
         await it.recover();
         const { gone, inDoubt } = await it.compare();
         results.add(`${String(gone)} went, ${String(inDoubt)} in doubt`);
+        if (inDoubt > 0) atMost.add(await it.atMost());
         await it.finish();
       } catch (error) {
         throw new Error(`After ${how} at ${where}\n${it.output()}`, { cause: error });
@@ -75,5 +84,5 @@ export async function sendingAtEachStep(
     }
   };
   await Promise.all(Array.from({ length: AT_ONCE }, some));
-  return { steps: last, results };
+  return { steps: last, results, atMost };
 }

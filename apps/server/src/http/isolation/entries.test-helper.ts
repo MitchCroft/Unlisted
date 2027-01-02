@@ -244,6 +244,13 @@ export const ENTRIES: Entries = {
     before: withAnOpenQuestion,
     body: ({ ref, sendId }) => ({ sendId, letters: [{ ref, followUp: 'reminder' }], said: 'went' }),
   },
+  'POST /api/people/:personId/letters/open/list': {
+    who: 'owner',
+    before: withAnOpenQuestion,
+    body: ({ ref, sendId }) => ({
+      ...{ sendId, went: [{ ref, followUp: 'reminder' }], didNotGo: [], cannotTell: [] },
+    }),
+  },
   'POST /api/people/:personId/letters/set-aside': {
     who: 'owner',
     body: (its) => ({ letters: [letterOf(its)] }),

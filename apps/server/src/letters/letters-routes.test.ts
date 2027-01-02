@@ -41,6 +41,7 @@ import {
   at,
   begin,
   connect,
+  cutOffWhileSending,
   finish,
   last,
   named,
@@ -60,8 +61,8 @@ const sending = async (it: World, who = owner): Promise<Sending> => {
   expect(response.statusCode, response.body).toBe(200);
   return response.json<Sending>();
 };
-const ended = async (it: World): Promise<SendingEnded> => {
-  const answer = await sending(it);
+const ended = async (it: World, who = owner): Promise<SendingEnded> => {
+  const answer = await sending(it, who);
   if (answer.state !== 'ended') throw new Error(`It is ${answer.state}`);
   return answer;
 };
@@ -76,6 +77,11 @@ const refusal = (response: LightMyRequestResponse) => {
 const refused = (reason: string, status = 409) => ({ status, reason, details: {} });
 const say = (it: World, said: string, letters: readonly object[], sendId: string, who = owner) =>
   it.ask(who, 'POST', url('/open'), { sendId, letters, said });
+
+const EMPTY = { went: [], didNotGo: [], cannotTell: [] };
+/** What somebody says about a whole list. */
+const sayList = (it: World, list: Partial<typeof EMPTY> | object, sendId: string, who = owner) =>
+  it.ask(who, 'POST', url('/open/list'), { ...EMPTY, ...list, sendId });
 
 const NO_DETAILS = { profile: undefined } as unknown as object;
 
@@ -344,6 +350,7 @@ describe('[isolation-rule-2] who may do what with letters', () => {
     ['GET', '/sent'],
     ['POST', '/send'],
     ['POST', '/open'],
+    ['POST', '/open/list'],
     ['POST', '/set-aside'],
     ['POST', '/sent'],
     ['POST', '/not-chosen'],
@@ -357,6 +364,7 @@ describe('[isolation-rule-2] who may do what with letters', () => {
     return {
       '/send': approval(shown),
       '/open': { sendId: 'made-up', letters: [{ ref: letter.ref }], said: 'went' },
+      '/open/list': { ...EMPTY, sendId: 'made-up', went: [{ ref: letter.ref }] },
       '/set-aside': { letters: [letter] },
       '/sent': letter,
     };
@@ -391,7 +399,7 @@ describe('[isolation-rule-2] who may do what with letters', () => {
   it('is to mark as sent for a manager, and nothing that decides what goes', async () => {
     const it = await ready();
     const given = await bodies(it);
-    for (const path of ['/send', '/open', '/set-aside']) {
+    for (const path of ['/send', '/open', '/open/list', '/set-aside']) {
       const answer = await it.ask(manager, 'POST', url(path), given[path]);
       expect(refusal(answer), path).toEqual(refused('only-the-owner', 403));
     }
@@ -1046,6 +1054,112 @@ describe('[review-approve] what became of a send', () => {
     expect((await send(it, approval(await page(it)))).json()).toMatchObject({ state: 'waiting' });
   });
 
+  it('has with each open letter what helps to find it in a mailbox, for everybody who sees it', async () => {
+    const it = await ready();
+    await approve(it);
+    const { id } = await cutOffWhileSending(it, 3);
+    await say(it, 'cannot-tell', [{ ref: ref('1') }], id);
+    const found = (digit: string) => ({
+      to: `privacy@company-${digit}.example.org`,
+      subject: `Privacy request ${digit}`,
+    });
+    const first = { kind: 'first-letter' } as const;
+    for (const who of [owner, manager, viewer]) {
+      // As the removal tool sends them.
+      expect((await ended(it, who)).open).toEqual([
+        {
+          ...{ ref: ref('3'), followUp: 'reminder', company: 'Company 3', kind: 'reminder' },
+          ...{ said: 'nothing', ...found('3') },
+        },
+        { ref: ref('1'), company: 'Company 1', ...first, said: 'cannot-tell', ...found('1') },
+        { ref: ref('2'), company: 'Company 2', ...first, said: 'nothing', ...found('2') },
+      ]);
+    }
+  });
+
+  describe('how many of the open ones can have gone at most', () => {
+    const LIMIT = 4;
+    const many = '123456789'.split('').map((digit) => waits(digit));
+    /** The day has room for four, and the app is stopped after the job has begun to send. */
+    const begun = async (parts: Parameters<typeof ready>[0] = {}, waiting = many) => {
+      const it = await ready(parts, waiting);
+      const { id, letters } = await approve(it);
+      const followUps = letters.filter(({ followUp }) => followUp !== undefined).length;
+      const firstLetters = Math.min(LIMIT, letters.length - followUps);
+      await cutOffWhileSending(it, followUps + firstLetters);
+      return { it, id };
+    };
+    const HELD = { why: 'cut-off', since: undefined, adminsWereTold: true } as const;
+    const noted =
+      (digits: string): WentSoFar =>
+      (_, letters) =>
+        Promise.resolve(letters.filter((each) => digits.includes(each.ref.slice(-1))));
+
+    it('is what the day had room for, without those that the removal tool has noted', async () => {
+      const { it } = await begun();
+      expect(await ended(it)).toMatchObject({ openAtMost: 4, beganAt: at(29, 9).toISOString() });
+      const held = { holdOf: () => Promise.resolve(HELD) };
+      const known = await begun({ ...held, wentSoFar: noted('123') });
+      const answer = await ended(known.it);
+      expect([digits(answer.went), answer.open.length, answer.openAtMost]).toEqual(['123', 6, 1]);
+      // All that could go have gone, as far as anybody has noted.
+      const all = await begun({ ...held, wentSoFar: noted('1234') });
+      expect((await ended(all.it)).openAtMost).toBe(0);
+      // Nobody could ask the removal tool.
+      const broken = await begun({
+        ...held,
+        wentSoFar: () => Promise.reject(new Error('made up')),
+      });
+      expect((await ended(broken.it)).openAtMost).toBe(4);
+    });
+
+    it('does not get smaller by what somebody says', async () => {
+      const { it, id } = await begun();
+      await say(it, 'went', [{ ref: ref('1') }], id);
+      await say(it, 'did-not-go', [{ ref: ref('2') }], id);
+      await say(it, 'cannot-tell', [{ ref: ref('3') }], id);
+      expect((await ended(it)).openAtMost).toBe(4);
+    });
+
+    it('counts an answer and a reminder beside the limit, and is never more than there are', async () => {
+      const { it } = await begun({}, [
+        REMINDER,
+        ...many.filter((each) => each.ref !== REMINDER.ref),
+      ]);
+      expect((await ended(it)).openAtMost).toBe(5);
+      const few = await begun({}, [REMINDER, waits('1')]);
+      expect((await ended(few.it)).openAtMost).toBe(2);
+    });
+
+    it('is one when the removal tool has told of all others', async () => {
+      const { it, id } = await begun();
+      const outcomes = many
+        .slice(1, 4)
+        .map(({ ref: its }) => ({ ref: its, state: 'open' as const }));
+      const end = { at: at(29, 10), mayHaveGone: 'one', tries: 2, isOneMore: false } as const;
+      await it.sendings.end(ZOE, id, { ...end, outcomes }, []);
+      expect((await ended(it)).openAtMost).toBe(1);
+    });
+
+    it('is left out when nobody can tell, and when nothing is open', async () => {
+      const { it } = await begun();
+      it.sendings.find = () => Promise.reject(new UnreadableSendingError(ZOE, 'sending.tries'));
+      const answer = await ended(it);
+      expect(answer.open).toHaveLength(9);
+      expect(answer).not.toHaveProperty('openAtMost');
+      expect(answer).not.toHaveProperty('beganAt');
+      // More are noted than could go, so it is not the folder that these numbers are about.
+      const other = await begun({
+        holdOf: () => Promise.resolve(HELD),
+        wentSoFar: noted('12345'),
+      });
+      expect(await ended(other.it)).not.toHaveProperty('openAtMost');
+      const done = await begun();
+      await sayList(done.it, { didNotGo: many.map(({ ref: its }) => ({ ref: its })) }, done.id);
+      expect(await ended(done.it)).not.toHaveProperty('openAtMost');
+    });
+  });
+
   it('can still be answered when it is damaged', async () => {
     const it = await ready();
     const { id, letters } = await approve(it);
@@ -1092,6 +1206,85 @@ describe('[review-approve] the answer to an open question', () => {
     expect(digits((await ended(it)).open)).toBe('2');
   });
 
+  it('is taken for a whole list in one step, with what somebody cannot tell', async () => {
+    const it = await ready();
+    const { id } = await approve(it);
+    await over(it, { 1: 'open', 2: 'open', 3: 'open' }, { stopped: 'cut-off', mayHaveGone: 'any' });
+    const queued = it.jobRepository.queued.length;
+    const list = {
+      went: [{ ref: ref('1') }],
+      didNotGo: [{ ref: ref('2') }],
+      cannotTell: [{ ref: ref('3'), followUp: 'reminder' }],
+    };
+    const response = await sayList(it, list, id);
+    expect(response.statusCode, response.body).toBe(200);
+    const answer = response.json<SendingEnded>();
+    expect([digits(answer.toTell), digits(answer.stillWait)]).toEqual(['1', '2']);
+    expect(answer.open).toMatchObject([{ ref: ref('3'), said: 'cannot-tell' }]);
+    expect(answer).not.toHaveProperty('openAtMost');
+    expect(it.jobRepository.queued.slice(queued)).toMatchObject([
+      { kind: 'act', arguments: { action: 'mark-sent' } },
+    ]);
+    // Nothing goes before the one that is left has an answer too.
+    expect(refusal(await send(it, approval(await page(it))))).toEqual(refused('open-question'));
+    const { entries } = await it.audit.list(ZOE);
+    const said = entries.flatMap(({ action, details }) =>
+      action === 'letters-in-doubt-answered' ? [details] : [],
+    );
+    expect(said).toHaveLength(3);
+    for (const word of ['went', 'did-not-go', 'cannot-tell']) {
+      expect(said).toContainEqual({ said: word, letters: 1 });
+    }
+  });
+
+  it('is refused as a whole when one letter of the list has an answer already', async () => {
+    const { it, id } = await asked();
+    const [two, both] = [[{ ref: ref('2') }], [...one, { ref: ref('2') }]];
+    await say(it, 'went', one, id);
+    const before = await last(it);
+    for (const list of [{ didNotGo: both }, { went: both }, { went: one, didNotGo: two }, {}]) {
+      expect(refusal(await sayList(it, list, id))).toEqual(refused('letters-changed'));
+    }
+    expect(await last(it)).toEqual(before);
+    expect((await sayList(it, { didNotGo: two }, id)).statusCode).toBe(200);
+    // The answer got lost, and somebody presses again. Or it comes from another window.
+    expect(refusal(await sayList(it, { didNotGo: two }, id))).toEqual(refused('letters-changed'));
+    expect(refusal(await sayList(it, { went: two }, id))).toEqual(refused('letters-changed'));
+  });
+
+  it('leaves those open that the page did not show, because they have gone as far as is noted', async () => {
+    const it = await ready({
+      holdOf: () => Promise.resolve({ why: 'cut-off', since: undefined, adminsWereTold: true }),
+      wentSoFar: (_, letters) => Promise.resolve(letters.filter((each) => each.ref === ref('1'))),
+    });
+    const { id } = await approve(it);
+    await over(it, { 1: 'open', 2: 'open' }, { stopped: 'cut-off', mayHaveGone: 'any' });
+    const shown = (await ended(it)).open.map(({ ref: its }) => ({ ref: its }));
+    expect(shown).toEqual([{ ref: ref('2') }]);
+    expect((await sayList(it, { didNotGo: shown }, id)).statusCode).toBe(200);
+    const states = (await last(it)).letters.map(({ ref: its, state }) => [its.slice(-1), state]);
+    expect(states).toContainEqual(['1', 'open']);
+    expect(states).toContainEqual(['2', 'waits']);
+  });
+
+  it('takes one list of two that come at the same moment', async () => {
+    const { it, id } = await asked();
+    const both = [...one, { ref: ref('2') }];
+    const answers = await Promise.all([
+      sayList(it, { went: both }, id),
+      sayList(it, { didNotGo: both }, id),
+      it.ask(manager, 'POST', url('/open/list'), { ...EMPTY, sendId: id, didNotGo: both }),
+      it.ask(admin, 'POST', url('/open/list'), { ...EMPTY, sendId: id, didNotGo: both }),
+    ]);
+    expect(answers.map(({ statusCode }) => statusCode).sort()).toEqual([200, 403, 404, 409]);
+    const states = new Set(
+      (await last(it)).letters
+        .filter(({ ref: its }) => both.some((each) => each.ref === its))
+        .map(({ state }) => state),
+    );
+    expect(states.size).toBe(1);
+  });
+
   it('is refused for another send, a letter that is in no doubt, and while it is on', async () => {
     const { it, id } = await asked();
     for (const [letters, sendId] of [
@@ -1103,10 +1296,14 @@ describe('[review-approve] the answer to an open question', () => {
     ] as const) {
       const answer = await say(it, 'did-not-go', letters, sendId);
       expect(refusal(answer)).toEqual(refused('letters-changed'));
+      const list = await sayList(it, { didNotGo: letters }, sendId);
+      expect(refusal(list)).toEqual(refused('letters-changed'));
     }
     const other = await ready();
     const { id: on } = await approve(other);
     expect(refusal(await say(other, 'went', one, on))).toEqual(refused('letters-on-their-way'));
+    const list = await sayList(other, { went: one }, on);
+    expect(refusal(list)).toEqual(refused('letters-on-their-way'));
   });
 });
 
@@ -1418,6 +1615,7 @@ describe('[isolation-rule-6] the text of letters', () => {
         letters: [{ ref: WORDS, fingerprint: 'x' }],
       }),
       await say(it, 'went', [{ ref: WORDS }], WORDS),
+      await sayList(it, { went: [{ ref: WORDS }] }, WORDS),
     ];
     it.requests.damage(ZOE, 'waiting', ref('1'));
     await page(it);

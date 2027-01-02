@@ -64,6 +64,18 @@ export function installLettersRoutes(
     return answer(reply, await letterAnswers.sending(actor, personId, fromJobs));
   });
 
+  addRoute(app, ROUTES.sayWhichWent, async ({ actor, personId, body, reply }) => {
+    const { cannotTell, didNotGo, sendId, went } = body;
+    const about = {
+      went: went.map(asLetterId),
+      'did-not-go': didNotGo.map(asLetterId),
+      'cannot-tell': cannotTell.map(asLetterId),
+    };
+    const result = await letterDecisions.answerList(actor, personId, { sendId, about });
+    if (!result.ok) return refuseDecision(reply, result);
+    return answer(reply, await letterAnswers.sending(actor, personId, fromJobs));
+  });
+
   addRoute(app, ROUTES.setAsideLetters, async ({ actor, personId, body, reply }) =>
     run(reply, await letterDecisions.setAside(actor, personId, body.letters.map(asShown))),
   );

@@ -9,6 +9,7 @@ import {
   lettersToday,
   listVersionShown,
   mailProblemCode,
+  mostThatWent,
   triesSince,
   withoutKeptBack,
   type AccessDecision,
@@ -217,7 +218,10 @@ export class LetterAnswers {
     const keptBack = await this.parts.keptBackReminders.of(personId);
     const stillWaits = new Set(withoutKeptBack(waiting, keptBack).map(letterName));
     const answer = {
-      ...endedAnswer({ ...sending, letters: sending.letters.map(asKnown(known)) }, stillWaits, job),
+      ...endedAnswer(
+        { ...sending, letters: sending.letters.map(asKnown(known)) },
+        { inDoubt: its, stillWaits, job },
+      ),
       canCloseAnyway: await this.canCloseAnyway(personId, sending.letters),
     };
     return { ok: true, answer };
@@ -370,7 +374,11 @@ export class LetterAnswers {
       ...{ notDelivered: [], doubtful: [], refused: [], refusedWhenAsked: [] },
       ...{ setAside: [], stillWait: [] },
       stopped: { why: 'damaged', problemCode: codeOf('damaged'), letter: undefined },
-      ...questionsAbout(its.filter((letter) => !known.has(letterName(letter)))),
+      // How many of them can have gone is not known, because nobody can read how many could go.
+      ...questionsAbout(
+        its.filter((letter) => !known.has(letterName(letter))),
+        its,
+      ),
       canCloseAnyway: await this.canCloseAnyway(personId, its),
       mayHaveGone: 'any',
     };
@@ -469,13 +477,18 @@ const questionsAbout = (
     SendingLetter,
     'brokerName' | 'followUp' | 'kind' | 'ref' | 'state' | 'said'
   >[],
+  inDoubt: readonly LetterInDoubt[],
 ): Pick<SendingEnded, 'open' | 'toTell'> => ({
   open: letters
     .filter(({ state }) => state === 'open' || state === 'cannot-tell')
-    .map((letter) => ({
-      ...named(letter),
-      said: letter.state === 'open' ? 'nothing' : 'cannot-tell',
-    })),
+    .map((letter) => {
+      const its = inDoubt.find((each) => letterName(each) === letterName(letter))?.letter;
+      return {
+        ...named(letter),
+        said: letter.state === 'open' ? 'nothing' : 'cannot-tell',
+        ...(its === undefined ? {} : { to: its.to, subject: its.subject }),
+      };
+    }),
   toTell: letters
     .filter(({ state }) => state === 'to-mark')
     .map((letter) =>
@@ -500,8 +513,15 @@ const withoutTurn = ({ ended, letters }: StoredSending): readonly SendingLetter[
 
 function endedAnswer(
   sending: StoredSending,
-  stillWaits: ReadonlySet<string>,
-  job: Job | undefined,
+  {
+    inDoubt,
+    job,
+    stillWaits,
+  }: {
+    readonly inDoubt: readonly LetterInDoubt[];
+    readonly job: Job | undefined;
+    readonly stillWaits: ReadonlySet<string>;
+  },
 ): Omit<SendingEnded, 'canCloseAnyway'> {
   const { approvedAt, beganAt, ended, id, letters } = sending;
   // Its job is over, and has not said how it ended. The next approval or answer notes the same.
@@ -523,11 +543,13 @@ function endedAnswer(
     (letter) => letter.part !== 'by-hand' && waitsStill(letter),
   );
   const hadNoTurn = withoutTurn(sending).filter(waitsStill).length;
+  const openAtMost = mostThatWent(sending);
   const stoppedLetter =
     stoppedAt && letters.find((letter) => letterName(letter) === letterName(stoppedAt));
   return {
     state: 'ended',
     id,
+    ...(beganAt === undefined ? {} : { beganAt: beganAt.toISOString() }),
     at: at.toISOString(),
     went: those('went').map(named),
     saidToHaveGone: those('went').flatMap(wentAsSaid),
@@ -544,7 +566,8 @@ function endedAnswer(
       problemCode: codeOf(stopped),
       letter: stoppedLetter && named(stoppedLetter),
     },
-    ...questionsAbout(letters),
+    ...questionsAbout(letters, inDoubt),
+    ...(those('open').length === 0 || openAtMost === undefined ? {} : { openAtMost }),
     mayHaveGone,
   };
 }

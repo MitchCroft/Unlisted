@@ -5,10 +5,12 @@ import { storable } from '../requests/stored-text.js';
 import { idOf, type SendingEnd } from './end-of-send.js';
 import type { SendingYes } from './may-be-sent.js';
 import {
+  FIRST_ANSWERS,
   inDoubt,
   letterName,
   type Approval,
   type ApprovedLetter,
+  type FirstSaid,
   type InDoubt,
   type LetterInDoubt,
   type LetterState,
@@ -230,6 +232,38 @@ export function changesByAnswer<Letter extends Known>(
   });
   const known = changes.filter((change) => change !== undefined);
   return names.size > 0 && known.length === names.size ? known : undefined;
+}
+
+/** What somebody says about several letters at once, each of them in one of these. */
+export type SaidOfEach = Readonly<Record<FirstSaid, readonly LetterId[]>>;
+
+/** What one answer changes. */
+export interface AnswerChanges<Letter> {
+  readonly said: Said;
+  readonly changes: readonly StateChange<Letter>[];
+}
+
+/**
+ * What an answer for a whole list changes. Undefined, and then it changes none, unless it names each letter once
+ * and nobody has said anything about any of them yet: another window, or a press before this one, was faster.
+ *
+ * A letter that it does not name stays open. The page leaves out those of which the removal tool has noted that
+ * they went, while an admin still has to look at the folder.
+ */
+export function changesByList<Letter extends Known>(
+  letters: readonly Letter[],
+  about: SaidOfEach,
+): readonly AnswerChanges<Letter>[] | undefined {
+  const named = FIRST_ANSWERS.flatMap((said) => about[said].map(letterName));
+  const open = new Set(
+    letters.filter(({ state }) => inDoubt(state) === 'open').map((letter) => letterName(letter)),
+  );
+  const isEachOnce = named.length > 0 && new Set(named).size === named.length;
+  if (!isEachOnce || !named.every((name) => open.has(name))) return undefined;
+  return FIRST_ANSWERS.flatMap((said) => {
+    const changes = changesByAnswer(letters, about[said], said);
+    return changes === undefined ? [] : [{ said, changes }];
+  });
 }
 
 /** A letter in doubt that upstream's record tells about. */

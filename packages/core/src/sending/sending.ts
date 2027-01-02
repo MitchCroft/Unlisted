@@ -107,6 +107,14 @@ export const ANSWERS = [
 ] as const;
 export type Said = (typeof ANSWERS)[number];
 
+/** What somebody can say of a letter that is `open`. The others come only after one of these. */
+export const FIRST_ANSWERS = [
+  'went',
+  'did-not-go',
+  'cannot-tell',
+] as const satisfies readonly Said[];
+export type FirstSaid = (typeof FIRST_ANSWERS)[number];
+
 /** Why an approval may not be sent now. */
 export const WHY_NOT_NOW = [
   /** It has begun before, or is over. */

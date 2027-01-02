@@ -1,7 +1,13 @@
 import type { AccountId, JobId, PersonId, SendId } from '../ids.js';
 import type { NewAuditEntry } from '../audit/audit-entry.js';
 import type { JobArguments } from '../jobs/job-arguments.js';
-import type { ApprovalDecision, SaidOnPage, SettledLetter, decideAct } from '../sending/changes.js';
+import type {
+  ApprovalDecision,
+  SaidOfEach,
+  SaidOnPage,
+  SettledLetter,
+  decideAct,
+} from '../sending/changes.js';
 import type { Tries } from '../sending/daily-limit.js';
 import type { SendingEnd } from '../sending/end-of-send.js';
 import type { SendingYes } from '../sending/may-be-sent.js';
@@ -63,13 +69,21 @@ export interface Answer {
   readonly at: Date;
 }
 
+/** What the person says about a list of letters of which nobody has said anything yet. */
+export interface AnswerToList {
+  readonly sendId: SendId;
+  /** One or more letters of this send, each once. */
+  readonly about: SaidOfEach;
+  readonly at: Date;
+}
+
 export type AnswerResult =
   | 'answered'
   /** The job of the send still waits or runs, so nobody has to say anything yet. */
   | 'on-their-way'
   /** Only for `close-anyway`: a job waits or runs that tells upstream what went, and it may still work. */
   | 'still-telling'
-  /** One of the letters is not in doubt any more, or this cannot be said about it. */
+  /** One of the letters is not in doubt any more, or this cannot be said about it. Nothing was saved. */
   | 'look-again';
 
 /**
@@ -170,6 +184,16 @@ export interface SendingRepository {
     answer: Answer,
     job: JobToQueue,
     entry: NewAuditEntry,
+  ): Promise<AnswerResult>;
+  /**
+   * The same for a whole list, in one step: every answer in it is saved, or none, and one `act` job is enough for
+   * all that went. So of two windows, one is refused as a whole (`changesByList`). `entries` are saved with it.
+   */
+  answerList(
+    personId: PersonId,
+    answer: AnswerToList,
+    job: JobToQueue,
+    entries: readonly NewAuditEntry[],
   ): Promise<AnswerResult>;
   /** Saves what upstream's record tells about letters in doubt. False when it changes nothing. */
   settle(personId: PersonId, letters: readonly SettledLetter[]): Promise<boolean>;
