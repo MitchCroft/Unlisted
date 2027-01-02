@@ -1,4 +1,5 @@
-import type { SentLetter } from '@unlisted/core';
+import type { PerhapsNotSent, SentLetter } from '@unlisted/core';
+import { readHistoryLine } from './history-line.js';
 import type { RequestView } from './state-view.js';
 
 /**
@@ -25,6 +26,32 @@ export function sentLetter(request: RequestView): SentLetter | 'unknown' | undef
   // A mail that went leaves its Message-ID. Upstream can record a letter that went as a form: when an
   // answer to the same broker bounced just before, in the same send.
   return history.onlyFormWent && request.sentIds.length === 0 ? undefined : 'unknown';
+}
+
+/**
+ * The newest "Sent." of a request for which something had gone before, when a reply stands right behind it.
+ * Upstream writes the two in one step when it reads a reply while the letter waits to go again.
+ */
+export function perhapsNotSent(
+  { log, via, subject, body, emailBody }: RequestView,
+  /** The address that upstream has for the company, if it writes there. */
+  to: string | undefined,
+): PerhapsNotSent | undefined {
+  const events = log.map((entry) => entry.replace(DAY, ''));
+  const line = events.findLastIndex((event) => event.startsWith(SENT));
+  const isAfterOther = events
+    .slice(0, Math.max(0, line))
+    .some((event) => [SENT, ...FORM_WENT].some((start) => event.startsWith(start)));
+  if (!isAfterOther || events[line + 1]?.startsWith(REPLY) !== true) return undefined;
+  const { day } = readHistoryLine(log[line] ?? '');
+  // The same reply can have put the text for a form there.
+  const text = via === 'email' ? body : emailBody;
+  const isKnown = to !== undefined && subject !== undefined && text !== undefined;
+  return {
+    line,
+    ...(day === undefined ? {} : { day }),
+    ...(isKnown ? { letter: { to, subject, text } } : {}),
+  };
 }
 
 /** Each is true only when it is certain. */

@@ -349,6 +349,12 @@ export interface UpstreamRequest {
    */
   readonly replyLines?: readonly ReplyLogLine[];
   /**
+   * The newest line that says that the letter went, when something had gone before and a reply stands right
+   * behind it. Upstream writes both when a reply comes while the letter waits to go again. It writes the same
+   * when the letter went and a reply came next, so only who knows what was done can tell the two apart.
+   */
+  readonly perhapsNotSent?: PerhapsNotSent;
+  /**
    * Somebody said before that the form of this request demands an identity document. To say it a second time
    * can make upstream write a final notice, as if the company had asked twice.
    */
@@ -363,6 +369,15 @@ export interface UpstreamRequest {
   readonly bouncedTo?: string;
   /** The mail server refused a letter of this request. It goes last the next time. */
   readonly sendRefused: boolean;
+}
+
+export interface PerhapsNotSent {
+  /** Its place in `log`. */
+  readonly line: number;
+  /** Such as `2026-12-29`. Left out when the line does not say it. */
+  readonly day?: string;
+  /** The letter and the address of the company, as they are now. Left out when upstream has it no more. */
+  readonly letter?: Pick<WaitingLetter, 'to' | 'subject' | 'text'>;
 }
 
 export interface ReplyLogLine {

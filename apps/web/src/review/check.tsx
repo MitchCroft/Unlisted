@@ -48,6 +48,7 @@ import { LetterPane } from './letter-pane.js';
 import { OutcomeList, OutcomePane } from './outcome.js';
 import {
   asideIn,
+  canBeLeftOut,
   identityOf,
   planOf,
   rewordedIn,
@@ -760,6 +761,7 @@ function Whole(props: {
               // it is too late to choose.
               owner &&
               !saving &&
+              canBeLeftOut(letter) &&
               (letter.didNotWork !== 'set-aside' || isAside.has(identityOf(letter)))
                 ? () => {
                     if (isAside.has(identityOf(letter))) putAside(letter, false);

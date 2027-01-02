@@ -39,7 +39,7 @@ import type {
   WaitingForm,
   WaitingLetter,
 } from '@unlisted/core';
-import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
+import type { AuditDetails, AuthProviderKind, Settings, StoredNotSent } from './types.js';
 
 /**
  * The SQLite schema for the entities in docs/design.md (Data model and isolation). Keep it in step
@@ -500,7 +500,7 @@ export const requestView = sqliteTable(
     byHandOnly: flag('by_hand_only').notNull().default(false),
     lastEvent: text('last_event'),
     /**
-     * A list does not read these five. They are the last ones, because SQLite reads a row only as far
+     * A list does not read these seven. They are the last ones, because SQLite reads a row only as far
      * as it has to.
      */
     theirRef: text('their_ref'),
@@ -509,6 +509,8 @@ export const requestView = sqliteTable(
     log: json('log').$type<readonly string[]>().notNull().default([]),
     /** The `Message-ID` of the newest letter that upstream sent. */
     lastLetterId: text('last_letter_id'),
+    /** `LetterNotSent`: its letter was taken for one that went. Nothing else says so. */
+    notSent: json('not_sent').$type<StoredNotSent>(),
     /** Tells whether the reference, `sent_at` and `log` are still what was saved. */
     checksum: text('checksum').notNull().default(''),
   },

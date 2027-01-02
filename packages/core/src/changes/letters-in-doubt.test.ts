@@ -8,6 +8,7 @@ import {
   asUpstream,
   sendingWorld,
   nobodyIsTold,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { Events } from '../events/raise-events.js';
@@ -63,6 +64,7 @@ async function around() {
 
   const start = () => {
     const readModel = new RequestReadModel({
+      jobs: noJobsKnown,
       gateway,
       repository: requests,
       sendings,

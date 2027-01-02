@@ -38,6 +38,7 @@ export function timelineOf(happened: Happened): TimelineEntry[] {
     ...inOrder(lettersOf(happened)),
     ...inOrder(formsOf(happened)),
     ...inOrder(leftOutOf(happened)),
+    ...inOrder(notSentOf(happened)),
     ...inOrder(
       replies.map((reply) => {
         const line = replyLine(reply, request.brokerName);
@@ -102,6 +103,11 @@ function lettersOf({ request, sent }: Happened): TimelineEntry[] {
 function leftOutOf({ reminderLeftOut }: Happened): TimelineEntry[] {
   if (reminderLeftOut === undefined) return [];
   return [{ kind: 'reminder-left-out', at: reminderLeftOut.since?.toISOString() }];
+}
+
+function notSentOf({ request: { notSent } }: Happened): TimelineEntry[] {
+  if (notSent === undefined) return [];
+  return [{ kind: 'letter-not-sent', at: notSent.at.toISOString(), to: notSent.letter?.to }];
 }
 
 /** Upstream keeps only the text of the newest form. */

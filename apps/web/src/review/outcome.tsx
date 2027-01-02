@@ -35,8 +35,10 @@ import {
   type IconName,
 } from '../ui/index.js';
 import {
+  canBeLeftOut,
   endingOf,
   hasTakenAnother,
+  identityOf,
   kindTexts,
   onlyCounted,
   planOf,
@@ -264,6 +266,7 @@ export function OutcomePane(props: {
         letters={refusedWhenAsked}
         title={texts.askedMany(refusedWhenAsked.length)}
         text={texts.askedManyText}
+        waiting={list.letters}
         canSetAside={canAsk}
         onChanged={props.onChanged}
       />
@@ -276,6 +279,7 @@ export function OutcomePane(props: {
             : texts.refusedMany(refused.length)
         }
         text={refused.length === 1 ? texts.refusedText : texts.refusedManyText}
+        waiting={list.letters}
         canSetAside={canAsk && refused.length > 1}
         onChanged={props.onChanged}
         {...(refused.length === 1
@@ -531,25 +535,35 @@ function NotTaken(props: {
   readonly title: string;
   readonly text: string;
   readonly canSetAside: boolean;
+  /** They say which of them cannot be set aside. */
+  readonly waiting: LettersToCheck['letters'];
   readonly more?: ReactNode;
   readonly onChanged: () => Promise<unknown>;
 }): ReactElement {
-  const { personId, letters, title, text, canSetAside, more, onChanged } = props;
+  const { personId, letters, title, text, canSetAside, waiting, more, onChanged } = props;
+  const always = new Set(waiting.filter((letter) => !canBeLeftOut(letter)).map(identityOf));
+  const goAgain = letters.filter((letter) => always.has(identityOf(letter)));
+  const canGo = letters.filter((letter) => !always.has(identityOf(letter)));
   const { ask, last, question, saving } = useSetAside(personId, onChanged);
   return (
     <>
       {letters.length === 0 ? null : (
         <Card title={title}>
           <p>{text}</p>
+          {goAgain.length === 0 ? null : (
+            <p>
+              {texts.someGoAgain(goAgain.map(({ company }) => company).join(', '), goAgain.length)}
+            </p>
+          )}
           {more}
-          {canSetAside ? (
+          {canSetAside && canGo.length > 0 ? (
             <Button
               disabled={saving}
               onClick={() => {
-                ask(letters);
+                ask(canGo);
               }}
             >
-              {saving ? texts.settingAside : texts.asideAll(letters.length)}
+              {saving ? texts.settingAside : texts.asideAll(canGo.length)}
             </Button>
           ) : null}
         </Card>

@@ -257,12 +257,13 @@ export function settledBy(
       if (request.bouncedTo !== undefined && storable(request.bouncedTo) === letter.to) {
         return 'not-delivered';
       }
-      const { sentLetter, state } = request;
+      const { perhapsNotSent, sentLetter, state } = request;
       const isIt =
         sentLetter !== undefined &&
         sentLetter !== 'unknown' &&
         storable(sentLetter.text) === letter.text;
-      return state !== 'draft' && isIt ? 'went' : undefined;
+      // When a reply came while it waited to go again, upstream notes that it went, and that says nothing.
+      return state !== 'draft' && isIt && perhapsNotSent === undefined ? 'went' : undefined;
     }
     // A refused address says nothing about a follow-up: it can be about another letter of the request, and
     // this one may have gone before. When a first letter goes, upstream also counts the follow-ups of its

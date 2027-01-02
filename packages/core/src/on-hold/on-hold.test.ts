@@ -7,6 +7,7 @@ import {
   messagesCast,
   messagesSetup,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it, vi } from 'vitest';
 import { asJobId, type PersonId } from '../ids.js';
@@ -61,6 +62,7 @@ async function world() {
   const start = () => {
     const runs = new RunRecords();
     const readModel = new RequestReadModel({
+      jobs: noJobsKnown,
       sendings: nothingInDoubt,
       gateway,
       repository: requests,

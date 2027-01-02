@@ -63,6 +63,7 @@ const {
   theirRef: _theirs,
   bouncedTo: _bounced,
   formText: _form,
+  notSent: _notSent,
   checksum: _checksum,
   ...SUMMARY
 } = DETAILS;

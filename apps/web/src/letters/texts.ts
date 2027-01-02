@@ -169,6 +169,13 @@ export const texts = {
   wentBeforeNoDay:
     'The same text went to this company before. If it goes again, they can get it twice.',
 
+  // Something went to this company before, and this goes to their new address
+  goesAgainTitle: 'This letter goes again, to a new address',
+  goesAgain: (company: string, day: string, address: string) =>
+    `The request went to ${company} on ${day}. They have a new address since, and this letter goes there: ${address}.`,
+  goesAgainAlways:
+    'It cannot be set aside. When you send letters, this one goes too. If it must not go, send no letters for now.',
+
   // Somebody decided about it, that did not get done, and so it still waits
   didNotWork: {
     'set-aside': {

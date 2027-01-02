@@ -3,6 +3,7 @@ import {
   FakeRequestRepository,
   RecordingLogger,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it } from 'vitest';
 import { asJobId, asPersonId } from '../ids.js';
@@ -48,6 +49,7 @@ function world(repository: RequestRepository = new FakeRequestRepository()) {
     },
   };
   const model = new RequestReadModel({
+    jobs: noJobsKnown,
     sendings: nothingInDoubt,
     gateway,
     repository,
@@ -729,6 +731,7 @@ describe('[events] what a rebuild notes for the person', () => {
     it.put(both);
     const place = { ref: undefined, place: 'read_model.read_at' };
     const model = new RequestReadModel({
+      jobs: noJobsKnown,
       gateway: { readRecord: () => Promise.resolve(both) },
       sendings: nothingInDoubt,
       repository: {

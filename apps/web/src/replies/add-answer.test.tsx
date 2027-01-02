@@ -176,6 +176,23 @@ describe('[add-answer] [reply-classes] a letter that still waits', () => {
     expect(field()).toHaveValue(TEXT);
   });
 
+  it('does not say that they had nothing to answer, when the letter goes again to a new address', async () => {
+    const { sent } = await adding(0, (of) => {
+      const again = waitingLetter(0, { goesAgain: { at: '2026-12-04T10:00:00.000Z' } });
+      of.requests = of.requests.map((one) =>
+        one.ref === refOf(0) ? { ...one, waiting: [again] } : one,
+      );
+    });
+    await add();
+    expect(screen.getByRole('dialog')).toHaveTextContent('The request went to them before.');
+    expect(screen.getByRole('dialog')).not.toHaveTextContent('something that they got');
+    await answer('No, I did not');
+    expect(sent()).toHaveLength(1);
+    expect(pane()).toHaveTextContent('The letter to their new address still waits');
+    expect(pane()).not.toHaveTextContent('had nothing to answer');
+    expect(field()).toHaveValue(TEXT);
+  });
+
   it('can be the text of a form', async () => {
     const { sent } = await adding(2);
     await add();

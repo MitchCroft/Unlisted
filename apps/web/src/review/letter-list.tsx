@@ -35,6 +35,7 @@ export const LetterRows = memo(function LetterRows(props: {
     const undone = didNotWorkText(letter);
     if (undone !== undefined) return undone.end;
     if (seen !== undefined && !seen.has(identity)) return texts.isNew;
+    if (letter.goesAgain !== undefined) return texts.goesAgain;
     if (letter.wentAlready !== undefined) return texts.wentBefore;
     return notTaken.has(identity) ? texts.notTaken : undefined;
   };

@@ -162,6 +162,13 @@
       "when": 1798828916179,
       "tag": "0022_reply_texts_kept_for",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1798847755496,
+      "tag": "0023_letters_not_sent",
+      "breakpoints": true
     }
   ]
 }

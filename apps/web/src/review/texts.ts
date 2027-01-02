@@ -57,6 +57,7 @@ export const texts = {
   isAside: 'Set aside',
   isReworded: 'Set aside, new text',
   isNew: 'New since you looked',
+  goesAgain: 'Goes again',
   wentBefore: 'Went before',
   notTaken: 'Not taken last time',
   byHand: 'You send these yourself',
@@ -188,6 +189,10 @@ export const texts = {
   whatAside: 'What you set aside',
   moreAside: (count: number) =>
     `${letters(count)} more ${count === 1 ? 'is' : 'are'} set aside too.`,
+  toNewAddress: (name: string, address: string) =>
+    `The request went to ${name} before. This letter goes to their new address, ${address}.`,
+  moreNewAddresses: (count: number) =>
+    `${letters(count)} more ${count === 1 ? 'goes' : 'go'} to the new address of a company to which the request went before.`,
   perhapsTwice: 'Perhaps twice',
   twice: (name: string, day: string | undefined) =>
     `The same text went to ${name} ${day === undefined ? 'before' : `on ${day}`}.`,
@@ -391,6 +396,8 @@ export const texts = {
       : `The mail server refuses ${String(count)} companies`,
   askedManyText:
     'It was asked about them before anything went. Their letters still wait. If these companies are really gone, set their letters aside, and the others can go. Unlisted leaves these companies out then.',
+  someGoAgain: (names: string, count: number) =>
+    `The ${count === 1 ? 'letter' : 'letters'} to ${names} ${count === 1 ? 'goes' : 'go'} again to a new address, and cannot be set aside.`,
   seeLetter: 'See the letter',
   asideAll: (count: number) => (count === 1 ? 'Set it aside…' : `Set all ${String(count)} aside…`),
   asideAllTitle: (count: number) => `Set aside ${letters(count)}?`,

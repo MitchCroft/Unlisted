@@ -824,6 +824,7 @@ export function composeWorker(needs: WorkerNeeds): JobParts {
     gateway,
     repository: requests,
     sendings,
+    jobs: repositories.jobRepository,
     clock,
     logger,
   });

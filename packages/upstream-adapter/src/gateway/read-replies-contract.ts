@@ -55,6 +55,7 @@ export function describeReadRepliesContract(create: CreateGatewayHarness): void 
         { ref: first.ref, to: 'dpo@alpha.example.org' },
         { ref: second.ref },
       ]);
+      expect(await requestIn(harness, first.ref)).not.toHaveProperty('perhapsNotSent');
     });
 
     it('says which letter was only taken for one that went, because another mail came', async (test) => {
@@ -73,6 +74,16 @@ export function describeReadRepliesContract(create: CreateGatewayHarness): void 
         takenAsSent: [first.ref],
       });
       expect((await gateway.readRecord(person)).waiting).toMatchObject([{ ref: second.ref }]);
+      const taken = await requestIn(harness, first.ref);
+      const { line, letter } = taken.perhapsNotSent ?? {};
+      expect(letter).toEqual({
+        to: 'dpo@alpha.example.org',
+        subject: first.subject,
+        text: first.text,
+      });
+      expect(taken.wentLines?.at(-1)).toEqual({ line, what: 'first-letter' });
+      expect(taken.replyLines?.at(-1)).toMatchObject({ line: (line ?? 0) + 1, kind: 'received' });
+      expect(taken.letterIds).toBeUndefined();
       expect(harness.delivered()).toEqual([]);
     });
 

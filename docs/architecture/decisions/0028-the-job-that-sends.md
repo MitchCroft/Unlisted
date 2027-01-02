@@ -30,7 +30,7 @@
 
 Each time, fewer letters go.
 
-- **One letter that cannot be left out keeps all others from going** (`not-set-aside`). The same if upstream says yes and still has it.
+- **One letter that cannot be left out keeps all others from going** (`not-set-aside`). The same if upstream says yes and still has it. A first letter that goes again to a new address is always such a one, so an approval that sets it aside is refused before there is a job (#266).
 - **Going back to fewer companies ends a send that is on its way,** although all that is left may be for companies that are still chosen (`not-chosen`).
 - **A mailbox sends only while it is connected** ([0027](0027-connecting-a-mailbox.md)): what is saved now passed its test, and its password can be read and was not refused. For the job every other one counts as changed (`mailbox-changed`). It is decided from the same read that opens the password. An approval asks the same and says `mailbox-not-ready`. If the mail server refuses the password in a send, that is kept, and nothing uses the mailbox before somebody has typed one in and it has passed a test.
 - **What somebody approved whose account an admin disabled does not go.** The access check refuses a disabled account everything, so the job does not even start (`not-allowed`). A send that is on its way ends at the next look, before the next batch. What had not gone still waits as it was. It goes only when the account is enabled again **and** somebody approves it again: nothing goes by itself. Since #78 this is asked in the access check alone, for every job.

@@ -160,11 +160,22 @@ export type TimelineEntry =
   | { readonly kind: 'letter'; readonly at: IsoTime | undefined; readonly letter: SentLetterAnswer }
   /** The person submitted it. The text is what they were given to paste, if it is kept. */
   | { readonly kind: 'form'; readonly at: IsoTime | undefined; readonly text: string | undefined }
-  | { readonly kind: 'reply'; readonly at: IsoTime; readonly reply: ReplyLine };
+  | { readonly kind: 'reply'; readonly at: IsoTime; readonly reply: ReplyLine }
+  /** The same as `RequestAnswer.notSent`. */
+  | { readonly kind: 'letter-not-sent'; readonly at: IsoTime; readonly to: string | undefined };
 
 export interface RequestAnswer extends RequestLine {
   readonly timeline: readonly TimelineEntry[];
   readonly waiting: readonly WaitingLetterAnswer[];
+  /**
+   * A letter was to go again, to another address of the company, and did not: the company wrote again first, and
+   * the removal tool then counts the letter as sent. It does not wait any more, and it is not among the letters
+   * that went. Say so, and offer it to copy. Without `letter`, its text is not there any more.
+   */
+  readonly notSent?: {
+    readonly at: IsoTime;
+    readonly letter?: Pick<WaitingLetterAnswer, 'to' | 'subject' | 'text'>;
+  };
   /** Letters that are there and cannot be read. */
   readonly damagedLetters: number;
   readonly damagedReplies: number;

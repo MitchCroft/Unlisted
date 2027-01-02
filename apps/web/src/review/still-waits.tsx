@@ -5,7 +5,7 @@ import { texts as letterTexts } from '../letters/texts.js';
 import type { SentByHand } from '../letters/use-sent-by-hand.js';
 import { isOwner } from '../navigation/people.js';
 import { Button, Note } from '../ui/index.js';
-import { identityOf } from './plan.js';
+import { canBeLeftOut, identityOf } from './plan.js';
 import { texts } from './texts.js';
 import { NotSetAside, type SetAside } from './use-set-aside.js';
 
@@ -38,7 +38,7 @@ export function StillWaits(props: {
         {byHand.saving ? letterTexts.noting : letterTexts.iSentIt}
       </Button>
     )
-  ) : isOwner(person) ? (
+  ) : isOwner(person) && canBeLeftOut(letter) ? (
     <Button
       disabled={setAside.saving}
       onClick={() => {

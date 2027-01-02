@@ -5,6 +5,7 @@ import {
   type MailProblem,
   type OnHoldAnswer,
   type Stuck,
+  type WaitingLetterAnswer,
   type WhyNotSend,
 } from '@unlisted/core';
 import { StrictMode } from 'react';
@@ -22,12 +23,14 @@ import {
   BEN,
   NOW,
   ZOE,
+  day,
   mapped,
   nameOf,
   newPerson,
   onHold,
   refOf,
   run,
+  waitingLetter,
   type PersonWorld,
 } from './world.js';
 
@@ -60,6 +63,8 @@ import {
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
  * only so many more may go today.
  * With `answered`, the company of each reminder did answer, and nobody can tell what that means.
+ * With `again`, the fourth letter goes once more, to a new address, and the one that waits for the first company
+ * too. To `Quiet Example Lists` such a letter did not go.
  * With `undone`, the fourth letter was to be set aside and the fifth was sent by somebody, and that did not
  * work. `acting` shows such work that goes on. `behind` has details that the letters do not have yet, and
  * `behind=now` shows them being put in.
@@ -227,6 +232,21 @@ if (asked.has('answered') && zoe !== undefined) {
       ? { ...letter, answeredUnclearly: { at: '2026-12-12T10:00:00.000Z' } }
       : letter,
   );
+}
+if (asked.has('again') && zoe !== undefined) {
+  const again = (letter: WaitingLetterAnswer): WaitingLetterAnswer => ({
+    ...letter,
+    to: 'privacy@new-address.example.org',
+    goesAgain: { at: '2026-12-04T10:00:00.000Z' },
+  });
+  zoe.letters = zoe.letters.map((letter, at) => (at === 3 ? again(letter) : letter));
+  zoe.requests = zoe.requests.map((request, at) => {
+    if (at === 0) return { ...request, waiting: request.waiting.map(again) };
+    if (at !== 10) return request;
+    const notSent = { at: day(20), letter: again(waitingLetter(at)) };
+    const lost = { kind: 'letter-not-sent', at: notSent.at, to: notSent.letter.to } as const;
+    return { ...request, notSent, timeline: [...request.timeline, lost] };
+  });
 }
 if (asked.has('undone') && zoe !== undefined) {
   const [aside, sent] = zoe.letters.slice(3, 5);

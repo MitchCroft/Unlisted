@@ -10,7 +10,7 @@ import {
   type StoredRequests,
   type UpstreamRecord,
 } from '@unlisted/core';
-import { FakeClock, RecordingLogger, nothingInDoubt } from '@unlisted/testing';
+import { FakeClock, RecordingLogger, nothingInDoubt, noJobsKnown } from '@unlisted/testing';
 import Database from 'better-sqlite3';
 import { eq, sql, type SQL } from 'drizzle-orm';
 import { describe, expect, it, vi } from 'vitest';
@@ -55,6 +55,7 @@ async function withPeople(
 async function rebuild(database: SqliteAppDatabase, record: UpstreamRecord, person = ann) {
   const logger = new RecordingLogger();
   const model = new RequestReadModel({
+    jobs: noJobsKnown,
     sendings: nothingInDoubt,
     gateway: { readRecord: () => Promise.resolve(record) },
     repository: createRequestRepository(database),
@@ -126,6 +127,16 @@ describe.each(testDatabases())('[read-model] requests stored in %s', (name, open
   it.each([
     ['a history that is no list', { log: sql`'{"marker": 5}'` }, 'request_view.log'],
     ['a history that is no text', { log: sql`'[5]'` }, 'request_view.log'],
+    [
+      'a letter that did not go, without a time',
+      { notSent: sql`'{"line": 1, "at": "marker"}'` },
+      'request_view.not_sent',
+    ],
+    [
+      'a letter that did not go, without its text',
+      { notSent: sql`'{"line": 1, "at": "2026-12-20T09:00:00.000Z", "letter": {"to": "marker"}}'` },
+      'request_view.not_sent',
+    ],
     ['a way that the app does not know', { via: sql`'marker'` }, 'request_view.via'],
     ['an answer that the app does not know', { answer: sql`'toString'` }, 'request_view.answer'],
   ])('say where %s is, and are written again', async (_case, damage, place) => {

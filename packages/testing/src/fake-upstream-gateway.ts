@@ -17,6 +17,7 @@ import {
   type MailboxLogin,
   type MailProblem,
   type PastedReply,
+  type PerhapsNotSent,
   type PersonFolders,
   type PersonId,
   type PersonProfile,
@@ -617,6 +618,8 @@ interface FakeRequest {
   answer?: Extract<AnswerProgress, 'sent' | 'set_aside'>;
   readonly log: string[];
   readonly wentLines: WentLine[];
+  /** The day of the newest line for its letter or form. */
+  wentOn?: string;
   /** Of the letters that were mailed. */
   readonly letterIds: string[];
   /** The line of `log` for the demand that the person read in the form. No company wrote it. */
@@ -815,7 +818,7 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const request = requestOf(person, letter.ref);
   if (letter.followUp !== undefined) {
     takeFollowUp(person, letter, 'sent');
-    noteSent(request, letter.followUp);
+    noteSent(request, letter.followUp, now);
     if (letter.followUp === 'reminder')
       Object.assign(request, { remindedAt: now, reminderSent: true });
     if (letter.followUp.startsWith('answer-form_')) {
@@ -840,14 +843,16 @@ function markSent(person: FakePerson, letter: LetterId, now: Date): void {
   const isReminder = request.remindedAt !== undefined;
   if (isReminder) request.remindedAt = now;
   if (isReminder && request.via === 'form') request.reminderSent = true;
-  noteSent(request, undefined);
+  noteSent(request, undefined, now);
   request.state = 'sent';
   request.sentAt ??= now;
   request.dueAt = new Date(now.getTime() + (isReminder ? 14 : 30) * DAY);
 }
 
 /** In the history. Upstream has other words for it. */
-function noteSent({ log, wentLines }: FakeRequest, followUp: string | undefined): void {
+function noteSent(request: FakeRequest, followUp: string | undefined, now: Date): void {
+  const { log, wentLines } = request;
+  if (followUp === undefined) request.wentOn = now.toISOString().slice(0, 10);
   const what =
     followUp === undefined
       ? 'first-letter'
@@ -948,6 +953,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     const kind = /^Reply: (\w+)\.$/.exec(text)?.[1];
     return kind === undefined || line === request.saidAt ? [] : [{ line, kind }];
   });
+  const notSent = perhapsNotSent(request, addressOf(request));
   return {
     ref,
     brokerKey: broker.key,
@@ -958,6 +964,7 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     log: [...request.log],
     ...(request.wentLines.length === 0 ? {} : { wentLines: [...request.wentLines] }),
     ...(replyLines.length === 0 ? {} : { replyLines }),
+    ...(notSent === undefined ? {} : { perhapsNotSent: notSent }),
     ...(request.log.includes(FORM_DEMANDS_ID) ? { formDemandsId: true } : {}),
     ...(broker.email === undefined ? {} : { answersFrom: answersFrom(broker.email) }),
     ...(request.letterIds.length === 0 ? {} : { letterIds: [...request.letterIds] }),
@@ -974,6 +981,20 @@ function toRequest(person: FakePerson, request: FakeRequest): UpstreamRequest {
     ...(bouncedTo === undefined ? {} : { bouncedTo }),
     ...(via === 'form' ? { formText: request.text } : {}),
   };
+}
+
+/** The newest line for its letter, when one had gone before and a reply came right after it. */
+function perhapsNotSent(
+  { letterText, log, subject, text, via, wentLines, wentOn }: FakeRequest,
+  to: string | undefined,
+): PerhapsNotSent | undefined {
+  const lines = wentLines.filter(({ what }) => what === 'first-letter').map(({ line }) => line);
+  const line = lines.at(-1);
+  if (line === undefined || lines.length < 2 || wentOn === undefined) return undefined;
+  if (log[line + 1]?.startsWith('Reply: ') !== true) return undefined;
+  const written = via === 'email' ? text : letterText;
+  const isKnown = to !== undefined && written !== undefined;
+  return { line, day: wentOn, ...(isKnown ? { letter: { to, subject, text: written } } : {}) };
 }
 
 function answersFrom(address: string): AnswersFrom {

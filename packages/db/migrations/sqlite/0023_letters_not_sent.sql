@@ -1,0 +1,1 @@
+ALTER TABLE `request_view` ADD `not_sent` text;

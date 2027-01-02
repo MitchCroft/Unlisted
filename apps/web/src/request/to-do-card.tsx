@@ -82,9 +82,15 @@ export function ToDoCard(props: {
         return card(texts.identityTitle, text, send(texts.checkIt, pageOf.letters));
       }
       return card(
-        texts.letterReady[letter?.kind ?? 'other'],
+        letter?.goesAgain === undefined
+          ? texts.letterReady[letter?.kind ?? 'other']
+          : texts.againReady,
         (letter && didNotWorkText(letter)?.text(letter.company)) ??
-          (letter?.wentAlready === undefined ? texts.letterText : texts.wentAlready),
+          (letter?.goesAgain !== undefined
+            ? texts.goesAgain(letter.to)
+            : letter?.wentAlready === undefined
+              ? texts.letterText
+              : texts.wentAlready),
         <>
           {send(texts.checkIt, pageOf.letters)}
           {letter?.kind === 'reminder' || letter?.kind === 'final-notice' ? didAnswer : null}

@@ -99,7 +99,7 @@ export async function sendJob({ first = 3, answers = 0 }: Letters = {}): Promise
   const before = gateway.delivered.length;
 
   const readModel = new RequestReadModel({
-    ...{ gateway, repository: requests, sendings, clock, logger },
+    ...{ gateway, repository: requests, sendings, jobs, clock, logger },
   });
   await readModel.rebuild(zoe);
 

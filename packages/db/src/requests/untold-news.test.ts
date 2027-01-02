@@ -7,7 +7,13 @@ import {
   asPersonId,
   type RecordMark,
 } from '@unlisted/core';
-import { FakeClock, FakeTimers, RecordingLogger, nothingInDoubt } from '@unlisted/testing';
+import {
+  FakeClock,
+  FakeTimers,
+  RecordingLogger,
+  nothingInDoubt,
+  noJobsKnown,
+} from '@unlisted/testing';
 import { sql } from 'drizzle-orm';
 import { describe, expect, it } from 'vitest';
 import { createEventRepository } from '../notifications/index.js';
@@ -57,6 +63,7 @@ function process(database: SqliteAppDatabase, record: typeof DRAFTS, name: strin
   });
   const upToDate = new UpToDate({
     readModel: new RequestReadModel({
+      jobs: noJobsKnown,
       gateway: { readRecord: () => Promise.resolve(record) },
       repository,
       sendings: nothingInDoubt,

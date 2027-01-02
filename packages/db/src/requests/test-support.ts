@@ -17,6 +17,7 @@ import {
   asUpstream,
   nobodyIsTold,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 // By path, not by name: this package does not depend on these two, only these tests do.
 import { JobRunner, NodeTimers, type JobLimits } from '../../../jobs/src/index.js';
@@ -105,6 +106,7 @@ export function guardedJobs(
   const [runs, logger] = [new RunRecords(), new RecordingLogger()];
   const clock = new FakeClock(START);
   const readModel = new RequestReadModel({
+    jobs: noJobsKnown,
     sendings: nothingInDoubt,
     gateway,
     repository,

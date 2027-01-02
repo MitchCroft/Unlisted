@@ -42,7 +42,7 @@ import type {
   WaitingForm,
   WaitingLetter,
 } from '@unlisted/core';
-import type { AuditDetails, AuthProviderKind, Settings } from './types.js';
+import type { AuditDetails, AuthProviderKind, Settings, StoredNotSent } from './types.js';
 
 /**
  * The Postgres schema. It mirrors `sqlite.ts`, which carries the comments on each column; a test
@@ -413,6 +413,8 @@ export const requestView = pgTable(
     log: json('log').$type<readonly string[]>().notNull().default([]),
     /** The `Message-ID` of the newest letter that upstream sent. */
     lastLetterId: text('last_letter_id'),
+    /** `LetterNotSent`: its letter was taken for one that went. Nothing else says so. */
+    notSent: json('not_sent').$type<StoredNotSent>(),
     checksum: text('checksum').notNull().default(''),
   },
   (table) => [primaryKey({ name: 'request_view_pk', columns: [table.personId, table.requestRef] })],

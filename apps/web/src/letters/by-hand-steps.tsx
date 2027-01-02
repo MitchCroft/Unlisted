@@ -3,6 +3,7 @@ import type { WaitingLetterAnswer } from '@unlisted/core';
 import { longDay } from '../time/dates.js';
 import { Button, MailLink, Note, Steps, ToCopy } from '../ui/index.js';
 import { DidAnswer } from './did-answer.js';
+import { GoesAgain } from './goes-again.js';
 import { didNotWorkText } from './letters.js';
 import { texts } from './texts.js';
 import { useSentByHand } from './use-sent-by-hand.js';
@@ -23,7 +24,7 @@ export function ByHandSteps(props: {
 }): ReactElement {
   const { personId, letter, isAnswerHere = false, onSent, onChanged } = props;
   const { iSentIt, problem, saving } = useSentByHand({ personId, onSent, onChanged });
-  const { byHandOnly, subject, text, to, wentAlready } = letter;
+  const { byHandOnly, goesAgain, subject, text, to, wentAlready } = letter;
   const undone = didNotWorkText(letter);
 
   return (
@@ -32,11 +33,14 @@ export function ByHandSteps(props: {
         <Note kind="warning" title={undone.title}>
           <p>
             {undone.text(letter.company)}
-            {letter.didNotWork === 'set-aside' ? ` ${texts.doNotSend}` : null}
+            {letter.didNotWork === 'set-aside' && goesAgain === undefined
+              ? ` ${texts.doNotSend}`
+              : null}
           </p>
         </Note>
       )}
       <DidAnswer personId={personId} letter={letter} isAnswerHere={isAnswerHere} />
+      <GoesAgain letter={letter} />
       <Steps
         steps={[
           ...(byHandOnly ? [{ title: texts.look, children: <p>{texts.lookText}</p> }] : []),
@@ -44,7 +48,7 @@ export function ByHandSteps(props: {
             title: texts.sendIt,
             children: (
               <>
-                {wentAlready === undefined ? null : (
+                {wentAlready === undefined || goesAgain !== undefined ? null : (
                   <p>
                     <b>
                       {wentAlready.at === undefined

@@ -33,6 +33,19 @@ export const texts = {
   detailsText: 'An answer is written. Look at what it says about the person before it goes.',
   wentAlready:
     'The same text went to this company before. If it goes again, they can get it twice.',
+  againReady: 'The letter to their new address is ready',
+  goesAgain: (address: string) =>
+    `The request went to them before, and they have a new address since. When letters go, this one goes there: ${address}.`,
+  notSentTitle: 'The letter to their new address did not go',
+  notSentText: (company: string) =>
+    `${company} wrote again before it went. The tool that Unlisted uses counts it as sent since then, so it does not go any more.`,
+  notSentCopy:
+    'You can copy it, and send it from your own mailbox if you still want to. Unlisted does not notice that.',
+  notSentGone: 'Its text is not there any more.',
+  openMail: 'Open it in your mail program',
+  copyLetter: 'Copy the letter',
+  address: 'Address',
+  letter: 'Letter',
   checkIt: 'Check it and send',
   onlyOwnerSends: (name: string) => `Only whoever added ${name} can send it.`,
   byHandTitle: 'Send this letter yourself',
@@ -184,6 +197,8 @@ export const texts = {
     'final-notice': 'A final notice is written',
     other: 'A letter is written',
   } satisfies Record<LetterKind, string>,
+  againWaits: 'The letter to their new address is written',
+  againNotSent: 'The letter to their new address did not go',
   waits: 'It has not gone yet.',
   nothingYet: 'Nothing has gone to this company yet.',
   to: (address: string) => `To ${address}`,

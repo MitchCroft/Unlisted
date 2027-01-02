@@ -12,6 +12,7 @@ import {
   FakeRequestRepository,
   nothingInDoubt,
   RecordingLogger,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
@@ -56,6 +57,7 @@ describe.skipIf(upstreamDirectory === undefined)(
       };
       const logger = new RecordingLogger();
       const model = new RequestReadModel({
+        jobs: noJobsKnown,
         sendings: nothingInDoubt,
         gateway: { readRecord },
         repository: new FakeRequestRepository(),

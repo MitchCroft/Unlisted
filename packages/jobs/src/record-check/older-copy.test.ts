@@ -29,6 +29,7 @@ import {
   SequentialIdGenerator,
   nobodyIsTold,
   nothingInDoubt,
+  noJobsKnown,
 } from '@unlisted/testing';
 import { describe, expect, it, onTestFinished } from 'vitest';
 // By path, not by name: this package does not depend on the other one, only this test does.
@@ -122,6 +123,7 @@ async function world(time?: FakeTimers) {
     timers,
   });
   const readModel = new RequestReadModel({
+    jobs: noJobsKnown,
     sendings: nothingInDoubt,
     gateway,
     repository: requests,

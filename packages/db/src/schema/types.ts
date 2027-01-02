@@ -1,3 +1,5 @@
+import type { LetterNotSent } from '@unlisted/core';
+
 /** Column types shared by the SQLite and Postgres schemas. */
 
 export type AuthProviderKind = 'local' | 'oidc';
@@ -6,3 +8,8 @@ export type AuthProviderKind = 'local' | 'oidc';
 export type Settings = Readonly<Record<string, unknown>>;
 
 export type { AuditDetails } from '@unlisted/core';
+
+/** `LetterNotSent` in JSON, which has no dates. */
+export interface StoredNotSent extends Omit<LetterNotSent, 'at'> {
+  readonly at: string;
+}

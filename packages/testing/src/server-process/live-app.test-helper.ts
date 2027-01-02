@@ -153,7 +153,9 @@ async function make(
     },
   };
   const clock = new SystemClock();
-  const readModel = new RequestReadModel({ gateway, repository, sendings, clock, logger });
+  const readModel = new RequestReadModel({
+    ...{ gateway, repository, sendings, jobs: repositories.jobRepository, clock, logger },
+  });
   const check = new RecordCheck({
     ...{ gateway, repository, readModel, jobs: openJobs, folderDetails },
     ...{ runs: new RunRecords(), logger, clock, ids: { newId: randomUUID }, holds: nobodyIsTold },

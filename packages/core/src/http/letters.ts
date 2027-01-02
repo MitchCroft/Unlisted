@@ -26,6 +26,12 @@ export interface WaitingLetterAnswer
    */
   readonly wentAlready: { readonly at: IsoTime | undefined } | undefined;
   /**
+   * Something went for this request before, and the company has another address since: that is `to`. So this
+   * letter goes once more, to there, and "Send" takes it along. The removal tool cannot leave it out, and the
+   * server refuses to set it aside: offer no button for that, and say so. `at` is when that first one went.
+   */
+  readonly goesAgain?: { readonly at: IsoTime };
+  /**
    * Somebody set it aside, or said "I sent this myself" (`mark-sent`), and that did not get done, so it still
    * waits. Say so, and offer the same again. "Send" takes it along. After `mark-sent`, it goes only with
    * `mayArriveTwice`, and the server asks for that (`may-arrive-twice`).

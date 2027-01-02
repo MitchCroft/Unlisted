@@ -163,7 +163,7 @@ export async function across(needs: Needs): Promise<Across> {
   });
   const gateway = { readRecord: () => needs.readRecord(home) };
   const readModel = new RequestReadModel({
-    ...{ gateway, repository: requests, sendings, clock, logger },
+    ...{ gateway, repository: requests, sendings, jobs, clock, logger },
   });
   const check = new RecordCheck({
     ...{ gateway, repository: requests, readModel, jobs: repositories.openJobs, folderDetails },

@@ -6,6 +6,7 @@ import type {
   RefusedLetter,
   SendingEnded,
   SendStop,
+  WaitingLetterAnswer,
   WhyNotSend,
 } from '@unlisted/core';
 import { WHAT_HAPPENED } from '../navigation/people.js';
@@ -299,6 +300,101 @@ describe('[review-approve] a reminder to a company that did answer', () => {
     await openApp(page(), pretend);
     await press('Send all 12 letters…');
     expect(screen.getByRole('dialog')).not.toHaveTextContent(/did answer/i);
+  });
+});
+
+describe('[review-approve] a letter that goes again, to a new address', () => {
+  const ADDRESS = 'privacy@new.example.org';
+  /** These went before, and their companies have another address since. */
+  const goingAgain = (companies: readonly string[], more: Partial<WaitingLetterAnswer> = {}) =>
+    withLetters(12, (of) => {
+      of.letters = of.letters.map((letter) =>
+        companies.includes(letter.company)
+          ? {
+              ...{ ...letter, to: ADDRESS, goesAgain: { at: '2026-12-04T10:00:00.000Z' } },
+              wentAlready: { at: '2026-12-04T10:00:00.000Z' },
+              ...more,
+            }
+          : letter,
+      );
+    });
+  const firstLetters = (of: PersonWorld) =>
+    of.letters.filter(({ kind }) => kind === 'first-letter');
+
+  it('says so in the list and beside the letter, and has no way to set it aside', async () => {
+    const { pretend } = goingAgain([COMPANY.first]);
+    await openApp(page(), pretend);
+    expect(rows(/^First letters/)[0]).toBe(`${COMPANY.first} Goes again`);
+    await follow(new RegExp(`^${COMPANY.first}`));
+    expect(main()).toHaveTextContent('This letter goes again, to a new address');
+    expect(main()).toHaveTextContent(
+      `The request went to ${COMPANY.first} on 4 December. They have a new address since, and this letter goes there: ${ADDRESS}.`,
+    );
+    expect(main()).toHaveTextContent(
+      'It cannot be set aside. When you send letters, this one goes',
+    );
+    // It is the other place that gets it.
+    expect(main()).not.toHaveTextContent('they can get it twice');
+    expect(screen.queryByRole('button', { name: /aside/i })).toBeNull();
+    await follow(new RegExp(`^${COMPANY.fifth}`));
+    expect(main()).not.toHaveTextContent(/goes again/);
+    expect(button('Set this one aside')).toBeEnabled();
+  });
+
+  it('offers no way either when somebody had set it aside before, and that did not work', async () => {
+    const { pretend } = goingAgain([COMPANY.first], { didNotWork: 'set-aside' });
+    await openApp(page(), pretend);
+    await follow(new RegExp(`^${COMPANY.first}`));
+    expect(main()).toHaveTextContent('It was not set aside');
+    expect(screen.queryByRole('button', { name: /aside/i })).toBeNull();
+  });
+
+  it('is named in the last question with its address, and not as news for the company', async () => {
+    const { pretend, of } = goingAgain([COMPANY.first]);
+    const app = await openApp(page(), pretend);
+    await press('Send all 12 letters…');
+    const question = screen.getByRole('dialog');
+    expect(question).toHaveTextContent(
+      `The request went to ${COMPANY.first} before. This letter goes to their new address, ${ADDRESS}.`,
+    );
+    expect(question).toHaveTextContent(
+      `${String(firstLetters(of).length - 1)} companies get these`,
+    );
+    expect(question).not.toHaveTextContent('Perhaps twice');
+    await answer(/^Send/);
+    expect(sentBody(app)?.letters).toHaveLength(12);
+    expect(sentBody(app)?.setAside).toEqual([]);
+  });
+
+  it('names five at most, and says how many more there are', async () => {
+    const { pretend, of } = withLetters();
+    const names = firstLetters(of).map(({ company }) => company);
+    const all = goingAgain(names.slice(0, 7));
+    await openApp(page(), all.pretend);
+    expect(pretend).toBeDefined();
+    await press('Send all 12 letters…');
+    const said = screen.getByRole('dialog').textContent;
+    expect(said.match(/This letter goes to their new address/g)).toHaveLength(5);
+    expect(said).toContain('2 letters more go to the new address of a company');
+  });
+
+  it('goes with the others when it was set aside here before it became one', async () => {
+    const { pretend, of } = withLetters();
+    const app = await openApp(page(), pretend);
+    await setAside(COMPANY.first);
+    expect(button('Send 11 letters…')).toBeEnabled();
+    of.letters = of.letters.map((letter) =>
+      letter.company === COMPANY.first
+        ? { ...letter, goesAgain: { at: '2026-12-04T10:00:00.000Z' } }
+        : letter,
+    );
+    await press('Send 11 letters…');
+    await answer(/^Send/);
+    // The server refused that, and the page has looked again.
+    expect(sends(app)).toBe(1);
+    expect(of.sending.state).toBe('none');
+    expect(rows(/^First letters/)[0]).toBe(`${COMPANY.first} Goes again`);
+    expect(button('Send all 12 letters…')).toBeEnabled();
   });
 });
 
@@ -1828,6 +1924,27 @@ describe('[send-result] what came of them', () => {
     expect((change?.body as { letters: readonly unknown[] }).letters).toHaveLength(3);
     expect(of.letters).toEqual([]);
     expect(main()).toHaveTextContent('They are set aside.');
+  });
+
+  it('sets only those aside that can be, when the mail server refused one that goes again', async () => {
+    const { app, of } = await ended(refusedLast(3), (one) => {
+      // Of the three that are refused.
+      const again = one.letters.at(-1)?.ref;
+      one.letters = one.letters.map((letter) =>
+        letter.ref === again
+          ? { ...letter, goesAgain: { at: '2026-12-04T10:00:00.000Z' } }
+          : letter,
+      );
+    });
+    const name = of.letters.at(-1)?.company ?? 'none';
+    expect(main()).toHaveTextContent(
+      `The letter to ${name} goes again to a new address, and cannot be set aside.`,
+    );
+    await press('Set all 2 aside…');
+    await answer('Set aside 2 letters');
+    await later();
+    expect((app.changes().at(-1)?.body as { letters: readonly unknown[] }).letters).toHaveLength(2);
+    expect(of.letters.map(({ company }) => company)).toEqual([name]);
   });
 
   it('offers it also when the mail server took another company, and does not blame the address of the person', async () => {

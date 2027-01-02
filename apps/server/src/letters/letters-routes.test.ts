@@ -124,6 +124,19 @@ describe('[review-approve] the letters that wait', () => {
     ]);
   });
 
+  it('say which of them goes again, because something went for its request before', async () => {
+    const it = await ready();
+    // A reminder is another letter than the one that went.
+    await store(it, LETTERS, { changed: [request('2', { sentAt: at(4) })] });
+    const { letters } = await page(it);
+    expect(letters.map(({ goesAgain }) => goesAgain)).toEqual([
+      undefined,
+      undefined,
+      { at: at(4).toISOString() },
+      undefined,
+    ]);
+  });
+
   it('are counted and stop everything when one cannot be read', async () => {
     const it = await ready();
     const before = await page(it);
@@ -1145,6 +1158,22 @@ describe('[review-approve] [manual-send] setting aside, and "I sent this myself"
       }
     }
     expect(it.jobRepository.queued).toEqual([]);
+  });
+
+  it('is refused for a letter that goes again, because the tool would send it all the same', async () => {
+    const it = await ready();
+    await store(it, LETTERS, { changed: [request('2', { sentAt: at(4) })] });
+    const shown = await page(it);
+    const [, first, again] = shown.letters.map(named);
+    if (first === undefined || again === undefined) throw new Error('No letters');
+    expect(refusal(await setAside(it, [first, again]))).toEqual(refused('letters-changed'));
+    // Nor with a send, which would stop halfway.
+    const { letters } = approval(shown);
+    const without = letters.filter(({ fingerprint }) => fingerprint !== again.fingerprint);
+    const sent = await send(it, { ...approval(shown), letters: without, setAside: [again] });
+    expect(refusal(sent)).toEqual(refused('letters-changed'));
+    expect(it.jobRepository.queued).toEqual([]);
+    expect((await mark(it, again)).statusCode).toBe(200);
   });
 
   it('waits until a send is over, and until nothing is open', async () => {

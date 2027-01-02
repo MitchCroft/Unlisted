@@ -1,5 +1,10 @@
 import type { RequestRef } from '../ids.js';
-import type { ReplyLogLine, UpstreamRecord, UpstreamRequest } from '../ports/upstream.js';
+import type {
+  PerhapsNotSent,
+  ReplyLogLine,
+  UpstreamRecord,
+  UpstreamRequest,
+} from '../ports/upstream.js';
 import type { KeptLetter, KnownRequest } from './request.js';
 import { storable, storedLetter } from './stored-text.js';
 
@@ -13,6 +18,8 @@ export interface ReadRequests {
   readonly went: ReadonlyMap<RequestRef, WhatWent>;
   /** What tells which replies came. It is only compared, and not stored here. */
   readonly replied: ReadonlyMap<RequestRef, readonly ReplyLogLine[]>;
+  /** The letters that may only have been taken for sent. `withNotSent` finds out. */
+  readonly perhapsNotSent: ReadonlyMap<RequestRef, PerhapsNotSent>;
 }
 
 export type WhatWent = Required<Pick<UpstreamRequest, 'letterIds' | 'wentLines'>>;
@@ -48,8 +55,24 @@ export function fromRecord({ requests, waiting }: UpstreamRecord): ReadRequests 
       ]),
     ),
     replied: new Map(requests.map(({ ref, replyLines = [] }) => [ref, replyLines])),
+    perhapsNotSent: new Map(
+      requests.flatMap(({ ref, perhapsNotSent }) =>
+        perhapsNotSent === undefined ? [] : [[ref, storableOf(perhapsNotSent)] as const],
+      ),
+    ),
   };
 }
+
+const storableOf = ({ letter, ...rest }: PerhapsNotSent): PerhapsNotSent => ({
+  ...rest,
+  ...(letter && {
+    letter: {
+      to: storable(letter.to),
+      subject: storable(letter.subject),
+      text: storable(letter.text),
+    },
+  }),
+});
 
 function knownRequest(request: UpstreamRequest, byHandOnly: boolean): KnownRequest {
   const log = request.log.map((line) => storable(line));
