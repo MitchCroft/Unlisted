@@ -37,6 +37,7 @@ type ReadRow = Pick<
   | 'startingSet'
   | 'workContacts'
   | 'status'
+  | 'sendsByHand'
 >;
 
 /**
@@ -318,6 +319,7 @@ export function toPerson({ person: row, consent, isTakenBack }: FoundRow): Perso
     profileVersion: row.profileVersion,
     consent: profile === undefined || consent === null ? undefined : toConsent(consent),
     isSetUp: row.status === SET_UP,
+    sendsByHand: row.sendsByHand,
   };
 }
 

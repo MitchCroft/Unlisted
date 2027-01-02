@@ -23,6 +23,7 @@ import {
   type KeptBackReminders,
   type KnownRequest,
   type LargeRecords,
+  type MailConnection,
   type Logger,
   type MailboxLookRepository,
   type People,
@@ -149,18 +150,20 @@ export class RequestAnswers {
     const open = openJobOf(jobs);
     // While a job is at work, nobody can say whether it leaves the folder as it should be.
     const hold = open === undefined ? await holdOf(personId) : undefined;
+    const person = found.ok ? found.person : undefined;
+    const [mailbox] = await this.parts.mailboxes.listMailConnections(personId);
     const answer = {
       readAt,
       ...summaryOf(lines),
       running: open && this.runAnswer(open),
-      stuck: hold ? 'on-hold' : await this.stuck(found.ok ? found.person : undefined, jobs),
+      stuck: hold ? 'on-hold' : await this.stuck(person, mailbox, jobs),
       hold,
       damaged,
       damagedReplies,
       // What cannot be read may have gone.
       canFindReplies:
-        (damaged > 0 || lines.some(({ sentAt }) => sentAt !== undefined)) &&
-        (await this.parts.mailboxes.listMailConnections(personId)).length > 0,
+        (damaged > 0 || lines.some(({ sentAt }) => sentAt !== undefined)) && mailbox !== undefined,
+      sendsByHand: mailbox === undefined && person?.sendsByHand === true,
       isHistoryLarge: this.parts.largeRecords.isLarge(personId),
     } as const;
     return { ok: true, answer };
@@ -407,6 +410,7 @@ export class RequestAnswers {
   /** Undefined for somebody whose details are damaged. The jobs are the newest first. */
   private async stuck(
     person: Person | undefined,
+    mailbox: MailConnection | undefined,
     jobs: readonly Job[],
   ): Promise<Stuck | undefined> {
     if (person?.profile === undefined) return 'no-details';
@@ -418,13 +422,12 @@ export class RequestAnswers {
     if (inDoubt.some(({ state, jobId }) => state !== 'to-mark' && !atWork.has(jobId))) {
       return 'open-question';
     }
-    return this.mailboxProblem(person.id);
+    if (mailbox !== undefined) return this.mailboxProblem(mailbox);
+    return person.sendsByHand ? undefined : 'no-mailbox';
   }
 
-  private async mailboxProblem(personId: PersonId): Promise<Stuck | undefined> {
-    const [mailbox] = await this.parts.mailboxes.listMailConnections(personId);
-    if (mailbox === undefined) return 'no-mailbox';
-    const { secretState, settings, lastTest } = mailbox;
+  private async mailboxProblem(mailbox: MailConnection): Promise<Stuck | undefined> {
+    const { personId, secretState, settings, lastTest } = mailbox;
     if (secretState !== 'stored' || !checkMailSettings(settings).ok) return 'reconnect-mailbox';
     // A job whose password was refused is noted there too.
     const test = readMailTest(lastTest);

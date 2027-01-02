@@ -13,6 +13,7 @@ import {
   keepFirstMigrations,
   readJournal,
   seedOldAccounts,
+  seedOldPeople,
   seedPerson,
   sharedPostgres,
   withTempFolder,
@@ -88,11 +89,11 @@ describe.each(
         );
         const openIt = await databaseIn(folder);
         const first = await openIt(older);
-        // With the columns that accounts had then.
+        // With the columns that accounts and people had then.
         const owners = [...new Set(CONTRACT_PEOPLE.map(([, owner]) => owner))];
         await run(first, dialect, seedOldAccounts(owners, dialect));
         const people = CONTRACT_PEOPLE.map(([id, owner]) => seedPerson(id, owner));
-        await first.db.insert(first.schema.person).values(people);
+        await run(first, dialect, seedOldPeople(people));
         await run(
           first,
           dialect,

@@ -154,6 +154,7 @@ export async function world(): Promise<World> {
       ids,
       logger,
     }),
+    repository: people,
     store,
     mailServers: new MailServerCheck({ names, allowed, timers, logger }),
     openJobs,

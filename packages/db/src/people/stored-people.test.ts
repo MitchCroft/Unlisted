@@ -20,8 +20,11 @@ import {
   connectPglite,
   keepFirstMigrations,
   openTestSqlite,
+  readJournal,
   seedAccounts,
   seedOldAccounts,
+  seedOldPeople,
+  seedPerson,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
@@ -756,6 +759,7 @@ describe.each([
           profileVersion: 0,
           consent: undefined,
           isSetUp: false,
+          sendsByHand: false,
         });
         expect(await repository.listWithoutFolder()).toEqual([old]);
         const [row] = await database.db.select().from(database.schema.person);
@@ -795,6 +799,50 @@ describe.each([
           }
           await empty.close();
         });
+      });
+    });
+  },
+);
+
+const { entries } = await readJournal(migrationsFolderFor('sqlite'));
+/** How many migrations there were before the app remembered who sends every letter by hand. */
+const BEFORE_BY_HAND = entries.findIndex(({ tag }) => tag.endsWith('_sends_by_hand'));
+
+describe.each([
+  ['sqlite', sqliteIn],
+  ['postgres', postgresIn],
+] as const)(
+  '[migrations] [mailbox] people from before the app remembered who sends by hand, on %s',
+  (dialect, databaseIn) => {
+    it('have chosen nothing, also when they finished the set-up and have no mailbox', async () => {
+      await withTempFolder(async (folder) => {
+        const older = join(folder, 'older-migrations');
+        await cp(migrationsFolderFor(dialect), older, { recursive: true });
+        await keepFirstMigrations(older, BEFORE_BY_HAND);
+        const { open, run } = await databaseIn(folder);
+        const first = await open(older);
+        await run(first, seedOldAccounts([owner], dialect));
+        // One finished it without a mailbox, or took it away since: nothing that is stored says which.
+        const people = [ann, ben].map((id) => seedPerson(id, owner));
+        await run(
+          first,
+          seedOldPeople(
+            people.map((each, at) => (at === 0 ? { ...each, status: 'set-up' } : each)),
+          ),
+        );
+        if (dialect === 'sqlite') await first.close();
+
+        const database = await open();
+        const repository = createPersonRepository(database);
+        expect(await repository.find(ann)).toMatchObject({ isSetUp: true, sendsByHand: false });
+        expect(await repository.find(ben)).toMatchObject({ isSetUp: false, sendsByHand: false });
+        expect(await repository.rememberByHand(ann, true)).toBe(true);
+        expect((await repository.find(ann))?.sendsByHand).toBe(true);
+        expect((await repository.find(ben))?.sendsByHand).toBe(false);
+        // The version of the app from before refuses it, as any newer database.
+        if (dialect === 'sqlite') await database.close();
+        await expect(open(older)).rejects.toMatchObject({ problemCode: 'START-16' });
+        if (dialect === 'postgres') await database.close();
       });
     });
   },

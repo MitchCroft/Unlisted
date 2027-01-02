@@ -124,6 +124,8 @@ export interface PersonRepository {
   putInPlace(personId: PersonId, basedOn: number, place: string): Promise<boolean>;
   /** Keeps that the set-up is finished (`Person.isSetUp`). False when there is no such person. */
   noteSetUpFinished(personId: PersonId): Promise<boolean>;
+  /** Keeps `Person.sendsByHand`. True only when it was the other one before. */
+  rememberByHand(personId: PersonId, sendsByHand: boolean): Promise<boolean>;
   /**
    * Adds a consent to the profile that has the version `basedOn`. False, with nothing saved, when there
    * is no such person or their profile has another version by now.

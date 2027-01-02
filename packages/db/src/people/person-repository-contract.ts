@@ -116,6 +116,7 @@ export function describePersonRepositoryContract(
           profileVersion: 1,
           consent: { ...consent, profileVersion: 1 },
           isSetUp: false,
+          sendsByHand: false,
         });
         expect(await harness.access.findOwner(ann)).toBe(owner);
       });
@@ -412,6 +413,23 @@ export function describePersonRepositoryContract(
         expect((await found(ann)).isSetUp).toBe(true);
         expect((await found(ben)).isSetUp).toBe(false);
         expect(await people.noteSetUpFinished(cleo)).toBe(false);
+      });
+
+      it('[mailbox] keeps that somebody sends every letter by hand, for one person, and says whether that is new', async () => {
+        const before = await found(ann);
+        expect(before.sendsByHand).toBe(false);
+        expect(await people.rememberByHand(ann, false)).toBe(false);
+        expect(await people.rememberByHand(ann, true)).toBe(true);
+        expect(await people.find(ann)).toEqual({ ...before, sendsByHand: true });
+        expect(await people.rememberByHand(ann, true)).toBe(false);
+        await people.changeSettings(ann, { startingSet: 'all' });
+        await people.changeProfile(ann, 1, { profile: { ...ANN, city: 'Perth' }, owner });
+        await people.noteSetUpFinished(ann);
+        expect((await found(ann)).sendsByHand).toBe(true);
+        expect((await found(ben)).sendsByHand).toBe(false);
+        expect(await people.rememberByHand(ann, false)).toBe(true);
+        expect((await found(ann)).sendsByHand).toBe(false);
+        expect(await people.rememberByHand(cleo, true)).toBe(false);
       });
 
       it('[onboarding] keeps whether sellers of work contacts are written to, and changes nothing else', async () => {
@@ -762,6 +780,7 @@ export function describePersonRepositoryContract(
             profileVersion: 3,
             consent: undefined,
             isSetUp: false,
+            sendsByHand: false,
           });
           expect(await people.listConsents(ann)).toHaveLength(2);
           expect(await harness.access.findOwner(ann)).toBe(owner);

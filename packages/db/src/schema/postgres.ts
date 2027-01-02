@@ -212,6 +212,7 @@ export const person = pgTable(
     reviewMode: text('review_mode').notNull(),
     autopilot: flag('autopilot').notNull().default(false),
     status: text('status').notNull(),
+    sendsByHand: flag('sends_by_hand').notNull().default(false),
     folderMadeAt: time('folder_made_at'),
     folderProfileVersion: integer('folder_profile_version'),
   },

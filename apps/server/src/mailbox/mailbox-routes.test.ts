@@ -126,6 +126,35 @@ describe('[mail-connection] the mailbox of a person over HTTP', () => {
   });
 });
 
+describe('[mailbox] the choice to send every letter by hand, over HTTP', () => {
+  const choose = (byHand: unknown, who = owner) =>
+    world.ask(who, 'PUT', `${URL}/by-hand`, { byHand });
+  const NONE = { state: 'none', test: { state: 'never' } };
+
+  it('is kept until somebody changes it or connects a mailbox', async () => {
+    const chosen = await choose(true);
+    expect([chosen.statusCode, chosen.json()]).toEqual([200, { ...NONE, sendsByHand: true }]);
+    expect(await show()).toEqual({ ...NONE, sendsByHand: true });
+    expect((await choose(false)).json()).toEqual(NONE);
+    await choose(true);
+    await save();
+    expect(await show()).not.toHaveProperty('sendsByHand');
+    expect(world.written().map(({ action, details }) => [action, details])).toEqual([
+      ['sending-by-hand-switched', { on: true }],
+      ['sending-by-hand-switched', { on: false }],
+      ['sending-by-hand-switched', { on: true }],
+      ['mailbox-connected', {}],
+    ]);
+  });
+
+  it('is only a yes or a no', async () => {
+    for (const other of [undefined, 'maybe', 3]) {
+      expect((await choose(other)).statusCode).toBe(400);
+    }
+    expect(await show()).toEqual(NONE);
+  });
+});
+
 describe('[isolation-rule-6] the password of a mailbox', () => {
   it('is in no answer, no line of the log, no job and no entry of the audit trail', async () => {
     const answers = [await save(), await save({ password: `${PASSWORD}-2` })];
@@ -231,6 +260,7 @@ describe('[isolation-rule-2] who may do what with a mailbox', () => {
     ['PUT', `${URL}/mailboxes`, { mailboxes: ['INBOX'] }],
     ['POST', `${URL}/test`, undefined],
     ['DELETE', URL, undefined],
+    ['PUT', `${URL}/by-hand`, { byHand: true }],
   ] as const;
 
   it.each(CHANGES)('only the owner: %s %s', async (method, url, body) => {
@@ -291,6 +321,34 @@ describe('[onboarding] finishing the set-up over HTTP', () => {
     const done = await finish(true, manager);
     expect([done.statusCode, done.json<PersonAnswer>()]).toMatchObject([200, { setUp: 'none' }]);
     expect(letters()).toHaveLength(1);
+  });
+
+  it('[mailbox] remembers that the owner sends by hand, and not when a helper finished it', async () => {
+    await agree();
+    await finish(true, manager);
+    expect(await show()).not.toHaveProperty('sendsByHand');
+
+    const other = await startWorld();
+    await other.addPerson();
+    await other.people.addConsent(ZOE, 1, { ...consent, givenFor: 'self' });
+    await other.ask(owner, 'POST', `/api/people/${ZOE}/set-up`, { byHand: true });
+    const answer = await other.ask(owner, 'GET', URL);
+    expect(answer.json()).toMatchObject({ state: 'none', sendsByHand: true });
+    expect(other.written().map(({ action }) => action)).toContain('sending-by-hand-switched');
+  });
+
+  it('[mailbox] does not ask for a mailbox once the owner has chosen to send by hand', async () => {
+    await agree();
+    await connect();
+    await world.ask(owner, 'DELETE', URL);
+    expect(await setUp()).toBe('reply-texts');
+    await world.ask(owner, 'PUT', `${URL}/by-hand`, { byHand: false });
+    expect(await setUp()).toBe('mailbox');
+  });
+
+  it('[mailbox] remembers nothing when the set-up does not end', async () => {
+    expect((await finish(true)).statusCode).toBe(409);
+    expect(await show()).not.toHaveProperty('sendsByHand');
   });
 
   it('does not count a test from before the mailbox was changed', async () => {

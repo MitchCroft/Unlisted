@@ -123,6 +123,7 @@ export const texts = {
     'open-question': 'First say what became of an earlier letter. Until then nothing can go.',
     'still-telling': 'Unlisted is still noting what became of a letter. Until then nothing can go.',
     'no-mailbox': 'No mailbox is connected, so Unlisted cannot send them.',
+    'sends-by-hand': 'You send every letter yourself.',
     'mailbox-not-ready': 'The mailbox has to pass its test first, so nothing can go now.',
     unreadable: 'Some letters cannot be read, so nothing can go now.',
     'folder-behind': 'The newest details are not in the letters yet, so nothing can go.',

@@ -192,7 +192,8 @@ export function CheckLetters(props: {
 /** What "Send" is about. All of them go together only when the day has room, and the app sends them. */
 function leadOf({ goes, stay }: Plan, count: number, whyNot: WhyNotSend | undefined): string {
   if (count === 1) return texts.leadOne;
-  if (whyNot === 'no-mailbox' || goes === 0) return texts.leadNone;
+  const hasMailbox = whyNot !== 'no-mailbox' && whyNot !== 'sends-by-hand';
+  if (!hasMailbox || goes === 0) return texts.leadNone;
   return goes === stay.length ? texts.lead : texts.leadSome;
 }
 

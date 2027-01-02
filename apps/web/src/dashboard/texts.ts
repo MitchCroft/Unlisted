@@ -151,6 +151,26 @@ export const texts = {
     },
   ],
 
+  // Without a mailbox, because somebody chose that
+  byHand: {
+    owner:
+      'You send every letter yourself. So Unlisted reads no replies, and writes no reminders by itself. When a company answers, add the answer to its request.',
+    others:
+      'Every letter is sent by hand here. So Unlisted reads no replies, and writes no reminders by itself.',
+    onlyOwner: (name: string) => `Only whoever added ${name} can change that.`,
+    change: 'Change how letters go',
+  },
+  stepsByHand: [
+    {
+      first: 'You check the letters.',
+      rest: 'They wait here. You send them from your own mail, and say here when they went.',
+    },
+    {
+      first: 'The companies answer.',
+      rest: 'Many take weeks. The answers come to your mail, and you add each of them to its request.',
+    },
+  ],
+
   // How the work goes
   soon: 'Unlisted is about to work on these requests',
   running: {

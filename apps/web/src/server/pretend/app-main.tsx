@@ -64,7 +64,7 @@ import {
  * With `damaged`, the reply to one of her requests cannot be read, no answer went to another one, and jobs say
  * what they brought. With `unfinished`, her set-up is not finished.
  * `mailbox=none` shows Zoe's set-up before there is one, and `mailbox=wrong-password`, or another problem,
- * lets each test of it end that way.
+ * lets each test of it end that way. With `by-hand`, she has none and chose to send every letter herself.
  * `helper=manage` or `helper=view` gives Ben 12 letters, and the account that right about him.
  * `letters=700` gives her so many letters to check. `ends` names what a send ends with, as in `ENDS`, and
  * `why` a reason why nothing can be sent. `going=6` shows a send that is on, with so many gone. With `left=4`,
@@ -181,6 +181,10 @@ if (mailbox !== null && zoe !== undefined) {
     const problemCode = mailProblemCode(problem);
     zoe.testEnds = { state: 'failed', at: NOW, about: 'sending', problem, problemCode };
   }
+}
+if (asked.has('by-hand') && zoe !== undefined) {
+  zoe.mailbox = newPerson(ZOE, '').mailbox;
+  zoe.sendsByHand = true;
 }
 const reasons = asked.get('on-hold');
 if (reasons !== null) {
