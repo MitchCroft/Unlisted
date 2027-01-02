@@ -337,6 +337,11 @@ describe('[action-cards] the form of a company, over HTTP', () => {
       isCertain: false,
       changed: [],
     });
+    // As long as the removal tool has other details, those to fill in are the old ones too.
+    await it.folderDetails.noteVersion(ZOE, 7);
+    const behind = { isCertain: false, changed: [], isBehind: true };
+    expect((await shown(it, '4')).form?.oldDetails).toEqual(behind);
+    expect(await change({ details, formText: '' })).toBeUndefined();
   });
 
   it('can be submitted, and reported, each with one job for two presses', async () => {

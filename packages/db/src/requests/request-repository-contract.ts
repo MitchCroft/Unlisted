@@ -121,6 +121,7 @@ const whole = (name: string): KnownRequest =>
         addresses: 'print 2',
         where: 'print 3',
         place: 'print 4',
+        letter: 'print 12',
         law: 'print 11',
       },
       texts: [

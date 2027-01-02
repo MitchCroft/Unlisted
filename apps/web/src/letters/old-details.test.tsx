@@ -26,7 +26,10 @@ afterEach(() => {
 
 const OLD: OldDetails = { isCertain: true, changed: ['name'] };
 const UNSURE: OldDetails = { isCertain: false, changed: [] };
+const BEHIND: OldDetails = { isCertain: false, changed: [], isBehind: true };
 const MARKED = 'Written with your old details';
+const MAY_BE = 'Perhaps written with your old details';
+const NOT_THERE_YET = 'the tool that Unlisted uses may not have the newest ones yet';
 const ANSWER = 'Amberfield People Search';
 const REMINDER = 'Birchfield Records';
 const OTHER = 'Cedarfield Directory';
@@ -119,6 +122,21 @@ describe('[review-approve] a letter that was written with the old details', () =
     expect(main()).not.toHaveTextContent('Set it aside if');
   });
 
+  it('names the law and the authority when those changed, and not where the person lives', async () => {
+    const { pretend } = letters({
+      [ANSWER]: { isCertain: true, changed: ['law'] },
+      [REMINDER]: { isCertain: true, changed: ['authority'] },
+    });
+    await openApp(toCheck, pretend);
+    for (const [company, what] of [
+      [ANSWER, 'the privacy law that counts for you'],
+      [REMINDER, 'the authority for a complaint'],
+    ]) {
+      await follow(new RegExp(`^${company ?? ''}`));
+      expect(main()).toHaveTextContent(`This has changed since it was written: ${what ?? ''}.`);
+    }
+  });
+
   it('goes as it is, after the last question has named it', async () => {
     const { pretend, of } = letters({ [ANSWER]: OLD, [REMINDER]: UNSURE, [OTHER]: UNSURE });
     await openApp(toCheck, pretend);
@@ -158,6 +176,46 @@ describe('[review-approve] a letter that was written with the old details', () =
     await openApp(`${toCheck}/by-hand/${refOf(1)}`, pretend);
     expect(main()).toHaveTextContent(MARKED);
     expect(main()).toHaveTextContent('You can correct it in your mail program before you send it.');
+  });
+});
+
+describe('[review-approve] a text while the newest details are not with the removal tool', () => {
+  it('may have the old ones, and whoever sends it from their own mail can correct it', async () => {
+    const { pretend } = zoeWith((of) => {
+      of.letters = [waitingLetter(1, { byHandOnly: true, oldDetails: BEHIND })];
+    });
+    await openApp(`${toCheck}/by-hand/${refOf(1)}`, pretend);
+    expect(main()).toHaveTextContent(MAY_BE);
+    expect(main()).toHaveTextContent(NOT_THERE_YET);
+    expect(main()).toHaveTextContent('You can correct it in your mail program before you send it.');
+    expect(main()).not.toHaveTextContent('Unlisted cannot tell');
+  });
+
+  it('may have them on the page of the company and in a form, and nobody is told to set it aside', async () => {
+    const { pretend, of } = request(4, () => ({
+      waiting: [waitingLetter(4, { kind: 'answer', followUp: 'answer-1', oldDetails: BEHIND })],
+    }));
+    of.requests = of.requests.map((one) =>
+      one.ref === refOf(2)
+        ? { ...one, form: one.form && { ...one.form, oldDetails: BEHIND } }
+        : one,
+    );
+    const { unmount } = await openApp(companyAt(4), pretend);
+    expect(main()).toHaveTextContent(NOT_THERE_YET);
+    expect(main()).not.toHaveTextContent('You can set it aside');
+    unmount();
+    await openApp(companyAt(2), pretend);
+    expect(main()).toHaveTextContent(NOT_THERE_YET);
+    expect(main()).toHaveTextContent('You can correct the text by hand');
+  });
+
+  it('says it beside the letter, and not once more in each line of the list', async () => {
+    const { pretend } = letters({ [REMINDER]: BEHIND });
+    await openApp(toCheck, pretend);
+    expect(row(REMINDER)).not.toContain('details');
+    await follow(new RegExp(`^${REMINDER}`));
+    expect(main()).toHaveTextContent(NOT_THERE_YET);
+    expect(main()).not.toHaveTextContent('Set it aside if');
   });
 });
 
@@ -249,6 +307,30 @@ describe('[review-approve] the page with the details', () => {
     await later();
     await later();
     expect(main()).toHaveTextContent(MARKED);
+  });
+
+  it('says right after "Save" that the letters may not have the newest details yet, until they have', async () => {
+    const { pretend, of } = zoeWith(() => undefined);
+    await openApp(setUp(), pretend);
+    const title = 'The newest details may not be in the letters yet';
+    expect(main()).not.toHaveTextContent(title);
+    const before = of.requests;
+    of.runs = [{ ...run('run-9', 'update_profile'), state: 'running' }];
+    of.requests = before.map((one, at) =>
+      at === 4 ? { ...one, waiting: [waitingLetter(4, { oldDetails: BEHIND })] } : one,
+    );
+    fireEvent.change(screen.getByLabelText('Full name'), { target: { value: 'Zoe Changed' } });
+    await press('Save');
+    expect(main()).toHaveTextContent(title);
+    expect(main()).toHaveTextContent(
+      'What waits for 1 company can still say what was there before',
+    );
+    expect(main()).not.toHaveTextContent(MAY_BE);
+    of.requests = before;
+    of.runs = [run('run-9', 'update_profile')];
+    await later();
+    await later();
+    expect(main()).not.toHaveTextContent(title);
   });
 
   it('speaks of the person where it is somebody else, and names ten companies at most', async () => {

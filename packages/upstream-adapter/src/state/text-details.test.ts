@@ -104,10 +104,27 @@ describe('[review-approve] with which details the texts of a request are written
     expect(changed({ email2: '' })).toEqual(['addresses']);
     expect(changed({ reply_only: true })).toEqual(['addresses']);
     expect(changed({ city: 'Hobart' })).toEqual(['where']);
-    expect(changed({ place: 'new_zealand' })).toEqual(['place']);
+    expect(changed({ place: 'new_zealand' })).toEqual(['place', 'letter']);
     expect(changed({}, { law: 'nz_privacy' })).toEqual(['law']);
     // Upstream leaves it out or saves nothing in it.
     expect(changed({ region: undefined })).toEqual([]);
+  });
+
+  it('says for another place whether the first letter is the same there', () => {
+    const at = (place: string) => read({ profile: { ...PROFILE, place } }).details?.now;
+    expect(at('sweden')?.place).not.toBe(at('eu')?.place);
+    expect(at('sweden')?.letter).toBe(at('eu')?.letter);
+    expect(at('spain')?.letter).not.toBe(at('eu')?.letter);
+    // In Paraguay it says something else from a day on, and in Hong Kong it is none of the ordinary ones.
+    for (const place of ['paraguay', 'hong_kong', 'atlantis']) {
+      expect(at(place)).not.toHaveProperty('letter');
+    }
+  });
+
+  it('is the name for a reminder on the page with the forms, also where the text for a form has none', () => {
+    const body = 'To the privacy contact at Serasa,\n\nI sent you a privacy request on 2026-11-01';
+    const request = { state: 'form', via: 'form', body };
+    expect(hasOf({ request, key: 'more-serasa' })).toEqual([['form', ['name']]]);
   });
 
   it('repeats none of them, and nothing of a text', () => {

@@ -2,6 +2,7 @@ import { networkInterfaces } from 'node:os';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { LIVE_TEST_LIMIT_MS, liveUpstreamDirectory } from '../live-upstream.test-helper.js';
 import { installUpstream, type Installation } from '../person.test-helper.js';
+import { firstLetterOf } from '../jurisdictions/jurisdictions.js';
 import { parseUpstreamRecord } from './record.js';
 
 // What `text-details.ts` says of each kind of text is a copy. This holds it against the pinned release.
@@ -14,7 +15,7 @@ const upstreamDirectory = liveUpstreamDirectory('the test of which details a tex
 /** Each text with the details of one person, and again with one of the details changed. */
 const TEXTS = `
 import json
-from fuck_data_brokers import laws, person, templates
+from fuck_data_brokers import laws, person, regions, templates
 BROKER = {'name': 'Alpha Synthetic', 'email': 'privacy@alpha.example.org'}
 BASE = {'name': 'Zoe Example', 'email': 'zoe@example.org', 'email2': 'z@example.net', 'city': 'Perth', 'region': 'Western Australia', 'country': 'Australia', 'place': 'australia'}
 CHANGES = {
@@ -40,11 +41,24 @@ def texts(profile, law):
         found['answer-' + kind] = templates.answer_letter(profile, BROKER, law, request, kind)
     return {name: json.dumps(text) for name, text in found.items()}
 
+def first_letters():
+    found = {}
+    for place, (_, law) in laws.PLACES.items():
+        if place not in regions.PLACES:
+            found[place] = json.dumps(templates.first_letter({**BASE, 'place': place}, BROKER, laws.applicable(law), 'req-1'))
+    return found
+
+def after_another_name():
+    request = {'ref': 'req-1', 'subject': templates.first_letter(BASE, BROKER, first, 'req-1')[0], 'sent_at': 1764580000, 'state': 'sent', 'answers': []}
+    return templates.reminder_letter({**BASE, **CHANGES['name']}, BROKER, first, request)
+
 first = laws.applicable(laws.PLACES['australia'][1])
 all_of_them = {name: texts({**BASE, **change}, first) for name, change in CHANGES.items()}
 all_of_them['law'] = texts(BASE, laws.applicable(laws.PLACES['new_zealand'][1]))
 print(json.dumps({
     'texts': all_of_them,
+    'firstLetters': first_letters(),
+    'afterAnotherName': after_another_name(),
     'namesNobody': [templates.form_text(BASE, first, 'req-1', key) for key in ('more-serasa', 'more-marknadsinformation-analys-mia-ab')],
 }))
 `;
@@ -105,6 +119,33 @@ describe.skipIf(upstreamDirectory === undefined)(
         expect([name, new Set(found)]).toEqual([name, new Set(expected)]);
       }
       expect(namesNobody.join('\n')).not.toContain('Zoe');
+    });
+
+    it('is the same first letter for two places exactly when upstream writes the same words there', async () => {
+      const { firstLetters } = (await upstream.ask(TEXTS)) as {
+        readonly firstLetters: Readonly<Record<string, string>>;
+      };
+      const places = Object.keys(firstLetters).filter(
+        (place) => firstLetterOf(place) !== undefined,
+      );
+      expect(places.length).toBeGreaterThan(70);
+      const sameAs = (letterOf: (place: string) => string | undefined) =>
+        places.map((place) => [
+          place,
+          places.filter((other) => letterOf(other) === letterOf(place)),
+        ]);
+      expect(sameAs(firstLetterOf)).toEqual(sameAs((place) => firstLetters[place]));
+    });
+
+    it('is the old name in the subject of a follow-up that is written after a change of the name', async () => {
+      const { afterAnotherName } = (await upstream.ask(TEXTS)) as {
+        readonly afterAnotherName: readonly [subject: string, text: string];
+      };
+      const [subject, text] = afterAnotherName;
+      expect(subject).toMatch(/^Re: .*Zoe Example/);
+      expect(subject).not.toContain('Zoe Newname');
+      expect(text).toContain('Zoe Newname');
+      expect(text).not.toContain('Zoe Example');
     });
   },
 );

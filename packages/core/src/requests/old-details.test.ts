@@ -27,10 +27,11 @@ const OLD: DetailPrints = {
   addresses: 'a',
   where: 'perth',
   place: 'australia',
+  letter: 'app',
   law: 'app',
 };
 const RENAMED: DetailPrints = { ...OLD, name: 'zoe-new' };
-const MOVED: DetailPrints = { ...OLD, place: 'hong_kong' };
+const MOVED: DetailPrints = { ...OLD, place: 'hong_kong', letter: 'pdpo' };
 
 const LETTER: TextDetails = {
   ...{ what: 'letter', text: 'letter' },
@@ -39,6 +40,9 @@ const LETTER: TextDetails = {
 const FORM: TextDetails = { what: 'form', text: 'form', has: ['name'] };
 const ANSWER: TextDetails = {
   ...{ what: 'follow-up', followUp: 'answer-wants_id', text: 'answer', has: ['name'] },
+};
+const NOTICE: TextDetails = {
+  ...{ what: 'follow-up', followUp: 'final-notice', text: 'notice', has: ['name', 'law'] },
 };
 const REMINDER: TextDetails = {
   ...{ what: 'follow-up', followUp: 'reminder', text: 'reminder', has: ['name'] },
@@ -107,7 +111,8 @@ async function world(first: UpstreamRequest = withTexts(draft('alpha'), OLD, LET
   };
   return {
     ...{ after, found, repository },
-    old: async (text: TextDetails, name?: string) => oldDetailsOf(await found(name), text),
+    old: async (text: TextDetails, name?: string, isBehind = false) =>
+      oldDetailsOf(await found(name), text, isBehind),
   };
 }
 
@@ -178,6 +183,67 @@ describe('[review-approve] a text that was written before the details changed', 
   });
 });
 
+describe('[review-approve] a letter after another choice for the place', () => {
+  const EU: DetailPrints = { ...OLD, place: 'eu', letter: 'gdpr', law: 'gdpr' };
+  const SWEDEN: DetailPrints = { ...EU, place: 'sweden', law: 'se_gdpr' };
+  const from = async (then: DetailPrints, now: DetailPrints) => {
+    const it = await world(withTexts(draft('alpha'), then, LETTER));
+    await it.after('read_replies', [one(then, LETTER, NOTICE)]);
+    await it.after('update_profile', [one(now, LETTER, NOTICE)]);
+    return { letter: await it.old(LETTER), notice: await it.old(NOTICE) };
+  };
+
+  it('is not old when its words would be the same, and a final notice names another authority', async () => {
+    expect(await from(EU, SWEDEN)).toEqual({
+      letter: undefined,
+      notice: { isCertain: true, changed: ['authority'] },
+    });
+  });
+
+  it('is old because of the law when it names another one, and not because of where they live', async () => {
+    const [other, own] = [
+      { ...OLD, place: 'us_other', letter: 'us_other' },
+      { ...OLD, place: 'oklahoma', letter: 'oklahoma' },
+    ];
+    expect(await from(other, own)).toEqual({
+      letter: { isCertain: true, changed: ['law'] },
+      notice: undefined,
+    });
+    expect((await from(OLD, { ...MOVED, where: 'kowloon' })).letter).toEqual({
+      isCertain: true,
+      changed: ['place', 'law'],
+    });
+  });
+
+  it('is never called old for sure when nobody knows whether its words would be the same', async () => {
+    const { letter: _, ...unclear } = { ...OLD, place: 'paraguay' };
+    const other = { ...OLD, place: 'other', letter: 'other' };
+    expect((await from(other, unclear)).letter).toEqual(NOBODY_KNOWS);
+    expect((await from(unclear, other)).letter).toEqual(NOBODY_KNOWS);
+    expect((await from(unclear, unclear)).letter).toBeUndefined();
+    // Something else of it is old for sure.
+    expect((await from(other, { ...unclear, name: 'zoe-new' })).letter).toEqual(SINCE_NAME);
+  });
+
+  it('is not old when only the removal tool has another letter for the same place', async () => {
+    expect((await from(OLD, { ...OLD, letter: 'of-a-newer-version' })).letter).toBeUndefined();
+  });
+});
+
+describe('[review-approve] a text while the newest details are not with the removal tool', () => {
+  it('may have old details, also one of which nothing went, and nobody says so for sure', async () => {
+    const BEHIND = { isCertain: false, changed: [], isBehind: true };
+    const it = await world();
+    expect(await it.old(LETTER, 'alpha', true)).toEqual(BEHIND);
+    expect(await it.old(LETTER, 'alpha', false)).toBeUndefined();
+    await it.after('read_replies', [one(OLD, LETTER, ANSWER)]);
+    await it.after('update_profile', [one(RENAMED, LETTER, ANSWER)]);
+    // The name can be the one from before again.
+    expect(await it.old(ANSWER, 'alpha', true)).toEqual(BEHIND);
+    expect(await it.old(ANSWER)).toEqual(SINCE_NAME);
+  });
+});
+
 describe('[review-approve] nobody says that a text has old details when that is not certain', () => {
   it('such as of one that was there before the app noted it', async () => {
     // Only the version from before notes nothing.
@@ -205,6 +271,17 @@ describe('[review-approve] nobody says that a text has old details when that is 
       acceptOlder: true,
     });
     expect(await it.old(ANSWER)).toEqual(NOBODY_KNOWS);
+  });
+
+  it('such as of one whose request is new when some of what is stored is damaged', async () => {
+    const it = await world();
+    const gamma = withTexts(draft('gamma'), OLD, LETTER);
+    await it.after('prepare', [one(OLD, LETTER), gamma]);
+    it.repository.damage(zoe, 'request', ref('alpha'));
+    const beta = withTexts(sent('beta'), OLD, ANSWER);
+    await it.after('read_replies', [one(OLD, LETTER), gamma, beta]);
+    // It can be the damaged one, and was there before then.
+    expect(await it.old(ANSWER, 'beta')).toEqual(NOBODY_KNOWS);
   });
 
   it('such as of a kind whose text may say nothing of it', async () => {
@@ -251,6 +328,14 @@ describe('[review-approve] an answer that the removal tool set aside after a mov
       await it.after(kind, aside(now));
       expect((await it.found()).details?.setAside).toBeUndefined();
     }
+  });
+
+  it('is not said any more once they live elsewhere again', async () => {
+    const it = await world();
+    await it.after('read_replies', [one(OLD, LETTER, ANSWER)], { waiting });
+    await it.after('update_profile', aside(MOVED));
+    await it.after('update_profile', aside(OLD));
+    expect((await it.found()).details?.setAside).toBeUndefined();
   });
 
   it('is not said any more when another answer waits', async () => {
