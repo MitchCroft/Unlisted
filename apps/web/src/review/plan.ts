@@ -130,10 +130,24 @@ export const onlyCounted = ({ saidToHaveGone = [] }: SendingEnded): readonly Sai
   saidToHaveGone.filter(({ said }) => said !== 'went');
 
 /**
+ * Whether the mail server took a company when it was asked, after it had refused others. Otherwise the send
+ * ends before any letter is tried.
+ */
+export const hasTakenAnother = ({
+  notDelivered,
+  refusedWhenAsked,
+  stopped,
+  went,
+}: SendingEnded): boolean =>
+  stopped?.why === 'addresses-refused' &&
+  refusedWhenAsked.length > 0 &&
+  notDelivered.length + went.length > 0;
+
+/**
  * How a send ended, in words. It says "went" only for those of which the server says so, and that the mail
  * server took every letter only when it took all that were to go.
  */
-export function endingOf(ended: SendingEnded): Ending {
+export function endingOf(ended: SendingEnded, tookAnother = hasTakenAnother(ended)): Ending {
   const { notDelivered, open, refused, refusedWhenAsked, stillWait, stopped, toTell } = ended;
   const counted = onlyCounted(ended).length;
   const went = ended.went.length - counted;
@@ -146,7 +160,7 @@ export function endingOf(ended: SendingEnded): Ending {
   const noTurn = Math.min(ended.hadNoTurn ?? 0, stillWait.length);
   const withTurn = all - noTurn;
   const didNotGo = waits - noTurn + notDelivered.length + elsewhere;
-  const reason = stopped && stopTextOf(stopped.why);
+  const reason = tookAnother ? texts.tookAnother : stopped && stopTextOf(stopped.why);
   // Without the number from the server, some can be missing.
   const serverTookAll = ended.of !== undefined && went === all && asSaid === 0;
   const nothingWent = ended.went.length === 0 && doubts === 0 && notDelivered.length === 0;

@@ -135,7 +135,7 @@ describe('[mail-connection] a password that is refused', () => {
     world.mailCheck.answer = stopped('server-unreachable');
     await press();
     expect((await found()).state).toBe('saved');
-    world.mailCheck.answer = { outcome: 'taken', leftOut: 0 };
+    world.mailCheck.answer = { outcome: 'taken', refused: [], leftOut: 0 };
     world.reader.look = {
       foldersNotFound: [],
       stopped: { problem: 'wrong-password', reason: 'made-up' },
@@ -147,7 +147,7 @@ describe('[mail-connection] a password that is refused', () => {
   it('counts from the beginning once it has worked', async () => {
     world.mailCheck.answer = stopped('wrong-password');
     await world.runNext();
-    world.mailCheck.answer = { outcome: 'taken', leftOut: 0 };
+    world.mailCheck.answer = { outcome: 'taken', refused: [], leftOut: 0 };
     await press();
     world.mailCheck.answer = stopped('wrong-password');
     await press();

@@ -4,7 +4,7 @@ import { isRecord, own, type JsonRecord } from '../state/json.js';
 
 /** What the answer means, without how many addresses were left out: the script does not know that. */
 export type Meaning =
-  | { readonly outcome: 'taken' }
+  | Omit<Extract<MailCheckAnswer, { readonly outcome: 'taken' }>, 'leftOut'>
   | Omit<Extract<MailCheckAnswer, { readonly outcome: 'stopped' }>, 'leftOut'>;
 
 /**
@@ -83,11 +83,13 @@ const isAnswer = (reply: Reply): boolean =>
   (reply.code >= 200 && reply.code < 300) || reply.limit || isRefusal(reply);
 
 function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meaning {
-  if (replies.length === 0 || replies.some(isYes)) return { outcome: 'taken' };
+  if (replies.length === 0 || replies.some(isYes)) {
+    return { outcome: 'taken', refused: clearlyRefused(replies, asked) };
+  }
   // Upstream keeps a letter to a full mailbox.
   const inDanger = replies.filter(({ full }) => !full);
   const [first] = inDanger;
-  if (first === undefined) return { outcome: 'taken' };
+  if (first === undefined) return { outcome: 'taken', refused: [] };
   if (!inDanger.every(isAnswer)) return ODD;
   if (inDanger.some(({ limit }) => limit)) return notForNow(inDanger.filter(({ limit }) => limit));
   // Nor does it lose any of these, so they are not named.
@@ -106,6 +108,13 @@ function ofAddresses(replies: readonly Reply[], asked: readonly string[]): Meani
       : `${none}, ${clear === 0 ? 'without a clear refusal' : 'and did not refuse each clearly'}`;
   return { ...stop('addresses-refused', reason, first), refused };
 }
+
+/** Not one that is put off, full, or refused because of the sender: none of that says anything about it. */
+const clearlyRefused = (replies: readonly Reply[], asked: readonly string[]): readonly string[] =>
+  asked.filter((_, at) => {
+    const reply = replies[at];
+    return reply !== undefined && isRefusal(reply) && !reply.limit && !reply.full && !reply.byRules;
+  });
 
 /** Gmail does this with a wrong password. A lost connection looks the same, so it is only likely. */
 const HUNG_UP =

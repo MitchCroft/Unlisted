@@ -61,5 +61,13 @@ export const ENDS = {
     refusedWhenAsked: letters.slice(0, 5),
     stillWait: names(letters.slice(5)),
   }),
+  /** It refused four, and took the fifth. So the send began, and ended at the first one. */
+  'some-addresses': (letters) => ({
+    ...stoppedBy('addresses-refused', 'MAILBOX-07')(letters),
+    notDelivered: names(letters.slice(0, 1)),
+    doubtful: names(letters.slice(0, 1)),
+    refusedWhenAsked: letters.slice(1, 4),
+    stillWait: names(letters.slice(4)),
+  }),
   unsure: stoppedBy('sender-not-checked', 'MAILBOX-09'),
 } as const satisfies Readonly<Record<string, Ends>>;

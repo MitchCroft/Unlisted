@@ -386,11 +386,28 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       return { ...nothing, stopped: 'sender-refused', mayHaveGone: 'none' };
     }
     const sendable = waiting.filter(({ byHandOnly }) => !byHandOnly);
-    const asked = [...new Set(sendable.map(({ to }) => to))].slice(0, 5);
-    if (going.length > 0 && !sendAllTheSame && asked.every((to) => this.refusesAddress(to))) {
+    const asked =
+      going.length > 0 && !sendAllTheSame
+        ? [...new Set(sendable.map(({ to }) => to))].slice(0, 5)
+        : [];
+    const taken = asked.findIndex((to) => !this.refusesAddress(to));
+    const dead = taken === -1 ? asked : asked.slice(0, taken);
+    /** Of those that are not among `others`, the ones whose address was refused before anything went. */
+    const refusedWhenAsked = (
+      others: readonly LetterId[] = [],
+    ): Pick<SendResult, 'refusedWhenAsked'> => {
+      const those = sendable
+        .filter(({ to }) => dead.includes(to))
+        .map(idOf)
+        .filter(
+          (id) => !others.some(({ ref, followUp }) => ref === id.ref && followUp === id.followUp),
+        );
+      return those.length === 0 ? {} : { refusedWhenAsked: those };
+    };
+    if (asked.length > 0 && taken === -1) {
       return {
         ...nothing,
-        refusedWhenAsked: sendable.filter(({ to }) => asked.includes(to)).map(idOf),
+        ...refusedWhenAsked(),
         stopped: 'addresses-refused',
         mayHaveGone: 'none',
       };
@@ -434,6 +451,7 @@ export class FakeUpstreamGateway implements UpstreamGateway {
       ...nothing,
       sent: sent.map(idOf),
       bounced: gone(bounced),
+      ...refusedWhenAsked([...sent, ...gone(bounced)]),
       ...(isInDoubt() ? { doubtfulBounces: gone(inARow), stopped: 'addresses-refused' } : {}),
       ...(hasConsent ? {} : { stopped: 'no-consent' }),
       mayHaveGone: 'none',
