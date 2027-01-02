@@ -68,7 +68,11 @@ export class PastedAnswers {
     );
   }
 
-  /** The same queue, which also deletes the text of a job that ended before it had begun. */
+  /**
+   * The same queue, which also deletes the text of a job that ended before it had begun. Whoever switches an
+   * account off ends its waiting jobs without the queue. The runner tells people of every failed job, so these
+   * texts go then at the latest.
+   */
   forgetWith(queue: JobRepository): JobRepository {
     return {
       add: (job) => queue.add(job),
@@ -89,7 +93,11 @@ export class PastedAnswers {
         return isSaved;
       },
       listUntold: () => queue.listUntold(),
-      markTold: (jobId, at) => queue.markTold(jobId, at),
+      markTold: async (jobId, at) => {
+        // First, so that it is done again if the app ends in between.
+        await this.removeLeft();
+        await queue.markTold(jobId, at);
+      },
     };
   }
 

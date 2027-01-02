@@ -1,5 +1,6 @@
 import { CONSENT_WORDINGS, PROBLEM_CODES, REPLY_TO_READ, type Bucket } from '@unlisted/core';
 import type {
+  AccountAnswer,
   AllowedServersAnswer,
   ChannelAnswer,
   ConsentAnswer,
@@ -600,6 +601,29 @@ export const pointsWith = (wrong: Checked): readonly StartCheckPoint[] =>
     return { what, state, problem: { code, sentence: PROBLEM_CODES[code], detail } };
   });
 
+/** An account of somebody else, with what it signs in with. */
+export interface OtherAccount {
+  readonly id: string;
+  readonly displayName: string;
+  readonly email: string;
+  readonly role: WhoIsSignedIn['role'];
+  readonly status: 'active' | 'disabled';
+  readonly has: AccountAnswer['signsInWith'];
+}
+
+export const NADIA = '00000000-0000-4000-8000-0000000000a1';
+export const TOM = '00000000-0000-4000-8000-0000000000a2';
+const otherAccounts = (): readonly OtherAccount[] => [
+  {
+    ...{ id: TOM, displayName: 'Tom Example', email: 'tom@example.org', role: 'user' },
+    ...{ status: 'disabled', has: ['password'] },
+  },
+  {
+    ...{ id: NADIA, displayName: 'Nadia Example', email: 'nadia@example.org', role: 'user' },
+    ...{ status: 'active', has: ['password'] },
+  },
+];
+
 /** All that the pretend server knows. It is gone with the page. A test may change anything in it. */
 export class World {
   signedIn = true;
@@ -634,6 +658,10 @@ export class World {
   auditKeptForDays: number | undefined;
   accountId = 'account-1';
   displayName = 'Zoe';
+  /** Without the one who is signed in. */
+  otherAccounts = otherAccounts();
+  /** The group of the sign-in service that says who is an admin. */
+  adminGroup: string | undefined;
   role: WhoIsSignedIn['role'] = 'admin';
   /** Ben's is an older copy, for the page of the admins. */
   onHold: readonly OnHoldAnswer[] = [onHold()];

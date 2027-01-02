@@ -1,6 +1,6 @@
 import { asAccountId, asJobFailure, asJobId, asPersonId, checkJobArguments } from '@unlisted/core';
-import type { Job, JobClaim, JobEnd, JobFailure, NewJob } from '@unlisted/core';
-import { and, desc, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
+import type { AccountId, Job, JobClaim, JobEnd, JobFailure, NewJob } from '@unlisted/core';
+import { and, desc, eq, isNotNull, isNull, sql, type Column, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
@@ -89,6 +89,16 @@ export function ended(end: JobEnd): {
   const failure = end.state === 'failed' ? asJobFailure(end.failure) : null;
   return { state, exitCode: exitCode ?? null, finishedAt, failure, toldAt: null };
 }
+
+/** The jobs that this account asked for and that wait. Never one that runs, whoever has just taken it up. */
+export const waitingFor = (
+  accountId: AccountId,
+  { requestedBy, state }: Readonly<Record<'requestedBy' | 'state', Column>>,
+): SQL | undefined => and(eq(requestedBy, accountId), eq(state, 'queued'));
+
+/** As a waiting job ends whose turn comes when nobody may ask for it any more. */
+export const notAllowed = (finishedAt: Date): ReturnType<typeof ended> =>
+  ended({ state: 'failed', failure: 'not-allowed', exitCode: undefined, finishedAt });
 
 /** The index of the same rows makes this quick. It finds nothing from before there were reasons. */
 export const untold = ({

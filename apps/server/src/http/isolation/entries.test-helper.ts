@@ -52,6 +52,17 @@ export const ENTRIES: Entries = {
     answer: { statusCode: 409, reason: 'work-not-over' },
   },
 
+  'GET /api/admin/accounts': { who: 'admin' },
+  'POST /api/admin/accounts/:account/disable': {
+    who: 'admin',
+    endsWaitingJobs: 'What the account asked for must not start once it is on again',
+  },
+  'POST /api/admin/accounts/:account/enable': {
+    who: 'admin',
+    changesNothing: 'All accounts here are active. The tests of the route have a disabled one',
+  },
+  'POST /api/admin/accounts/:account/role': { who: 'admin', body: { role: 'admin' } },
+
   'GET /api/admin/mail-servers': { who: 'admin' },
   'POST /api/admin/mail-servers': {
     who: 'admin',

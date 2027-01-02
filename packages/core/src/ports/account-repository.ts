@@ -71,6 +71,14 @@ export interface AdminsBefore {
   readonly admins: readonly AccountId[];
 }
 
+/** An account, and with what somebody can sign in to it. */
+export interface AccountWithLogins {
+  readonly account: Account;
+  readonly hasPassword: boolean;
+  /** The issuers of the sign-in services that it is connected with. */
+  readonly services: readonly string[];
+}
+
 export type AccountAdded =
   | 'added'
   /** Nothing was added: somebody signs in with this address already. */
@@ -86,14 +94,21 @@ export type AccountChanged =
   | 'unchanged'
   | 'no-such-account'
   /** Nothing was changed: nobody could manage the app any more. */
-  | 'last-admin';
+  | 'last-admin'
+  /** Nothing was changed: whoever asked is no active admin any more. */
+  | 'not-allowed'
+  /** Nothing was changed: the sign-in service says whether this one is an admin. Only from `setRole`. */
+  | 'service-decides';
 
 /**
  * Accounts and the passwords of those who have one. A change and its entry in the audit trail are one step,
  * so there is never one without the other. The time of both comes from the app's clock. An entry that
  * `checkAuditEntry` refuses undoes the change as well.
  *
- * It does not check who may do something: that is for `Accounts`.
+ * It does not check who may do something: that is for `Accounts`. Only `setRole`, `disable` and `enable` look
+ * once more, in their step, whether the account in the entry is an active admin at that moment. So of two admins
+ * who take the right from each other, the second one has none left to do it with. An entry without an account is
+ * from the app itself, and nobody has to have a right for it.
  */
 export interface AccountRepository {
   find(accountId: AccountId): Promise<Account | undefined>;
@@ -101,6 +116,9 @@ export interface AccountRepository {
   findLogin(loginName: string): Promise<LocalLogin | undefined>;
 
   hasPassword(accountId: AccountId): Promise<boolean>;
+
+  /** All accounts, in no order, as they were at one moment. */
+  all(): Promise<readonly AccountWithLogins[]>;
 
   /**
    * Looks at the addresses of all accounts, in `loginNameOf`'s form, also of those that are disabled. Of two
@@ -134,17 +152,27 @@ export interface AccountRepository {
 
   /**
    * Refuses to take the right from the last admin who can sign in, also when two are asked for at the same
-   * moment, by two processes too. The new role counts at once in all sessions. As in the next ones, the links
-   * that `LinkRepository` names end in the same step.
+   * moment, by two processes too. The new role counts at once in all sessions. `deciding` is the issuer of the
+   * service whose group says who is an admin. Nobody changes that here for an account that is connected with it.
+   * As in the next ones, the links that `LinkRepository` names end in the same step.
    */
   setRole(
     accountId: AccountId,
     role: AccountRole,
     ways: WaysToSignIn,
     entry: NewAuditEntry,
+    deciding?: string,
   ): Promise<AccountChanged>;
-  /** Refuses the last admin like `setRole`, and ends all sessions of the account. */
+  /**
+   * Refuses the last admin like `setRole`, and ends all sessions of the account. The jobs that it asked for and
+   * that wait end as `not-allowed`, as they do when their turn comes for somebody who may not manage the person.
+   * One that was taken up before goes on, and what others asked for about the same people stays.
+   */
   disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged>;
+  /**
+   * Also when the status is damaged, which keeps people out like a disabled one. Nothing that the account asked
+   * for before starts now: what still waits ends like in `disable`.
+   */
   enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged>;
   /**
    * Replaces the password of an account that has one, and ends all its sessions. A sign-in with the old

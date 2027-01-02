@@ -18,6 +18,8 @@ export interface Things {
   readonly personId: string;
   /** The same person, in the address of a route for admins. */
   readonly held: string;
+  /** The account that owns the person, in the address of a route for admins. */
+  readonly account: string;
   readonly ref: string;
   readonly replyId: string;
   readonly messageId: string;
@@ -42,6 +44,7 @@ export const NOW = new Date('2026-12-31T08:00:00Z');
 export const NOTHING: Things = {
   personId: 'ffffffff-0000-4000-8000-000000000001',
   held: 'ffffffff-0000-4000-8000-000000000001',
+  account: 'ffffffff-0000-4000-8000-000000000008',
   ref: 'req-ffffffff',
   replyId: 'ffffffff-0000-4000-8000-000000000003',
   messageId: 'ffffffff-0000-4000-8000-000000000004',
@@ -101,7 +104,7 @@ function household(name: string, digit: string, owner?: AccountId): Household {
   return {
     name,
     accountId,
-    things: { ...ofPerson, channelId, server: '1' },
+    things: { ...ofPerson, account: accountId, channelId, server: '1' },
     marks: {
       person: [text, ...Object.values(ofPerson)],
       account: [`mark-of-account-${name}`, accountId],

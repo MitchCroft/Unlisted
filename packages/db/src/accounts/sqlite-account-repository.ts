@@ -6,16 +6,18 @@ import type {
   AccountId,
   AccountRepository,
   AccountRole,
+  AccountWithLogins,
   AdminsBefore,
   Clock,
   LocalLogin,
+  Logger,
   NewAuditEntry,
   NewLocalAccount,
   PasswordChange,
   WaysToSignIn,
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
-import { account, localLogin } from '../schema/sqlite.js';
+import { account, identity, localLogin } from '../schema/sqlite.js';
 import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
   addedAccount,
@@ -23,8 +25,10 @@ import {
   isActiveWithoutWay,
   isOnlyOfOtherServices,
   isTaken,
+  sayNotStarted,
   toAccount,
   toLogin,
+  withLogins,
 } from './account-row.js';
 import {
   adminsWhoCanSignIn,
@@ -32,9 +36,12 @@ import {
   answered,
   endLinks,
   endSessions,
+  endWaitingJobs,
   findProven,
   hasAdmin,
+  isActiveAdminNow,
   isLastAdmin,
+  isOfService,
   record,
   type Database,
   type Transaction,
@@ -44,6 +51,7 @@ export class SqliteAccountRepository implements AccountRepository {
   constructor(
     private readonly db: Database,
     private readonly clock: Clock,
+    private readonly logger?: Logger,
   ) {}
 
   async find(accountId: AccountId): Promise<Account | undefined> {
@@ -61,6 +69,22 @@ export class SqliteAccountRepository implements AccountRepository {
 
   async hasPassword(accountId: AccountId): Promise<boolean> {
     return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
+  }
+
+  all(): Promise<readonly AccountWithLogins[]> {
+    // Together, so that no change of another process comes in between.
+    return answered(() =>
+      this.db.transaction((tx) =>
+        withLogins(
+          tx.select().from(account).all(),
+          tx.select({ accountId: localLogin.accountId }).from(localLogin).all(),
+          tx
+            .select({ accountId: identity.accountId, issuer: identity.issuer })
+            .from(identity)
+            .all(),
+        ),
+      ),
+    );
   }
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
@@ -112,10 +136,13 @@ export class SqliteAccountRepository implements AccountRepository {
     role: AccountRole,
     ways: WaysToSignIn,
     entry: NewAuditEntry,
+    deciding?: string,
   ): Promise<AccountChanged> {
     return alone(this.db, (tx) => {
+      if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
+      if (deciding !== undefined && isOfService(tx, accountId, deciding)) return 'service-decides';
       if (before.role === role) return 'unchanged';
       if (role !== 'admin' && isLastAdmin(tx, accountId, ways)) return 'last-admin';
       this.change(tx, accountId, { role }, entry);
@@ -124,27 +151,42 @@ export class SqliteAccountRepository implements AccountRepository {
     });
   }
 
-  disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged> {
-    return alone(this.db, (tx) => {
+  async disable(
+    accountId: AccountId,
+    ways: WaysToSignIn,
+    entry: NewAuditEntry,
+  ): Promise<AccountChanged> {
+    let jobs = 0;
+    const result = await alone(this.db, (tx): AccountChanged => {
+      if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
       if (before.status === 'disabled') return 'unchanged';
       if (isLastAdmin(tx, accountId, ways)) return 'last-admin';
       this.change(tx, accountId, { status: 'disabled' }, entry);
       endSessions(tx, accountId);
+      jobs = endWaitingJobs(tx, accountId, this.clock.now());
       endLinks(tx, accountId, { isDisabled: true });
       return 'changed';
     });
+    sayNotStarted(this.logger, jobs);
+    return result;
   }
 
-  enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
-    return alone(this.db, (tx) => {
+  async enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
+    let jobs = 0;
+    const result = await alone(this.db, (tx): AccountChanged => {
+      if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
-      if (before.status !== 'disabled') return 'unchanged';
+      if (before.status === 'active') return 'unchanged';
       this.change(tx, accountId, { status: 'active' }, entry);
+      // A request that was let in right before the account was switched off can have added one after that.
+      jobs = endWaitingJobs(tx, accountId, this.clock.now());
       return 'changed';
     });
+    sayNotStarted(this.logger, jobs);
+    return result;
   }
 
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean> {
@@ -211,6 +253,10 @@ export class SqliteAccountRepository implements AccountRepository {
     record(tx, entry, this.clock.now());
   }
 }
+
+/** Whether whoever asked is an admin now. The app itself needs no right. */
+const mayChange = (tx: Transaction, { accountId }: NewAuditEntry): boolean =>
+  accountId === undefined || isActiveAdminNow(tx, accountId);
 
 const stateOf = (
   tx: Transaction,

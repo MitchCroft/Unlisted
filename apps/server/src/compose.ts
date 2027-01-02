@@ -340,7 +340,10 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
   const hasher = adapters.passwordHasher ?? new Argon2PasswordHasher();
   const tokens = adapters.tokens ?? new RandomTokenGenerator();
   const ways = config.waysToSignIn;
-  const accounts = new Accounts({ repository: accountRepository, hasher, ids, ways });
+  const accounts = new Accounts({
+    ...{ repository: accountRepository, hasher, ids, ways },
+    deciding: config.service?.rules.adminGroup === undefined ? undefined : ways.service,
+  });
   const secretBox = adapters.secretBox ?? new AesGcmSecretBox(config.masterKey);
   const names = adapters.names ?? new SystemNameLookup();
   // One of each, because they count for the whole server.
@@ -652,7 +655,7 @@ export async function openRepositories(options: DatabaseOptions): Promise<OpenRe
   const { clock } = options;
   return {
     accessRepository: database.accessRepository,
-    accountRepository: createAccountRepository(database, clock),
+    accountRepository: createAccountRepository(database, clock, options.logger),
     serviceAccountRepository: createServiceAccountRepository(database, clock),
     sessionRepository: createSessionRepository(database, clock),
     linkRepository: createLinkRepository(database, clock),

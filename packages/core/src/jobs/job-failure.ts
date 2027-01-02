@@ -12,7 +12,10 @@ import { RecordReplacedError } from '../record-check/run-records.js';
 export const JOB_FAILURES = [
   /** It never began, for a reason that may be over the next time. */
   'not-started',
-  /** Nor did this one: whoever asked for it may not manage the person any more, or is gone. */
+  /**
+   * Nor did this one: at that moment, whoever asked for it might not manage the person, was switched off, or
+   * was gone.
+   */
   'not-allowed',
   /** Nobody has filled in the details of the person. Only for a job that has not used upstream yet. */
   'no-details',
@@ -81,8 +84,8 @@ const IF_AGAIN = 'If it fails again, ask whoever runs Unlisted.';
 const WHY: Readonly<Record<JobFailure, string>> = {
   'not-started': 'This did not start, so nothing was sent. Start it again.',
   'not-allowed':
-    'This did not start: whoever asked for it may not do that for this person any more. If it is ' +
-    'still needed, start it yourself.',
+    'This did not start: whoever asked for it was not allowed to do that for this person at that ' +
+    'moment. If it is still needed, start it yourself.',
   'no-details': 'The details are not complete yet. Fill them in first.',
   'letters-in-doubt':
     'This did not start: nobody has said yet whether some letters were sent. Answer that first, and ' +
