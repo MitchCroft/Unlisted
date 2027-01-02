@@ -1,6 +1,12 @@
 import type { Job } from '../jobs/job.js';
 import type { StoredRequests } from '../ports/request-repository.js';
-import type { DetailPart, DetailPrints, LetterId, TextName } from '../ports/upstream.js';
+import type {
+  DetailPart,
+  DetailPrints,
+  LetterId,
+  TextDetails,
+  TextName,
+} from '../ports/upstream.js';
 import type { ReadRequests } from './from-record.js';
 import type { KnownDetails, KnownRequest, KnownText, RequestSummary } from './request.js';
 
@@ -8,8 +14,8 @@ import type { KnownDetails, KnownRequest, KnownText, RequestSummary } from './re
  * The same read, with the details that each text was written with. Upstream writes a text once. When the details
  * of the person change, it writes only those again of which nothing went, so the others keep the old ones.
  *
- * A text that is new since the last read has the details of now, if they are the same as they were then. In all
- * other cases nobody can tell, and the text is kept without them.
+ * A text that is new since the last read has the details of now, if those that are in it are the same as they were
+ * then. In all other cases nobody can tell, and the text is kept without them.
  */
 export function withDetails(
   stored: StoredRequests,
@@ -29,15 +35,16 @@ export function withDetails(
     const before = known.get(request.ref);
     const isKnown = before === undefined ? !isDamaged : before.details !== undefined;
     const then = before?.details?.now ?? ofAnother;
-    const isNewOne = isNext && isKnown && then !== undefined && isSame(then, now);
+    const isNew = ({ has }: TextDetails): boolean =>
+      isNext && isKnown && then !== undefined && isSame(then, now, has);
     const texts = found.texts.map((text): KnownText => {
       const written = { ...nameOf(text), text: text.text };
-      const isOfNow = isWrittenAgain(request, text);
       const had = before?.details?.texts.find(
         (each) => isNamed(each, text) && each.text === text.text,
       );
+      const isOfNow = isWrittenAgain(request, text) && !isForAnotherPlace(had, now);
       if (had !== undefined && !isOfNow) return had;
-      if (!isOfNow && !isNewOne) return written;
+      if (!isOfNow && !isNew(text)) return written;
       return {
         ...written,
         with: writtenWith(text.has, now),
@@ -67,6 +74,21 @@ const isWrittenAgain = (
   { what }: Pick<TextName, 'what'>,
 ): boolean => sentAt === undefined && what !== 'follow-up';
 
+/**
+ * Whether the words are those for another place, where the letter is another one. Upstream has not written it again
+ * then: a newer version can have a place of its own for somebody whose details nobody has changed.
+ */
+const isForAnotherPlace = (had: KnownText | undefined, now: DetailPrints): boolean => {
+  const { place, letter } = had?.with ?? {};
+  return (
+    place !== undefined &&
+    letter !== undefined &&
+    now.letter !== undefined &&
+    place !== now.place &&
+    letter !== now.letter
+  );
+};
+
 const nameOf = ({ what, followUp }: TextName): TextName => ({
   what,
   ...(followUp === undefined ? {} : { followUp }),
@@ -74,8 +96,8 @@ const nameOf = ({ what, followUp }: TextName): TextName => ({
 const isNamed = (one: TextName, other: TextName): boolean =>
   one.what === other.what && one.followUp === other.followUp;
 
-const isSame = (one: DetailPrints, other: DetailPrints): boolean =>
-  OF_PERSON.every((part) => one[part] === other[part]);
+const isSame = (one: DetailPrints, other: DetailPrints, parts: readonly DetailPart[]): boolean =>
+  OF_PERSON.every((part) => !parts.includes(part) || one[part] === other[part]);
 const OF_PERSON: readonly DetailPart[] = ['name', 'addresses', 'where', 'place'];
 
 /** What upstream set aside because the person lives elsewhere now. */

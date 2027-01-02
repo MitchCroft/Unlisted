@@ -186,6 +186,13 @@ export class FakePersonRepository implements PersonRepository, KnownPeople, Acce
     }));
   }
 
+  putInPlace(personId: PersonId, basedOn: number, place: string): Promise<boolean> {
+    return this.change(personId, basedOn, ({ person, ...known }) => ({
+      ...known,
+      person: { ...person, ...(person.profile && { profile: { ...person.profile, place } }) },
+    }));
+  }
+
   noteSetUpFinished(personId: PersonId): Promise<boolean> {
     return this.change(personId, undefined, (known) => ({
       ...known,

@@ -230,6 +230,32 @@ describe('[review-approve] a letter after another choice for the place', () => {
   });
 });
 
+describe('[review-approve] the removal tool finds a place of its own for somebody who lives where they did', () => {
+  // `update_profile` is not among these jobs: only the version of the tool is another one.
+  const BEFORE: DetailPrints = { ...OLD, place: 'us_other', letter: 'us_other', law: 'us_other' };
+  const AFTER: DetailPrints = { ...BEFORE, place: 'oklahoma', letter: 'oklahoma' };
+
+  it('and what it writes in the same job has the details of now, if it does not name the law', async () => {
+    const it = await world(withTexts(draft('alpha'), BEFORE, LETTER));
+    await it.after('read_replies', [one(AFTER, LETTER, REMINDER, NOTICE)]);
+    expect(await it.old(REMINDER)).toBeUndefined();
+    expect(await it.old(NOTICE)).toBeUndefined();
+  });
+
+  it('and a letter that waits keeps its words, so it is old once it goes again', async () => {
+    const it = await world(withTexts(draft('alpha'), BEFORE, LETTER));
+    await it.after('read_replies', [withTexts(draft('alpha'), AFTER, LETTER)]);
+    await it.after('send_approved', [one(AFTER, LETTER)]);
+    expect(await it.old(LETTER)).toEqual({ isCertain: true, changed: ['law'] });
+    // Written again for the new place, before it went.
+    const now = { ...LETTER, text: 'names the law' };
+    const other = await world(withTexts(draft('alpha'), BEFORE, LETTER));
+    await other.after('update_profile', [withTexts(draft('alpha'), AFTER, now)]);
+    await other.after('send_approved', [one(AFTER, now)]);
+    expect(await other.old(now)).toBeUndefined();
+  });
+});
+
 describe('[review-approve] a text while the newest details are not with the removal tool', () => {
   it('may have old details, also one of which nothing went, and nobody says so for sure', async () => {
     const BEHIND = { isCertain: false, changed: [], isBehind: true };

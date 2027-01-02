@@ -1,5 +1,5 @@
 {
-  "upstreamVersion": "1.0.0.post202612311641",
+  "upstreamVersion": "1.0.0.post202701012339",
   "entries": [
     {"id":"research-001","source":"29 Dec 2026 research: tools/reference-lab/calls/c_v1203.json","observedClass":"wants_id","expectedClass":"wants_id","text":"Subject: Re: request [req-b7fd9dfd]\n\nWe require a copy of your government-issued photo ID to verify your identity before we can process your request."},
     {"id":"written-001","source":"written for this corpus","observedClass":"click_link","expectedClass":"click_link","text":"To continue, please use the verification link we have sent to your email address."},

@@ -179,6 +179,15 @@ export class PostgresPersonRepository implements PersonRepository {
     }, COMMITTED);
   }
 
+  async putInPlace(personId: PersonId, basedOn: number, place: string): Promise<boolean> {
+    const updated = await this.db
+      .update(person)
+      .set({ jurisdiction: place })
+      .where(and(eq(person.id, personId), eq(person.profileVersion, basedOn)))
+      .returning({ id: person.id });
+    return updated.length > 0;
+  }
+
   async noteSetUpFinished(personId: PersonId): Promise<boolean> {
     const updated = await this.db
       .update(person)

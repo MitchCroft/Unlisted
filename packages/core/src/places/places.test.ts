@@ -72,6 +72,8 @@ describe('[jurisdictions] a place that the rest of the address contradicts stops
     ['colorado', 'United States', 'Austin, Texas, USA', 'region-elsewhere', 'texas'],
     ['colorado', 'United States', 'Ohio', 'region-elsewhere', 'us_other'],
     ['us_other', 'United States', 'Colorado', 'region-elsewhere', 'colorado'],
+    // As in ISO 3166-2, and some forms on the web.
+    ['us_other', 'United States', 'US-CO', 'region-elsewhere', 'colorado'],
     ['canada_other', 'Canada', 'Québec', 'region-elsewhere', 'quebec'],
     ['australia', 'Australia', 'Hong Kong', 'region-elsewhere', null],
     ['australia', 'Australia', 'Kowloon, Hong Kong', 'region-elsewhere', null],
@@ -173,6 +175,7 @@ describe('[jurisdictions] an address that fits its place goes on', () => {
   it.each([
     ['colorado', 'United States', 'Colorado'],
     ['colorado', 'usa', 'co'],
+    ['colorado', 'usa', 'US-CO'],
     ['colorado', 'United States', 'Denver, CO'],
     ['colorado', 'United States', ''],
     ['colorado', 'United States', 'Denver CO 80202-1234'],

@@ -12,6 +12,7 @@ import { buildApp } from './app.js';
 import {
   compose,
   composeDailyLook,
+  composePlacesInUse,
   composeStartCheck,
   composeWorker,
   type Adapters,
@@ -198,6 +199,8 @@ export async function startServer(config: AppConfig, parts: ServerParts): Promis
       repositories: database,
     });
     await worker.setUp();
+    // While nobody else can change or use the details.
+    await composePlacesInUse(database.people, logger).follow();
     const checked = { folders, worker, repositories: database, findJobLimits, checkUpstream };
     const startCheck = composeStartCheck(container, checked);
     const app = buildApp(container, { ...fromJobs, startCheck });

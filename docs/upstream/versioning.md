@@ -4,7 +4,7 @@ Upstream is [gary23w/f-ck_data_brokers](https://github.com/gary23w/f-ck_data_bro
 
 ## Identity of a version
 
-Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202612311641`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file, [`upstream.lock.json`](../../upstream.lock.json), records that exact string and the hash of its wheel.
+Upstream publishes every broker-list update as a PyPI post-release (for example `1.0.0.post202701012339`) while the code's own `VERSION` stays `1.0.0`. There are no git tags. The identity of a release is the **full post-release string**, and the lock file, [`upstream.lock.json`](../../upstream.lock.json), records that exact string and the hash of its wheel.
 
 The verified version is listed in `packages/upstream-adapter/src/supported-versions.ts`. The app refuses to start jobs on any other version: `VersionCheckedGateway` reads the installed version from the files of the package before every job, without running any of it, and compares all these files with the list of the installation ([below](#a-damaged-or-mixed-installation)). A test keeps the lock file and that list in agreement, so change both together.
 
