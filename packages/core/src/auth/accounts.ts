@@ -7,6 +7,7 @@ import type {
   Account,
   AccountChanged,
   AccountRepository,
+  AccountWithLogins,
   AdminsBefore,
   WaysToSignIn,
 } from '../ports/account-repository.js';
@@ -42,14 +43,32 @@ export type AddAccountResult =
 
 export type ChangeAccountResult =
   | { readonly ok: true }
-  | NotAllowed
   | { readonly ok: false; readonly reason: Exclude<AccountChanged, 'changed' | 'unchanged'> };
+
+/** One of all accounts, as an admin sees it. It says nothing about the people of the account. */
+export interface ListedAccount extends Account {
+  readonly signsInWith: {
+    readonly password: boolean;
+    /** With the service that is set up now. */
+    readonly service: boolean;
+    /** With one that is not set up now, which lets nobody in. */
+    readonly anotherService: boolean;
+  };
+  /** As the app is set up now. */
+  readonly canSignIn: boolean;
+  /** Nobody else could manage the app, so this one stays an admin and active. */
+  readonly isLastAdmin: boolean;
+  /** Whether the group of the service says if this one is an admin. */
+  readonly serviceDecides: boolean;
+}
 
 export interface AccountsParts {
   readonly repository: AccountRepository;
   readonly hasher: PasswordHasher;
   readonly ids: IdGenerator;
   readonly ways: WaysToSignIn;
+  /** The issuer of the sign-in service, if one of its groups says who is an admin. Undefined if none does. */
+  readonly deciding: string | undefined;
 }
 
 const NOT_ALLOWED: NotAllowed = { ok: false, reason: 'not-allowed' };
@@ -131,16 +150,41 @@ export class Accounts {
     );
   }
 
+  /** All of them, in no order. */
+  async list(
+    by: Actor,
+  ): Promise<{ readonly ok: true; readonly accounts: readonly ListedAccount[] } | NotAllowed> {
+    if (by.role !== 'admin') return NOT_ALLOWED;
+    const { repository, ways, deciding } = this.parts;
+    const all = await repository.all();
+    const admins = all.filter((each) => each.account.role === 'admin' && canSignInNow(each, ways));
+    const accounts = all.map((each): ListedAccount => {
+      const { account, hasPassword, services } = each;
+      return {
+        ...account,
+        signsInWith: {
+          password: hasPassword,
+          service: services.some((issuer) => issuer === ways.service),
+          anotherService: services.some((issuer) => issuer !== ways.service),
+        },
+        canSignIn: canSignInNow(each, ways),
+        isLastAdmin: admins.length === 1 && admins[0] === each,
+        serviceDecides: services.some((issuer) => issuer === deciding),
+      };
+    });
+    return { ok: true, accounts };
+  }
+
   /** Counts at once, in open sessions too. An admin can give up their own right as well. */
   async setRole(by: Actor, accountId: AccountId, role: AccountRole): Promise<ChangeAccountResult> {
     if (by.role !== 'admin') return NOT_ALLOWED;
-    const { repository, ways } = this.parts;
+    const { repository, ways, deciding } = this.parts;
     const entry = {
       ...this.entryOf(by.accountId),
       action: role === 'admin' ? 'admin-right-given' : 'admin-right-taken',
       details: { account: accountId },
     } as const;
-    return answer(await repository.setRole(accountId, role, ways, entry));
+    return answer(await repository.setRole(accountId, role, ways, entry, deciding));
   }
 
   /** Nobody can sign in with it any more, and its sessions end. */
@@ -221,6 +265,14 @@ export class Accounts {
 /** Whether one of the admins from the service was not there `before`. */
 export const hasNewAdmin = (before: AdminsBefore, now: readonly AccountId[]): boolean =>
   now.some((admin) => !before.admins.includes(admin));
+
+/** The same as what the repository counts when it looks for the last admin. */
+const canSignInNow = (
+  { account, hasPassword, services }: AccountWithLogins,
+  { password, service }: WaysToSignIn,
+): boolean =>
+  account.status === 'active' &&
+  ((password && hasPassword) || services.some((issuer) => issuer === service));
 
 const answer = (changed: AccountChanged): ChangeAccountResult =>
   changed === 'changed' || changed === 'unchanged' ? { ok: true } : { ok: false, reason: changed };

@@ -14,6 +14,7 @@ import { installLettersRoutes } from './letters/letters-routes.js';
 import { installAnswersRoutes } from './replies/answers-routes.js';
 import { installRepliesRoutes } from './replies/replies-routes.js';
 import { installMailboxRoutes } from './mailbox/mailbox-routes.js';
+import { installAccountRoutes } from './accounts/account-routes.js';
 import { installMailServerRoutes } from './mail-servers/mail-server-routes.js';
 import { installOnHoldRoutes } from './on-hold/on-hold-routes.js';
 import { installPeopleRoutes } from './people/people-routes.js';
@@ -68,6 +69,7 @@ export function buildApp(
   installRequestsRoutes(app, container, holdOf);
   installLettersRoutes(app, container, { holdOf, wentSoFar });
   if (onHold !== undefined) installOnHoldRoutes(app, onHold);
+  installAccountRoutes(app, container);
   installMailServerRoutes(app, container);
   installRepliesRoutes(app, container);
   installAnswersRoutes(app, container);

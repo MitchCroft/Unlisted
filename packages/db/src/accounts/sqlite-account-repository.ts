@@ -6,6 +6,7 @@ import type {
   AccountId,
   AccountRepository,
   AccountRole,
+  AccountWithLogins,
   AdminsBefore,
   Clock,
   LocalLogin,
@@ -15,7 +16,7 @@ import type {
   WaysToSignIn,
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
-import { account, localLogin } from '../schema/sqlite.js';
+import { account, identity, localLogin } from '../schema/sqlite.js';
 import { addSession } from '../sessions/sqlite-session-steps.js';
 import {
   addedAccount,
@@ -25,6 +26,7 @@ import {
   isTaken,
   toAccount,
   toLogin,
+  withLogins,
 } from './account-row.js';
 import {
   adminsWhoCanSignIn,
@@ -33,7 +35,9 @@ import {
   endSessions,
   findProven,
   hasAdmin,
+  isActiveAdminNow,
   isLastAdmin,
+  isOfService,
   record,
   type Database,
   type Transaction,
@@ -60,6 +64,22 @@ export class SqliteAccountRepository implements AccountRepository {
 
   async hasPassword(accountId: AccountId): Promise<boolean> {
     return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
+  }
+
+  all(): Promise<readonly AccountWithLogins[]> {
+    // Together, so that no change of another process comes in between.
+    return answered(() =>
+      this.db.transaction((tx) =>
+        withLogins(
+          tx.select().from(account).all(),
+          tx.select({ accountId: localLogin.accountId }).from(localLogin).all(),
+          tx
+            .select({ accountId: identity.accountId, issuer: identity.issuer })
+            .from(identity)
+            .all(),
+        ),
+      ),
+    );
   }
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
@@ -111,10 +131,13 @@ export class SqliteAccountRepository implements AccountRepository {
     role: AccountRole,
     ways: WaysToSignIn,
     entry: NewAuditEntry,
+    deciding?: string,
   ): Promise<AccountChanged> {
     return alone(this.db, (tx) => {
+      if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
+      if (deciding !== undefined && isOfService(tx, accountId, deciding)) return 'service-decides';
       if (before.role === role) return 'unchanged';
       if (role !== 'admin' && isLastAdmin(tx, accountId, ways)) return 'last-admin';
       this.change(tx, accountId, { role }, entry);
@@ -124,6 +147,7 @@ export class SqliteAccountRepository implements AccountRepository {
 
   disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged> {
     return alone(this.db, (tx) => {
+      if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
       if (before.status === 'disabled') return 'unchanged';
@@ -136,9 +160,10 @@ export class SqliteAccountRepository implements AccountRepository {
 
   enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
     return alone(this.db, (tx) => {
+      if (!mayChange(tx, entry)) return 'not-allowed';
       const before = stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
-      if (before.status !== 'disabled') return 'unchanged';
+      if (before.status === 'active') return 'unchanged';
       this.change(tx, accountId, { status: 'active' }, entry);
       return 'changed';
     });
@@ -206,6 +231,10 @@ export class SqliteAccountRepository implements AccountRepository {
     record(tx, entry, this.clock.now());
   }
 }
+
+/** Whether whoever asked is an admin now. The app itself needs no right. */
+const mayChange = (tx: Transaction, { accountId }: NewAuditEntry): boolean =>
+  accountId === undefined || isActiveAdminNow(tx, accountId);
 
 const stateOf = (
   tx: Transaction,

@@ -14,7 +14,7 @@ import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js'
 
 /** What both account repositories do inside a step. */
 
-const { account, auditEvent, localLogin, session } = schema;
+const { account, auditEvent, identity, localLogin, session } = schema;
 
 export type Database = BetterSQLite3Database<typeof schema>;
 export type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
@@ -42,6 +42,21 @@ export const adminsWhoCanSignIn = (
 
 export const hasAdmin = (db: Pick<Database, 'select'>): boolean =>
   db.select({ id: account.id }).from(account).where(isActiveAdmin).limit(1).all().length > 0;
+
+export const isActiveAdminNow = (tx: Transaction, accountId: AccountId): boolean =>
+  tx
+    .select({ id: account.id })
+    .from(account)
+    .where(and(eq(account.id, accountId), isActiveAdmin))
+    .all().length > 0;
+
+/** Whether somebody signs in to this account through the service with this issuer. */
+export const isOfService = (tx: Transaction, accountId: AccountId, issuer: string): boolean =>
+  tx
+    .select({ id: identity.id })
+    .from(identity)
+    .where(and(eq(identity.accountId, accountId), eq(identity.issuer, issuer)))
+    .all().length > 0;
 
 /** Whether nobody could manage the app without this account. */
 export function isLastAdmin(tx: Transaction, accountId: AccountId, ways: WaysToSignIn): boolean {

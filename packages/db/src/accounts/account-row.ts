@@ -2,6 +2,7 @@ import { asAccountId, loginNameOf } from '@unlisted/core';
 import type {
   Account,
   AccountId,
+  AccountWithLogins,
   FirstPasswordAdded,
   LocalLogin,
   NewLocalAccount,
@@ -32,6 +33,22 @@ export const toLogin = ({ accountId, passwordHash }: LoginRow): LocalLogin => ({
   accountId: asAccountId(accountId),
   passwordHash,
 });
+
+/** From the accounts, the ids of those with a password, and who is connected with which service. */
+export function withLogins(
+  accounts: readonly AccountRow[],
+  logins: readonly Pick<LoginRow, 'accountId'>[],
+  identities: readonly Pick<IdentityRow, 'accountId' | 'issuer'>[],
+): readonly AccountWithLogins[] {
+  const withPassword = new Set(logins.map(({ accountId }) => accountId));
+  return accounts.map((row) => ({
+    account: toAccount(row),
+    hasPassword: withPassword.has(row.id),
+    services: identities
+      .filter(({ accountId }) => accountId === row.id)
+      .map(({ issuer }) => issuer),
+  }));
+}
 
 export function addedAccount(account: Omit<Account, 'status'>, now: Date): AccountRow {
   const { id, displayName, email, role } = account;

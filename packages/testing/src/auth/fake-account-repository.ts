@@ -6,6 +6,7 @@ import type {
   AccountId,
   AccountRepository,
   AccountRole,
+  AccountWithLogins,
   AdminsBefore,
   AnswerForSession,
   Clock,
@@ -62,6 +63,9 @@ export class FakeAccountData {
   /** What was written into the audit trail. */
   readonly entries: NewAuditEntry[] = [];
 
+  /** Somebody who may change accounts without having one here, so that nobody counts them as an admin. */
+  adminFromOutside: AccountId | undefined;
+
   constructor(readonly clock: Clock) {}
 
   /** Refuses what the real audit trail refuses. Call it before anything is changed. */
@@ -112,6 +116,13 @@ export class FakeAccountData {
     return [...this.accounts.values()].some(
       ({ role, status }) => role === 'admin' && status === 'active',
     );
+  }
+
+  /** Whether whoever asked is an admin now. The app itself needs no right. */
+  mayChange({ accountId }: NewAuditEntry): boolean {
+    if (accountId === undefined || accountId === this.adminFromOutside) return true;
+    const account = this.accounts.get(accountId);
+    return account?.role === 'admin' && account.status === 'active';
   }
 
   /** The active admins who can sign in in one of these ways. */
@@ -196,6 +207,18 @@ export class FakeAccountRepository implements AccountRepository {
     return later(() => this.insert(account, entry));
   }
 
+  all(): Promise<readonly AccountWithLogins[]> {
+    return later(() =>
+      [...this.data.accounts.values()].map((account) => ({
+        account,
+        hasPassword: this.data.hasPassword(account.id),
+        services: this.data.identities
+          .filter(({ accountId }) => accountId === account.id)
+          .map(({ issuer }) => issuer),
+      })),
+    );
+  }
+
   hasAdmin(): Promise<boolean> {
     return later(() => this.data.hasAdmin());
   }
@@ -249,10 +272,13 @@ export class FakeAccountRepository implements AccountRepository {
     role: AccountRole,
     ways: WaysToSignIn,
     entry: NewAuditEntry,
+    deciding?: string,
   ): Promise<AccountChanged> {
     return later(() => {
+      if (!this.data.mayChange(entry)) return 'not-allowed';
       const account = this.data.accounts.get(accountId);
       if (account === undefined) return 'no-such-account';
+      if (deciding !== undefined && this.data.isFrom(accountId, deciding)) return 'service-decides';
       if (account.role === role) return 'unchanged';
       if (role !== 'admin' && this.data.isLastAdmin(accountId, ways)) return 'last-admin';
       this.data.record(entry);
@@ -263,6 +289,7 @@ export class FakeAccountRepository implements AccountRepository {
 
   disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged> {
     return later(() => {
+      if (!this.data.mayChange(entry)) return 'not-allowed';
       const account = this.data.accounts.get(accountId);
       if (account === undefined) return 'no-such-account';
       if (account.status === 'disabled') return 'unchanged';
@@ -276,6 +303,7 @@ export class FakeAccountRepository implements AccountRepository {
 
   enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
     return later(() => {
+      if (!this.data.mayChange(entry)) return 'not-allowed';
       const account = this.data.accounts.get(accountId);
       if (account === undefined) return 'no-such-account';
       if (account.status === 'active') return 'unchanged';

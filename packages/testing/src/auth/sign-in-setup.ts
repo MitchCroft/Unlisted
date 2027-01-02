@@ -94,14 +94,19 @@ export class SignInSetup {
   /** Of an app in which a service can be asked again. Without other rules, everybody may stay. */
   readonly serviceSessions = this.serviceSessionsWith();
   readonly sessions = this.sessionsWith(DEFAULT_SESSION_LIMITS);
-  readonly accounts = new Accounts({
-    repository: this.accountRepository,
-    hasher: this.hasher,
-    ids: this.ids,
-    ways: { password: true, service: undefined },
-  });
+  readonly accounts = this.accountsWith({ password: true, service: undefined });
   readonly provider = this.providerWith(this.limits);
   readonly firstAdmin = this.firstAdminWith({ password: true, service: undefined });
+
+  constructor() {
+    this.data.adminFromOutside = this.admin.accountId;
+  }
+
+  /** The same accounts when these are the ways to sign in, and when the group of a service names the admins. */
+  accountsWith(ways: WaysToSignIn, deciding?: string): Accounts {
+    const { accountRepository: repository, hasher, ids } = this;
+    return new Accounts({ repository, hasher, ids, ways, deciding });
+  }
 
   /** Signing in after a restart, which forgets all tries. */
   restarted(): PasswordSignIn {

@@ -6,6 +6,7 @@ import type {
   AccountId,
   AccountRepository,
   AccountRole,
+  AccountWithLogins,
   AdminsBefore,
   Clock,
   LocalLogin,
@@ -16,7 +17,7 @@ import type {
 } from '@unlisted/core';
 import { eq } from 'drizzle-orm';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, localLogin } from '../schema/postgres.js';
+import { account, identity, localLogin } from '../schema/postgres.js';
 import { addSession } from '../sessions/postgres-session-steps.js';
 import {
   addedAccount,
@@ -26,6 +27,7 @@ import {
   isTaken,
   toAccount,
   toLogin,
+  withLogins,
 } from './account-row.js';
 import {
   adminsWhoCanSignIn,
@@ -34,7 +36,9 @@ import {
   hold,
   inTurn,
   hasAdmin,
+  isActiveAdminNow,
   isLastAdmin,
+  isOfService,
   record,
   type Transaction,
 } from './postgres-account-steps.js';
@@ -60,6 +64,21 @@ export class PostgresAccountRepository implements AccountRepository {
 
   async hasPassword(accountId: AccountId): Promise<boolean> {
     return (await this.db.$count(localLogin, eq(localLogin.accountId, accountId))) > 0;
+  }
+
+  all(): Promise<readonly AccountWithLogins[]> {
+    return this.db.transaction(
+      async (tx) =>
+        withLogins(
+          await tx.select().from(account),
+          await tx.select({ accountId: localLogin.accountId }).from(localLogin),
+          await tx
+            .select({ accountId: identity.accountId, issuer: identity.issuer })
+            .from(identity),
+        ),
+      // All three see the same moment.
+      { isolationLevel: 'repeatable read', accessMode: 'read only' },
+    );
   }
 
   addLocal(added: NewLocalAccount, entry: NewAuditEntry): Promise<AccountAdded> {
@@ -111,10 +130,14 @@ export class PostgresAccountRepository implements AccountRepository {
     role: AccountRole,
     ways: WaysToSignIn,
     entry: NewAuditEntry,
+    deciding?: string,
   ): Promise<AccountChanged> {
     return inTurn(this.db, async (tx) => {
+      if (!(await mayChange(tx, entry))) return 'not-allowed';
       const before = await stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
+      if (deciding !== undefined && (await isOfService(tx, accountId, deciding)))
+        return 'service-decides';
       if (before.role === role) return 'unchanged';
       if (role !== 'admin' && (await isLastAdmin(tx, accountId, ways))) return 'last-admin';
       await this.change(tx, accountId, { role }, entry);
@@ -124,6 +147,7 @@ export class PostgresAccountRepository implements AccountRepository {
 
   disable(accountId: AccountId, ways: WaysToSignIn, entry: NewAuditEntry): Promise<AccountChanged> {
     return inTurn(this.db, async (tx) => {
+      if (!(await mayChange(tx, entry))) return 'not-allowed';
       const before = await stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
       if (before.status === 'disabled') return 'unchanged';
@@ -136,9 +160,10 @@ export class PostgresAccountRepository implements AccountRepository {
 
   enable(accountId: AccountId, entry: NewAuditEntry): Promise<AccountChanged> {
     return inTurn(this.db, async (tx) => {
+      if (!(await mayChange(tx, entry))) return 'not-allowed';
       const before = await stateOf(tx, accountId);
       if (before === undefined) return 'no-such-account';
-      if (before.status !== 'disabled') return 'unchanged';
+      if (before.status === 'active') return 'unchanged';
       await this.change(tx, accountId, { status: 'active' }, entry);
       return 'changed';
     });
@@ -209,6 +234,10 @@ export class PostgresAccountRepository implements AccountRepository {
     await record(tx, entry, this.clock.now());
   }
 }
+
+/** Whether whoever asked is an admin now. The app itself needs no right. */
+const mayChange = async (tx: Transaction, { accountId }: NewAuditEntry): Promise<boolean> =>
+  accountId === undefined || (await isActiveAdminNow(tx, accountId));
 
 async function stateOf(
   tx: Transaction,
