@@ -12,12 +12,13 @@ import {
   connectPglite,
   keepFirstMigrations,
   readJournal,
+  seedOldAccounts,
+  seedPerson,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
 import { createRequestRepository } from './index.js';
 import { CONTRACT_PEOPLE, ann, storedOf } from './request-repository-contract.js';
-import { seedPeople } from './test-support.js';
 
 /** Opens the same database each time, with the migrations of this version of the app or an older one. */
 type Open = (migrationsFolder?: string) => Promise<SqliteAppDatabase>;
@@ -87,7 +88,11 @@ describe.each(
         );
         const openIt = await databaseIn(folder);
         const first = await openIt(older);
-        await seedPeople(first, CONTRACT_PEOPLE);
+        // With the columns that accounts had then.
+        const owners = [...new Set(CONTRACT_PEOPLE.map(([, owner]) => owner))];
+        await run(first, dialect, seedOldAccounts(owners, dialect));
+        const people = CONTRACT_PEOPLE.map(([id, owner]) => seedPerson(id, owner));
+        await first.db.insert(first.schema.person).values(people);
         await run(
           first,
           dialect,

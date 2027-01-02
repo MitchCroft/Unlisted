@@ -18,7 +18,7 @@ import type {
   NewLink,
   StoredLink,
 } from '@unlisted/core';
-import { type SQL } from 'drizzle-orm';
+import { sql, type SQL } from 'drizzle-orm';
 import type * as schema from '../schema/sqlite.js';
 
 /** The same in both databases; a test keeps their schemas in step. */
@@ -141,5 +141,14 @@ export interface ChangeOfAccount {
  *   back with the right.
  * - The one for a move to another service, when the account is connected with one.
  */
-export const endedBy = (_accountId: AccountId, _change: ChangeOfAccount): SQL | undefined =>
-  undefined;
+export function endedBy(
+  accountId: AccountId,
+  { role, email, isDisabled = false, hasNewPassword = false, isConnected = false }: ChangeOfAccount,
+): SQL | undefined {
+  const own = sql`account_link.account_id = ${accountId}`;
+  const ended: SQL[] = [];
+  if (isDisabled || hasNewPassword || role === 'admin' || email !== undefined) ended.push(own);
+  else if (isConnected) ended.push(sql`(${own} and account_link.purpose = 'other-service')`);
+  if (isDisabled || role === 'user') ended.push(sql`account_link.made_by = ${accountId}`);
+  return ended.length === 0 ? undefined : sql.join(ended, sql` or `);
+}
