@@ -39,6 +39,7 @@ import {
   ROUND,
   describePracticeSwitchContract,
   practiceEntry,
+  signedIn,
   type PracticeHarness,
 } from './practice-switch-contract.js';
 import { aJob, addJob, ann, claimNow, owner } from './test-support.js';
@@ -51,11 +52,13 @@ const withSession = async (harness: PracticeHarness): Promise<PracticeHarness> =
 };
 
 describePracticeSwitchContract('FakePracticeSwitch', () => {
+  const clock = new FakeClock(START);
   const data = new FakeAccountData(clock);
   const jobs = new FakeJobRepository();
   return withSession({
     practice: new FakePracticeSwitch(data, jobs),
     jobs,
+    clock,
     signIn: (tokenHash) => {
       const at = clock.now();
       data.sessions.set(tokenHash, {
@@ -77,7 +80,9 @@ async function harnessOn(open: () => Promise<TestDatabase>): Promise<PracticeHar
   const database = await open();
   const { db, schema } = database;
   await seedPeople(database, [[ann, owner]]);
+  const clock = new FakeClock(START);
   return withSession({
+    clock,
     practice: createPracticeSwitch(database, clock),
     jobs: createJobRepository(database),
     signIn: async (tokenHash) => {
@@ -110,16 +115,25 @@ const run = async (database: TestDatabase, statement: SQL): Promise<void> => {
 };
 const timeOf = ({ dialect }: TestDatabase, at: Date): SQL =>
   (dialect as Dialect) === 'sqlite' ? sql`${at.getTime()}` : sql`${at.toISOString()}::timestamptz`;
-const put = (
-  database: TestDatabase,
-  side: string,
-  more: Readonly<Record<string, unknown>> = {},
-) => {
+type Values = Readonly<Record<string, unknown>>;
+const put = (database: TestDatabase, side: string, more: Values = {}) => {
   const { id = 1, round = ROUND, since = timeOf(database, START) } = more;
   return run(
     database,
     sql`insert into practice_mode (id, round, since, side) values (${id}, ${round}, ${since}, ${side})`,
   );
+};
+
+/** As in a damaged database, or after another program changed it. */
+const allowAnyRow = async (database: TestDatabase): Promise<void> => {
+  if ((database.dialect as Dialect) === 'sqlite') {
+    await run(database, sql`pragma ignore_check_constraints = on`);
+    return;
+  }
+  for (const name of ['one_row', 'side']) {
+    const check = sql.identifier(`practice_mode_${name}_check`);
+    await run(database, sql`alter table practice_mode drop constraint ${check}`);
+  }
 };
 
 describe.each(databases)('[practice-mode] what the database says, on %s', (_name, open) => {
@@ -160,20 +174,69 @@ describe.each(databases)('[practice-mode] what the database says, on %s', (_name
     });
   });
 
+  it('lets no job start while there is any row, whatever its number and whatever is in it', async () => {
+    await withDatabase(async (database) => {
+      const jobs = createJobRepository(database);
+      const practice = createPracticeSwitch(database, clock);
+      await addJob(jobs);
+      await allowAnyRow(database);
+      const rows: readonly [string, readonly (readonly [string, Values])[]][] = [
+        ['another number', [['real', { id: 2 }]]],
+        ['no number that the app gives', [['copy', { id: -7 }]]],
+        // The first one alone would look as it should.
+        [
+          'two rows',
+          [
+            ['real', {}],
+            ['real', { id: 2 }],
+          ],
+        ],
+        [
+          'two rows with other numbers',
+          [
+            ['copy', { id: 2 }],
+            ['real', { id: 3 }],
+          ],
+        ],
+        ['a damaged row', [['marker-5f1c', { round: '' }]]],
+        ['a damaged row with another number', [['marker-5f1c', { id: 2, round: '' }]]],
+      ];
+      for (const [what, together] of rows) {
+        for (const [side, more] of together) await put(database, side, more);
+        expect(await jobs.tryToSave([]), what).toBe(false);
+        expect(await claimNow(jobs), what).toBeUndefined();
+        const answer = await practice.read().catch((thrown: unknown) => thrown);
+        expect(answer, what).not.toMatchObject({ is: 'off' });
+        if (together.length > 1) {
+          expect(answer, what).toMatchObject(ownWords('PRACTICE-02', 'more than one row'));
+        }
+        await run(database, sql`delete from practice_mode`);
+      }
+      expect(await claimNow(jobs)).toBe(aJob.id);
+    });
+  });
+
+  it('goes off without any sign-in when nobody can tell since when it was on', async () => {
+    await withDatabase(async (database) => {
+      const isSqlite = (database.dialect as Dialect) === 'sqlite';
+      const since = isSqlite ? 'marker-5f1c' : sql`'infinity'::timestamptz`;
+      await put(database, 'real', { since });
+      const practice = createPracticeSwitch(database, clock);
+      const off = practiceEntry('practice-mode-off');
+      const signIns = [signedIn('own', { occurredAt: START })];
+      expect(await practice.switchOff(ROUND, off, signIns)).toEqual({ leftOut: 1 });
+      expect(await practice.read()).toEqual({ is: 'off' });
+    });
+  });
+
   it('does not guess when the row is damaged or the table is gone, and repeats nothing of it', async () => {
     await withDatabase(async (database) => {
       const isSqlite = (database.dialect as Dialect) === 'sqlite';
       const jobs = createJobRepository(database);
       const practice = createPracticeSwitch(database, clock);
       await addJob(jobs);
-      if (isSqlite) await run(database, sql`pragma ignore_check_constraints = on`);
-      else {
-        await run(
-          database,
-          sql`alter table practice_mode drop constraint practice_mode_side_check`,
-        );
-      }
-      const damaged: readonly [string, string, Readonly<Record<string, unknown>>][] = [
+      await allowAnyRow(database);
+      const damaged: readonly [string, string, Values][] = [
         ['practice_mode.round', 'real', { round: 'marker-5f1c' }],
         ['practice_mode.round', 'copy', { round: '' }],
         ['practice_mode.side', 'marker-5f1c', {}],

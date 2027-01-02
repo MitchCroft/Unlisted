@@ -6,6 +6,7 @@ import {
   type PracticeEntry,
   type PracticeSwitch,
 } from '@unlisted/core';
+import type { FakeClock } from '@unlisted/testing';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { entry, idOf } from '../audit/audit-repository-contract.js';
 import { START } from '../test-support.js';
@@ -15,6 +16,8 @@ import { aJob, addJob, claimNow, endJob, owner } from './test-support.js';
 export interface PracticeHarness {
   readonly practice: PracticeSwitch;
   readonly jobs: JobRepository;
+  /** What the switch goes by. It stands at `START`. */
+  readonly clock: FakeClock;
   signIn(tokenHash: string): Promise<void>;
   countSessions(): Promise<number>;
   /** What stands in the audit trail. */
@@ -31,6 +34,10 @@ export const practiceEntry = <Action extends PracticeEntry['action']>(
   entry(name, {
     ...{ personId: undefined, accountId: owner, action, details: {} },
   }) as PracticeEntry<Action>;
+
+/** So long after it was switched on is it switched off in these tests. */
+const HOUR = 60 * 60_000;
+const END = new Date(START.getTime() + HOUR);
 
 /** As it stood in the audit trail of the copy. */
 export const signedIn = (name: string, more: Partial<AuditEntry> = {}): AuditEntry => ({
@@ -58,7 +65,12 @@ export function describePracticeSwitchContract(
     });
     afterEach(() => harness.close());
 
-    const turnOn = () => practice.switchOn(ROUND, practiceEntry('practice-mode-on'));
+    /** And then people practise for an hour. */
+    const turnOn = async () => {
+      const answer = await practice.switchOn(ROUND, practiceEntry('practice-mode-on'));
+      if (answer === 'switched-on') harness.clock.advanceMs(HOUR);
+      return answer;
+    };
     const turnOff = (signIns: readonly AuditEntry[] = [], name?: string) =>
       practice.switchOff(ROUND, practiceEntry('practice-mode-off', name), signIns);
     /** Everything that the switch can change, for a comparison. */
@@ -138,7 +150,7 @@ export function describePracticeSwitchContract(
         expect.arrayContaining([
           own,
           refused,
-          { ...practiceEntry('practice-mode-off'), occurredAt: START },
+          { ...practiceEntry('practice-mode-off'), occurredAt: END },
         ]),
       );
     });
@@ -168,17 +180,44 @@ export function describePracticeSwitchContract(
         signedIn('typed', { details: { name: 'Synthetic Name' } }),
         signedIn('unknown', { action: 'Synthetic Name' }),
         signedIn('no time', { occurredAt: new Date(Number.NaN) }),
+        signedIn('a time that could not be read', { occurredAt: undefined as unknown as Date }),
         { ...signedIn('no id'), id: 'somebody@example.org' as AuditEntry['id'] },
       ];
-      expect(others.filter(isPracticeSignIn)).toEqual([]);
+      const time = { since: START, now: END };
+      expect(others.filter((each) => isPracticeSignIn(each, time))).toEqual([]);
       const good = signedIn('good');
-      expect(isPracticeSignIn(good)).toBe(true);
-      expect(await turnOff([...others, good])).toEqual({ leftOut: 7 });
+      expect(isPracticeSignIn(good, time)).toBe(true);
+      expect(await turnOff([...others, good])).toEqual({ leftOut: others.length });
       const ids = (await harness.entries()).map(({ id }) => id);
       expect(ids.sort()).toEqual(
         [idOf('practice-mode-on'), idOf('practice-mode-off'), good.id].sort(),
       );
       expect(await practice.read()).toEqual({ is: 'off' });
+    });
+
+    it('takes only sign-ins from the time of this round, and goes off all the same', async () => {
+      // The round does not begin with the clock of these tests, so that a mistake there shows too.
+      harness.clock.advanceMs(HOUR);
+      const since = harness.clock.now();
+      await turnOn();
+      const now = harness.clock.now();
+      const at = (name: string, time: Date | number): AuditEntry =>
+        signedIn(name, { occurredAt: new Date(time) });
+      const good = [at('first moment', since), at('last moment', now)];
+      const others = [
+        // Postgres has no place for the first and the last of these.
+        at('the earliest time there is', -8_640_000_000_000_000),
+        at('long before', 0),
+        at('just before', since.getTime() - 1),
+        at('just after now', now.getTime() + 1),
+        at('the year 10001', Date.UTC(10_001, 0, 1)),
+        at('the latest time there is', 8_640_000_000_000_000),
+      ];
+      expect(await turnOff([...others, ...good])).toEqual({ leftOut: others.length });
+      expect(await practice.read()).toEqual({ is: 'off' });
+      const entries = await harness.entries();
+      expect(entries).toHaveLength(4);
+      expect(entries).toEqual(expect.arrayContaining(good));
     });
 
     // The copy has the entries from before it was made, too.
