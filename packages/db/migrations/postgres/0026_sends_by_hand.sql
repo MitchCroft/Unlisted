@@ -1,0 +1,1 @@
+ALTER TABLE "person" ADD COLUMN "sends_by_hand" boolean DEFAULT false NOT NULL;

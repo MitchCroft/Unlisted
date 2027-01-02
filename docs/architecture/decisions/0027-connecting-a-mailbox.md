@@ -33,7 +33,9 @@ A save, a press on "Test" and a change of the mailboxes each take one try: 10 at
 
 ## The end of the set-up
 
-It is kept in `person.status`, which was always `active` and is `set-up` from then on, so the database did not change. A finished set-up stays finished when the mailbox is taken away: what is missing then is the mailbox, and the page about a person says so.
+It is kept in `person.status`, which was always `active` and is `set-up` from then on, so the database did not change. A finished set-up stays finished when the mailbox is taken away: nothing says that one is missing, because whoever takes it away chooses with it to send every letter by hand.
+
+That choice is in `person.sends_by_hand` (#552, migration 0026). It counts only while there is no mailbox, so nothing has to change two tables at once: when the app stops in the middle of connecting or disconnecting, what is there says how it is. `Mailboxes` alone changes it, and the audit trail has each change as `sending-by-hand-switched`. Connecting and disconnecting have entries of their own, which say it too. The migration gives it to nobody: a finished set-up without a mailbox can also be one whose mailbox was taken away, or one that a helper finished.
 
 The job that writes the first letters is queued before the end is noted. If the app stops in between, the person presses once more. The other way round, nobody would write the letters.
 

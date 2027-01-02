@@ -39,7 +39,9 @@ export const LetterRows = memo(function LetterRows(props: {
     const isOld = letter.oldDetails?.isCertain === true;
     if (letter.goesAgain !== undefined) return isOld ? texts.goesAgainOld : texts.goesAgain;
     if (isOld) return oldDetailsTexts.row;
-    if (letter.wentAlready !== undefined) return texts.wentBefore;
+    if (letter.wentAlready !== undefined) {
+      return letter.wentAlready.countedAsSent === true ? texts.countedBefore : texts.wentBefore;
+    }
     // That the newest details are not in the letters yet is about all of them, and each says so itself.
     const isUnsure = letter.oldDetails !== undefined && letter.oldDetails.isBehind !== true;
     if (isUnsure) return oldDetailsTexts.rowUnsure;
@@ -113,7 +115,14 @@ const endOf = (end: string | undefined) => (end === undefined ? {} : { end });
 /** While the work is on hold, or something else has to be done first, the server would not do it. */
 const canSetAside = (why: WhyNotSend | undefined): boolean =>
   why === undefined ||
-  ['no-consent', 'no-mailbox', 'mailbox-not-ready', 'folder-behind', 'not-chosen'].includes(why);
+  [
+    'no-consent',
+    'no-mailbox',
+    'sends-by-hand',
+    'mailbox-not-ready',
+    'folder-behind',
+    'not-chosen',
+  ].includes(why);
 
 /** Below the list: what goes, and the button, or why nothing can go and the way to repair it. */
 export function SendFoot(props: {
@@ -182,6 +191,12 @@ export function SendFoot(props: {
             look="plain"
             label={texts.sendYourself}
           />
+        </>
+      ),
+      'sends-by-hand': (
+        <>
+          <LeadsTo personId={id} page={pageOf.lettersByHand} label={texts.sendYourself} />
+          <LeadsTo personId={id} page={pageOf.mailbox} look="plain" label={texts.connect} />
         </>
       ),
       'mailbox-not-ready': <LeadsTo personId={id} page={pageOf.mailbox} label={texts.toMailbox} />,

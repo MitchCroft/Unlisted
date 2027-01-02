@@ -71,7 +71,7 @@ stateDiagram-v2
   id_wall --> complaint
   sent --> reminder: waiting time is over
   reminder --> sent: reminder goes
-  sent --> no_result: 14 days after the one reminder went or could not go, where there is a regulator
+  sent --> no_result: 14 days after the one reminder went or could not go, where there is a regulator and not every letter only counts as sent
   no_result --> complaint
 ```
 

@@ -191,7 +191,10 @@ export function SendQuestion(props: {
                   value: [
                     ...byHand.map(({ company }) => texts.sentByHand(company)),
                     ...again.map(({ company, wentAlready }) =>
-                      texts.twice(company, wentAlready?.at && longDay(wentAlready.at)),
+                      (wentAlready?.countedAsSent === true ? texts.twiceCounted : texts.twice)(
+                        company,
+                        wentAlready?.at && longDay(wentAlready.at),
+                      ),
                     ),
                   ].join(' '),
                 },

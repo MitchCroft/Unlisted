@@ -88,6 +88,7 @@ describe('[isolation-rule-1] adding a person', () => {
     const person = personOf(await people.add(owner, { profile: ZOE }));
     expect(person).toEqual({
       isSetUp: false,
+      sendsByHand: false,
       id: '0c6d3b1e-5f0a-4b7e-9d53-000000000001',
       displayName: 'Zoë Example',
       startingSet: 'people-search',
@@ -1281,6 +1282,7 @@ describe('[people] a person whose record cannot be read', () => {
     const repaired = personOf(await people.giveConsent(owner, zoe.id, { basedOn: 2, ...SELF }));
     expect(repaired).toEqual({
       isSetUp: false,
+      sendsByHand: false,
       id: zoe.id,
       displayName: ZOE.name,
       startingSet: 'people-search',

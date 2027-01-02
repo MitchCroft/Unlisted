@@ -20,6 +20,7 @@ const context: StatusContext = {
   autopilotSendsIt: false,
   keptBack: NOTHING_KEPT_BACK,
   isOwner: true,
+  counted: new Map(),
 };
 const ref = asRequestRef('req-0000000a');
 

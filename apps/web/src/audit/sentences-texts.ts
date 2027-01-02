@@ -256,6 +256,10 @@ export const SENTENCES: {
   'mailbox-connected': (_, by) => `${whoDid(by)} connected a mailbox.`,
   'mailbox-changed': (_, by) => `${whoDid(by)} changed how the mailbox is connected.`,
   'mailbox-removed': (_, by) => `${whoDid(by)} disconnected the mailbox.`,
+  'sending-by-hand-switched': ({ on }, by) =>
+    on
+      ? `${whoDid(by)} chose to send every letter by hand, without a mailbox.`
+      : `${whoDid(by)} no longer wants to send every letter by hand.`,
   'person-added': (_, by) => `${whoDid(by)} began the set-up.`,
   'profile-changed': (_, by) => `${whoDid(by)} changed the details.`,
   'consent-given': (_, by) => `${whoDid(by)} gave the agreement that letters may go out.`,

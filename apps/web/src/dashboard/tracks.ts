@@ -51,7 +51,9 @@ export function trackOf(
   span: Span,
   now: Date,
 ): TrackProps | undefined {
-  const [{ sentAt, remindedAt, next, status }] = lines;
+  // The lines can differ in what is known of their letters. Then one that went says when that was.
+  const shown = lines.find(({ countedAsSent }) => countedAsSent !== true) ?? lines[0];
+  const { sentAt, remindedAt, next, status } = shown;
   if (sentAt === undefined) return undefined;
   const place = (at: IsoTime) => placeIn(span, Date.parse(at));
   // Several can have answered on one day, and one sign says that.
@@ -63,9 +65,16 @@ export function trackOf(
   const ended = status.kind === 'mapped' && ['they_say_resolved', 'closed'].includes(status.bucket);
   const today = placeIn(span, now.getTime());
   const signs = [
-    { sign: 'went', at: place(sentAt) } as const,
+    { sign: shown.countedAsSent === true ? 'counted' : 'went', at: place(sentAt) } as const,
     ...[...answers.values()].map((at) => ({ sign: 'wrote', at: place(at) }) as const),
-    ...(remindedAt === undefined ? [] : [{ sign: 'reminded', at: place(remindedAt) } as const]),
+    ...(remindedAt === undefined
+      ? []
+      : [
+          {
+            sign: shown.reminderCountedAsSent === true ? 'counted' : 'reminded',
+            at: place(remindedAt),
+          } as const,
+        ]),
   ];
   const until = ended ? Math.max(...signs.map(({ at }) => at)) : today;
   const due = next === undefined ? undefined : Math.max(today, place(next.at));
@@ -78,12 +87,15 @@ export function trackOf(
 }
 
 /** What makes two requests share one line: they went, were reminded and are due on the same days. */
-export function trackKey({ sentAt, remindedAt, next, status, toDo }: RequestLine): string {
+export function trackKey(line: RequestLine): string {
+  const { countedAsSent, next, remindedAt, reminderCountedAsSent, sentAt, status, toDo } = line;
   const label = status.kind === 'mapped' && next === undefined ? status.label : '';
   return [
     label,
     toDo,
     next?.what,
+    countedAsSent,
+    reminderCountedAsSent,
     ...[sentAt, remindedAt, next?.at].map((at) => (at === undefined ? '' : startOfDay(at))),
   ].join('|');
 }

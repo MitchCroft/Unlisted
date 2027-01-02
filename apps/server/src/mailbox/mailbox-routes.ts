@@ -35,6 +35,11 @@ export function installMailboxRoutes(
     return result.ok ? result.mailbox : no(reply, result);
   });
 
+  addRoute(app, ROUTES.chooseByHand, async ({ actor, personId, body, reply }) => {
+    const result = await mailboxes.chooseByHand(actor, personId, body.byHand);
+    return result.ok ? result.mailbox : no(reply, result);
+  });
+
   addRoute(app, ROUTES.removeMailbox, async ({ actor, personId, reply }) => {
     const result = await mailboxes.remove(actor, personId);
     return result.ok ? reply.code(204).send() : no(reply, result);

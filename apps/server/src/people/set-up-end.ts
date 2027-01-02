@@ -15,7 +15,7 @@ export interface SetUpEndParts {
   readonly access: Pick<AccessService, 'authorise'>;
   readonly people: Pick<People, 'find'>;
   readonly repository: Pick<PersonRepository, 'noteSetUpFinished'>;
-  readonly mailboxes: Pick<Mailboxes, 'isConnected'>;
+  readonly mailboxes: Pick<Mailboxes, 'chooseByHand' | 'isConnected'>;
   readonly jobStarts: Pick<JobStarts, 'add'>;
   readonly places: KnownPlaces;
 }
@@ -67,6 +67,9 @@ export class SetUpEnd {
           : { ok: false, reason: started.reason };
       }
     }
+    // Only the owner can choose it for good. When a helper ends the set-up, this does nothing, and the owner goes
+    // on reading that no mailbox is connected.
+    if (byHand) await mailboxes.chooseByHand(actor, personId, true);
     await repository.noteSetUpFinished(personId);
     return people.find(actor, personId);
   }

@@ -76,6 +76,18 @@ async function untilItEnded({ sending }: World) {
   }
 }
 
+/** The tool writes what is due, and no first letter. */
+async function lookForWhatIsDue({ idle, personId, repositories }: World): Promise<void> {
+  const [before] = await repositories.jobRepository.listNewest(personId, 1);
+  if (before?.requestedBy === undefined) throw new Error('No job');
+  const { requestedBy } = before;
+  await repositories.jobRepository.add({
+    ...{ id: asJobId(randomUUID()), personId, kind: 'prepare', createdAt: new Date() },
+    ...{ requestedBy, arguments: { atMostLetters: 0, atMostForms: 0 } },
+  });
+  expect((await idle())[0]).toMatchObject({ kind: 'prepare', state: 'done' });
+}
+
 const companies = (letters: readonly { readonly company: string }[]): readonly string[] =>
   letters.map(({ company }) => company).sort();
 const recipients = (letters: readonly { readonly to: string | undefined }[]) =>
@@ -280,19 +292,7 @@ describe.skipIf(upstreamFolder === undefined)(
       for (const request of Object.values(late.requests)) request.due_at = 1;
       writeFileSync(stateFile, JSON.stringify(late));
       await useWhatIsThere();
-      const lookForDue = async () => {
-        const [before] = await repositories.jobRepository.listNewest(personId, 1);
-        if (before?.requestedBy === undefined) throw new Error('No job');
-        const { requestedBy } = before;
-        await repositories.jobRepository.add({
-          ...{ id: asJobId(randomUUID()), personId, kind: 'prepare', createdAt: new Date() },
-          ...{ requestedBy, arguments: { atMostLetters: 0, atMostForms: 0 } },
-        });
-        expect((await idle())[0]).toMatchObject({
-          kind: 'prepare',
-          state: 'done',
-        });
-      };
+      const lookForDue = () => lookForWhatIsDue(its);
       await lookForDue();
       const due = (await letters()).letters;
       expect(due.map(({ kind }) => kind)).toEqual(Array(due.length).fill('reminder'));
@@ -370,6 +370,68 @@ describe.skipIf(upstreamFolder === undefined)(
       expect(recipients(got())).toEqual(recipients(shown.letters));
       const byTheApp = (await sent()).sent.filter(({ how }) => how === 'mail');
       expect(recipients(byTheApp)).toEqual(recipients(shown.letters));
+    });
+
+    it('say of one that only counts as sent that nobody knows, and offer no complaint before its reminder went', async (test) => {
+      const its = await world(test);
+      const { ask, got, home, idle, letters, personId, post, sent, useWhatIsThere } = its;
+      its.cutAt(3);
+      await post('send', approval(await letters()));
+      const { ended } = await untilItEnded(its);
+      await idle();
+      const went = ended.went.find(({ followUp }) => followUp === undefined);
+      const [asked] = ended.open;
+      if (went === undefined || asked === undefined)
+        throw new Error('Not cut after a first letter');
+      for (const said of ['cannot-tell', 'count-as-sent']) {
+        const names = [{ ref: asked.ref, followUp: asked.followUp }];
+        const answer = { sendId: ended.id, letters: names, said };
+        expect((await post('open', answer)).statusCode).toBe(200);
+      }
+      await idle();
+      const mails = got().length;
+      const marked = (await sent()).sent.filter(({ how }) => how === 'mail');
+      expect(marked).toHaveLength(3);
+      const counted = marked.filter(({ countedAsSent }) => countedAsSent);
+      expect(counted.map(({ ref }) => ref)).toEqual([asked.ref]);
+      const pageOf = async (ref: string) =>
+        (await ask('GET', `/api/people/${personId}/requests/${ref}`)).json<RequestAnswer>();
+      expect(await pageOf(asked.ref)).toMatchObject({
+        status: { label: 'Counted as sent, and waiting' },
+        next: { what: 'reminder' },
+      });
+      expect((await pageOf(went.ref)).status).toMatchObject({ label: 'Sent and waiting' });
+
+      // Nobody has answered, and the time of both is over.
+      const stateFile = join(home, 'state.json');
+      const change = async (to: (request: Record<string, unknown>) => void) => {
+        const record = JSON.parse(readFileSync(stateFile, 'utf8')) as {
+          readonly requests: Record<string, Record<string, unknown>>;
+        };
+        for (const ref of [asked.ref, went.ref]) to(record.requests[ref] ?? {});
+        writeFileSync(stateFile, JSON.stringify(record));
+        await useWhatIsThere();
+      };
+      await change((request) => {
+        request['due_at'] = 1;
+      });
+      const says = { note: expect.stringContaining('offers no complaint yet') as string };
+      const silent = await pageOf(asked.ref);
+      expect([silent.status, silent.toDo]).toEqual([expect.objectContaining(says), undefined]);
+      expect((await pageOf(went.ref)).toDo).toBe('complain');
+
+      // The tool reminds both, as it did before. This one goes for certain.
+      await lookForWhatIsDue(its);
+      const due = (await letters()).letters.filter(({ kind }) => kind === 'reminder');
+      expect(due.map(({ ref }) => ref)).toEqual(expect.arrayContaining([asked.ref, went.ref]));
+      expect((await pageOf(asked.ref)).toDo).toBe('check-letter');
+      expect((await post('send', approval(await letters()))).statusCode).toBe(200);
+      await untilItEnded(its);
+      await idle();
+      expect(got().length).toBeGreaterThan(mails);
+      expect((await pageOf(asked.ref)).next).toMatchObject({ what: 'complain' });
+      expect(await pageOf(asked.ref)).toMatchObject({ status: { label: 'Sent and waiting' } });
+      expect((await sent()).sent.filter(({ countedAsSent }) => countedAsSent)).toHaveLength(1);
     });
   },
 );

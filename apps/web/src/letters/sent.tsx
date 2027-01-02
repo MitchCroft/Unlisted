@@ -52,6 +52,7 @@ export function SentLetters(props: {
   const answer = loaded.state === 'there' ? loaded.answer : undefined;
   const all = useMemo(() => withParts(answer?.sent ?? []), [answer]);
   const forms = all.filter(({ line }) => line.how === 'form').length;
+  const counted = all.filter(({ line }) => line.countedAsSent === true).length;
   const chosen = open === undefined && !narrow ? all[0] : all.find(({ part }) => part === open);
   return (
     <PersonFrame personId={personId} current={pageOf.sent(personId)}>
@@ -66,7 +67,7 @@ export function SentLetters(props: {
                   ? texts.sentTab
                   : all.length === 0
                     ? texts.noneSent
-                    : texts.sentTitle(all.length - forms)}
+                    : texts.sentTitle(all.length - forms - counted, counted)}
               </PageTitle>
               <WhenLoaded from={loaded} what={texts.sentWhat}>
                 {({ damaged }) => (
@@ -179,11 +180,7 @@ function OneDay(props: {
             compact
             href={pageOf.sentLetter(personId, part)}
             title={line.company}
-            {...(line.how === 'form'
-              ? { end: texts.form }
-              : line.kind === undefined
-                ? {}
-                : { end: texts.kind[line.kind].one })}
+            {...endOf(line)}
             current={part === open}
           />
         ))}
@@ -200,6 +197,13 @@ function OneDay(props: {
   );
 }
 
+function endOf({ countedAsSent, how, kind }: SentLine): { readonly end?: string } {
+  if (how === 'form') return { end: texts.form };
+  if (kind === undefined) return {};
+  const { one } = texts.kind[kind];
+  return { end: countedAsSent === true ? texts.countedEnd(one) : one };
+}
+
 function OneSent(props: {
   readonly personId: string;
   readonly line: SentLine;
@@ -208,7 +212,7 @@ function OneSent(props: {
   readonly onMarks: (marks: boolean) => void;
 }): ReactElement {
   const { personId, line, person, marks, onMarks } = props;
-  const { at, company, how, kind, ref, text } = line;
+  const { at, company, countedAsSent, how, kind, ref, text } = line;
   const isOwn = useIsOwn(personId);
   const isForm = how === 'form';
   const mark = <MarkSwitch isOwn={isOwn} marks={marks} onMarks={onMarks} />;
@@ -238,6 +242,7 @@ function OneSent(props: {
         </>
       ) : (
         <>
+          {countedAsSent === true ? <Note kind="warning">{texts.counted}</Note> : null}
           {how === 'not-by-the-app' ? <Note>{texts.notByTheApp}</Note> : null}
           {text === undefined ? (
             <SmallText>{texts.noText}</SmallText>
@@ -245,6 +250,7 @@ function OneSent(props: {
             <WholeLetter
               letter={{ ...line, text }}
               sentAt={at === undefined ? texts.noDay : withYear(new Date(at))}
+              isCounted={countedAsSent === true}
               isOwn={isOwn}
               marks={marks}
               told={person?.details}

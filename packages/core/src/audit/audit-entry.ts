@@ -128,6 +128,8 @@ export const AUDIT_ACTIONS = {
   'mailbox-connected': {},
   'mailbox-changed': {},
   'mailbox-removed': {},
+  /** The owner chose to send every letter by hand, or took that back (#552). */
+  'sending-by-hand-switched': { on: 'yes-or-no' },
   'person-added': {},
   'profile-changed': {},
   /** Also to what the consent screen says about first letters. What it was stands in the consent itself. */

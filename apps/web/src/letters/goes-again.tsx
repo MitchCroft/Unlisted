@@ -12,7 +12,13 @@ export function GoesAgain(props: {
   if (goesAgain === undefined) return null;
   return (
     <Note kind="warning" title={texts.goesAgainTitle}>
-      <p>{texts.goesAgain(company, longDay(goesAgain.at), to)}</p>
+      <p>
+        {(goesAgain.countedAsSent === true ? texts.goesAgainCounted : texts.goesAgain)(
+          company,
+          longDay(goesAgain.at),
+          to,
+        )}
+      </p>
       {byHandOnly ? null : <p>{texts.goesAgainAlways}</p>}
     </Note>
   );

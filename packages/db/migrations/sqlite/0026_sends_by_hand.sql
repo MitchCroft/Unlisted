@@ -1,0 +1,1 @@
+ALTER TABLE `person` ADD `sends_by_hand` integer DEFAULT false NOT NULL;

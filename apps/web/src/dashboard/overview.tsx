@@ -28,7 +28,7 @@ import { texts } from './texts.js';
 import { OthersWhoNeedSomething, TheRest } from './the-rest.js';
 import { ThingRows } from './thing-rows.js';
 import { countCompanies, knownFromOverview, thingsToDo, type Thing } from './things.js';
-import { Damaged, HistoryLarge, Running, SetUpNotFinished, WhyStuck } from './work.js';
+import { Damaged, HistoryLarge, Running, SendsByHand, SetUpNotFinished, WhyStuck } from './work.js';
 
 /** The first page of a person: what there is to do, and how everything else stands. */
 export function Overview(props: {
@@ -93,6 +93,7 @@ export function Overview(props: {
                       canFindReplies={answer.canFindReplies}
                     />
                   )}
+                  <SendsByHand person={person} overview={answer} />
                   <WhyStuck person={person} overview={answer} now={now} />
                   <SetUpNotFinished person={person} stuck={answer.stuck} />
                   <Running running={answer.running} failed={failed} />
@@ -100,7 +101,7 @@ export function Overview(props: {
                   <Damaged requests={answer.damaged} replies={answer.damagedReplies} />
                   {isEmpty ? (
                     <Section title={texts.whatThen}>
-                      <Points points={texts.steps} />
+                      <Points points={answer.sendsByHand ? texts.stepsByHand : texts.steps} />
                     </Section>
                   ) : (
                     <>

@@ -1,5 +1,6 @@
 import {
   waitsToBeRead,
+  type CountedAsSent,
   type KeptLetter,
   type KnownRequest,
   type ReplyLine,
@@ -16,6 +17,7 @@ export interface Happened {
   readonly replies: readonly ShownSummary[];
   /** The lines of the request's log. */
   readonly history: readonly HistoryLine[];
+  readonly counted?: CountedAsSent;
   /** When the person set the reminder aside, if none goes because of that. */
   readonly reminderLeftOut?: { readonly since: Date | undefined } | undefined;
 }
@@ -83,19 +85,27 @@ function timeOf(day: string | undefined): string | undefined {
 }
 
 /** Letters from before the app noted times get what upstream says about them. */
-function lettersOf({ request, sent }: Happened): TimelineEntry[] {
+function lettersOf({ counted, request, sent }: Happened): TimelineEntry[] {
   const letters = sent.filter((letter) => letter !== 'unreadable');
-  const first = letters.find(({ kind }) => kind === 'first-letter');
+  const isFirst = ({ kind }: KeptLetter): boolean => kind === 'first-letter';
+  const first = letters.find(isFirst);
+  const wentAgain = letters.findLast(isFirst) !== first;
   return letters.map((letter) => {
     const { ref, followUp, kind, text, to, subject, sentAt } = letter;
+    const isCounted = counted?.letters.has(letter) === true;
     const at =
       sentAt ??
-      (letter === first ? request.sentAt : undefined) ??
+      (letter === first && !(isCounted && wentAgain) ? request.sentAt : undefined) ??
       (kind === 'reminder' && request.reminder === 'sent' ? request.remindedAt : undefined);
     return {
       kind: 'letter',
       at: at?.toISOString(),
-      letter: { ref, ...(followUp === undefined ? {} : { followUp }), kind, text, to, subject },
+      letter: {
+        ref,
+        ...(followUp === undefined ? {} : { followUp }),
+        ...{ kind, text, to, subject },
+        ...(isCounted ? { countedAsSent: true } : {}),
+      },
     };
   });
 }

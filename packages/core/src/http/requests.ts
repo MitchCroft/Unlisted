@@ -57,6 +57,10 @@ export interface RequestLine {
    * this letter out, and it did not go. Name it: nothing else says why.
    */
   readonly setAsideByMove?: SetAsideByMove;
+  /** The letter of `sentAt` only counts as sent, as in `SentLetterAnswer`. Never say that it went. */
+  readonly countedAsSent?: true;
+  /** The same of the reminder of `remindedAt`. */
+  readonly reminderCountedAsSent?: true;
 }
 
 /** A follow-up that the removal tool set aside by itself. */
@@ -110,6 +114,7 @@ export type Stuck =
   | 'no-consent'
   /** No letters can be written yet for where they live. */
   | 'no-letters-here'
+  /** Not for somebody who sends every letter by hand (`Overview.sendsByHand`). */
   | 'no-mailbox'
   | 'mailbox-refused'
   | 'reconnect-mailbox'
@@ -134,6 +139,11 @@ export interface Overview {
   /** When the app last read what is below. Undefined before the first time. */
   readonly readAt: IsoTime | undefined;
   readonly counts: Readonly<Record<Bucket, number>>;
+  /**
+   * Of those that wait for the company, how many have a letter that only counts as sent (`countedAsSent`). Never
+   * say of them that they have it. Left out when there is none.
+   */
+  readonly waitingForCounted?: number;
   /** Requests in a state that this version does not know. */
   readonly unknown: number;
   /** The most urgent first. */
@@ -153,6 +163,11 @@ export interface Overview {
    * find a reply, so do not say that there was none lately.
    */
   readonly canFindReplies: boolean;
+  /**
+   * There is no mailbox, and the owner chose to send every letter by hand. So nothing is missing. Say what does
+   * not happen without one, and how to change it, and not that something is wrong.
+   */
+  readonly sendsByHand: boolean;
   /**
    * The record of these requests gets so large that the app will not read it some day (RECORD-03). Nothing
    * has stopped because of it yet. Only whoever runs the app can do something about it.

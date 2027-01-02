@@ -4,7 +4,7 @@ import type { MailProblem } from '../ports/upstream.js';
 import { REPLY_TEXTS, type ReplyTexts } from '../replies/reply.js';
 import { FEWEST_KEPT_FOR_DAYS, MOST_KEPT_FOR_DAYS, type KeptFor } from '../replies/retention.js';
 import { route, type IsoTime } from './route.js';
-import { list, object, oneOf, optional, text, wholeNumber, type Shape } from './shape.js';
+import { list, object, oneOf, optional, text, wholeNumber, yesOrNo, type Shape } from './shape.js';
 
 export type MailboxTest =
   | { readonly state: 'never' }
@@ -32,6 +32,8 @@ export interface MailboxAnswer {
    * for example because the app stopped: ask for another one.
    */
   readonly test: MailboxTest;
+  /** Only with `none`: the owner chose to send every letter by hand, so do not ask for a mailbox. */
+  readonly sendsByHand?: true;
 }
 
 /** Room for what somebody types. `checkMailSettings` has the real limits, and the words for them. */
@@ -89,6 +91,17 @@ export const mailboxRoutes = {
     url,
     access: { person: 'manage' },
     ownerOnly: true,
+  }),
+  /**
+   * To send every letter by hand from now on, or no longer. Nothing changes while there is a mailbox, and the
+   * answer shows that one: saving a mailbox ends the choice, and taking the mailbox away makes it.
+   */
+  chooseByHand: route<MailboxAnswer>()({
+    method: 'PUT',
+    url: '/api/people/:personId/mailbox/by-hand',
+    access: { person: 'manage' },
+    ownerOnly: true,
+    body: object({ byHand: yesOrNo }),
   }),
   /** `deletes` is the yes to `confirm-delete-replies`, with the number that was on the screen. */
   chooseReplyTexts: route<{ readonly replyTexts: ReplyTexts }>()({

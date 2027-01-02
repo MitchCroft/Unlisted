@@ -507,25 +507,34 @@ describe('[onboarding] a link to the mailbox from another page', () => {
 
 describe('[onboarding] sending every letter by hand', () => {
   it('needs no mailbox and no password', async () => {
-    const { changes } = await openSetUp(atTheMailbox());
+    const pretend = atTheMailbox();
+    const { changes } = await openSetUp(pretend);
     type('App password', PASSWORD);
     await byHand();
     expect(screen.queryByLabelText('App password')).toBeNull();
     expect(mailbox()).not.toHaveTextContent('still being built');
     expect(document.body).toHaveTextContent('You send it from your own mail');
-    // Only "Start" stores it, so after a reload it would be gone.
-    expect(step('Your mailbox')).toHaveTextContent('Not saved yet');
-    expect(mailbox()).toHaveTextContent('This choice is saved when you finish the set-up');
-    expect(changes()).toEqual([]);
+    // It is stored at once, so after a reload it is still there.
+    expect(step('Your mailbox')).toHaveTextContent('Done');
+    expect(changes().map(({ body }) => body)).toEqual([{ byHand: true }]);
+    expect(pretend.world.of(ZOE)).toMatchObject({
+      sendsByHand: true,
+      person: { setUp: 'reply-texts' },
+    });
     await press('Connect my mailbox', 'radio');
     expect(field('App password')).toHaveValue('');
+    expect(pretend.world.of(ZOE)).toMatchObject({
+      sendsByHand: false,
+      person: { setUp: 'mailbox' },
+    });
   });
 
   it('is what the page shows to whoever finished the set-up that way', async () => {
-    await openSetUp(atTheMailbox({ setUp: 'none' }));
+    const pretend = atTheMailbox({ setUp: 'none' });
+    pretend.world.of(ZOE).sendsByHand = true;
+    await openSetUp(pretend);
     expect(screen.getByRole('radio', { name: 'I send every letter myself' })).toBeChecked();
     expect(step('Your mailbox')).toHaveTextContent('Done');
-    expect(mailbox()).not.toHaveTextContent('This choice is saved when');
   });
 
   it('says that a mailbox stays connected, and disconnects it', async () => {
@@ -541,6 +550,108 @@ describe('[onboarding] sending every letter by hand', () => {
     expect(within(mailbox()).queryByRole('button')).toBeNull();
     // The button is gone, and the keys go on from this part.
     expect(mailbox()).toContainElement(document.activeElement as HTMLElement);
+  });
+});
+
+describe('[mailbox] changing later how the letters go', () => {
+  const MAILBOX = 'Connect my mailbox';
+  const HAND = 'I send every letter myself';
+  const radio = (name: string) => within(mailbox()).getByRole('radio', { name });
+  /** The set-up is over, and there is no mailbox. */
+  const over = (sendsByHand: boolean, more: Parameters<typeof atTheMailbox>[0] = {}) => {
+    const pretend = atTheMailbox({ setUp: 'none', ...more });
+    pretend.world.of(ZOE).sendsByHand = sendsByHand;
+    return pretend;
+  };
+  const choices = (opened: OpenedApp) => sentTo(opened, '/mailbox/by-hand').map(({ body }) => body);
+
+  it('claims no choice where none is stored, and keeps one from the first press', async () => {
+    const pretend = over(false);
+    const opened = await openSetUp(pretend);
+    expect(radio(MAILBOX)).toBeChecked();
+    expect(step('Your mailbox')).not.toHaveTextContent('Done');
+    await byHand();
+    expect(choices(opened)).toEqual([{ byHand: true }]);
+    expect(pretend.world.of(ZOE).sendsByHand).toBe(true);
+    expect(radio(HAND)).toBeChecked();
+    expect(mailbox()).toHaveTextContent('Saved. Unlisted does not ask for a mailbox any more.');
+    expect(mailbox()).toHaveTextContent('reads no replies then, and writes no reminders by itself');
+    expect(step('Your mailbox')).toHaveTextContent('Done');
+  });
+
+  it('takes the choice back with one press, and says how it is then', async () => {
+    const pretend = over(true);
+    const opened = await openSetUp(pretend);
+    await press(MAILBOX, 'radio');
+    expect(choices(opened)).toEqual([{ byHand: false }]);
+    expect(pretend.world.of(ZOE).sendsByHand).toBe(false);
+    expect(mailbox()).toHaveTextContent(
+      'Until a mailbox is connected, you still send every letter',
+    );
+    expect(field('App password')).toBeInTheDocument();
+  });
+
+  it('ends with a mailbox that is connected', async () => {
+    const pretend = over(false);
+    pretend.world.of(ZOE).sendsByHand = true;
+    await openSetUp(pretend);
+    await press(MAILBOX, 'radio');
+    type('App password', PASSWORD);
+    await press(TEST);
+    await later();
+    expect(mailbox()).toHaveTextContent(IT_WORKS);
+    expect(pretend.world.of(ZOE).sendsByHand).toBe(false);
+  });
+
+  it('says to whoever disconnects the mailbox that they send every letter from then on', async () => {
+    const pretend = atTheMailbox({ setUp: 'none' }, saved());
+    const opened = await openSetUp(pretend);
+    await byHand();
+    // The mailbox is still there, so nothing is chosen yet.
+    expect(choices(opened)).toEqual([]);
+    expect(mailbox()).toHaveTextContent('To send every letter yourself, disconnect it');
+    await press('Disconnect the mailbox');
+    expect(mailbox()).toHaveTextContent('From now on you send every letter yourself.');
+    expect(pretend.world.of(ZOE).sendsByHand).toBe(true);
+    expect(radio(HAND)).toBeChecked();
+    expect(step('Your mailbox')).toHaveTextContent('Done');
+  });
+
+  it('[failure-contract] shows what is still so when it could not be saved', async () => {
+    const pretend = over(false);
+    await openSetUp(pretend);
+    pretend.behave({ kind: 'fails', problemCode: 'DATABASE-02' }, 'chooseByHand');
+    await byHand();
+    expect(within(mailbox()).getByRole('alert')).toHaveTextContent(
+      /How the letters go could not be saved.*DATABASE-02/,
+    );
+    expect(radio(MAILBOX)).toBeChecked();
+  });
+
+  it('[failure-contract] sees what was saved when only the answer got lost', async () => {
+    const pretend = over(false);
+    await openSetUp(pretend);
+    pretend.behave({ kind: 'loses-answer' }, 'chooseByHand');
+    await byHand();
+    expect(within(mailbox()).queryByRole('alert')).toBeNull();
+    expect(radio(HAND)).toBeChecked();
+  });
+
+  it('[isolation-rule-2] shows a helper how it is, and lets only the owner change it', async () => {
+    const opened = await openSetUp(over(true, { mayDo: 'manage' }));
+    const its = within(part('(Your|The) mailbox'));
+    expect(its.getByRole('radio', { name: HAND })).toBeChecked();
+    expect(its.getByRole('radio', { name: /^Connect (my|their) mailbox/ })).toBeDisabled();
+    expect(part('(Your|The) mailbox')).toHaveTextContent('Only the owner of these requests can');
+    expect(opened.changes()).toEqual([]);
+  });
+
+  it('tells a helper before the end of the set-up that only the owner can choose it for good', async () => {
+    await openSetUp(atTheMailbox({ mayDo: 'manage' }));
+    await byHand();
+    expect(part('(Your|The) mailbox')).toHaveTextContent(
+      'You can finish the set-up like this. Only the owner can choose it for good',
+    );
   });
 });
 
