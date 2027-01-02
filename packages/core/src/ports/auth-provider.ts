@@ -36,9 +36,9 @@ export interface FinishedLogin {
   readonly refreshToken: Secret | undefined;
   /**
    * How long before this answer they signed in at the service, both by its own clock. Undefined when it does
-   * not say that in what it signs: then it can be any time ago.
+   * not say that in what it signs: then it can be any time ago. `unusable` when it says a time that cannot be.
    */
-  readonly signedInAgoMs: number | undefined;
+  readonly signedInAgoMs: number | 'unusable' | undefined;
 }
 
 /** What the service says when it is asked about somebody again. */

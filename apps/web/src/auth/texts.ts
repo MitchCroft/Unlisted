@@ -192,6 +192,12 @@ export const texts = {
     name === undefined ? 'Connect with the sign-in service' : `Connect with ${name}`,
   againToConnect:
     'Nothing was connected. Try again. If this happens each time, allow cookies for this address in the settings of your browser.',
+  nothingConnected: 'Nothing was connected',
+  notAnewToConnect: (service: string) =>
+    [
+      `${upper(service)} let you through without a new sign-in`,
+      `So Unlisted cannot tell whether it is you there, and nothing was connected. Wait a minute and try again. If it happens again, sign out of ${service} first.`,
+    ] as const,
   useAnother: 'Use another account there',
   isThisYou: (service: string) =>
     `If that is you, enter your password for Unlisted. After that, you can sign in with ${service} as well.`,

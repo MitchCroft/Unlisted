@@ -318,7 +318,7 @@ Rules that must hold:
 
 Decided by the owner on [#449](https://github.com/MitchCroft/Unlisted/issues/449). How it is kept safe is in [decision 0035](architecture/decisions/0035-connecting-accounts.md).
 
-- **An account with a password is connected by giving that password once:** after signing in at the service with the address of the account, or under **Your account**. The password is asked for in both cases. It works for that also while signing in with a password is off.
+- **An account with a password is connected by giving that password once:** after signing in at the service with the address of the account, or under **Your account**. The password is asked for in both cases. It works for that also while signing in with a password is off. Under **Your account**, a sign-in at the service that is known to be from before the button was pressed, or older than 5 minutes, connects nothing. A service that does not say the time is no reason to refuse (decided by the owner on 2 January 2027, [#567](https://github.com/MitchCroft/Unlisted/issues/567)).
 - **One person of the service for each account.** An account that has one already takes no second one, and somebody who has another account here keeps that one. Nothing is moved or deleted by connecting or disconnecting.
 - **If an admin would lose the right by it,** because they are not in the group for admins, the page says so first.
 - **Disconnecting** is under **Your account** too, with the password. It is refused if the account has no other way to sign in. After that, the service leads to the account again only with the password.
