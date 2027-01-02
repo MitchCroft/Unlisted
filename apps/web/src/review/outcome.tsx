@@ -37,6 +37,7 @@ import {
 import {
   canBeLeftOut,
   endingOf,
+  hasTakenAnother,
   identityOf,
   kindTexts,
   onlyCounted,
@@ -158,7 +159,10 @@ export function OutcomePane(props: {
   const { person, ended, isOther, list, requests, now, onLetters, onAllTheSame } = props;
   const narrow = useNarrow();
   const { open, setAside, stopped, toTell } = ended;
-  const ending = endingOf(ended);
+  // It stays known after those letters were set aside, when the server does not name them any more.
+  const [tookAnother, setTookAnother] = useState<string>();
+  if (hasTakenAnother(ended) && tookAnother !== ended.id) setTookAnother(ended.id);
+  const ending = endingOf(ended, tookAnother === ended.id);
   const owner = isOwner(person);
   const code = stopped?.problemCode;
   const waiting = list.letters.filter(({ byHandOnly }) => !byHandOnly).length;
