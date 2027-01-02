@@ -581,6 +581,7 @@ export function compose(config: AppConfig, adapters: Adapters): Container {
       repository: adapters.channels,
       channels: new Channels({
         ...{ repository: adapters.channels, plugins: notifyChannels, store: credentials, ids },
+        ...{ audit: adapters.auditRepository, logger },
       }),
       appServer: config.messages.ntfyServer,
     }),

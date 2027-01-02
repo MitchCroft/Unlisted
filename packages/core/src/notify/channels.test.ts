@@ -1,7 +1,5 @@
 import {
-  FakeAuditRepository,
   FakeChannelRepository,
-  FakeClock,
   FakeCredentialRepository,
   FakeNotifyChannel,
   RecordingLogger,
@@ -233,7 +231,7 @@ describe('[audit-channels] what the audit trail says about channels', () => {
     expect(await its()).toMatchObject([{ isEnabled: false }]);
     expect(await channels.remove(ann, id)).toBe(true);
     expect(await its()).toEqual([]);
-    expect(logger.entries.map(({ level, fields }) => [level, fields?.['action']])).toEqual([
+    expect(logger.entries.map(({ level, fields }) => [level, fields['action']])).toEqual([
       ['error', 'channel-added'],
       ['error', 'channel-changed'],
       ['error', 'channel-switched'],

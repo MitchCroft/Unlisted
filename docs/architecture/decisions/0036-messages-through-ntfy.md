@@ -32,6 +32,7 @@
 - **What came of a message counts only for what it was sent with.** If another address, topic or token was entered while it was on its way, nothing is stored about it, and a test says that the channel was changed. The app compares what it opened for the message with what is there afterwards. In the same tab nobody can change or remove a channel while its test is on.
 - **Limits.** An account has at most five channels, and five test messages an hour. One to a channel that is not there counts too.
 - **The test message goes through the `OutsideMessages` that is running,** so what it finds out also counts for the log, which has one entry for each failure.
+- **Each channel that is added, changed, switched on or off, or removed is in the audit trail** of the account (#603), under “Your sign-ins”. The entry does not say which channel it was. Which messages go there and a test message leave none.
 - **The menu asks for the number of unread messages when a page is opened,** and never by itself: that would keep somebody signed in who is not there.
 
 **What it costs.**
