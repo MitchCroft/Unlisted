@@ -260,6 +260,60 @@ describe('[review-approve] the page of a request', () => {
   });
 });
 
+describe('[review-approve] a follow-up whose subject has the old name', () => {
+  const YOURS = 'The subject still has your old name, because it continues the earlier letters.';
+  const subject = { subjectHasOldName: true } as const;
+  const reminder = (at: number, more: Partial<WaitingLetterAnswer> = {}) =>
+    waitingLetter(at, { kind: 'reminder', followUp: 'reminder', ...subject, ...more });
+
+  it('says so beside the letter, and offers nothing for it', async () => {
+    const { pretend } = zoeWith((of) => {
+      giveLetters(of, 12);
+      of.letters = of.letters.map((letter) =>
+        letter.company === REMINDER ? { ...letter, ...subject } : letter,
+      );
+    });
+    await openApp(toCheck, pretend);
+    expect(row(REMINDER)).not.toContain('old');
+    await follow(new RegExp(`^${REMINDER}`));
+    expect(screen.getAllByText(YOURS)).toHaveLength(1);
+    expect(main()).not.toHaveTextContent(/old details|if it should not go like this/);
+    await follow(new RegExp(`^${ANSWER}`));
+    expect(main()).not.toHaveTextContent('old name');
+  });
+
+  it('says so once on the page of the company, with and without the steps to send it', async () => {
+    for (const byHandOnly of [false, true]) {
+      const at = byHandOnly ? 1 : 4;
+      const { pretend } = request(at, () => ({ waiting: [reminder(at, { byHandOnly })] }));
+      const { unmount } = await openApp(companyAt(at), pretend);
+      expect(screen.getAllByText(YOURS)).toHaveLength(1);
+      expect(main()).not.toHaveTextContent(/old details|set it aside|correct it/i);
+      unmount();
+    }
+  });
+
+  it('says so with the steps to send it by hand, and does not advise to correct it', async () => {
+    const { pretend } = zoeWith((of) => {
+      of.letters = [reminder(1, { byHandOnly: true })];
+    });
+    await openApp(`${toCheck}/by-hand/${refOf(1)}`, pretend);
+    expect(screen.getAllByText(YOURS)).toHaveLength(1);
+    expect(main()).not.toHaveTextContent('You can correct it');
+  });
+
+  it('speaks of the old name where it is somebody else', async () => {
+    const pretend = new PretendServer();
+    const [zoe, ben] = [pretend.world.of(ZOE), pretend.world.of(BEN)];
+    ben.person = { ...zoe.person, ...{ id: BEN, displayName: 'Ben Example' } };
+    ben.requests = zoe.requests.map((one) =>
+      one.ref === refOf(4) ? { ...one, waiting: [reminder(4)] } : one,
+    );
+    await openApp(companyAt(4, BEN), pretend);
+    expect(main()).toHaveTextContent(YOURS.replace('your', 'the'));
+  });
+});
+
 describe('[review-approve] the page with the details', () => {
   const withOld = (of: PersonWorld) => {
     of.requests = of.requests.map((one, at) => ({

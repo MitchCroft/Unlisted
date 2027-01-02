@@ -137,6 +137,51 @@ describe('[review-approve] with which details the texts of a request are written
   });
 });
 
+describe('[review-approve] the subject of a first letter, which each follow-up continues', () => {
+  const LAW = 'Privacy Act 1988 direct marketing opt-out and destruction request';
+  const subjectOf = (subject: unknown, request: Json = {}) =>
+    read({ request: { subject, ...request } }).details?.subject;
+
+  it('has the name where the removal tool puts it behind the law', () => {
+    expect(subjectOf(`${LAW} from Zoë Example [req-1]`)).toEqual({
+      text: expect.any(String) as string,
+      has: ['name'],
+    });
+    // It may be an earlier name. Nobody looks for one.
+    expect(subjectOf(`${LAW} from Somebody Else [req-1]`)?.has).toEqual(['name']);
+    const form = { via: 'form', body: 'Form', email_body: 'Letter' };
+    expect(subjectOf(`${LAW} from Zoë Example [req-1]`, form)?.has).toEqual(['name']);
+  });
+
+  it.each([
+    ['of a form', `${LAW} [req-1]`],
+    ['that the company asks for', 'Remove Zoë Example from your lists [req-1]'],
+    ['of a German letter', 'Antrag auf Löschung (Art. 17 DSGVO): [req-1]'],
+    ['of another request', `${LAW} from Zoë Example [req-2]`],
+  ])('has none that is known in one %s', (_what, subject) => {
+    expect(subjectOf(subject)?.has).toEqual([]);
+  });
+
+  it('is named by a follow-up only if that one has exactly this subject', () => {
+    const subject = `${LAW} from Zoë Example [req-1]`;
+    const mail = [
+      { label: 'reminder', subject: `Re: ${subject}` },
+      { label: 'answer-refused', subject: `Re: ${subject} ` },
+    ];
+    const { details } = read({ request: { subject }, mail });
+    expect(details?.texts.map(({ continues }) => continues)).toEqual([
+      undefined,
+      details?.subject?.text,
+      undefined,
+    ]);
+    expect(JSON.stringify(details)).not.toMatch(/Zoë|Privacy/);
+  });
+
+  it('is left out when there is none', () => {
+    expect(read({ request: { subject: 5 } }).details).not.toHaveProperty('subject');
+  });
+});
+
 describe('[review-approve] the newest follow-up that was set aside', () => {
   const day = '2026-12-04  ';
   it.each([
