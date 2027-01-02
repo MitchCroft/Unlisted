@@ -19,6 +19,7 @@ export type * from './audit.js';
 export type * from './connecting.js';
 export * from './errors.js';
 export type * from './letters.js';
+export { LONGEST_LINK_TOKEN } from './links.js';
 export type * from './links.js';
 export type * from './mailbox.js';
 export type * from './mail-servers.js';

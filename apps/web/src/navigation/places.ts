@@ -57,6 +57,8 @@ export const nameOfGroup = (group: Group): string =>
   group === 'unknown' ? texts.unknownGroup : BUCKET_NAMES[group];
 
 export const ACCOUNTS = '/admin/accounts';
+/** The list of accounts leads there. */
+export const INVITATIONS = '/admin/invitations';
 export const ON_HOLD = '/admin/on-hold';
 export const SIGN_IN = '/admin/sign-in';
 export const SERVERS = '/admin/servers';

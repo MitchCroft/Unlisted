@@ -117,10 +117,16 @@ export function FieldPair({ children }: { readonly children: ReactNode }): React
 export function TextField({
   type = 'text',
   ...props
-}: FieldProps & { readonly type?: 'text' | 'email' | 'password' | 'url' }): ReactElement {
+}: Omit<FieldProps, 'onChange'> & {
+  readonly type?: 'text' | 'email' | 'password' | 'url';
+} & (
+    | { readonly onChange: FieldProps['onChange']; readonly readOnly?: never }
+    /** It only shows something, which can be selected, and a password manager sees what it is. */
+    | { readonly readOnly: true; readonly onChange?: never }
+  )): ReactElement {
   const id = useId();
   const { value, onChange, error, below, disabled, placeholder, autoComplete = 'off' } = props;
-  const { exact = false } = props;
+  const { exact = false, readOnly = false } = props;
   return (
     <Around {...props} id={id}>
       <input
@@ -130,11 +136,12 @@ export function TextField({
         type={type}
         value={value}
         disabled={disabled}
+        readOnly={readOnly}
         placeholder={placeholder}
         autoComplete={autoComplete}
         {...(exact ? { spellCheck: false, autoCapitalize: 'none', autoCorrect: 'off' } : {})}
         onChange={(event) => {
-          onChange(event.target.value);
+          onChange?.(event.target.value);
         }}
       />
     </Around>

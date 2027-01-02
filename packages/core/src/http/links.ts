@@ -54,8 +54,9 @@ export type LinkRefusalAnswer =
   | { readonly reason: 'address-has-account'; readonly details: Readonly<Record<string, never>> };
 
 const url = '/api/admin/invitations';
-/** What an app that is not changed gives out has 43 characters. */
-const token = text(200);
+/** What an app that is not changed gives out has 43 characters. The server does not look at a longer one. */
+export const LONGEST_LINK_TOKEN = 200;
+const token = text(LONGEST_LINK_TOKEN);
 
 export const linkRoutes = {
   invitations: route<InvitationsAnswer>()({ method: 'GET', url, access: 'admin' }),

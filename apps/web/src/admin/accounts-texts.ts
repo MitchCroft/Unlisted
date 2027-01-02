@@ -10,6 +10,7 @@ export const texts = {
   what: 'the accounts',
   lead: 'Everybody who has an account here. You do not see whom others look after, and no letters or replies of theirs.',
   all: 'All accounts',
+  invite: 'Invite somebody',
   theService: (name: string | undefined) => name ?? 'the sign-in service',
 
   // At the end of a row, with commas between
