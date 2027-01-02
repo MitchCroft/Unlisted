@@ -72,10 +72,10 @@ If `message` is `Unlisted server crashed, because nothing caught an error`, the 
 
 **How to check.** `message` says what it was:
 
-- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. If `Unlisted server stopped` comes after it, the rest went as it should.
+- `Cut the connections that were still open when the server had to stop`: a request was not finished after 5 seconds. The database can be slow, or somebody's connection. It can also be a browser that had opened a connection and not used it yet; then nothing was cut off. If `Unlisted server stopped` comes after it, the rest went as it should.
 - `The server did not close in time, although its connections were cut`: this should not happen, and nobody has seen it yet.
 - `Unlisted server did not stop cleanly` or `Could not close the database when the server stopped`: `reason` says which part did not close. `error` and `code`, if they are there, say what kind of error it was.
-- `Could not close the database after a failed start`: the entry after it says why the server did not start. Look up its code, because that is the real problem.
+- `Could not close the database after a failed start`: the entry `Unlisted server did not start` says why. Look up its code, because that is the real problem.
 
 **How to fix it.** Start the app again. If it starts, there is nothing more to do, and whoever was saving something looks whether it is there. With SQLite, leave the files beside `unlisted.db` where they are: the last changes can still be in them. If it happens each time that you stop the app, [look for the message among the known problems](https://github.com/MitchCroft/Unlisted/issues), and report it there if it is new.
 
