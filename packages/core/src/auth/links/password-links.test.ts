@@ -109,14 +109,17 @@ describe('[reset-link] a password from a link', () => {
     expect(everything()).toBe(before);
   });
 
-  it('is refused as if the link were over when the password is gone by then', async () => {
+  it('is refused as if the link were over when the password goes away while it is used', async () => {
     const { token } = await make();
-    // It goes after the link was looked at, which takes a stranger no more than that.
-    const use = links.use.bind(links);
-    links.use = (...typed) => {
-      app.data.logins.delete('ann@example.org');
-      return use(...typed);
-    };
+    const { linkRepository } = app;
+    const use = linkRepository.use.bind(linkRepository);
+    linkRepository.use = (hash, decide) =>
+      use(hash, (found) => {
+        const decided = decide(found);
+        // After everything was looked at, so that only the change itself can notice.
+        app.data.logins.delete('ann@example.org');
+        return decided;
+      });
     expect(await choose(token)).toEqual(OVER);
     expect(app.data.logins.has('ann@example.org')).toBe(false);
   });
