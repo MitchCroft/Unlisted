@@ -1086,13 +1086,16 @@ input.ui-input[readonly] {
 .ui-to-copy dt {
   color: var(--colour-text-quiet);
 }
-.ui-to-copy dd {
+.ui-to-copy dt + dd {
   overflow-wrap: anywhere;
 }
-.ui-to-copy > div > p {
+.ui-copy-press {
+  display: flex;
+}
+.ui-copy-by-hand {
   grid-column: 1 / -1;
 }
-.ui-copy-long > dd {
+.ui-copy-long > dd > [tabindex] {
   max-height: 88px;
   overflow: auto;
   font-family: var(--font-letter);

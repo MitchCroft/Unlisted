@@ -181,18 +181,31 @@ function CopyRow({ name, text, long = false }: Piece): ReactElement {
   return (
     <div className={long ? 'ui-copy-long' : undefined}>
       <dt>{name}</dt>
-      <dd
-        tabIndex={long ? 0 : undefined}
-        role={long ? 'group' : undefined}
-        aria-label={long ? name : undefined}
-      >
-        <span ref={words}>{text}</span>
+      <dd>
+        {/* Long ones scroll, and the keys have to get there. */}
+        <div
+          tabIndex={long ? 0 : undefined}
+          role={long ? 'group' : undefined}
+          aria-label={long ? name : undefined}
+        >
+          <span ref={words}>{text}</span>
+        </div>
       </dd>
-      <Button size="small" icon={came === 'copied' ? 'check' : 'copy'} onClick={() => void copy()}>
-        <span role="status">{came === 'copied' ? texts.copied : texts.copy}</span>{' '}
-        <span className="ui-unseen">{name}</span>
-      </Button>
-      {came === 'not-copied' ? <p role="status">{texts.selectToCopy}</p> : null}
+      <dd className="ui-copy-press">
+        <Button
+          size="small"
+          icon={came === 'copied' ? 'check' : 'copy'}
+          onClick={() => void copy()}
+        >
+          <span role="status">{came === 'copied' ? texts.copied : texts.copy}</span>{' '}
+          <span className="ui-unseen">{name}</span>
+        </Button>
+      </dd>
+      {came === 'not-copied' ? (
+        <dd className="ui-copy-by-hand">
+          <p role="status">{texts.selectToCopy}</p>
+        </dd>
+      ) : null}
     </div>
   );
 }

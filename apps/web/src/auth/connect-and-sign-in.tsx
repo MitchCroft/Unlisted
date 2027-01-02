@@ -1,10 +1,9 @@
 import type { ReactElement, ReactNode } from 'react';
 import { ROUTES } from '@unlisted/core';
 import { useAnswer } from '../server/use-server.js';
-import { WhenLoaded } from '../server/when-loaded.js';
-import { DoorFrame, Note } from '../ui/index.js';
+import { Note } from '../ui/index.js';
 import { ConnectForm } from './connect-form.js';
-import { DoorPage } from './door-page.js';
+import { DoorPage, LoadingDoor } from './door-page.js';
 import { texts } from './texts.js';
 
 /**
@@ -25,13 +24,7 @@ export function ConnectAndSignIn(props: {
   const { outcome, service, onConnected, onOver, over, children } = props;
   const waiting = useAnswer(ROUTES.whoWaits, {});
   if (waiting.state !== 'there') {
-    return (
-      <DoorFrame>
-        <WhenLoaded from={waiting} what={texts.theWayIn}>
-          {() => null}
-        </WhenLoaded>
-      </DoorFrame>
-    );
+    return <LoadingDoor from={waiting} what={texts.theWayIn} />;
   }
   const who = waiting.answer.waits;
   if (who === undefined) return over;
