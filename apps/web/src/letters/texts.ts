@@ -27,6 +27,8 @@ type NotSaid = Known<
   | 'no-service'
   | 'service-not-ready'
   | 'page-out-of-date'
+  // Messages outside the app
+  | 'too-many-channels'
   // Connecting an account with the sign-in service
   | 'wrong-password'
   | 'nothing-to-connect'
@@ -49,7 +51,6 @@ type NotSaid = Known<
   | 'wording-changed'
   | 'confirm-delete-replies'
   | 'mail-provider-unsupported'
-  | 'no-channel-server'
   | 'mail-server-unusable'
   | 'set-up-not-finished'
   // The page "On hold" of the admins

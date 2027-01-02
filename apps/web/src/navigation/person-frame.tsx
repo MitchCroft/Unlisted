@@ -1,4 +1,4 @@
-import type { ReactElement, ReactNode } from 'react';
+import { useEffect, type ReactElement, type ReactNode } from 'react';
 import type { PersonLine } from '@unlisted/core';
 import { UnknownPage } from '../pages/unknown-page.js';
 import { Frame, type OtherPerson } from '../ui/index.js';
@@ -45,8 +45,9 @@ function FrameOf(props: {
   readonly known?: Known | undefined;
   readonly children: ReactNode;
 }): ReactElement {
-  const { who, people, unreadable } = useAccount();
+  const { who, people, unreadable, unread, lookForMessages } = useAccount();
   const { person } = props;
+  useEffect(lookForMessages, [lookForMessages]);
   const others: readonly OtherPerson[] = [
     ...people
       .filter((other) => other !== person)
@@ -71,7 +72,7 @@ function FrameOf(props: {
       others={others}
       addPerson={ADD_PERSON}
       places={person === undefined ? [] : placesOf(person, props.known)}
-      foot={footOf(who)}
+      foot={footOf(who, unread)}
       current={props.current}
     >
       {props.children}

@@ -362,8 +362,8 @@ function notFor(caller: Caller, who: Who): NotFor {
   };
 }
 
-function mayHaveNames(its: NotFor, { kind }: Caller, { who, adminSeesNames }: Entry): NotFor {
-  if (kind !== 'admin' || who !== 'admin' || adminSeesNames === undefined) return its;
+function mayHaveNames(its: NotFor, { kind }: Caller, { adminSeesNames }: Entry): NotFor {
+  if (kind !== 'admin' || adminSeesNames === undefined) return its;
   // A name and a company have the same mark, so the tests of the route have to say what is in the answer.
   const names = HOUSEHOLDS.flatMap(({ things, marks }) => [marks.person[0], things.personId]);
   return { ...its, inAnswer: its.inAnswer.filter((word) => !names.includes(word)) };

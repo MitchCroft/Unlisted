@@ -1870,7 +1870,7 @@ If the container does not stay up, the command has nothing to run in, and the li
 
 ### MESSAGES-01: Messages do not get through to a channel outside the app
 
-**What it means.** Unlisted tried three times to send a message to the ntfy server of somebody, and it did not arrive. No message is lost: all of them are in the message centre of Unlisted. The entry comes once, and again only after the channel has worked in between or when something else is wrong. `channelId` says which channel it is. `problem` and `code` say more:
+**What it means.** Unlisted tried three times to send a message to the ntfy server of somebody, or once to send a test message, and it did not arrive. No message is lost: all of them are in the message centre of Unlisted. The entry comes once, and again only after the channel has worked in between or when something else is wrong. `channelId` says which channel it is. `problem` and `code` say more:
 
 | `problem`         | What it means                                                                                                                                                                                                                                                                                                             |
 | ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -1882,13 +1882,13 @@ If the container does not stay up, the command has nothing to run in, and the li
 | `secret`          | The saved topic and token do not open with this `SECRET_KEY`. See KEY-01                                                                                                                                                                                                                                                  |
 | `other`           | Something else. With `ANSWER_UNUSABLE`, what answered is no ntfy server                                                                                                                                                                                                                                                   |
 
-**How to check.** Open the address of the server in a browser on the computer that Unlisted runs on. The page of ntfy should come, without a warning about the certificate and without another address in the address bar.
+**How to check.** The person finds the same on the page "Messages outside Unlisted", and can send a test message there. One that fails takes ten seconds, so that its time tells nobody what there is in your network. Open the address of the server in a browser on the computer that Unlisted runs on. The page of ntfy should come, without a warning about the certificate and without another address in the address bar.
 
 **How to fix it.** That depends on the `problem`:
 
 - The server is in your own network: write its address into `OUTBOUND_ALLOW`, with `http` or `https`, the name and the port, and start Unlisted again. For example: `OUTBOUND_ALLOW=https://ntfy.home.example`. Separate several with commas.
 - The certificate is one of your own: name the file with your certificate authority in `NODE_EXTRA_CA_CERTS`, which Node reads at the start.
-- The topic, the token or the address is wrong: the person enters the channel again, with all three.
+- The topic, the token or the address is wrong: the person opens "Your account", then "Get messages outside Unlisted", presses "Change" and enters all three again.
 
 ### MESSAGES-02: NTFY_SERVER or OUTBOUND_ALLOW cannot be used as it is
 
