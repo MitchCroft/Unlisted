@@ -38,6 +38,8 @@ export interface Things {
   readonly server: string;
   /** Somebody whom an admin has invited. They have no account yet, so it is nobody's. */
   readonly invitation: string;
+  /** The link with which somebody chooses a new password for the account that owns the person. */
+  readonly link: string;
 }
 
 export const NOW = new Date('2026-12-31T08:00:00Z');
@@ -61,6 +63,7 @@ export const NOTHING: Things = {
   mailbox: 'f'.repeat(64),
   server: '999',
   invitation: 'ffffffff-0000-4000-8000-00000000000a',
+  link: 'ffffffff-0000-4000-8000-00000000000b',
 };
 
 /** What tells that an answer or a row is about somebody: a mark in each of their texts, and their ids. */
@@ -110,6 +113,7 @@ function household(name: string, digit: string, owner?: AccountId): Household {
     things: {
       ...{ ...ofPerson, account: accountId, channelId, server: '1' },
       invitation: `${digit.repeat(8)}-0000-4000-8000-00000000000a`,
+      link: `${digit.repeat(8)}-0000-4000-8000-00000000000b`,
     },
     marks: {
       person: [text, ...Object.values(ofPerson)],

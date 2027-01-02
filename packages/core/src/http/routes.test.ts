@@ -218,6 +218,7 @@ describe('[http-messages] the list of routes', () => {
       'connectAndSignIn',
       'lookAtLink',
       'acceptInvitation',
+      'usePasswordLink',
     ]);
   });
 });
@@ -281,7 +282,9 @@ describe('[isolation-rule-6] nothing secret in any answer', () => {
       [K in keyof typeof ROUTES]: 'link' extends NamesIn<AnswerOf<(typeof ROUTES)[K]>> ? K : never;
     }[keyof typeof ROUTES];
     // In the audit trail it is the id of the link, with which nobody gets in.
-    expectTypeOf<WithLink>().toEqualTypeOf<'invite' | 'personTrail' | 'ownTrail'>();
+    expectTypeOf<WithLink>().toEqualTypeOf<
+      'invite' | 'makePasswordLink' | 'personTrail' | 'ownTrail'
+    >();
   });
 
   it('would notice one, however deep it is', () => {

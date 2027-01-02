@@ -35,6 +35,8 @@ export interface FoundLink {
   readonly link: StoredLink;
   /** The one that it is for. */
   readonly account: Account | undefined;
+  /** Whether that one has a password. */
+  readonly hasPassword: boolean;
   /** Whether whoever made it is an active admin. False when nobody is known to have made it. */
   readonly isMakerAdmin: boolean;
 }

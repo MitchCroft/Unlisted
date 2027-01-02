@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import {
   Links,
+  PasswordLinks,
   Secret,
   asLinkId,
   type Actor,
@@ -8,7 +9,10 @@ import {
   type WaysToSignIn,
 } from '@unlisted/core';
 import type {
+  AccountId,
   Clock,
+  LinkChange,
+  LinkRefusal,
   LinkUsed,
   NewLink,
   LinkRepository,
@@ -87,6 +91,44 @@ export function linksOn(
         ...{ accountId: ben, displayName, then },
       })),
   };
+}
+
+/** The hash of a password in these tests. Real ones take long, and nothing here is about them. */
+export const hashIn = (password: string): string => `hash-of ${password}`;
+
+/** The app's own links for a new password, which Ann makes. */
+export function passwordLinksOn(
+  repository: LinkRepository<LinkChange, LinkRefusal>,
+  clock: Clock,
+): PasswordLinksForTest {
+  const links = new Links({
+    ...{ repository, clock, tokens, ways: BOTH, logger: new RecordingLogger() },
+    ...{ timers: new FakeTimers(), ids: { newId: () => randomUUID() } },
+    baseUrl: 'https://unlisted.example.org',
+  });
+  const hasher = {
+    hash: (password: Secret) => Promise.resolve(hashIn(password.reveal())),
+    verify: () => Promise.reject(new Error('Nobody signs in here')),
+  };
+  const passwordLinks = new PasswordLinks({ links, hasher, ways: BOTH });
+  return {
+    async make(accountId = ben, by = admin) {
+      const made = await passwordLinks.make(by, accountId);
+      if (!made.ok) throw new Error(`No link was made: ${made.reason}`);
+      return made.link.reveal().split('#')[1] ?? '';
+    },
+    async use(token, password) {
+      const typed = { token: new Secret(token), password: new Secret(password) };
+      const used = await passwordLinks.choose({ ...typed, from: nextVisitor() });
+      return used.ok ? 'used' : used.reason;
+    },
+  };
+}
+interface PasswordLinksForTest {
+  /** Gives the token. */
+  readonly make: (accountId?: AccountId, by?: Actor) => Promise<string>;
+  /** `used`, or why it does not work. */
+  readonly use: (token: string, password: string) => Promise<string>;
 }
 
 let visitors = 0;

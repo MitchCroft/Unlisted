@@ -41,6 +41,7 @@ import {
   isLastAdmin,
   isOfService,
   record,
+  setPassword,
   type Database,
   type Transaction,
 } from './sqlite-account-steps.js';
@@ -189,27 +190,17 @@ export class SqliteAccountRepository implements AccountRepository {
 
   setPassword(accountId: AccountId, passwordHash: string, entry: NewAuditEntry): Promise<boolean> {
     return alone(this.db, (tx) => {
-      const { changes } = tx
-        .update(localLogin)
-        .set({ passwordHash })
-        .where(eq(localLogin.accountId, accountId))
-        .run();
-      if (changes === 0) return false;
-      endSessions(tx, accountId);
-      endLinks(tx, accountId, { hasNewPassword: true });
-      record(tx, entry, this.clock.now());
-      return true;
+      const isSet = setPassword(tx, accountId, passwordHash);
+      if (isSet) record(tx, entry, this.clock.now());
+      return isSet;
     });
   }
 
   changePassword({ proven, passwordHash, entry, session }: PasswordChange): Promise<boolean> {
     return alone(this.db, (tx) => {
       if (findProven(tx, proven) === undefined) return false;
-      const { accountId } = proven;
       const now = this.clock.now();
-      tx.update(localLogin).set({ passwordHash }).where(eq(localLogin.accountId, accountId)).run();
-      endSessions(tx, accountId);
-      endLinks(tx, accountId, { hasNewPassword: true });
+      setPassword(tx, proven.accountId, passwordHash);
       record(tx, entry, now);
       addSession(tx, session, now);
       return true;

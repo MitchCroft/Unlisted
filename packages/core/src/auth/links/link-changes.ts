@@ -17,10 +17,23 @@ export interface AddAccountByLink
 }
 
 /**
+ * Replaces the password of an account that has one. It ends all sessions of the account and all its links, and
+ * changes nothing else of it.
+ */
+export interface SetPasswordByLink extends ChangeOfAccountByLink {
+  readonly kind: 'set-password';
+  readonly passwordHash: string;
+}
+
+/**
  * What a link does when it is used, in the same step that uses it up. Each part that brings a use adds what it
  * changes here, and why that can be refused. `packages/db/src/links` does not compile until both databases know
  * how to make the change.
  */
-export type LinkChange = AddAccountByLink;
-/** Why a change could not be made: somebody has the address by now, in whichever way they sign in. */
-export type LinkRefusal = 'address-has-account';
+export type LinkChange = AddAccountByLink | SetPasswordByLink;
+/** Why a change could not be made. */
+export type LinkRefusal =
+  /** Somebody has the address by now, in whichever way they sign in. */
+  | 'address-has-account'
+  /** There is no password that could be replaced. */
+  | 'no-password';
