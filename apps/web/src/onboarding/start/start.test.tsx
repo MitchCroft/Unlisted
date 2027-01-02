@@ -54,6 +54,7 @@ describe('[onboarding] the end of the set-up', () => {
   it('names what is missing, and leads to it', async () => {
     const pretend = new PretendServer();
     pretend.world.people.clear();
+    pretend.world.channels = [];
     const opened = await openApp('/', pretend);
     expect(missing()).toEqual([
       ['Enter the details and save them', '#about-you'],
@@ -68,20 +69,21 @@ describe('[onboarding] the end of the set-up', () => {
     expect(document.body).toHaveTextContent('0 of 5 parts done');
   });
 
-  it('counts the same parts in the text, in the menu and at the top of a phone', async () => {
+  it('counts the parts that are needed, in the text and at the top of a phone', async () => {
     const pretend = new PretendServer();
     pretend.world.people.clear();
+    pretend.world.channels = [];
     await openApp('/', pretend);
     const menu = within(screen.getByRole('navigation', { name: 'Parts of the set-up' }));
-    expect(menu.getAllByRole('listitem')).toHaveLength(5);
-    expect(document.body).toHaveTextContent('Five short parts');
+    expect(menu.getAllByRole('listitem')).toHaveLength(6);
+    expect(document.body).toHaveTextContent('Five short parts and one that is optional');
     expect(document.body).toHaveTextContent('0 of 5 parts done');
     // All but the first wait for the details, so there is an order.
     expect(document.body).toHaveTextContent('You can stop at any time. What you saved is kept.');
     expect(document.body).not.toHaveTextContent('any order');
   });
 
-  it('counts every part as done once the set-up is over', async () => {
+  it('counts every needed part as done once the set-up is over', async () => {
     await openSetUp(atTheMailbox({ setUp: 'none' }, connected()));
     expect(document.body).toHaveTextContent('5 of 5 parts done');
   });
@@ -256,8 +258,8 @@ describe('[onboarding] the end of the set-up', () => {
     expect(window.location.pathname).toBe(`/people/${ZOE}`);
   });
 
-  it('promises nothing that is not there: no messages outside the app and no texts of replies', async () => {
+  it('promises nothing that is not there: no day for the next letters, and nothing sent by itself', async () => {
     await openSetUp(atTheMailbox());
-    expect(document.body).not.toHaveTextContent(/alert|ntfy|paste the answers|history/i);
+    expect(document.body).not.toHaveTextContent(/once a week|autopilot|by itself/i);
   });
 });
