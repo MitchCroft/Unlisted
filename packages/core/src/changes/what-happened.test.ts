@@ -436,6 +436,25 @@ describe('[events] a request that the removal tool does nothing more for', () =>
       [replied(sent(A), ['refused'], { state: 'answered', answer: 'queued' })],
       [answer('answer-refused')],
     );
-    expect(from(waiting, answered)).toEqual([`reply_received.requests: req-${A}`]);
+    expect(from(waiting, answered)).toEqual([`action_needed.unclear: req-${A}`]);
+  });
+
+  it.each([
+    ['refused', 'unclear'],
+    ['wants_id', 'identity'],
+    ['wants_details', 'details'],
+  ])('never says that a reply needs nothing when it is %s, as no answer goes', (kind, name) => {
+    for (const reply of [[kind], ['received', kind]]) {
+      const now = stored([replied(sent(A), reply, { state: 'answered', answer: 'not_sent' })]);
+      expect(from(waiting, now)).toEqual([`action_needed.${name}: req-${A}`]);
+      // With a way, the answer that waits is the news.
+      expect(told(waiting, stored([replied(sent(A), reply)]))).toEqual([
+        `reply_received.requests: req-${A}`,
+      ]);
+    }
+    const twice = stored([replied(sent(A), [kind], { state: 'refused' })]);
+    expect(from(waiting, twice)).toEqual([`final_notice_due.requests: req-${A}`]);
+    const done = stored([replied(sent(A), ['done'], { state: 'done' })]);
+    expect(from(waiting, done)).toEqual([`reply_received.requests: req-${A}`]);
   });
 });

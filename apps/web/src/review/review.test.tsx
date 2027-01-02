@@ -246,7 +246,9 @@ describe('[status-mapping] letters that the removal tool has no checked way for'
       `${one?.company ?? ''} First letter`,
       `${two?.company ?? ''} First letter`,
     ]);
-    expect(main()).toHaveTextContent('has no checked way to reach these companies for this place');
+    expect(main()).toHaveTextContent(
+      'has no checked way to reach these companies for this place, or at the address that they gave',
+    );
     expect(
       screen.getAllByRole('link', { name: 'Check and send 10 letters' })[0],
     ).toBeInTheDocument();
@@ -269,6 +271,9 @@ describe('[status-mapping] letters that the removal tool has no checked way for'
     const { pretend, of } = without();
     const app = await openApp(page(), pretend);
     await press('Send all 10 letters…');
+    expect(screen.getByRole('dialog')).toHaveTextContent(
+      '2 more letters wait for companies that the removal tool has no checked way to reach. You approve them too, for this send only: they go if it gets a way before then. If not, they stay here, and none goes later without another approval.',
+    );
     await answer(/^Send/);
     await later(2);
     // All that wait, because the tool can find a way until then.

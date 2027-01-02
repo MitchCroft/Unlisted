@@ -907,7 +907,7 @@ describe('[status-mapping] requests for which the removal tool writes nothing mo
   };
   const NOT_COVERED = {
     ...{ kind: 'mapped', bucket: 'closed', label: 'No checked way to reach them' },
-    note: 'The removal tool has no checked way to reach this company for this place, and sends it nothing more. You can still write to them yourself.',
+    note: 'The removal tool has no checked way to reach this company for this place or at the address that it gave, and sends it nothing more. You can still write to them yourself.',
   };
   const FORMS: readonly Partial<Facts>[] = [
     { upstreamState: 'draft', hasFormSheet: true },
@@ -968,11 +968,96 @@ describe('[status-mapping] requests for which the removal tool writes nothing mo
     for (const state of ['draft', 'sent', 'acknowledged', 'answered', 'form', 'form_blocked']) {
       for (const answer of ANSWERS) {
         for (const reminder of REMINDERS) {
-          const facts = { upstreamState: state, answer, reminder, dueAt: later(-90 * DAY) };
-          expect(given('not-covered', facts)).toEqual(NOT_COVERED);
+          // Too early for a complaint.
+          const facts = { upstreamState: state, answer, reminder, remindedAt: REMINDED_AT };
+          const status = given('not-covered', facts);
+          const { bucket, label } = NOT_COVERED;
+          expect(status).toMatchObject({ bucket, label });
+          if (state !== 'answered') expect(status).toEqual(NOT_COVERED);
         }
       }
     }
+  });
+
+  it('keeps the offer to complain when there is no checked way, and promises no reminder', () => {
+    const over = { now: later(15 * DAY), dueAt: REMINDED_AT, remindedAt: REMINDED_AT } as const;
+    for (const upstreamState of ['sent', 'acknowledged', 'answered']) {
+      for (const reminder of [
+        'sent',
+        'never_went',
+        'not_written',
+        'queued',
+        'kept_back',
+      ] as const) {
+        const facts = { ...over, upstreamState, reminder, answer: 'sent' } as const;
+        const isReminded = reminder === 'sent';
+        const what = isReminded
+          ? 'The reminder went more than 14 days ago.'
+          : 'No reminder went to this company.';
+        expect(given('not-covered', facts)).toEqual({
+          ...{ kind: 'mapped', bucket: 'needs_escalation' },
+          label: isReminded ? 'No result after the reminder' : 'No result, and no reminder went',
+          note: `${what} You can complain to ${REGULATOR}. ${NOT_COVERED.note}`,
+        });
+      }
+    }
+    // As before, nobody is named for a place without an office, or before the time is over.
+    const sent = { ...over, reminder: 'sent' } as const;
+    expect(given('not-covered', { ...sent, regulator: null })).toEqual(NOT_COVERED);
+    expect(given('not-covered', { ...sent, now: later(14 * DAY) })).toEqual(NOT_COVERED);
+    // What never went, or is a form, is nothing that they did not answer.
+    for (const upstreamState of ['draft', 'form']) {
+      expect(given('not-covered', { ...sent, upstreamState })).toEqual(NOT_COVERED);
+    }
+  });
+
+  it('says that no complaint is offered when nobody knows whether the letter went', () => {
+    const facts = { ...base, reminder: 'sent', remindedAt: REMINDED_AT } as const;
+    const late = { ...facts, now: later(15 * DAY), noLongerHandled: 'not-covered' } as const;
+    const counted = { isOnly: true, isAnswer: false, isReminder: false };
+    expect(mapStatus({ ...late, counted })).toEqual({
+      ...NOT_COVERED,
+      note: `Unlisted offers no complaint yet, because nobody knows whether anything went to this company. ${NOT_COVERED.note}`,
+    });
+    expect(mapStatus({ ...late, counted: { ...counted, isReminder: true } })).toEqual({
+      ...NOT_COVERED,
+      note: `The first letter and the reminder only count as sent. Unlisted writes no other reminder, but you can still complain by yourself. ${NOT_COVERED.note}`,
+    });
+  });
+
+  it('says that the company asked for something when no answer went', () => {
+    const asked = 'The company asked for something, and';
+    const noWay = [
+      ['not_sent', `${asked} no answer went from here.`],
+      ['set_aside', `${asked} no answer went from here.`],
+      ['unknown', `${asked} we cannot tell whether an answer went.`],
+      ['queued', `${asked} the answer that is written does not go.`],
+    ] as const;
+    for (const [answer, says] of noWay) {
+      const facts = { upstreamState: 'answered', answer } as const;
+      const note = `${says} ${NOT_COVERED.note}`;
+      expect(given('not-covered', facts)).toEqual({ ...NOT_COVERED, note });
+    }
+    expect(given('not-covered', { upstreamState: 'answered', answer: 'sent' })).toEqual(
+      NOT_COVERED,
+    );
+    // Also beside a complaint.
+    const late = { upstreamState: 'answered', reminder: 'sent', remindedAt: REMINDED_AT } as const;
+    expect(given('not-covered', { ...late, now: later(15 * DAY) })).toMatchObject({
+      bucket: 'needs_escalation',
+      note: `${asked} no answer went from here. ${COMPLAIN} ${NOT_COVERED.note}`,
+    });
+  });
+
+  it('says it also when somebody here said that they want more, in their name', () => {
+    const said = { meaning: 'details', who: 'Anna' } as const;
+    const facts = { ...base, upstreamState: 'acknowledged', said, noLongerHandled: 'not-covered' };
+    expect(mapStatus({ ...facts, noLongerHandled: 'not-covered' })).toEqual({
+      ...NOT_COVERED,
+      note: `Anna said: they want an ID or more details. No answer went from here. ${NOT_COVERED.note}`,
+    });
+    const answered = { ...facts, upstreamState: 'answered', answer: 'sent' } as const;
+    expect(mapStatus({ ...answered, noLongerHandled: 'not-covered' })).toEqual(NOT_COVERED);
   });
 
   it('leaves every result as it is', () => {

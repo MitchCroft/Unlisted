@@ -254,6 +254,42 @@ describe('[reply-classes] somebody says what an answer means', () => {
   );
 });
 
+describe('[reply-classes] [status-mapping] an unclear answer of a company for which nothing more goes', () => {
+  it('can still be given a meaning, and the tool is asked for no answer', async () => {
+    const it = await unclear();
+    expect((await shown(it)).canSayMeaning).not.toHaveProperty('noLongerHandled');
+    await it.requests.saveNotCovered(ZOE, [COMPANY]);
+    expect((await shown(it)).canSayMeaning).toMatchObject({
+      ...{ noAnswerBecause: 'nothing-goes', noLongerHandled: 'not-covered' },
+    });
+    const answer = await say(it, 'details');
+    expect(answer).toMatchObject({ noAnswerBecause: 'nothing-goes' });
+    expect(answer).not.toHaveProperty('run');
+    expect(acts(it)).toEqual([]);
+    expect(await one(it)).toMatchObject({
+      status: { bucket: 'closed', note: expect.stringContaining('no answer went') as string },
+      said: { meaning: 'details' },
+    });
+    await say(it, 'refused');
+    expect(await one(it)).toMatchObject({
+      ...{ status: { label: 'You said: they refuse' }, toDo: 'complain' },
+    });
+  });
+
+  it('says it also while an answer that declines is there, unless that one still goes', async () => {
+    const more = { state: 'form_followup', answer: 'queued' } as const;
+    const it = await unclear({ more, waiting: [DECLINE] });
+    await it.requests.saveNotCovered(ZOE, [COMPANY]);
+    expect((await shown(it)).canSayMeaning).toMatchObject({ noAnswerBecause: 'nothing-goes' });
+    const leftOut = await unclear({
+      more: { ...more, noLongerHandled: 'left-out' },
+      waiting: [DECLINE],
+    });
+    expect((await shown(leftOut)).canSayMeaning).toMatchObject({ noLongerHandled: 'left-out' });
+    expect((await shown(leftOut)).canSayMeaning).not.toHaveProperty('noAnswerBecause');
+  });
+});
+
 /** What the removal tool has, and the real job that tells it something. */
 function jobsOf(it: World, waiting: readonly WaitingLetter[] = []) {
   let written = 0;

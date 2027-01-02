@@ -179,6 +179,16 @@ describe('[status-mapping] a request for which the removal tool writes nothing m
     expect(its).not.toHaveProperty('oldDetails');
   });
 
+  it('offers the complaint, and not a letter to check that does not go', () => {
+    const late = { reminder: 'queued', dueAt: new Date(0), notCovered: true } as const;
+    const waits = [note({ kind: 'reminder', followUp: 'reminder' })];
+    for (const more of [late, { ...late, state: 'refused' } as const]) {
+      expect(line(more, waits)).toMatchObject({
+        ...{ status: { bucket: 'needs_escalation' }, toDo: 'complain' },
+      });
+    }
+  });
+
   it('still has a reply that somebody has to read', () => {
     const its = line({ state: 'sent', notCovered: true }, [], [reply()]);
     expect(its.toDo).toBe('read-reply');
