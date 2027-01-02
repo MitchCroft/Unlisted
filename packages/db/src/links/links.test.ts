@@ -17,6 +17,7 @@ import {
   firstPassword,
   local,
   refusedEntry,
+  session,
   type AccountHarness,
 } from '../accounts/test-support.js';
 import { BOTH, OVER, admin, linksOn, tokens } from './test-support.js';
@@ -78,6 +79,28 @@ describe.each(accountHarnesses())('[links] links that work once: %s', (_name, cr
   });
   const comesIn = async (subject: string, more: object): Promise<unknown> =>
     harness.withRules(RULES, BOTH).accountFor(fromService(subject, more));
+  /** The service is asked again about a session that is open, and says which groups they are in now. */
+  const isAskedAbout = async (accountId: Account['id'], subject: string, group: string) => {
+    await harness.connect(accountId, subject);
+    const open = { ...session(subject, accountId), method: 'service' } as const;
+    await harness.sessions.add({ ...open, refreshToken: 'sealed' }, entry());
+    const stored = await harness.sessions.find(subject);
+    const question = stored && (await harness.sessions.beginQuestion(stored));
+    if (question === undefined) throw new Error('Expected a session to ask about');
+    const answer = { ...question, accountId, refreshToken: 'sealed again' };
+    const person = fromService(subject, { groups: [group] });
+    expect(await harness.withRules(RULES, BOTH).follow(person, answer)).toBe(true);
+  };
+  const connects = async (accountId: Account['id'], subject: string, group: string) => {
+    const connected = await harness
+      .withRules(RULES, BOTH)
+      .connect(
+        fromService(subject, { groups: [group] }),
+        { accountId, passwordHash: `hash-of-${subject}` },
+        { withoutAdminRight: true },
+      );
+    expect(connected).toEqual({ ok: true });
+  };
   const others = (ended: readonly LinkPurpose[]): readonly LinkPurpose[] =>
     LINK_PURPOSES.filter((purpose) => !ended.includes(purpose));
 
@@ -163,6 +186,26 @@ describe.each(accountHarnesses())('[links] links that work once: %s', (_name, cr
         await harness.connect(ann, 'ann');
         return comesIn('ann', { groups: [] });
       },
+    ],
+    [
+      'the service makes its account an admin while it is open',
+      forAccount,
+      () => isAskedAbout(ben, 'ben', 'admins'),
+    ],
+    [
+      'the service takes the right from the admin who made it while they are signed in',
+      fromAdmin,
+      () => isAskedAbout(ann, 'ann', 'users'),
+    ],
+    [
+      'its account becomes an admin by being connected',
+      forAccount,
+      () => connects(ben, 'ben', 'admins'),
+    ],
+    [
+      'the admin who made it gives the right up by being connected',
+      fromAdmin,
+      () => connects(ann, 'ann', 'users'),
     ],
   ];
 

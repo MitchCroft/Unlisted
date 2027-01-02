@@ -84,8 +84,7 @@ export function linksOn(
       then: TestChange['then'] = 'works',
     ): Promise<UseLinkResult<TestRefusal>> =>
       links.use({ token, purpose, from: nextVisitor() }, () => ({
-        change: { accountId: ben, displayName, then },
-        accountId: ben,
+        ...{ accountId: ben, displayName, then },
       })),
   };
 }
