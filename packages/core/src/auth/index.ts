@@ -2,6 +2,7 @@ export * from './accounts.js';
 export * from './external/index.js';
 export * from './failed-sign-ins.js';
 export * from './first-admin.js';
+export * from './links/index.js';
 export * from './login-name.js';
 export type * from './new-login.js';
 export { checkNewLogin, passwordProblems } from './new-login.js';

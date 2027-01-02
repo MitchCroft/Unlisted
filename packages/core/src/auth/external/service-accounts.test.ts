@@ -55,6 +55,7 @@ describe('accounts for people from the sign-in service', () => {
           email: 'ada@example.org',
           role: 'user',
           status: 'active',
+          addressKnownBy: 'service',
         },
       ]);
       expect(await enter()).toBe(first);

@@ -4,6 +4,7 @@ export * from './accounts/index.js';
 export * from './audit/index.js';
 export * from './credentials/index.js';
 export * from './jobs/index.js';
+export { createLinkRepository } from './links/index.js';
 export * from './mail-servers/index.js';
 export * from './notifications/index.js';
 export * from './open-jobs/index.js';

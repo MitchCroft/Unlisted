@@ -8,8 +8,9 @@ import type {
 } from '@unlisted/core';
 import { and, eq, sql } from 'drizzle-orm';
 import { toRow } from '../audit/audit-row.js';
+import { endedBy, type ChangeOfAccount } from '../links/link-row.js';
 import type { PostgresDatabase } from '../postgres.js';
-import { account, auditEvent, localLogin, session } from '../schema/postgres.js';
+import { account, accountLink, auditEvent, localLogin, session } from '../schema/postgres.js';
 import { isActiveAdmin, isAdminWhoCanSignIn, toAccount } from './account-row.js';
 
 /** What both account repositories do inside a step. */
@@ -87,6 +88,16 @@ export async function hold(tx: Transaction, accountId: AccountId): Promise<void>
 export async function endSessions(tx: Transaction, accountId: AccountId): Promise<void> {
   await hold(tx, accountId);
   await tx.delete(session).where(eq(session.accountId, accountId));
+}
+
+/** Ends the links that do not count after this change. Call it in the step of every change of an account. */
+export async function endLinks(
+  tx: Transaction,
+  accountId: AccountId,
+  change: ChangeOfAccount,
+): Promise<void> {
+  const ended = endedBy(accountId, change);
+  if (ended !== undefined) await tx.delete(accountLink).where(ended);
 }
 
 export async function record(tx: Transaction, entry: NewAuditEntry, now: Date): Promise<void> {

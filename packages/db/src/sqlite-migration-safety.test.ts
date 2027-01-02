@@ -63,7 +63,9 @@ async function withDatabaseFile(work: (setup: Setup) => Promise<void>): Promise<
 }
 
 const DATA = `
-  INSERT INTO account VALUES ('account-1', 'Synthetic', 'one@example.org', 'admin', 'active', 1, 1);
+  INSERT INTO account
+    (id, display_name, email, role, status, created_at, updated_at)
+    VALUES ('account-1', 'Synthetic', 'one@example.org', 'admin', 'active', 1, 1);
   INSERT INTO person (id, owner_account_id, display_name, jurisdiction, review_mode, autopilot, status)
     VALUES ('person-1', 'account-1', 'Synthetic', 'AU', 'every_batch', 0, 'active');
   INSERT INTO person_access VALUES ('person-1', 'account-1', 'view');

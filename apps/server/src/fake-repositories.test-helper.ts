@@ -19,11 +19,13 @@ import type { OpenRepositories } from './compose.js';
 /** An empty database that closes in this way. The accounts and sessions are those of `setup`. */
 export function fakeRepositories(
   close: OpenRepositories['close'] = () => Promise.resolve(),
-  { accountRepository, serviceAccountRepository, sessionRepository, audit } = new SignInSetup(),
+  setup = new SignInSetup(),
 ): OpenRepositories & {
   readonly people: FakePersonRepository;
   readonly pastedAnswers: FakePastedAnswerRepository;
 } {
+  const { accountRepository, serviceAccountRepository, sessionRepository } = setup;
+  const { linkRepository, audit } = setup;
   const people = new FakePersonRepository();
   const [jobs, requests] = [new FakeJobRepository(), new FakeRequestRepository()];
   const channels = new FakeChannelRepository();
@@ -33,6 +35,7 @@ export function fakeRepositories(
     accountRepository,
     serviceAccountRepository,
     sessionRepository,
+    linkRepository,
     auditRepository: audit,
     people,
     knownPeople: people,

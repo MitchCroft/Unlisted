@@ -106,6 +106,9 @@ const DROPPED: Readonly<Record<string, readonly string[]>> = {
   identity: ['provider_id'],
 };
 
+/** The columns of `account` that version 1 had, for the row below. */
+const ACCOUNT = 'id, display_name, email, role, status, created_at, updated_at';
+
 /** Every table with one synthetic row, using only what database version 1 has. */
 const syntheticRows = (time: string): Record<string, string> => ({
   account: `'account-1', 'Synthetic Name', 'one@example.org', 'admin', 'active', ${time}, ${time}`,
@@ -177,7 +180,9 @@ describe.each(['sqlite', 'postgres'] as const)('[database-version] on %s', (dial
   it('stays as it was, with the data, when any waiting migration fails', async () => {
     await withDatabase(async ({ database, migrations }) => {
       await database.start(migrations, '0.1.0');
-      await database.run(`INSERT INTO account VALUES (${syntheticRows(time)['account'] ?? ''})`);
+      await database.run(
+        `INSERT INTO account (${ACCOUNT}) VALUES (${syntheticRows(time)['account'] ?? ''})`,
+      );
       const versions = await database.query(VERSIONS);
       const accounts = await database.query('SELECT * FROM account');
       await addMigration(migrations, 'works', [`UPDATE account SET display_name = 'changed'`]);
@@ -481,7 +486,7 @@ describe('[database-version] SQLite backups', () => {
       await (await open(migrations)).close();
       const database = sqliteDatabase(path);
       await database.run(
-        `INSERT INTO account VALUES (${syntheticRows(String(START.getTime()))['account'] ?? ''})`,
+        `INSERT INTO account (${ACCOUNT}) VALUES (${syntheticRows(String(START.getTime()))['account'] ?? ''})`,
       );
 
       const broken = join(folder, 'broken');

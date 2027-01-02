@@ -13,6 +13,7 @@ import {
   JOB_KINDS,
   PersonFolderError,
   KeptBackReminders,
+  LINK_PURPOSES,
   RemindersWait,
   Sendings,
   SESSION_ADDRESS,
@@ -106,7 +107,10 @@ async function world(settings: Environment = {}) {
   const signIn = new SignInSetup();
   const setOwner = (status: Account['status']): void => {
     const { accountId: id, role } = owner;
-    signIn.data.accounts.set(id, { id, role, status, displayName: 'Ann', email: 'a@example.org' });
+    signIn.data.accounts.set(id, {
+      ...{ id, role, status, displayName: 'Ann', email: 'a@example.org' },
+      addressKnownBy: 'operator',
+    });
     repositories.people.setActive(id, status === 'active');
   };
   const repositories = fakeRepositories(() => {
@@ -886,8 +890,14 @@ describe('[job-cycle] a start with everything else that it does', () => {
 describe('[retention] what goes by itself while the app runs', () => {
   const DAY = 24 * 60 * 60_000;
 
-  const noted = ({ auditRepository, replies, sessionRepository }: OpenRepositories) => ({
+  const noted = ({
+    auditRepository,
+    linkRepository,
+    replies,
+    sessionRepository,
+  }: OpenRepositories) => ({
     sessions: vi.spyOn(sessionRepository, 'removeOlder'),
+    links: vi.spyOn(linkRepository, 'removeOver'),
     replies: vi.spyOn(replies, 'removeOld'),
     audit: vi.spyOn(auditRepository, 'removeOlderThan'),
   });
@@ -903,6 +913,21 @@ describe('[retention] what goes by itself while the app runs', () => {
     await server.stop();
     await timers.advance(2 * DAY);
     for (const call of Object.values(calls)) expect(call).toHaveBeenCalledTimes(3);
+  });
+
+  it('[links] is each link that needs a password, while nobody signs in with one', async () => {
+    const { config, database, parts } = await world();
+    const calls = noted(database);
+    const startWith = async (waysToSignIn: AppConfig['waysToSignIn']): Promise<void> => {
+      const server = await startServer({ ...config, waysToSignIn }, parts);
+      undo.push(server.stop);
+    };
+    await startWith({ password: true, service: undefined });
+    await startWith({ password: false, service: 'https://sign-in.example.org/' });
+    expect(calls.links.mock.calls.map(([{ purposes }]) => purposes)).toEqual([
+      [],
+      LINK_PURPOSES.filter((purpose) => purpose !== 'other-service'),
+    ]);
   });
 
   it('is never an audit entry without a limit', async () => {
@@ -926,6 +951,7 @@ describe('[retention] what goes by itself while the app runs', () => {
     const errors = logger.entries.filter(({ level }) => level === 'error');
     // The texts are looked for after each reading too, so the log says it once until it works again.
     expect(errors.map(({ message }) => message.split(' could not')[0]).sort()).toEqual([
+      ...Array<string>(3).fill('Links that are over'),
       ...Array<string>(3).fill('Old entries of the audit trail'),
       ...Array<string>(3).fill('Sessions that are over'),
       'The text of old replies',

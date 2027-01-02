@@ -92,6 +92,32 @@ const WHY_NOBODY: Readonly<Record<DetailsOf<'login-refused'>['why'], string>> = 
   'subject-unusable': 'the sign-in service did not say who it was',
 };
 
+/** A link that works once and is for an account. */
+const LINK_OF: Readonly<
+  Record<DetailsOf<'link-withdrawn-from-account'>['purpose'], (its: string) => string>
+> = {
+  'new-password': (its) => `a link for a new password of ${its}`,
+  'first-password': (its) => `a link for a first password of ${its}`,
+  'other-service': (its) => `a link that connects ${its} with another sign-in service`,
+  'changed-address': (its) => `a link that confirms a new email address of ${its}`,
+  unknown: (its) => `a link for ${its} that Unlisted could not read`,
+};
+const LINK_FOR: Readonly<Record<DetailsOf<'link-withdrawn'>['purpose'], string>> = {
+  invitation: 'an invitation for a new account',
+  'sign-up': 'a link that confirms the email address of a new account',
+  unknown: 'a link that Unlisted could not read',
+};
+const HOW_IT_WENT: Readonly<Record<DetailsOf<'link-made-for-account'>['how'], string>> = {
+  'by-hand': 'to be passed on by hand',
+  'by-mail': 'which went out by email',
+  'by-command': 'with the command on the computer that runs Unlisted',
+};
+/** Nobody is named when somebody only typed an address, or used the command. */
+const whoOfLink = (by: ShownAccount | undefined, other = 'An admin'): string => {
+  if (by === undefined) return 'Somebody';
+  return by.is === 'you' ? 'You' : other;
+};
+
 /** Of letters of which nobody knew whether they went. */
 const SAID_OF: Readonly<
   Record<DetailsOf<'letters-in-doubt-answered'>['said'], (they: string) => string>
@@ -208,6 +234,24 @@ export const SENTENCES: {
       (its) => `disconnected ${its} from the sign-in service`,
       (its) => `${its} was disconnected from the sign-in service`,
     ),
+
+  'link-made': ({ purpose, how }, by) =>
+    `${whoOfLink(by)} made ${LINK_FOR[purpose]}, ${HOW_IT_WENT[how]}.`,
+  'link-made-for-account': ({ account, purpose, how }, by) => {
+    // Only the owner of an account makes one of these.
+    const who = whoOfLink(by, purpose === 'changed-address' ? 'The owner' : undefined);
+    return `${who} made ${LINK_OF[purpose](whose(account))}, ${HOW_IT_WENT[how]}.`;
+  },
+  'link-withdrawn': ({ purpose }, by) => `${whoOfLink(by)} withdrew ${LINK_FOR[purpose]}.`,
+  'link-withdrawn-from-account': ({ account, purpose }, by) =>
+    `${whoOfLink(by)} withdrew ${LINK_OF[purpose](whose(account))}.`,
+  // Whoever had the link, and nobody knows who that was.
+  'link-used': ({ account, purpose }) => {
+    const its = whose(account);
+    if (purpose === 'invitation') return `Somebody used an invitation, and ${its} was added.`;
+    if (purpose === 'sign-up') return `Somebody signed up with a link, and ${its} was added.`;
+    return `Somebody used ${LINK_OF[purpose](its)}.`;
+  },
 
   'mailbox-connected': (_, by) => `${whoDid(by)} connected a mailbox.`,
   'mailbox-changed': (_, by) => `${whoDid(by)} changed how the mailbox is connected.`,

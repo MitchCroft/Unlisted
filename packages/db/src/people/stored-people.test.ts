@@ -21,6 +21,7 @@ import {
   keepFirstMigrations,
   openTestSqlite,
   seedAccounts,
+  seedOldAccounts,
   sharedPostgres,
   withTempFolder,
 } from '../test-support.js';
@@ -739,7 +740,7 @@ describe.each([
         await keepFirstMigrations(older, BEFORE_PEOPLE);
         const { open, run, structure } = await databaseIn(folder);
         const first = await open(older);
-        await first.db.insert(first.schema.account).values(seedAccounts([owner]));
+        await run(first, seedOldAccounts([owner], dialect));
         await run(first, OLD_PERSON);
         if (dialect === 'sqlite') await first.close();
 

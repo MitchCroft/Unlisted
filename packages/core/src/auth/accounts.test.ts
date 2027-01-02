@@ -36,6 +36,7 @@ describe('[local-accounts] accounts', () => {
       email: 'Ann@Example.org',
       role: 'user',
       status: 'active',
+      addressKnownBy: 'admin',
     });
     expect(lastEntry()).toMatchObject({
       accountId: root.accountId,
@@ -193,6 +194,7 @@ describe('[local-accounts] accounts', () => {
         id: service,
         displayName: 'Ben Example',
         email: 'ben@example.org',
+        addressKnownBy: 'service',
         role: 'admin',
         status: 'active',
       });

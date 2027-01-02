@@ -174,6 +174,7 @@ describe('[audit-trail] GET /api/people/:personId/trail', () => {
         {
           ...{ id: who.accountId, role: who.role, displayName, passwordHash: 'made-up' },
           ...{ email: 'vic@example.org', loginName: `${displayName}@example.org` },
+          addressKnownBy: 'admin',
         },
         { id: idOf(displayName), ...login(who) },
       );

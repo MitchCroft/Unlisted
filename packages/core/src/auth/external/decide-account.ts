@@ -145,10 +145,17 @@ function decideKnown(
   // Whoever has a password signs in with the address of the account, so that one changes only here.
   const email = isAddressNew && !known.hasPassword ? address.email : undefined;
   if (email !== undefined) entries.push(changeOf(account, 'address-changed', newId));
+  // Only a word that says more than the one before. It never goes back when the service says less.
+  const vouchesForStored =
+    account.addressKnownBy === 'nobody' &&
+    person.address.isVerified &&
+    loginNameOf(account.email) === person.loginName;
+  const addressKnownBy = email !== undefined || vouchesForStored ? 'service' : undefined;
   return {
     answer: { result: account.id, notDone },
     role,
     email,
+    addressKnownBy,
     address: typeof address === 'string' ? undefined : address,
     entries,
     session: sessionOf?.(account.id, role === 'admin'),

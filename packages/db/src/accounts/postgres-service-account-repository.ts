@@ -32,8 +32,8 @@ import {
 import { answeredValues, heardSince } from '../sessions/session-row.js';
 import { addSession, isAskedWith } from '../sessions/postgres-session-steps.js';
 import {
-  addedAccount,
   addedIdentity,
+  addedServiceAccount,
   changedValues,
   isTaken,
   signsInWith,
@@ -42,6 +42,7 @@ import {
   whyNoFirstPassword,
 } from './account-row.js';
 import {
+  endLinks,
   endSessions,
   findProven,
   hold,
@@ -69,8 +70,7 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
       const step = decide(found);
       const now = this.clock.now();
       if (step.add !== undefined) {
-        const { address, ...added } = step.add;
-        await tx.insert(account).values(addedAccount({ ...added, email: address.email }, now));
+        await tx.insert(account).values(addedServiceAccount(step.add, now));
         await tx.insert(identity).values(addedIdentity(step.add, person));
       }
       if (found.known !== undefined) {
@@ -81,6 +81,7 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
             .update(account)
             .set({ ...changed.account, updatedAt: now })
             .where(eq(account.id, id));
+          await endLinks(tx, id, step);
         }
         if (changed.identity !== undefined) {
           await tx.update(identity).set(changed.identity).where(isWho(person));
@@ -130,6 +131,7 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
           .update(account)
           .set({ ...changed.account, updatedAt: now })
           .where(eq(account.id, accountId));
+        await endLinks(tx, accountId, step);
       }
       const values = answeredValues(answer, step.vouches, now);
       if (values !== undefined) {
@@ -187,6 +189,10 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
           .set({ role: step.role, updatedAt: now })
           .where(eq(account.id, accountId));
       }
+      await endLinks(tx, accountId, {
+        role: step.role,
+        isConnected: step.connect !== undefined,
+      });
       for (const entry of step.entries ?? []) await record(tx, entry, now);
       if (step.session !== undefined) {
         await hold(tx, accountId);
@@ -242,6 +248,7 @@ export class PostgresServiceAccountRepository implements ServiceAccountRepositor
       const now = this.clock.now();
       await tx.insert(localLogin).values({ accountId, loginName, passwordHash });
       await endSessions(tx, accountId);
+      await endLinks(tx, accountId, { hasNewPassword: true });
       await record(tx, entry, now);
       await addSession(tx, begins, now);
       return 'added';

@@ -69,6 +69,7 @@ export const account = pgTable(
     status: text('status').notNull(),
     createdAt: time('created_at').notNull(),
     updatedAt: time('updated_at').notNull(),
+    addressKnownBy: text('address_known_by').notNull().default('nobody'),
   },
   (table) => [
     index('account_email_idx').on(table.email),
@@ -105,6 +106,26 @@ export const session = pgTable(
   (table) => [
     index('session_account_idx').on(table.accountId),
     check('session_method_check', sql`${table.method} in ('local', 'service')`),
+  ],
+);
+
+export const accountLink = pgTable(
+  'account_link',
+  {
+    id: text('id').primaryKey(),
+    tokenHash: text('token_hash').notNull(),
+    purpose: text('purpose').notNull(),
+    accountId: text('account_id').references(() => account.id, { onDelete: 'cascade' }),
+    email: text('email'),
+    sentByMail: flag('sent_by_mail').notNull(),
+    madeBy: text('made_by').references(() => account.id, { onDelete: 'cascade' }),
+    madeAt: time('made_at').notNull(),
+    endsAt: time('ends_at').notNull(),
+  },
+  (table) => [
+    uniqueIndex('account_link_token_idx').on(table.tokenHash),
+    index('account_link_account_idx').on(table.accountId),
+    index('account_link_ends_idx').on(table.endsAt),
   ],
 );
 

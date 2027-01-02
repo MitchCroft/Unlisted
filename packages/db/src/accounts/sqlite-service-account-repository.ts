@@ -25,8 +25,8 @@ import { account, disconnectedIdentity, identity, localLogin, session } from '..
 import { answeredValues, heardSince } from '../sessions/session-row.js';
 import { addSession, isAskedWith } from '../sessions/sqlite-session-steps.js';
 import {
-  addedAccount,
   addedIdentity,
+  addedServiceAccount,
   changedValues,
   isTaken,
   signsInWith,
@@ -36,6 +36,7 @@ import {
 } from './account-row.js';
 import {
   alone,
+  endLinks,
   endSessions,
   findProven,
   hasAdmin,
@@ -62,10 +63,7 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
       const step = decide(found);
       const now = this.clock.now();
       if (step.add !== undefined) {
-        const { address, ...added } = step.add;
-        tx.insert(account)
-          .values(addedAccount({ ...added, email: address.email }, now))
-          .run();
+        tx.insert(account).values(addedServiceAccount(step.add, now)).run();
         tx.insert(identity).values(addedIdentity(step.add, person)).run();
       }
       if (found.known !== undefined) {
@@ -76,6 +74,7 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
             .set({ ...changed.account, updatedAt: now })
             .where(eq(account.id, id))
             .run();
+          endLinks(tx, id, step);
         }
         if (changed.identity !== undefined) {
           tx.update(identity).set(changed.identity).where(isWho(person)).run();
@@ -121,6 +120,7 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
           .set({ ...changed.account, updatedAt: now })
           .where(eq(account.id, accountId))
           .run();
+        endLinks(tx, accountId, step);
       }
       const values = answeredValues(answer, step.vouches, now);
       if (values !== undefined) tx.update(session).set(values).where(isAskedWith(answer)).run();
@@ -179,6 +179,10 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
           .where(eq(account.id, accountId))
           .run();
       }
+      endLinks(tx, accountId, {
+        role: step.role,
+        isConnected: step.connect !== undefined,
+      });
       for (const entry of step.entries ?? []) record(tx, entry, now);
       if (step.session !== undefined) addSession(tx, step.session, now);
       return step.answer;
@@ -232,6 +236,7 @@ export class SqliteServiceAccountRepository implements ServiceAccountRepository 
       const now = this.clock.now();
       tx.insert(localLogin).values({ accountId, loginName, passwordHash }).run();
       endSessions(tx, accountId);
+      endLinks(tx, accountId, { hasNewPassword: true });
       record(tx, entry, now);
       addSession(tx, begins, now);
       return 'added';

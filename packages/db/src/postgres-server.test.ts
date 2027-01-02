@@ -514,16 +514,25 @@ describe.skipIf(serverUrl === undefined)('[database-version] real Postgres serve
     await withAppDatabase(version, async ({ admin, connectAsUser }) => {
       await admin.query(change);
       const shown = await refusal('START-18', admin, connectAsUser('own'));
+      const isOtherInSight = change.includes('own.account');
       expect(shown).toContain(
-        'does not find the tables that this upgrade changes: audit_event, event, identity, job',
+        'does not find the tables that this upgrade changes: ' +
+          `${isOtherInSight ? '' : 'account, '}audit_event, event, identity, job`,
       );
       expect(shown).toContain('Correct the search path');
-      await preparePostgres(connectAsUser('own,public'), { ...APP, backup });
+      if (isOtherInSight) {
+        // The upgrade changes `account`, and must not change the one of the other program.
+        expect(await refusal('START-18', admin, connectAsUser('own,public'))).toContain(
+          'It lacks: ownership of the table account.',
+        );
+      }
+      const path = isOtherInSight ? 'public,own' : 'own,public';
+      await preparePostgres(connectAsUser(path), { ...APP, backup });
     });
   });
 
   const INSERT_RIGHTS = 'INSERT on drizzle.__drizzle_migrations, INSERT on database_version';
-  const OWNERSHIP = ['audit_event', 'event', 'identity', 'job']
+  const OWNERSHIP = ['account', 'audit_event', 'event', 'identity', 'job']
     .map((table) => `ownership of the table ${table}`)
     .join(', ');
   it.each([
@@ -948,7 +957,7 @@ describe.skipIf(serverUrl === undefined)('[unsaved-transaction] real Postgres se
         return 'done';
       });
       expect(result).toBe('done');
-      expect(await db.select().from(account)).toEqual([kept]);
+      expect(await db.select().from(account)).toEqual([{ ...kept, addressKnownBy: 'nobody' }]);
     });
   });
 });
@@ -1336,7 +1345,9 @@ describe.skipIf(serverUrl === undefined)('[lost-connection] real Postgres server
         const start = preparePostgres(connection, { ...APP, migrationsFolder, backup });
         expect(await cleanFailureOf(start)).toMatchObject({ code: '57P01', outcomeUnknown: false });
         expect(await db.select().from(schema.databaseVersion)).toEqual(versions);
-        expect(await db.select().from(schema.account)).toEqual(marked);
+        expect(await db.select().from(schema.account)).toEqual(
+          marked.map((each) => ({ ...each, addressKnownBy: 'nobody' })),
+        );
         await preparePostgres(connection, APP);
       });
     });
@@ -1564,7 +1575,9 @@ describe.skipIf(serverUrl === undefined)('[query-limit] real Postgres server', (
         } finally {
           await other.end();
         }
-        expect(await db.select().from(schema.account)).toEqual(seedAccounts([alice]));
+        expect(await db.select().from(schema.account)).toEqual(
+          seedAccounts([alice]).map((each) => ({ ...each, addressKnownBy: 'nobody' })),
+        );
       },
       undefined,
       300,
